@@ -4604,6 +4604,8 @@ func (a *app) loadPantryBoxes() ([]tools.PantryBox, error) {
 	return append([]tools.PantryBox(nil), store.Boxes...), nil
 }
 
+const pantryMultiDeltaLimit = 16
+
 func (a *app) savePantryBoxes(boxes []tools.PantryBox) error {
 	dir := a.pantryDataDir()
 	if dir == "" {
@@ -4613,51 +4615,65 @@ func (a *app) savePantryBoxes(boxes []tools.PantryBox) error {
 	if err != nil {
 		return err
 	}
-	// Fast O(1) append-only delta path when inserting/updating a single box.
-	if len(boxes) == len(store.Boxes) || len(boxes) == len(store.Boxes)+1 {
+	// Fast O(1) append-only delta path when inserting/updating up to pantryMultiDeltaLimit boxes.
+	if len(boxes) >= len(store.Boxes) && len(boxes) <= len(store.Boxes)+pantryMultiDeltaLimit {
 		prevByID := make(map[string]tools.PantryBox, len(store.Boxes))
 		for _, b := range store.Boxes {
 			prevByID[b.ID] = b
 		}
-		var changed *tools.PantryBox
-		diffCount := 0
+		var changed []tools.PantryBox
 		nextIDs := make(map[string]struct{}, len(boxes))
 		for i := range boxes {
 			b := boxes[i]
 			nextIDs[b.ID] = struct{}{}
 			prev, ok := prevByID[b.ID]
 			if !ok || prev != b {
-				diffCount++
-				cp := b
-				changed = &cp
+				changed = append(changed, b)
+				if len(changed) > pantryMultiDeltaLimit {
+					break
+				}
 			}
 		}
 		removed := 0
-		for id := range prevByID {
-			if _, ok := nextIDs[id]; !ok {
-				removed++
+		if len(changed) <= pantryMultiDeltaLimit {
+			for id := range prevByID {
+				if _, ok := nextIDs[id]; !ok {
+					removed++
+					break
+				}
 			}
 		}
-		if removed == 0 && diffCount == 1 && changed != nil {
-			bx := *changed
-			rec := pantryBoxRecord{
-				Type:     "box",
-				ID:       bx.ID,
-				Name:     bx.Name,
-				Kind:     bx.Kind,
-				ZoneKey:  bx.ZoneKey,
-				ShelfPos: bx.ShelfPos,
-				Rows:     bx.Rows,
-				Cols:     bx.Cols,
-				Notes:    bx.Notes,
+		if removed == 0 && len(changed) == 0 {
+			return nil
+		}
+		if removed == 0 && len(changed) > 0 && len(changed) <= pantryMultiDeltaLimit {
+			recs := make([]any, 0, len(changed))
+			for _, bx := range changed {
+				recs = append(recs, pantryBoxRecord{
+					Type:     "box",
+					ID:       bx.ID,
+					Name:     bx.Name,
+					Kind:     bx.Kind,
+					ZoneKey:  bx.ZoneKey,
+					Canister: bx.Canister,
+					Rack:     bx.Rack,
+					ShelfPos: bx.ShelfPos,
+					Rows:     bx.Rows,
+					Cols:     bx.Cols,
+					Notes:    bx.Notes,
+				})
 			}
-			if err := appendPantryDelta(dir, rec, func(e *pantryCacheEntry) {
-				if idx, ok := e.boxesByID[bx.ID]; ok {
-					e.store.Boxes[idx] = bx
-				} else {
-					e.boxesByID[bx.ID] = len(e.store.Boxes)
-					e.store.Boxes = append(e.store.Boxes, bx)
+			if err := appendPantryDeltas(dir, recs, func(e *pantryCacheEntry) {
+				nextBoxes := append([]tools.PantryBox(nil), e.store.Boxes...)
+				for _, bx := range changed {
+					if idx, ok := e.boxesByID[bx.ID]; ok {
+						nextBoxes[idx] = bx
+					} else {
+						e.boxesByID[bx.ID] = len(nextBoxes)
+						nextBoxes = append(nextBoxes, bx)
+					}
 				}
+				e.store.Boxes = nextBoxes
 			}); err != nil {
 				return err
 			}
@@ -4696,47 +4712,57 @@ func (a *app) saveVivarium(cages []tools.VivariumCage) error {
 	if err != nil {
 		return err
 	}
-	// Fast O(1) append-only delta path when inserting/updating a single cage.
-	if len(cages) == len(store.Vivarium) || len(cages) == len(store.Vivarium)+1 {
-		prevByID := make(map[string][]byte, len(store.Vivarium))
+	// Fast O(1) append-only delta path when inserting/updating up to pantryMultiDeltaLimit cages
+	// (e.g. vivarium.split touches 2 cages, vivarium.weigh touches 1 cage, batch up to 16).
+	if len(cages) >= len(store.Vivarium) && len(cages) <= len(store.Vivarium)+pantryMultiDeltaLimit {
+		prevByID := make(map[string]tools.VivariumCage, len(store.Vivarium))
 		for _, c := range store.Vivarium {
-			if raw, mErr := json.Marshal(c); mErr == nil {
-				prevByID[c.ID] = raw
-			}
+			prevByID[c.ID] = c
 		}
-		var changed *tools.VivariumCage
-		diffCount := 0
+		var changed []tools.VivariumCage
 		nextIDs := make(map[string]struct{}, len(cages))
 		for i := range cages {
 			c := cages[i]
 			nextIDs[c.ID] = struct{}{}
-			prevRaw, ok := prevByID[c.ID]
-			curRaw, mErr := json.Marshal(c)
-			if !ok || mErr != nil || string(prevRaw) != string(curRaw) {
-				diffCount++
-				cp := c
-				changed = &cp
+			prev, ok := prevByID[c.ID]
+			if !ok || !vivariumCageEqual(prev, c) {
+				changed = append(changed, c)
+				if len(changed) > pantryMultiDeltaLimit {
+					break
+				}
 			}
 		}
 		removed := 0
-		for id := range prevByID {
-			if _, ok := nextIDs[id]; !ok {
-				removed++
+		if len(changed) <= pantryMultiDeltaLimit {
+			for id := range prevByID {
+				if _, ok := nextIDs[id]; !ok {
+					removed++
+					break
+				}
 			}
 		}
-		if removed == 0 && diffCount == 1 && changed != nil {
-			vc := *changed
-			rec := pantryVivariumRecord{
-				Type:         "vivarium",
-				VivariumCage: vc,
+		if removed == 0 && len(changed) == 0 {
+			return nil
+		}
+		if removed == 0 && len(changed) > 0 && len(changed) <= pantryMultiDeltaLimit {
+			recs := make([]any, 0, len(changed))
+			for _, vc := range changed {
+				recs = append(recs, pantryVivariumRecord{
+					Type:         "vivarium",
+					VivariumCage: vc,
+				})
 			}
-			if err := appendPantryDelta(dir, rec, func(e *pantryCacheEntry) {
-				if idx, ok := e.vivariumByID[vc.ID]; ok {
-					e.store.Vivarium[idx] = vc
-				} else {
-					e.vivariumByID[vc.ID] = len(e.store.Vivarium)
-					e.store.Vivarium = append(e.store.Vivarium, vc)
+			if err := appendPantryDeltas(dir, recs, func(e *pantryCacheEntry) {
+				nextViv := append([]tools.VivariumCage(nil), e.store.Vivarium...)
+				for _, vc := range changed {
+					if idx, ok := e.vivariumByID[vc.ID]; ok {
+						nextViv[idx] = vc
+					} else {
+						e.vivariumByID[vc.ID] = len(nextViv)
+						nextViv = append(nextViv, vc)
+					}
 				}
+				e.store.Vivarium = nextViv
 			}); err != nil {
 				return err
 			}
@@ -4781,6 +4807,58 @@ func (a *app) savePantryMeta(meta map[string]tools.PantryItemMeta) error {
 		if !isEmptyPantryMeta(v) {
 			clean[k] = v
 		}
+	}
+	// Fast O(1) append-only delta path when up to pantryMultiDeltaLimit item metas changed.
+	var changedIDs []string
+	tooMany := false
+	for k, v := range clean {
+		if prev, ok := store.Meta[k]; !ok || !pantryMetaEqual(prev, v) {
+			changedIDs = append(changedIDs, k)
+			if len(changedIDs) > pantryMultiDeltaLimit {
+				tooMany = true
+				break
+			}
+		}
+	}
+	if !tooMany {
+		for k := range store.Meta {
+			if _, ok := clean[k]; !ok {
+				changedIDs = append(changedIDs, k)
+				if len(changedIDs) > pantryMultiDeltaLimit {
+					tooMany = true
+					break
+				}
+			}
+		}
+	}
+	if !tooMany && len(changedIDs) == 0 {
+		return nil
+	}
+	if !tooMany && len(changedIDs) <= pantryMultiDeltaLimit {
+		sort.Strings(changedIDs)
+		recs := make([]any, 0, len(changedIDs))
+		for _, id := range changedIDs {
+			m := clean[id] // zero PantryItemMeta if deleted -> parsed as delete(store.Meta, id)
+			recs = append(recs, pantryMetaOnlyRecord{
+				Type: "meta",
+				ID:   id,
+				Meta: m,
+			})
+		}
+		return appendPantryDeltas(dir, recs, func(e *pantryCacheEntry) {
+			nextMeta := make(map[string]tools.PantryItemMeta, len(e.store.Meta)+len(changedIDs))
+			for k, v := range e.store.Meta {
+				nextMeta[k] = v
+			}
+			for _, id := range changedIDs {
+				if m, ok := clean[id]; ok {
+					nextMeta[id] = m
+				} else {
+					delete(nextMeta, id)
+				}
+			}
+			e.store.Meta = nextMeta
+		})
 	}
 	next := clonePantryStore(store)
 	next.Meta = clean
@@ -6104,6 +6182,9 @@ func main() {
 		},
 		OnOpenKRTModal: func() {
 			a.openKRTModal()
+		},
+		OnExportActiveDoc: func(format string) error {
+			return a.exportActiveDocByFormat(format)
 		},
 		OnQuickLANSync: func() {
 			if a.shell != nil {

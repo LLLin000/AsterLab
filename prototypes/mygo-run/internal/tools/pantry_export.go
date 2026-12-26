@@ -87,7 +87,11 @@ func PantryExportFilename(scope PantryExportScope, format string, asOf time.Time
 		prefix = "restock"
 	}
 	ext := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), "."))
-	if ext != "xlsx" {
+	switch ext {
+	case "xlsx", "tsv", "csv":
+	case "md", "markdown":
+		ext = "md"
+	default:
 		ext = "csv"
 	}
 	if asOf.IsZero() {
@@ -299,6 +303,55 @@ func BuildPantryCSV(rows []PantryExportRow) []byte {
 	}
 	cw.Flush()
 	return buf.Bytes()
+}
+
+// BuildPantryTSV encodes rows as UTF-8 tab-separated values.
+func BuildPantryTSV(rows []PantryExportRow) []byte {
+	var buf bytes.Buffer
+	cw := csv.NewWriter(&buf)
+	cw.Comma = '\t'
+	_ = cw.Write(pantryCSVHeaders)
+	for _, r := range rows {
+		rec := r.toRecord()
+		for i, cell := range rec {
+			rec[i] = neutralizeCSVFormula(cell)
+		}
+		_ = cw.Write(rec)
+	}
+	cw.Flush()
+	return buf.Bytes()
+}
+
+// BuildPantryMarkdown encodes rows as a GFM Markdown table.
+func BuildPantryMarkdown(rows []PantryExportRow) []byte {
+	var b strings.Builder
+	esc := func(s string) string {
+		s = strings.ReplaceAll(s, "\r\n", " ")
+		s = strings.ReplaceAll(s, "\n", " ")
+		return strings.ReplaceAll(s, "|", `\|`)
+	}
+	b.WriteByte('|')
+	for _, h := range pantryCSVHeaders {
+		b.WriteByte(' ')
+		b.WriteString(esc(h))
+		b.WriteString(" |")
+	}
+	b.WriteByte('\n')
+	b.WriteByte('|')
+	for range pantryCSVHeaders {
+		b.WriteString(" --- |")
+	}
+	b.WriteByte('\n')
+	for _, r := range rows {
+		b.WriteByte('|')
+		for _, cell := range r.toRecord() {
+			b.WriteByte(' ')
+			b.WriteString(esc(cell))
+			b.WriteString(" |")
+		}
+		b.WriteByte('\n')
+	}
+	return []byte(b.String())
 }
 
 func xlsxColName(colIdx int) string {
@@ -593,7 +646,7 @@ func BuildPantryXLSX(sheetName string, rows []PantryExportRow) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// ExportPantryData generates a CSV (UTF-8 BOM) or XLSX inventory/restock file,
+// ExportPantryData generates a CSV (UTF-8 BOM), TSV, Markdown, or XLSX inventory/restock file,
 // persists it via SavePantryFile or PantryExportDir when configured, and emits status/toast feedback.
 func (w *Workspace) ExportPantryData(scope PantryExportScope, format string, selectedOnly bool) (filename string, data []byte, savedPath string, rowCount int, err error) {
 	if w == nil {
@@ -602,11 +655,21 @@ func (w *Workspace) ExportPantryData(scope PantryExportScope, format string, sel
 	asOf := w.pantryAsOfTime()
 	rows := BuildPantryExportRows(w, scope, selectedOnly, asOf)
 	normFmt := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), "."))
-	if normFmt != "xlsx" {
+	switch normFmt {
+	case "", "csv":
 		normFmt = "csv"
+	case "tsv":
+		normFmt = "tsv"
+	case "md", "markdown":
+		normFmt = "md"
+	case "xlsx":
+		normFmt = "xlsx"
+	default:
+		return "", nil, "", 0, fmt.Errorf("不支持的储藏室导出格式：%q（支持 csv / tsv / md / xlsx）", format)
 	}
 	filename = PantryExportFilename(scope, normFmt, asOf)
-	if normFmt == "xlsx" {
+	switch normFmt {
+	case "xlsx":
 		sheetName := "全库盘点"
 		if scope == ExportRestock {
 			sheetName = "采购补货与临期"
@@ -616,7 +679,11 @@ func (w *Workspace) ExportPantryData(scope PantryExportScope, format string, sel
 			w.Error = "生成 XLSX 失败：" + err.Error()
 			return filename, nil, "", 0, err
 		}
-	} else {
+	case "tsv":
+		data = BuildPantryTSV(rows)
+	case "md":
+		data = BuildPantryMarkdown(rows)
+	default:
 		data = BuildPantryCSV(rows)
 	}
 	if len(data) == 0 {

@@ -3,11 +3,16 @@ package nousadapter
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"asterlab-mygo-prototype/internal/tools"
 	"github.com/LLLin000/AsterNous/pkg/host"
 	"github.com/LLLin000/AsterNous/pkg/runtime"
 )
@@ -276,3 +281,258 @@ blocks:
 		}
 	}
 }
+
+func TestCanonicalPantrySnapshotCacheContract(t *testing.T) {
+	ctx := context.Background()
+	ds, bus := setupSyntheticScaleDataset(t)
+	pantryPath := canonicalPantryPath(ds.VaultRoot)
+	cacheKey := canonicalPantryCacheKey(pantryPath)
+
+	// 1. Scale cache hit returns bit-for-bit identical data in < 5 ms on 1,000 cages + 2,000 reagents/boxes.
+	canonicalPantryCache.invalidate(cacheKey)
+	coldStore, err := loadCanonicalPantryStore(ds.VaultRoot)
+	if err != nil {
+		t.Fatalf("cold loadCanonicalPantryStore failed: %v", err)
+	}
+	coldVivJSON, err := bus.ReadURI(ctx, perfBenchVivariumQuery, "", 0, 0)
+	if err != nil {
+		t.Fatalf("cold ReadURI vivarium failed: %v", err)
+	}
+	coldPanJSON, err := bus.ReadURI(ctx, perfBenchPantryQuery, "", 0, 0)
+	if err != nil {
+		t.Fatalf("cold ReadURI pantry failed: %v", err)
+	}
+
+	// Warm cache hit checks (measure both direct store load and WorkspaceBus ReadURI).
+	startLoad := time.Now()
+	warmStore, err := loadCanonicalPantryStore(ds.VaultRoot)
+	warmLoadDur := time.Since(startLoad)
+	if err != nil {
+		t.Fatalf("warm loadCanonicalPantryStore failed: %v", err)
+	}
+	if !reflect.DeepEqual(coldStore, warmStore) {
+		t.Fatalf("warm cache snapshot diverged from cold disk parse (items=%d/%d, boxes=%d/%d, cages=%d/%d)",
+			len(coldStore.Items), len(warmStore.Items),
+			len(coldStore.Boxes), len(warmStore.Boxes),
+			len(coldStore.Vivarium), len(warmStore.Vivarium))
+	}
+
+	startViv := time.Now()
+	warmVivJSON, err := bus.ReadURI(ctx, perfBenchVivariumQuery, "", 0, 0)
+	warmVivDur := time.Since(startViv)
+	if err != nil {
+		t.Fatalf("warm ReadURI vivarium failed: %v", err)
+	}
+	if warmVivJSON != coldVivJSON {
+		t.Fatalf("warm ReadURI vivarium output diverged from cold parse")
+	}
+
+	startPan := time.Now()
+	warmPanJSON, err := bus.ReadURI(ctx, perfBenchPantryQuery, "", 0, 0)
+	warmPanDur := time.Since(startPan)
+	if err != nil {
+		t.Fatalf("warm ReadURI pantry failed: %v", err)
+	}
+	if warmPanJSON != coldPanJSON {
+		t.Fatalf("warm ReadURI pantry output diverged from cold parse")
+	}
+
+	// Take minimum of 3 warm hits to avoid isolated GC pause flakes while still enforcing strict < 5 ms budget.
+	bestLoad, bestViv, bestPan := warmLoadDur, warmVivDur, warmPanDur
+	for i := 0; i < 3; i++ {
+		t0 := time.Now()
+		if _, err := loadCanonicalPantryStore(ds.VaultRoot); err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(t0); d < bestLoad {
+			bestLoad = d
+		}
+		t1 := time.Now()
+		if _, err := bus.ReadURI(ctx, perfBenchVivariumQuery, "", 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(t1); d < bestViv {
+			bestViv = d
+		}
+		t2 := time.Now()
+		if _, err := bus.ReadURI(ctx, perfBenchPantryQuery, "", 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(t2); d < bestPan {
+			bestPan = d
+		}
+	}
+	const maxWarmHit = 5 * time.Millisecond
+	if bestLoad >= maxWarmHit || bestViv >= maxWarmHit || bestPan >= maxWarmHit {
+		t.Fatalf("expected warm cache hits < %v on 1000 cages + 2000 reagents, got load=%v vivarium=%v pantry=%v",
+			maxWarmHit, bestLoad, bestViv, bestPan)
+	}
+
+	// Defensive clone check: mutating a returned store must never corrupt the cached snapshot.
+	origItemName := warmStore.Items[0].Name
+	origCageStrain := warmStore.Vivarium[0].Strain
+	origLot := warmStore.Meta[ds.DispenseID].LotNo
+	warmStore.Items[0].Name = "CORRUPTED_ITEM_NAME"
+	warmStore.Vivarium[0].Strain = "CORRUPTED_STRAIN"
+	m := warmStore.Meta[ds.DispenseID]
+	m.LotNo = "CORRUPTED_LOT"
+	warmStore.Meta[ds.DispenseID] = m
+
+	checkStore, err := loadCanonicalPantryStore(ds.VaultRoot)
+	if err != nil {
+		t.Fatalf("post-mutation loadCanonicalPantryStore failed: %v", err)
+	}
+	if checkStore.Items[0].Name != origItemName || checkStore.Vivarium[0].Strain != origCageStrain || checkStore.Meta[ds.DispenseID].LotNo != origLot {
+		t.Fatalf("cache was corrupted by caller mutation!")
+	}
+
+	// 2. Same-millisecond writes invalidate/update cache immediately (zero stale read, even with identical file size!).
+	smallVault := t.TempDir()
+	_, smallBus := NewHostWithBus(DocProvider{
+		VaultRoot: func() string { return smallVault },
+	})
+	st := emptyCanonicalPantryStore()
+	st.Vivarium = append(st.Vivarium, tools.VivariumCage{
+		ID:       "cage-fast",
+		CageCode: "CF-001",
+		Strain:   "STRAIN-000",
+		Status:   "active",
+	})
+	st.Meta["reag-fast"] = tools.PantryItemMeta{
+		LotNo:        "LOT-000",
+		RemainingQty: 500,
+		QtyUnit:      "uL",
+	}
+	st.Items = append(st.Items, derivePantryItemStatus(coldStore.Items[0], time.Now()))
+	st.Items[0].ID = "reag-fast"
+	st.Items[0].Name = "Fast Reagent 000"
+	if err := saveCanonicalPantryStore(smallVault, st); err != nil {
+		t.Fatalf("seed smallVault failed: %v", err)
+	}
+	for i := 1; i <= 25; i++ {
+		wantStrain := fmt.Sprintf("STRAIN-%03d", i) // constant byte length!
+		wantLot := fmt.Sprintf("LOT-%03d", i)       // constant byte length!
+		st.Vivarium[0].Strain = wantStrain
+		meta := st.Meta["reag-fast"]
+		meta.LotNo = wantLot
+		st.Meta["reag-fast"] = meta
+		if err := saveCanonicalPantryStore(smallVault, st); err != nil {
+			t.Fatalf("rapid save %d failed: %v", i, err)
+		}
+		got, err := loadCanonicalPantryStore(smallVault)
+		if err != nil {
+			t.Fatalf("rapid load %d failed: %v", i, err)
+		}
+		if len(got.Vivarium) != 1 || got.Vivarium[0].Strain != wantStrain {
+			t.Fatalf("stale cage read after same-tick write %d: want %q, got %+v", i, wantStrain, got.Vivarium)
+		}
+		if got.Meta["reag-fast"].LotNo != wantLot {
+			t.Fatalf("stale meta read after same-tick write %d: want %q, got %q", i, wantLot, got.Meta["reag-fast"].LotNo)
+		}
+		// Also verify ReadURI observes the write immediately.
+		out, err := smallBus.ReadURI(ctx, "vivarium://cage/cage-fast", "", 0, 0)
+		if err != nil || !strings.Contains(out, wantStrain) {
+			t.Fatalf("stale ReadURI after same-tick write %d: want %q in %s (err=%v)", i, wantStrain, out, err)
+		}
+	}
+
+	// 3. External disk modification invalidates cache immediately via Size AND ModTime checks.
+	smallPath := canonicalPantryPath(smallVault)
+	// Prime cache.
+	if _, err := loadCanonicalPantryStore(smallVault); err != nil {
+		t.Fatal(err)
+	}
+	rawDisk, err := os.ReadFile(smallPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 3a. External edit changing file Size.
+	extSizeChanged := strings.ReplaceAll(string(rawDisk), "STRAIN-025", "EXTERNAL_SIZE_CHANGED_STRAIN")
+	if err := os.WriteFile(smallPath, []byte(extSizeChanged), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gotExtSize, err := loadCanonicalPantryStore(smallVault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotExtSize.Vivarium) != 1 || gotExtSize.Vivarium[0].Strain != "EXTERNAL_SIZE_CHANGED_STRAIN" {
+		t.Fatalf("external size-changing disk write did not invalidate cache: got %+v", gotExtSize.Vivarium)
+	}
+
+	// 3b. External edit keeping EXACT same byte length, changing only ModTime.
+	extSameSize := strings.ReplaceAll(extSizeChanged, "EXTERNAL_SIZE_CHANGED_STRAIN", "EXTERNAL_TIME_CHANGED_STRAIN")
+	if len(extSameSize) != len(extSizeChanged) {
+		t.Fatalf("test setup error: expected identical byte lengths")
+	}
+	if err := os.WriteFile(smallPath, []byte(extSameSize), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	futureTime := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(smallPath, futureTime, futureTime); err != nil {
+		t.Fatal(err)
+	}
+	gotExtTime, err := loadCanonicalPantryStore(smallVault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotExtTime.Vivarium) != 1 || gotExtTime.Vivarium[0].Strain != "EXTERNAL_TIME_CHANGED_STRAIN" {
+		t.Fatalf("external mtime-changing disk write did not invalidate cache: got %+v", gotExtTime.Vivarium)
+	}
+
+	// 3c. External deletion clears cached snapshot immediately.
+	if err := os.Remove(smallPath); err != nil {
+		t.Fatal(err)
+	}
+	gotDeleted, err := loadCanonicalPantryStore(smallVault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotDeleted.Vivarium) != 0 || len(gotDeleted.Items) != 0 {
+		t.Fatalf("external file removal did not invalidate cache: got cages=%d items=%d", len(gotDeleted.Vivarium), len(gotDeleted.Items))
+	}
+
+	// 4. Concurrent reads + writes remain race-free and consistent.
+	if err := saveCanonicalPantryStore(smallVault, st); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errCh := make(chan error, 16)
+	for r := 0; r < 4; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				if _, err := smallBus.ReadURI(ctx, "vivarium://cages", "", 0, 0); err != nil {
+					errCh <- err
+					return
+				}
+				if _, err := smallBus.ReadURI(ctx, "pantry://items", "", 0, 0); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for j := 0; j < 10; j++ {
+			cur, err := loadCanonicalPantryStore(smallVault)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			cur.Vivarium[0].Strain = fmt.Sprintf("CONCURRENT-%02d", j)
+			if err := saveCanonicalPantryStore(smallVault, cur); err != nil {
+				errCh <- err
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent cache access error: %v", err)
+	}
+}
+

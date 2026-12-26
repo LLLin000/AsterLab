@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -594,14 +596,36 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 				if elapsed < 0 {
 					elapsed = 0
 				}
+				tmID := strings.TrimSpace(s.BenchTimer.ID)
+				if tmID == "" {
+					tmID = "bench-timer"
+				}
+				tmTitle := strings.TrimSpace(s.BenchTimer.Title)
+				if tmTitle == "" {
+					tmTitle = "Bench Countdown"
+				}
+				var planSteps []nousadapter.TimerPlanStep
+				if len(s.BenchTimer.Steps) > 0 {
+					planSteps = make([]nousadapter.TimerPlanStep, len(s.BenchTimer.Steps))
+					for i, st := range s.BenchTimer.Steps {
+						planSteps[i] = nousadapter.TimerPlanStep{
+							Title:       st.Title,
+							DurationSec: st.DurationSec,
+							Mode:        st.Mode,
+							Temp:        st.Temp,
+						}
+					}
+				}
 				out = append(out, nousadapter.TimerEntry{
-					Source:       "bench",
-					ID:           "bench-timer",
-					Title:        "Bench Countdown",
-					Status:       status,
-					Mode:         "countdown",
-					ElapsedSec:   elapsed,
-					RemainingSec: rem,
+					Source:        "bench",
+					ID:            tmID,
+					Title:         tmTitle,
+					Status:        status,
+					Mode:          "countdown",
+					ElapsedSec:    elapsed,
+					RemainingSec:  rem,
+					Steps:         planSteps,
+					ActiveStepIdx: s.BenchTimer.ActiveStepIdx,
 				})
 			}
 			return out
@@ -625,11 +649,23 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 			}
 			return out
 		},
-		OnTimerAction: func(action, _ string, seconds int, _ string) error {
+		OnTimerAction: func(action, id string, seconds int, title string) error {
 			apply := func() {
-				s.applyBenchTimerAction(action, seconds)
+				s.applyBenchTimerPlanAction(action, id, seconds, title, nil)
 			}
-			if s.hostCtx != nil {
+			if s.hostCtx != nil && currentUIContext() == nil {
+				s.hostCtx.Post(apply)
+			} else {
+				apply()
+			}
+			return nil
+		},
+		OnTimerPlanAction: func(action, id string, seconds int, title string, steps []nousadapter.TimerPlanStep) error {
+			copied := append([]nousadapter.TimerPlanStep(nil), steps...)
+			apply := func() {
+				s.applyBenchTimerPlanAction(action, id, seconds, title, copied)
+			}
+			if s.hostCtx != nil && currentUIContext() == nil {
 				s.hostCtx.Post(apply)
 			} else {
 				apply()
@@ -640,15 +676,19 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 			act := strings.ToLower(strings.TrimSpace(action))
 			rawTarget := strings.TrimSpace(target)
 			t := strings.ToLower(rawTarget)
-			apply := func() {
-				s.applyNousAppAction(act, rawTarget, t, props)
+			if err := s.validateNousAppAction(act, rawTarget, t, props); err != nil {
+				return err
 			}
-			if s.hostCtx != nil {
-				s.hostCtx.Post(apply)
-			} else {
-				apply()
+			if s.hostCtx != nil && currentUIContext() == nil {
+				s.hostCtx.Post(func() {
+					if err := s.applyNousAppAction(act, rawTarget, t, props); err != nil {
+						s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+						s.Invalidate()
+					}
+				})
+				return nil
 			}
-			return nil
+			return s.applyNousAppAction(act, rawTarget, t, props)
 		},
 		OnWorkspaceMutated: func(scheme, id string) {
 			if fn, ok := nousWorkspaceMutatedHandlers.get(s); ok && fn != nil {
@@ -669,12 +709,42 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 }
 
 func (s *Shell) applyBenchTimerAction(action string, seconds int) {
+	s.applyBenchTimerPlanAction(action, "", seconds, "", nil)
+}
+
+func (s *Shell) applyBenchTimerPlanAction(action, id string, seconds int, title string, steps []nousadapter.TimerPlanStep) {
 	if s == nil {
 		return
 	}
 	bt := &s.BenchTimer
 	bt.Initialized = true
 	now := time.Now()
+	if trimmedID := strings.TrimSpace(id); trimmedID != "" {
+		bt.ID = trimmedID
+	} else if bt.ID == "" {
+		bt.ID = "bench-timer"
+	}
+	if trimmedTitle := strings.TrimSpace(title); trimmedTitle != "" && trimmedTitle != "Bench Countdown" {
+		bt.Title = trimmedTitle
+	} else if bt.Title == "" && trimmedTitle != "" {
+		bt.Title = trimmedTitle
+	}
+	if len(steps) > 0 {
+		converted := make([]BenchTimerStep, len(steps))
+		for i, st := range steps {
+			converted[i] = BenchTimerStep{
+				Title:       st.Title,
+				DurationSec: st.DurationSec,
+				Mode:        st.Mode,
+				Temp:        st.Temp,
+			}
+		}
+		bt.Steps = converted
+		bt.ActiveStepIdx = 0
+		if seconds <= 0 && converted[0].DurationSec > 0 {
+			seconds = converted[0].DurationSec
+		}
+	}
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "start":
 		if seconds > 0 {
@@ -737,6 +807,31 @@ func propString(props map[string]any, keys ...string) string {
 	return ""
 }
 
+func propBool(props map[string]any, keys ...string) (bool, bool) {
+	if props == nil {
+		return false, false
+	}
+	for _, k := range keys {
+		v, ok := props[k]
+		if !ok || v == nil {
+			continue
+		}
+		switch b := v.(type) {
+		case bool:
+			return b, true
+		case string:
+			low := strings.ToLower(strings.TrimSpace(b))
+			if low == "true" || low == "1" || low == "yes" {
+				return true, true
+			}
+			if low == "false" || low == "0" || low == "no" {
+				return false, true
+			}
+		}
+	}
+	return false, false
+}
+
 func parseOpenModeProp(raw string) OpenMode {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "lab", "run":
@@ -752,15 +847,162 @@ func parseOpenModeProp(raw string) OpenMode {
 	}
 }
 
-func (s *Shell) applyNousAppAction(act, rawTarget, lowerTarget string, props map[string]any) {
+func normalizeNousExportFormat(rawTarget, lowerTarget string, props map[string]any) string {
+	fmtStr := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(propString(props, "format")), "."))
+	if fmtStr == "" && !strings.Contains(rawTarget, "://") && lowerTarget != "export" {
+		fmtStr = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(lowerTarget), "."))
+	}
+	switch fmtStr {
+	case "markdown":
+		return "md"
+	case "word":
+		return "docx"
+	default:
+		return fmtStr
+	}
+}
+
+func (s *Shell) resolveNousPinTarget(rawTarget string) (kind, target, subTarget string) {
+	raw := strings.TrimSpace(rawTarget)
+	if raw == "" {
+		return "", "", ""
+	}
+	low := strings.ToLower(raw)
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err == nil {
+			scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+			host := strings.TrimSpace(u.Host)
+			path := strings.Trim(strings.TrimSpace(u.Path), "/")
+			switch scheme {
+			case "vault":
+				rel := host
+				if rel != "" && path != "" {
+					rel = rel + "/" + path
+				} else if rel == "" {
+					rel = path
+				}
+				if dec, dErr := url.PathUnescape(rel); dErr == nil {
+					rel = dec
+				}
+				rel = strings.Trim(filepath.ToSlash(strings.TrimSpace(rel)), "/")
+				if rel == "" {
+					return vault.PinKindURI, raw, ""
+				}
+				if strings.HasSuffix(strings.ToLower(rel), ".asterml") {
+					return vault.PinKindFile, rel, ""
+				}
+				return vault.PinKindFolder, rel, ""
+			case "pantry":
+				hLow := strings.ToLower(host)
+				segs := strings.Split(path, "/")
+				if (hLow == "box" || hLow == "boxes") && len(segs) > 0 && strings.TrimSpace(segs[0]) != "" {
+					return vault.PinKindBox, "pantry", strings.TrimSpace(segs[0])
+				}
+				switch hLow {
+				case "table":
+					return vault.PinKindTool, "pantry", "table"
+				case "boxes":
+					return vault.PinKindTool, "pantry", "boxes"
+				default:
+					return vault.PinKindTool, "pantry", "shelf"
+				}
+			case "vivarium":
+				return vault.PinKindTool, "pantry", "vivarium"
+			default:
+				return vault.PinKindURI, raw, ""
+			}
+		}
+		return vault.PinKindURI, raw, ""
+	}
+	switch low {
+	case "vivarium", "animals", "cages":
+		return vault.PinKindTool, "pantry", "vivarium"
+	case "pantry", "reagents", "shelf":
+		return vault.PinKindTool, "pantry", "shelf"
+	case "plate", "dilution", "sop":
+		return vault.PinKindTool, low, ""
+	}
+	if strings.HasPrefix(low, "box:") {
+		return vault.PinKindBox, "pantry", strings.TrimSpace(raw[4:])
+	}
+	cleanRel := strings.Trim(filepath.ToSlash(raw), "/")
+	if strings.HasSuffix(strings.ToLower(cleanRel), ".asterml") {
+		return vault.PinKindFile, cleanRel, ""
+	}
+	for _, f := range s.VaultFolders {
+		if strings.EqualFold(strings.Trim(filepath.ToSlash(f), "/"), cleanRel) {
+			return vault.PinKindFolder, cleanRel, ""
+		}
+	}
+	return vault.PinKindFile, cleanRel, ""
+}
+
+func (s *Shell) findMatchingHomePinID(rawTarget, kind, target, subTarget string) string {
+	for _, p := range s.HomePins {
+		if p.ID == rawTarget {
+			return p.ID
+		}
+		if strings.EqualFold(p.Kind, kind) && strings.EqualFold(p.Target, target) && strings.EqualFold(p.SubTarget, subTarget) {
+			return p.ID
+		}
+		if kind == vault.PinKindBox && strings.EqualFold(p.Kind, vault.PinKindBox) && strings.EqualFold(p.SubTarget, subTarget) {
+			return p.ID
+		}
+	}
+	return ""
+}
+
+func (s *Shell) validateNousAppAction(act, rawTarget, lowerTarget string, props map[string]any) error {
+	switch act {
+	case "sync_lan":
+		if s.OnQuickLANSync == nil {
+			return errors.New("局域网同步处理器未就绪")
+		}
+	case "export":
+		fmtKey := normalizeNousExportFormat(rawTarget, lowerTarget, props)
+		switch fmtKey {
+		case "krt":
+			if s.OnOpenKRTModal == nil && s.OnExportActiveDoc == nil {
+				return errors.New("KRT 导出处理器未就绪")
+			}
+		case "md", "html", "pdf", "docx":
+			if s.OnExportActiveDoc == nil {
+				return fmt.Errorf("当前环境未注册 %s 导出处理器", fmtKey)
+			}
+		default:
+			return fmt.Errorf("[INVALID_ARGS] 不支持的导出格式 %q（仅支持 krt / md / html / pdf / docx）", fmtKey)
+		}
+	case "pin":
+		if rawTarget == "" {
+			return errors.New("[INVALID_ARGS] ui.pin 缺少目标地址")
+		}
+		if pinned, has := propBool(props, "pinned"); has && !pinned {
+			if s.OnRemoveHomePin == nil {
+				return errors.New("主页取消固定处理器未就绪")
+			}
+			kind, target, subTarget := s.resolveNousPinTarget(rawTarget)
+			if s.findMatchingHomePinID(rawTarget, kind, target, subTarget) == "" {
+				return fmt.Errorf("[NOT_FOUND] 未找到对应的主页固定项：%s", rawTarget)
+			}
+		} else if s.OnPinToHome == nil {
+			return errors.New("主页固定处理器未就绪")
+		}
+	}
+	return nil
+}
+
+func (s *Shell) applyNousAppAction(act, rawTarget, lowerTarget string, props map[string]any) error {
+	var actionErr error
 	switch act {
 	case "navigate", "open":
 		if strings.Contains(rawTarget, "://") {
 			if err := s.HandleWorkspaceURI(rawTarget); err != nil {
 				s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+				actionErr = err
 			}
 			s.Invalidate()
-			return
+			return actionErr
 		}
 		switch lowerTarget {
 		case "home":
@@ -786,6 +1028,7 @@ func (s *Shell) applyNousAppAction(act, rawTarget, lowerTarget string, props map
 		if uri != "" {
 			if err := s.HandleWorkspaceURI(uri); err != nil {
 				s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+				actionErr = err
 			}
 		}
 	case "open_file":
@@ -797,9 +1040,10 @@ func (s *Shell) applyNousAppAction(act, rawTarget, lowerTarget string, props map
 			if strings.Contains(filePath, "://") {
 				if err := s.HandleWorkspaceURI(filePath); err != nil {
 					s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+					actionErr = err
 				}
 				s.Invalidate()
-				return
+				return actionErr
 			}
 			s.dispatchOpenIntent(OpenExperimentIntent{
 				FilePath: filePath,
@@ -813,9 +1057,10 @@ func (s *Shell) applyNousAppAction(act, rawTarget, lowerTarget string, props map
 		if strings.Contains(rawTarget, "://") {
 			if err := s.HandleWorkspaceURI(rawTarget); err != nil {
 				s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+				actionErr = err
 			}
 			s.Invalidate()
-			return
+			return actionErr
 		}
 		stepID := rawTarget
 		if stepID == "" {
@@ -882,7 +1127,9 @@ func (s *Shell) applyNousAppAction(act, rawTarget, lowerTarget string, props map
 			}
 		default:
 			if strings.Contains(rawTarget, "://") {
-				_ = s.HandleWorkspaceURI(rawTarget)
+				if err := s.HandleWorkspaceURI(rawTarget); err != nil {
+					actionErr = err
+				}
 			} else if s.OnCreate != nil {
 				s.OnCreate()
 			}
@@ -895,16 +1142,53 @@ func (s *Shell) applyNousAppAction(act, rawTarget, lowerTarget string, props map
 		if s.OnRedo != nil {
 			s.OnRedo()
 		}
+	case "sync_lan":
+		if s.OnQuickLANSync == nil {
+			return errors.New("局域网同步处理器未就绪")
+		}
+		s.OnQuickLANSync()
 	case "pin":
-		if s.OnPinToHome != nil && rawTarget != "" {
-			s.OnPinToHome("uri", rawTarget, "", propString(props, "label", "title"))
+		if rawTarget == "" {
+			return errors.New("[INVALID_ARGS] ui.pin 缺少目标地址")
+		}
+		kind, target, subTarget := s.resolveNousPinTarget(rawTarget)
+		if pinned, has := propBool(props, "pinned"); has && !pinned {
+			if s.OnRemoveHomePin == nil {
+				return errors.New("主页取消固定处理器未就绪")
+			}
+			pinID := s.findMatchingHomePinID(rawTarget, kind, target, subTarget)
+			if pinID == "" {
+				return fmt.Errorf("[NOT_FOUND] 未找到对应的主页固定项：%s", rawTarget)
+			}
+			s.OnRemoveHomePin(pinID)
+		} else {
+			if s.OnPinToHome == nil {
+				return errors.New("主页固定处理器未就绪")
+			}
+			s.OnPinToHome(kind, target, subTarget, propString(props, "label", "title"))
 		}
 	case "export":
-		if lowerTarget == "krt" && s.OnOpenKRTModal != nil {
-			s.OnOpenKRTModal()
+		fmtKey := normalizeNousExportFormat(rawTarget, lowerTarget, props)
+		switch fmtKey {
+		case "krt":
+			if s.OnOpenKRTModal != nil {
+				s.OnOpenKRTModal()
+			} else if s.OnExportActiveDoc != nil {
+				actionErr = s.OnExportActiveDoc("krt")
+			} else {
+				return errors.New("KRT 导出处理器未就绪")
+			}
+		case "md", "html", "pdf", "docx":
+			if s.OnExportActiveDoc == nil {
+				return fmt.Errorf("当前环境未注册 %s 导出处理器", fmtKey)
+			}
+			actionErr = s.OnExportActiveDoc(fmtKey)
+		default:
+			return fmt.Errorf("[INVALID_ARGS] 不支持的导出格式 %q（仅支持 krt / md / html / pdf / docx）", fmtKey)
 		}
 	}
 	s.Invalidate()
+	return actionErr
 }
 
 func (s *Shell) nousDocProviderPath() string { return s.nousDocProvider().Path() }
@@ -951,14 +1235,16 @@ func (s *Shell) ensureNous() *nousadapter.LiveController {
 		if s.nousAdvisor == nil {
 			s.nousAdvisor = nlengine.OpenDefaultSemanticAdvisor()
 		}
+		evalMobile := runtime.GOOS == "android" || runtime.GOOS == "ios" || s.PeekMobileLayout()
 		s.nousCtrl = nousadapter.NewLiveControllerWithOptions(
 			s.nousDocProvider(),
 			s.nousStore,
 			postFn,
 			nousadapter.LiveControllerOptions{
-				ACIMode:       asternous.ACINLRouter,
-				Advisor:       s.nousAdvisor,
-				ReagentLookup: s.nousReagentLookup(),
+				ACIMode:        asternous.ACINLRouter,
+				Advisor:        s.nousAdvisor,
+				ReagentLookup:  s.nousReagentLookup(),
+				EvalMobileMode: evalMobile,
 			},
 		)
 		s.nousCtrl.SetOnTurnSent(s.clearNousPendingSelection)

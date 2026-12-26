@@ -393,10 +393,11 @@ type Shell struct {
 	OnInspectDesign          func(designID string)
 	OnImport                 func()
 	// Quick-action hooks surfaced in Ctrl+P Command Palette.
-	OnOpenKRTModal    func() // open editable Key Resources Table (KRT) modal
-	OnQuickLANSync    func() // open/trigger LAN sync and pairing QR
-	OnQuickNewReagent func() // quick-add new reagent
-	OnUnifiedImport   func() // unified import router by file extension
+	OnOpenKRTModal    func()                    // open editable Key Resources Table (KRT) modal
+	OnExportActiveDoc func(format string) error // export active document as md|html|pdf|docx|krt
+	OnQuickLANSync    func()                    // open/trigger LAN sync and pairing QR
+	OnQuickNewReagent func()                    // quick-add new reagent
+	OnUnifiedImport   func()                    // unified import router by file extension
 	Content           func()
 
 	// Peer split-tree state

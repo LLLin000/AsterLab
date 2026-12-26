@@ -18,6 +18,7 @@ const (
 	PinKindFolder = "folder"
 	PinKindBox    = "box"
 	PinKindTool   = "tool"
+	PinKindURI    = "uri"
 )
 
 // HomePinStatus describes the live resolution state of a pinned Home entry.
@@ -632,6 +633,23 @@ func (v *Vault) ResolveHomePin(pin HomePin, opts *PinResolveOptions) ResolvedHom
 		return ResolvedHomePin{
 			Pin:          np,
 			DisplayLabel: pickLabel(live),
+			Status:       PinStatusActive,
+		}
+
+	case PinKindURI:
+		rawURI := strings.TrimSpace(np.Target)
+		if rawURI == "" || !strings.Contains(rawURI, "://") {
+			return ResolvedHomePin{
+				Pin:          np,
+				DisplayLabel: pickLabel("无效链接"),
+				Status:       PinStatusDegraded,
+				StatusHint:   "工作区链接格式无效",
+				Removable:    true,
+			}
+		}
+		return ResolvedHomePin{
+			Pin:          np,
+			DisplayLabel: pickLabel(rawURI),
 			Status:       PinStatusActive,
 		}
 

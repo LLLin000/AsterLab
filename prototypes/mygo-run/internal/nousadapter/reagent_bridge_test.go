@@ -195,7 +195,7 @@ func TestReagentBridge_SharedCacheOfflineAndWebEnrichment(t *testing.T) {
 	}
 	store := nousui.NewChatStore()
 	store.SetAPIKey("sk-test-offline")
-	ctrl := NewLiveControllerWithOptions(prov, store, func(f func()) { f() }, LiveControllerOptions{
+	ctrl := NewLiveControllerWithOptions(prov, store, nil, LiveControllerOptions{
 		ACIMode:       asternous.ACIUnified,
 		ReagentLookup: sharedSvc,
 	})

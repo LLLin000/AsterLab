@@ -106,7 +106,7 @@ func (c *calendarAdapter) listAllEvents() []CalendarEntry {
 			}
 		}
 	}
-	if st, err := loadCanonicalPantryStore(root); err == nil && len(st.Vivarium) > 0 {
+	if st, err := loadCanonicalPantryStoreReadOnly(root); err == nil && len(st.Vivarium) > 0 {
 		ins := make([]vivarium.CageInput, 0, len(st.Vivarium))
 		for _, cg := range st.Vivarium {
 			ins = append(ins, vivariumCageEngineInput(cg))

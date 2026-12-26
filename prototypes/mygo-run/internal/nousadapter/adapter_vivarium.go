@@ -52,11 +52,22 @@ func (v *vivariumAdapter) listCages() ([]tools.VivariumCage, error) {
 	return st.Vivarium, nil
 }
 
+func (v *vivariumAdapter) listCagesReadOnly() ([]tools.VivariumCage, error) {
+	if v.a.p.Bridge != nil {
+		return v.a.p.Bridge.ListVivariumCages()
+	}
+	st, err := loadCanonicalPantryStoreReadOnly(v.a.p.vaultRoot())
+	if err != nil {
+		return nil, err
+	}
+	return st.Vivarium, nil
+}
+
 func (v *vivariumAdapter) saveCages(cages []tools.VivariumCage) error {
 	if v.a.p.Bridge != nil {
 		return v.a.p.Bridge.SaveVivariumCages(cages)
 	}
-	st, err := loadCanonicalPantryStore(v.a.p.vaultRoot())
+	st, err := loadCanonicalPantryStoreReadOnly(v.a.p.vaultRoot())
 	if err != nil {
 		return err
 	}
@@ -135,39 +146,39 @@ func matchCageFilters(c tools.VivariumCage, u host.ParsedURI) bool {
 	for k, expr := range u.Filters {
 		switch strings.ToLower(strings.TrimSpace(k)) {
 		case "strain":
-			if !host.MatchStringFilter(c.Strain, expr) {
+			if !matchStringFilterFast(c.Strain, expr) {
 				return false
 			}
 		case "species":
-			if !host.MatchStringFilter(string(c.Species), expr) {
+			if !matchStringFilterFast(string(c.Species), expr) {
 				return false
 			}
 		case "status":
-			if !host.MatchStringFilter(c.Status, expr) {
+			if !matchStringFilterFast(c.Status, expr) {
 				return false
 			}
 		case "room":
-			if !host.MatchStringFilter(c.Room, expr) {
+			if !matchStringFilterFast(c.Room, expr) {
 				return false
 			}
 		case "rack_pos", "rack":
-			if !host.MatchStringFilter(c.RackPos, expr) {
+			if !matchStringFilterFast(c.RackPos, expr) {
 				return false
 			}
 		case "genotype":
-			if !host.MatchStringFilter(c.Genotype, expr) {
+			if !matchStringFilterFast(c.Genotype, expr) {
 				return false
 			}
 		case "iacuc_no", "iacuc":
-			if !host.MatchStringFilter(c.IACUCNo, expr) {
+			if !matchStringFilterFast(c.IACUCNo, expr) {
 				return false
 			}
 		case "experiment_ref", "experiment":
-			if !host.MatchStringFilter(c.ExperimentRef, expr) {
+			if !matchStringFilterFast(c.ExperimentRef, expr) {
 				return false
 			}
 		case "cage_code", "code":
-			if !host.MatchStringFilter(c.CageCode, expr) {
+			if !matchStringFilterFast(c.CageCode, expr) {
 				return false
 			}
 		case "weight_g", "weight":
@@ -196,7 +207,7 @@ func matchCageFilters(c tools.VivariumCage, u host.ParsedURI) bool {
 }
 
 func (v *vivariumAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
-	cages, err := v.listCages()
+	cages, err := v.listCagesReadOnly()
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +313,11 @@ func (v *vivariumAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 		}, nil
 
 	default:
-		filtered := make([]tools.VivariumCage, 0, len(cages))
+		initCap := len(cages)
+		if (len(u.Filters) > 0 || strings.TrimSpace(u.Query) != "") && initCap > 64 {
+			initCap = 64
+		}
+		filtered := make([]tools.VivariumCage, 0, initCap)
 		for _, cg := range cages {
 			if matchCageFilters(cg, u) {
 				filtered = append(filtered, cg)
@@ -452,7 +467,7 @@ func applyVivariumParams(cg *tools.VivariumCage, params map[string]any) {
 }
 
 func (v *vivariumAdapter) Prepare(_ context.Context, action string, u host.ParsedURI, params map[string]any) (*host.WorkspaceEditPrepared, error) {
-	cages, err := v.listCages()
+	cages, err := v.listCagesReadOnly()
 	if err != nil {
 		return nil, err
 	}
@@ -698,14 +713,14 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 
 	switch prepared.Action {
 	case "vivarium.create", "vivarium.update":
-		cages, err := v.listCages()
+		cages, err := v.listCagesReadOnly()
 		if err != nil {
 			return nil, err
 		}
 		var cg tools.VivariumCage
 		if len(ids) > 0 {
 			if _, existing, ok := findCageByIDOrCode(cages, ids[0]); ok {
-				cg = existing
+				cg = cloneVivariumCage(existing)
 			} else {
 				cg.ID = ids[0]
 			}
@@ -729,10 +744,8 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 		} else {
 			now := time.Now()
 			cg.UpdatedAt = now.Format("2006-01-02 15:04")
-			idx, _, found := findCageByIDOrCode(cages, cg.ID)
-			if found {
-				cages[idx] = cg
-			} else {
+			_, _, found := findCageByIDOrCode(cages, cg.ID)
+			if !found {
 				if cg.ID == "" {
 					cg.ID = fmt.Sprintf("cage-%d", now.UnixNano())
 				}
@@ -746,9 +759,10 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 					}
 					cg.RackPos = vivarium.NextRackPosition("", occ)
 				}
-				cages = append(cages, cg)
 			}
-			if err := v.saveCages(cages); err != nil {
+			if err := appendCanonicalPantryDelta(v.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertCages: []tools.VivariumCage{cg},
+			}); err != nil {
 				return nil, err
 			}
 			saved = cg
@@ -767,7 +781,7 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 		if len(ids) == 0 {
 			return nil, fmt.Errorf("[INVALID_ARGS] missing cage id")
 		}
-		cages, err := v.listCages()
+		cages, err := v.listCagesReadOnly()
 		if err != nil {
 			return nil, err
 		}
@@ -781,14 +795,23 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 				return nil, err
 			}
 		} else if hardDel {
-			cages = append(cages[:idx], cages[idx+1:]...)
-			if err := v.saveCages(cages); err != nil {
+			nextCages := make([]tools.VivariumCage, 0, len(cages)-1)
+			nextCages = append(nextCages, cages[:idx]...)
+			nextCages = append(nextCages, cages[idx+1:]...)
+			if err := v.saveCages(nextCages); err != nil {
 				return nil, err
 			}
 		} else {
-			cages[idx].Status = "archived"
-			cages[idx].UpdatedAt = time.Now().Format("2006-01-02 15:04")
-			if err := v.saveCages(cages); err != nil {
+			archived := cloneVivariumCage(cur)
+			archived.Status = "archived"
+			archived.UpdatedAt = time.Now().Format("2006-01-02 15:04")
+			if v.a.p.Bridge != nil {
+				if _, err := v.a.p.Bridge.UpsertVivariumCage(archived); err != nil {
+					return nil, err
+				}
+			} else if err := appendCanonicalPantryDelta(v.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertCages: []tools.VivariumCage{archived},
+			}); err != nil {
 				return nil, err
 			}
 		}
@@ -815,11 +838,11 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 				return nil, err
 			}
 		} else {
-			cages, err := v.listCages()
+			cages, err := v.listCagesReadOnly()
 			if err != nil {
 				return nil, err
 			}
-			idx, parent, ok := findCageByIDOrCode(cages, ids[0])
+			_, parentOrig, ok := findCageByIDOrCode(cages, ids[0])
 			if !ok {
 				return nil, fmt.Errorf("[NOT_FOUND] vivarium cage %q not found", ids[0])
 			}
@@ -831,15 +854,16 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			}
 			childCode := strField(params, "new_cage_code")
 			if childCode == "" {
-				childCode = fmt.Sprintf("%s-S%d", firstNonEmptyStr(parent.CageCode, parent.ID), len(cages)+1)
+				childCode = fmt.Sprintf("%s-S%d", firstNonEmptyStr(parentOrig.CageCode, parentOrig.ID), len(cages)+1)
 			}
-			updIn, childIn, sErr := vivarium.ComputeSplitWithOccupied(vivariumCageEngineInput(parent), childCode, splitM, splitF, occ, time.Now())
+			updIn, childIn, sErr := vivarium.ComputeSplitWithOccupied(vivariumCageEngineInput(parentOrig), childCode, splitM, splitF, occ, time.Now())
 			if sErr != nil {
 				return nil, sErr
 			}
-			cages[idx].MaleCount = updIn.MaleCount
-			cages[idx].FemaleCount = updIn.FemaleCount
-			child = parent
+			parent := cloneVivariumCage(parentOrig)
+			parent.MaleCount = updIn.MaleCount
+			parent.FemaleCount = updIn.FemaleCount
+			child = cloneVivariumCage(parentOrig)
 			child.ID = childIn.ID
 			child.CageCode = childIn.CageCode
 			child.RackPos = firstNonEmptyStr(strField(params, "rack_pos"), childIn.RackPos)
@@ -850,8 +874,9 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			child.FemaleCount = childIn.FemaleCount
 			child.Status = childIn.Status
 			child.Milestones = append([]vivarium.Milestone(nil), childIn.Milestones...)
-			cages = append(cages, child)
-			if err := v.saveCages(cages); err != nil {
+			if err := appendCanonicalPantryDelta(v.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertCages: []tools.VivariumCage{parent, child},
+			}); err != nil {
 				return nil, err
 			}
 		}
@@ -888,7 +913,7 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 				return nil, err
 			}
 		} else {
-			cages, lErr := v.listCages()
+			cages, lErr := v.listCagesReadOnly()
 			if lErr != nil {
 				return nil, lErr
 			}
@@ -913,8 +938,17 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 				cg.UpdatedAt = nowStr
 				created = append(created, cg)
 			}
-			if err := v.saveCages(append(cages, created...)); err != nil {
-				return nil, err
+			if len(created) <= 16 {
+				if err := appendCanonicalPantryDelta(v.a.p.vaultRoot(), canonicalPantryDelta{
+					UpsertCages: created,
+				}); err != nil {
+					return nil, err
+				}
+			} else {
+				nextCages := append(append([]tools.VivariumCage(nil), cages...), created...)
+				if err := v.saveCages(nextCages); err != nil {
+					return nil, err
+				}
 			}
 		}
 		aff := make([]string, 0, len(created))
@@ -958,14 +992,15 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 				return nil, err
 			}
 		} else {
-			cages, err := v.listCages()
+			cages, err := v.listCagesReadOnly()
 			if err != nil {
 				return nil, err
 			}
-			idx, cg, ok := findCageByIDOrCode(cages, ids[0])
+			_, cgOrig, ok := findCageByIDOrCode(cages, ids[0])
 			if !ok {
 				return nil, fmt.Errorf("[NOT_FOUND] vivarium cage %q not found", ids[0])
 			}
+			cg := cloneVivariumCage(cgOrig)
 			today := firstNonEmptyStr(strField(params, "date"), time.Now().Format("2006-01-02"))
 			nowStr := time.Now().Format("2006-01-02 15:04")
 			if len(weightsMap) > 0 {
@@ -1007,8 +1042,9 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			cg.WeightG = math.Round(avgW*10) / 10
 			cg.WeightHistory = append(cg.WeightHistory, tools.WeightEntry{Date: today, WeightG: cg.WeightG, Note: note})
 			cg.UpdatedAt = nowStr
-			cages[idx] = cg
-			if err := v.saveCages(cages); err != nil {
+			if err := appendCanonicalPantryDelta(v.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertCages: []tools.VivariumCage{cg},
+			}); err != nil {
 				return nil, err
 			}
 			updated = cg
@@ -1044,14 +1080,15 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 				return nil, err
 			}
 		} else {
-			cages, err := v.listCages()
+			cages, err := v.listCagesReadOnly()
 			if err != nil {
 				return nil, err
 			}
-			idx, cg, ok := findCageByIDOrCode(cages, ids[0])
+			_, cgOrig, ok := findCageByIDOrCode(cages, ids[0])
 			if !ok {
 				return nil, fmt.Errorf("[NOT_FOUND] vivarium cage %q not found", ids[0])
 			}
+			cg := cloneVivariumCage(cgOrig)
 			if cg.TotalAnimals() <= 0 {
 				return nil, fmt.Errorf("[INVALID_STATE] cage %s has 0 animals", cg.CageCode)
 			}
@@ -1068,8 +1105,9 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 				cg.Status = "archived"
 			}
 			cg.UpdatedAt = rec.CreatedAt
-			cages[idx] = cg
-			if err := v.saveCages(cages); err != nil {
+			if err := appendCanonicalPantryDelta(v.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertCages: []tools.VivariumCage{cg},
+			}); err != nil {
 				return nil, err
 			}
 			updated = cg
@@ -1095,7 +1133,7 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 				return nil, err
 			}
 		} else {
-			cages, err := v.listCages()
+			cages, err := v.listCagesReadOnly()
 			if err != nil {
 				return nil, err
 			}
@@ -1114,11 +1152,24 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			if err != nil {
 				return nil, err
 			}
+			changed := make([]tools.VivariumCage, 0, len(idxs))
 			for k, ci := range idxs {
-				cages[ci].Milestones = upd[k].Milestones
+				cg := cloneVivariumCage(cages[ci])
+				cg.Milestones = upd[k].Milestones
+				changed = append(changed, cg)
 			}
-			if err := v.saveCages(cages); err != nil {
-				return nil, err
+			if len(changed) <= 16 {
+				if err := appendCanonicalPantryDelta(v.a.p.vaultRoot(), canonicalPantryDelta{UpsertCages: changed}); err != nil {
+					return nil, err
+				}
+			} else {
+				nextCages := append([]tools.VivariumCage(nil), cages...)
+				for k, ci := range idxs {
+					nextCages[ci] = changed[k]
+				}
+				if err := v.saveCages(nextCages); err != nil {
+					return nil, err
+				}
 			}
 			count = len(idxs)
 		}
@@ -1141,7 +1192,7 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 				return nil, err
 			}
 		} else {
-			cages, err := v.listCages()
+			cages, err := v.listCagesReadOnly()
 			if err != nil {
 				return nil, err
 			}
@@ -1157,16 +1208,29 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			if err != nil {
 				return nil, err
 			}
+			changed := make([]tools.VivariumCage, 0, len(idxs))
 			for k, ci := range idxs {
 				for j := range upd[k].Milestones {
 					if j < len(cages[ci].Milestones) && upd[k].Milestones[j].DateYMD != cages[ci].Milestones[j].DateYMD {
 						shifted++
 					}
 				}
-				cages[ci].Milestones = upd[k].Milestones
+				cg := cloneVivariumCage(cages[ci])
+				cg.Milestones = upd[k].Milestones
+				changed = append(changed, cg)
 			}
-			if err := v.saveCages(cages); err != nil {
-				return nil, err
+			if len(changed) <= 16 {
+				if err := appendCanonicalPantryDelta(v.a.p.vaultRoot(), canonicalPantryDelta{UpsertCages: changed}); err != nil {
+					return nil, err
+				}
+			} else {
+				nextCages := append([]tools.VivariumCage(nil), cages...)
+				for k, ci := range idxs {
+					nextCages[ci] = changed[k]
+				}
+				if err := v.saveCages(nextCages); err != nil {
+					return nil, err
+				}
 			}
 		}
 		v.a.notifyWorkspaceMutated("vivarium", strings.Join(ids, ","))
@@ -1194,17 +1258,18 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 				return nil, err
 			}
 		} else {
-			cages, err := v.listCages()
+			cages, err := v.listCagesReadOnly()
 			if err != nil {
 				return nil, err
 			}
-			idx, _, ok := findCageByIDOrCode(cages, ids[0])
+			_, cgOrig, ok := findCageByIDOrCode(cages, ids[0])
 			if !ok {
 				return nil, fmt.Errorf("[NOT_FOUND] vivarium cage %q not found", ids[0])
 			}
+			cg := cloneVivariumCage(cgOrig)
 			found := false
-			for j := range cages[idx].Milestones {
-				ms := &cages[idx].Milestones[j]
+			for j := range cg.Milestones {
+				ms := &cg.Milestones[j]
 				if (msID != "" && ms.ID == msID) || (msID == "" && msTitle != "" && strings.EqualFold(ms.Title, msTitle)) {
 					if explicit, has := boolField(params, "done"); has {
 						ms.Done = explicit
@@ -1225,7 +1290,9 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			if !found {
 				return nil, fmt.Errorf("[NOT_FOUND] milestone %q not found on cage %s", firstNonEmptyStr(msID, msTitle), ids[0])
 			}
-			if err := v.saveCages(cages); err != nil {
+			if err := appendCanonicalPantryDelta(v.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertCages: []tools.VivariumCage{cg},
+			}); err != nil {
 				return nil, err
 			}
 		}
@@ -1242,28 +1309,44 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 	case "vivarium.assign_experiment":
 		ref := strField(params, "experiment_ref", "experiment", "doc")
 		status := strField(params, "status")
-		cages, err := v.listCages()
+		cages, err := v.listCagesReadOnly()
 		if err != nil {
 			return nil, err
 		}
 		var aff []string
+		var changed []tools.VivariumCage
+		var changedIdxs []int
+		nowStr := time.Now().Format("2006-01-02 15:04")
 		for _, id := range ids {
-			if idx, cg, ok := findCageByIDOrCode(cages, id); ok {
-				cages[idx].ExperimentRef = ref
+			if idx, cgOrig, ok := findCageByIDOrCode(cages, id); ok {
+				cg := cloneVivariumCage(cgOrig)
+				cg.ExperimentRef = ref
 				if status != "" {
-					cages[idx].Status = status
-				} else if cages[idx].Status == "active" {
-					cages[idx].Status = "in_study"
+					cg.Status = status
+				} else if cg.Status == "active" {
+					cg.Status = "in_study"
 				}
-				cages[idx].UpdatedAt = time.Now().Format("2006-01-02 15:04")
+				cg.UpdatedAt = nowStr
 				aff = append(aff, cg.ID)
+				changed = append(changed, cg)
+				changedIdxs = append(changedIdxs, idx)
 			}
 		}
 		if len(aff) == 0 {
 			return nil, fmt.Errorf("[NOT_FOUND] no matching cages found")
 		}
-		if err := v.saveCages(cages); err != nil {
-			return nil, err
+		if v.a.p.Bridge == nil && len(changed) <= 16 {
+			if err := appendCanonicalPantryDelta(v.a.p.vaultRoot(), canonicalPantryDelta{UpsertCages: changed}); err != nil {
+				return nil, err
+			}
+		} else {
+			nextCages := append([]tools.VivariumCage(nil), cages...)
+			for k, idx := range changedIdxs {
+				nextCages[idx] = changed[k]
+			}
+			if err := v.saveCages(nextCages); err != nil {
+				return nil, err
+			}
 		}
 		v.a.notifyWorkspaceMutated("vivarium", strings.Join(aff, ","))
 		return &host.WorkspaceEditResult{

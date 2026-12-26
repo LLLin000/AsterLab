@@ -1183,6 +1183,12 @@ func samePhysicalUnit(a, b string) bool {
 	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
+// ConvertQuantityUnit converts amount from fromUnit to toUnit for supported
+// volume (uL/mL/L) and mass (ug/mg/g/kg) families.
+func ConvertQuantityUnit(amount float64, fromUnit, toUnit string) (float64, error) {
+	return convertQuantityUnit(amount, fromUnit, toUnit)
+}
+
 func convertQuantityUnit(amount float64, fromUnit, toUnit string) (float64, error) {
 	if isMassUnit(fromUnit) && isMassUnit(toUnit) {
 		f := normalizeMassUnit(fromUnit)

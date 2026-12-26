@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,6 +50,8 @@ type pantryBoxRecord struct {
 	Name     string              `json:"name"`
 	Kind     tools.PantryBoxKind `json:"kind"`
 	ZoneKey  string              `json:"zoneKey"`
+	Canister string              `json:"canister,omitempty"`
+	Rack     string              `json:"rack,omitempty"`
 	ShelfPos string              `json:"shelfPos,omitempty"`
 	Rows     int                 `json:"rows"`
 	Cols     int                 `json:"cols"`
@@ -108,6 +111,8 @@ type pantryJSONLRawLine struct {
 	// Box fields
 	Kind     tools.PantryBoxKind `json:"kind"`
 	ZoneKey  string              `json:"zoneKey"`
+	Canister string              `json:"canister"`
+	Rack     string              `json:"rack"`
 	ShelfPos string              `json:"shelfPos"`
 	Rows     int                 `json:"rows"`
 	Cols     int                 `json:"cols"`
@@ -133,7 +138,14 @@ func (a *app) pantryStorePath() string {
 }
 
 func isEmptyPantryMeta(m tools.PantryItemMeta) bool {
-	return m.VesselID == "" &&
+	return m.ItemType == "" &&
+		m.SampleKind == "" &&
+		m.Passage == "" &&
+		m.FrozenOn == "" &&
+		m.CryoMedium == "" &&
+		m.Concentration == "" &&
+		m.Operator == "" &&
+		m.VesselID == "" &&
 		m.CustomStickerRel == "" &&
 		m.CatalogNo == "" &&
 		m.LotNo == "" &&
@@ -143,7 +155,13 @@ func isEmptyPantryMeta(m tools.PantryItemMeta) bool {
 		len(m.Manuals) == 0 &&
 		m.BoxID == "" &&
 		m.BoxSlot == "" &&
-		len(m.BoxSlots) == 0
+		len(m.BoxSlots) == 0 &&
+		m.RemainingQty == 0 &&
+		m.QtyUnit == "" &&
+		m.LowStockThreshold == 0 &&
+		m.ExpiresOn == "" &&
+		m.RestockBy == "" &&
+		len(m.StockLedger) == 0
 }
 
 type pantryCacheEntry struct {
@@ -360,6 +378,11 @@ func peekJSONLType(line []byte) (string, bool) {
 }
 
 func parsePantryJSONL(data []byte) (pantryStore, error) {
+	st, _, err := parsePantryJSONLWithStats(data)
+	return st, err
+}
+
+func parsePantryJSONLWithStats(data []byte) (pantryStore, int, error) {
 	store := pantryStore{
 		Items:    []runs.PantryItem{},
 		Meta:     map[string]tools.PantryItemMeta{},
@@ -369,6 +392,7 @@ func parsePantryJSONL(data []byte) (pantryStore, error) {
 	itemsByID := map[string]runs.PantryItem{}
 	boxesByID := map[string]tools.PantryBox{}
 	vivariumByID := map[string]tools.VivariumCage{}
+	dataLines := 0
 
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	scanner := bufio.NewScanner(bytes.NewReader(data))
@@ -388,13 +412,14 @@ func parsePantryJSONL(data []byte) (pantryStore, error) {
 		switch kind {
 		case "schema":
 			if !json.Valid(line) {
-				return pantryStore{}, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：invalid schema JSON", lineNo)
+				return pantryStore{}, 0, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：invalid schema JSON", lineNo)
 			}
 			continue
 		case "box":
+			dataLines++
 			var brec pantryBoxRecord
 			if err := json.Unmarshal(line, &brec); err != nil {
-				return pantryStore{}, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
+				return pantryStore{}, 0, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
 			}
 			id := strings.TrimSpace(brec.ID)
 			if id == "" {
@@ -405,15 +430,18 @@ func parsePantryJSONL(data []byte) (pantryStore, error) {
 				Name:     strings.TrimSpace(brec.Name),
 				Kind:     brec.Kind,
 				ZoneKey:  strings.TrimSpace(brec.ZoneKey),
+				Canister: strings.TrimSpace(brec.Canister),
+				Rack:     strings.TrimSpace(brec.Rack),
 				ShelfPos: strings.TrimSpace(brec.ShelfPos),
 				Rows:     brec.Rows,
 				Cols:     brec.Cols,
 				Notes:    strings.TrimSpace(brec.Notes),
 			}
 		case "reagent", "item":
+			dataLines++
 			var rrec pantryReagentRecord
 			if err := json.Unmarshal(line, &rrec); err != nil {
-				return pantryStore{}, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
+				return pantryStore{}, 0, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
 			}
 			id := strings.TrimSpace(rrec.ID)
 			if id == "" {
@@ -438,22 +466,32 @@ func parsePantryJSONL(data []byte) (pantryStore, error) {
 				CreatedAt:           strings.TrimSpace(rrec.CreatedAt),
 				UpdatedAt:           strings.TrimSpace(rrec.UpdatedAt),
 			}
-			if rrec.Meta != nil && !isEmptyPantryMeta(*rrec.Meta) {
-				store.Meta[id] = *rrec.Meta
+			if rrec.Meta != nil {
+				if !isEmptyPantryMeta(*rrec.Meta) {
+					store.Meta[id] = *rrec.Meta
+				} else {
+					delete(store.Meta, id)
+				}
 			}
 		case "meta":
+			dataLines++
 			var mrec pantryMetaOnlyRecord
 			if err := json.Unmarshal(line, &mrec); err != nil {
-				return pantryStore{}, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
+				return pantryStore{}, 0, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
 			}
 			id := strings.TrimSpace(mrec.ID)
-			if id != "" && !isEmptyPantryMeta(mrec.Meta) {
-				store.Meta[id] = mrec.Meta
+			if id != "" {
+				if isEmptyPantryMeta(mrec.Meta) {
+					delete(store.Meta, id)
+				} else {
+					store.Meta[id] = mrec.Meta
+				}
 			}
 		case "vivarium":
+			dataLines++
 			var vrec pantryVivariumRecord
 			if err := json.Unmarshal(line, &vrec); err != nil {
-				return pantryStore{}, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
+				return pantryStore{}, 0, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
 			}
 			vc := vrec.VivariumCage
 			vc.ID = strings.TrimSpace(vc.ID)
@@ -464,7 +502,7 @@ func parsePantryJSONL(data []byte) (pantryStore, error) {
 		default:
 			var rec pantryJSONLRawLine
 			if err := json.Unmarshal(line, &rec); err != nil {
-				return pantryStore{}, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
+				return pantryStore{}, 0, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
 			}
 			inferred := strings.ToLower(strings.TrimSpace(rec.Type))
 			if inferred == "" {
@@ -481,6 +519,7 @@ func parsePantryJSONL(data []byte) (pantryStore, error) {
 			case "schema":
 				continue
 			case "box":
+				dataLines++
 				id := strings.TrimSpace(rec.ID)
 				if id == "" {
 					id = fmt.Sprintf("box-line-%d", lineNo)
@@ -490,12 +529,15 @@ func parsePantryJSONL(data []byte) (pantryStore, error) {
 					Name:     strings.TrimSpace(rec.Name),
 					Kind:     rec.Kind,
 					ZoneKey:  strings.TrimSpace(rec.ZoneKey),
+					Canister: strings.TrimSpace(rec.Canister),
+					Rack:     strings.TrimSpace(rec.Rack),
 					ShelfPos: strings.TrimSpace(rec.ShelfPos),
 					Rows:     rec.Rows,
 					Cols:     rec.Cols,
 					Notes:    strings.TrimSpace(rec.Notes),
 				}
 			case "reagent", "item":
+				dataLines++
 				id := strings.TrimSpace(rec.ID)
 				if id == "" {
 					id = fmt.Sprintf("pantry-line-%d", lineNo)
@@ -519,18 +561,28 @@ func parsePantryJSONL(data []byte) (pantryStore, error) {
 					CreatedAt:           strings.TrimSpace(rec.CreatedAt),
 					UpdatedAt:           strings.TrimSpace(rec.UpdatedAt),
 				}
-				if rec.Meta != nil && !isEmptyPantryMeta(*rec.Meta) {
-					store.Meta[id] = *rec.Meta
+				if rec.Meta != nil {
+					if !isEmptyPantryMeta(*rec.Meta) {
+						store.Meta[id] = *rec.Meta
+					} else {
+						delete(store.Meta, id)
+					}
 				}
 			case "meta":
+				dataLines++
 				id := strings.TrimSpace(rec.ID)
-				if id != "" && rec.Meta != nil && !isEmptyPantryMeta(*rec.Meta) {
-					store.Meta[id] = *rec.Meta
+				if id != "" && rec.Meta != nil {
+					if isEmptyPantryMeta(*rec.Meta) {
+						delete(store.Meta, id)
+					} else {
+						store.Meta[id] = *rec.Meta
+					}
 				}
 			case "vivarium":
+				dataLines++
 				var vrec pantryVivariumRecord
 				if err := json.Unmarshal(line, &vrec); err != nil {
-					return pantryStore{}, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
+					return pantryStore{}, 0, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
 				}
 				vc := vrec.VivariumCage
 				vc.ID = strings.TrimSpace(vc.ID)
@@ -542,7 +594,7 @@ func parsePantryJSONL(data []byte) (pantryStore, error) {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return pantryStore{}, err
+		return pantryStore{}, 0, err
 	}
 
 	vivIDs := make([]string, 0, len(vivariumByID))
@@ -571,7 +623,13 @@ func parsePantryJSONL(data []byte) (pantryStore, error) {
 	for _, id := range itemIDs {
 		store.Items = append(store.Items, itemsByID[id])
 	}
-	return store, nil
+
+	uniqueRecords := len(store.Items) + len(store.Boxes) + len(store.Vivarium)
+	deltaLines := dataLines - uniqueRecords
+	if deltaLines < 0 {
+		deltaLines = 0
+	}
+	return store, deltaLines, nil
 }
 
 func marshalPantryJSONL(store pantryStore) ([]byte, error) {
@@ -599,6 +657,8 @@ func marshalPantryJSONL(store pantryStore) ([]byte, error) {
 			Name:     bx.Name,
 			Kind:     bx.Kind,
 			ZoneKey:  bx.ZoneKey,
+			Canister: bx.Canister,
+			Rack:     bx.Rack,
 			ShelfPos: bx.ShelfPos,
 			Rows:     bx.Rows,
 			Cols:     bx.Cols,
@@ -759,7 +819,7 @@ func loadPantryStore(dir string) (pantryStore, error) {
 		if err != nil {
 			return emptyPantryStore(), err
 		}
-		parsed, err := parsePantryJSONL(raw)
+		parsed, deltaLines, err := parsePantryJSONLWithStats(raw)
 		if err != nil {
 			pantryStoreCacheMu.Lock()
 			delete(pantryStoreCache, absPath)
@@ -767,7 +827,7 @@ func loadPantryStore(dir string) (pantryStore, error) {
 			return emptyPantryStore(), err
 		}
 		endsWithNL := len(raw) == 0 || raw[len(raw)-1] == '\n'
-		entry := buildPantryCacheEntry(parsed, size, modNS, 0, endsWithNL)
+		entry := buildPantryCacheEntry(parsed, size, modNS, deltaLines, endsWithNL)
 		pantryStoreCacheMu.Lock()
 		pantryStoreCache[absPath] = entry
 		pantryStoreCacheMu.Unlock()
@@ -807,13 +867,13 @@ func loadPantryStoreEntryLocked(absPath, dir string) (*pantryCacheEntry, bool, e
 		if err != nil {
 			return nil, true, err
 		}
-		parsed, err := parsePantryJSONL(raw)
+		parsed, deltaLines, err := parsePantryJSONLWithStats(raw)
 		if err != nil {
 			delete(pantryStoreCache, absPath)
 			return nil, true, err
 		}
 		endsWithNL := len(raw) == 0 || raw[len(raw)-1] == '\n'
-		entry := buildPantryCacheEntry(parsed, size, modNS, 0, endsWithNL)
+		entry := buildPantryCacheEntry(parsed, size, modNS, deltaLines, endsWithNL)
 		pantryStoreCache[absPath] = entry
 		return entry, true, nil
 	}
@@ -865,23 +925,26 @@ func savePantryStore(dir string, store pantryStore) error {
 	return savePantryStoreLocked(absPath, dir, store)
 }
 
-// appendPantryDeltaLocked appends a single JSONL record line in O(1) time, updates the
-// in-memory stat cache (size, modTimeNS, deltaLines), and triggers canonical sorted
-// compaction only when deltaLines exceeds max(64, totalRecords).
+// appendPantryDeltasLocked appends one or more JSONL record lines in a single
+// O(1) append write, updates the in-memory stat cache (size, modTimeNS,
+// deltaLines), and triggers canonical sorted compaction only when deltaLines
+// exceeds max(64, totalRecords).
 // Caller must hold pantryStoreCacheMu.Lock().
-func appendPantryDeltaLocked(absPath, dir string, entry *pantryCacheEntry, record any, apply func(*pantryCacheEntry)) error {
-	lineBytes, err := json.Marshal(record)
-	if err != nil {
-		return err
+func appendPantryDeltasLocked(absPath, dir string, entry *pantryCacheEntry, records []any, apply func(*pantryCacheEntry)) error {
+	if len(records) == 0 {
+		return nil
 	}
-	var buf []byte
+	var buf bytes.Buffer
 	if entry != nil && !entry.endsWithNL && entry.size > 0 {
-		buf = make([]byte, 0, len(lineBytes)+2)
-		buf = append(buf, '\n')
-		buf = append(buf, lineBytes...)
-		buf = append(buf, '\n')
-	} else {
-		buf = append(lineBytes, '\n')
+		buf.WriteByte('\n')
+	}
+	for _, rec := range records {
+		lineBytes, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		buf.Write(lineBytes)
+		buf.WriteByte('\n')
 	}
 
 	f, err := os.OpenFile(absPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -896,7 +959,7 @@ func appendPantryDeltaLocked(absPath, dir string, entry *pantryCacheEntry, recor
 			return err
 		}
 	}
-	_, wErr := f.Write(buf)
+	_, wErr := f.Write(buf.Bytes())
 	var fi os.FileInfo
 	var sErr error
 	if wErr == nil {
@@ -916,7 +979,7 @@ func appendPantryDeltaLocked(absPath, dir string, entry *pantryCacheEntry, recor
 	if apply != nil {
 		apply(entry)
 	}
-	entry.deltaLines++
+	entry.deltaLines += len(records)
 	entry.endsWithNL = true
 	if sErr == nil && fi != nil {
 		entry.size = fi.Size()
@@ -934,9 +997,15 @@ func appendPantryDeltaLocked(absPath, dir string, entry *pantryCacheEntry, recor
 	return nil
 }
 
-// appendPantryDelta appends a single record line to pantry.jsonl in O(1) time.
-func appendPantryDelta(dir string, record any, apply func(*pantryCacheEntry)) error {
-	if strings.TrimSpace(dir) == "" {
+// appendPantryDeltaLocked appends a single JSONL record line in O(1) time.
+// Caller must hold pantryStoreCacheMu.Lock().
+func appendPantryDeltaLocked(absPath, dir string, entry *pantryCacheEntry, record any, apply func(*pantryCacheEntry)) error {
+	return appendPantryDeltasLocked(absPath, dir, entry, []any{record}, apply)
+}
+
+// appendPantryDeltas appends one or more record lines to pantry.jsonl in O(1) time.
+func appendPantryDeltas(dir string, records []any, apply func(*pantryCacheEntry)) error {
+	if strings.TrimSpace(dir) == "" || len(records) == 0 {
 		return nil
 	}
 	absPath := pantryAbsPath(dir)
@@ -954,7 +1023,12 @@ func appendPantryDelta(dir string, record any, apply func(*pantryCacheEntry)) er
 		}
 		return savePantryStoreLocked(absPath, dir, tmp.store)
 	}
-	return appendPantryDeltaLocked(absPath, dir, entry, record, apply)
+	return appendPantryDeltasLocked(absPath, dir, entry, records, apply)
+}
+
+// appendPantryDelta appends a single record line to pantry.jsonl in O(1) time.
+func appendPantryDelta(dir string, record any, apply func(*pantryCacheEntry)) error {
+	return appendPantryDeltas(dir, []any{record}, apply)
 }
 
 func invalidatePantryCacheForDir(dir string) {
@@ -1245,3 +1319,63 @@ func (a *app) localExportPantryLabels() (runs.PantryLabels, error) {
 		Labels:         labels,
 	}, nil
 }
+
+func pantryMetaEqual(a, b tools.PantryItemMeta) bool {
+	return a.ItemType == b.ItemType &&
+		a.SampleKind == b.SampleKind &&
+		a.Passage == b.Passage &&
+		a.FrozenOn == b.FrozenOn &&
+		a.CryoMedium == b.CryoMedium &&
+		a.Concentration == b.Concentration &&
+		a.Operator == b.Operator &&
+		a.VesselID == b.VesselID &&
+		a.CustomStickerRel == b.CustomStickerRel &&
+		a.CatalogNo == b.CatalogNo &&
+		a.LotNo == b.LotNo &&
+		a.VolumeNote == b.VolumeNote &&
+		a.ProductURL == b.ProductURL &&
+		a.Notes == b.Notes &&
+		a.BoxID == b.BoxID &&
+		a.BoxSlot == b.BoxSlot &&
+		a.RemainingQty == b.RemainingQty &&
+		a.QtyUnit == b.QtyUnit &&
+		a.LowStockThreshold == b.LowStockThreshold &&
+		a.ExpiresOn == b.ExpiresOn &&
+		a.RestockBy == b.RestockBy &&
+		slices.Equal(a.Manuals, b.Manuals) &&
+		slices.Equal(a.BoxSlots, b.BoxSlots) &&
+		slices.Equal(a.StockLedger, b.StockLedger)
+}
+
+func vivariumCageEqual(a, b tools.VivariumCage) bool {
+	return a.ID == b.ID &&
+		a.CageCode == b.CageCode &&
+		a.Species == b.Species &&
+		a.Strain == b.Strain &&
+		a.Genotype == b.Genotype &&
+		a.MaleCount == b.MaleCount &&
+		a.FemaleCount == b.FemaleCount &&
+		a.FacilityGrade == b.FacilityGrade &&
+		a.Room == b.Room &&
+		a.RackPos == b.RackPos &&
+		a.DOB == b.DOB &&
+		a.ArrivedOn == b.ArrivedOn &&
+		a.QuarantineDays == b.QuarantineDays &&
+		a.WeightG == b.WeightG &&
+		a.IACUCNo == b.IACUCNo &&
+		a.IACUCExpiresOn == b.IACUCExpiresOn &&
+		a.Vendor == b.Vendor &&
+		a.CertNo == b.CertNo &&
+		a.IDMethod == b.IDMethod &&
+		a.AnimalIDs == b.AnimalIDs &&
+		a.Status == b.Status &&
+		a.ExperimentRef == b.ExperimentRef &&
+		a.HealthNotes == b.HealthNotes &&
+		a.UpdatedAt == b.UpdatedAt &&
+		slices.Equal(a.WeightHistory, b.WeightHistory) &&
+		slices.Equal(a.Milestones, b.Milestones) &&
+		slices.Equal(a.IndividualWeights, b.IndividualWeights) &&
+		slices.Equal(a.HarvestRefs, b.HarvestRefs) &&
+		slices.Equal(a.Attritions, b.Attritions)
+}
+

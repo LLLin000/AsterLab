@@ -2,11 +2,16 @@ package nousadapter
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"asterlab-mygo-prototype/internal/labio"
@@ -19,6 +24,94 @@ import (
 // ---------------------------------------------------------------------------
 // Gallery DomainAdapter (4 actions, real `assets/<id>.asterphoto.json` sidecars)
 // ---------------------------------------------------------------------------
+
+type galleryCacheEntry struct {
+	sig   string
+	items []scicamera.GalleryItem
+	seq   uint64
+}
+
+var galleryScanCache = struct {
+	mu      sync.RWMutex
+	seq     uint64
+	entries map[string]galleryCacheEntry
+}{
+	entries: make(map[string]galleryCacheEntry),
+}
+
+func computeAssetsDirStatSig(assetsDir string) string {
+	dirEntries, err := os.ReadDir(assetsDir)
+	if err != nil {
+		return ""
+	}
+	names := make([]string, 0, len(dirEntries))
+	byName := make(map[string]fs.DirEntry, len(dirEntries))
+	for _, de := range dirEntries {
+		if de.IsDir() {
+			continue
+		}
+		n := de.Name()
+		names = append(names, n)
+		byName[n] = de
+	}
+	sort.Strings(names)
+	h := sha256.New()
+	for _, n := range names {
+		fi, err := byName[n].Info()
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(h, "%s:%d:%d\n", n, fi.Size(), fi.ModTime().UnixNano())
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func scanLabGalleryCached(assetsDir string) []scicamera.GalleryItem {
+	key := filepath.Clean(assetsDir)
+	sig := computeAssetsDirStatSig(assetsDir)
+	if sig == "" {
+		galleryScanCache.mu.Lock()
+		delete(galleryScanCache.entries, key)
+		galleryScanCache.mu.Unlock()
+		return scicamera.ScanLabGallery(assetsDir)
+	}
+	galleryScanCache.mu.RLock()
+	if ent, ok := galleryScanCache.entries[key]; ok && ent.sig == sig {
+		out := append([]scicamera.GalleryItem(nil), ent.items...)
+		galleryScanCache.mu.RUnlock()
+		return out
+	}
+	galleryScanCache.mu.RUnlock()
+
+	scanned := scicamera.ScanLabGallery(assetsDir)
+	stored := append([]scicamera.GalleryItem(nil), scanned...)
+	galleryScanCache.mu.Lock()
+	if _, exists := galleryScanCache.entries[key]; !exists && len(galleryScanCache.entries) >= 16 {
+		var oldestKey string
+		var oldestSeq uint64
+		first := true
+		for k, v := range galleryScanCache.entries {
+			if first || v.seq < oldestSeq {
+				oldestKey = k
+				oldestSeq = v.seq
+				first = false
+			}
+		}
+		if oldestKey != "" {
+			delete(galleryScanCache.entries, oldestKey)
+		}
+	}
+	galleryScanCache.seq++
+	galleryScanCache.entries[key] = galleryCacheEntry{sig: sig, items: stored, seq: galleryScanCache.seq}
+	galleryScanCache.mu.Unlock()
+	return scanned
+}
+
+func invalidateGalleryScanCache(assetsDir string) {
+	galleryScanCache.mu.Lock()
+	delete(galleryScanCache.entries, filepath.Clean(assetsDir))
+	galleryScanCache.mu.Unlock()
+}
 
 type galleryAdapter struct {
 	a *adapter
@@ -43,7 +136,7 @@ func (g *galleryAdapter) listPhotos(bucket string) ([]scicamera.GalleryItem, err
 	if g.a.p.Bridge != nil {
 		return g.a.p.Bridge.ListGalleryPhotos(bucket)
 	}
-	all := scicamera.ScanLabGallery(g.assetsDir())
+	all := scanLabGalleryCached(g.assetsDir())
 	want := strings.ToLower(strings.TrimSpace(bucket))
 	if want == "" || want == "all" {
 		return all, nil
@@ -375,6 +468,7 @@ func (g *galleryAdapter) updateSidecar(photoID string, mutate func(*scicamera.Ph
 	if err := scicamera.WriteSidecarJSON(metaPath, meta); err != nil {
 		return scicamera.PhotoMetadata{}, err
 	}
+	invalidateGalleryScanCache(g.assetsDir())
 	if g.a.p.Bridge != nil {
 		g.a.p.Bridge.RefreshGallery()
 	}
@@ -432,7 +526,7 @@ func (g *galleryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditP
 				return nil, err
 			}
 		} else {
-			items := scicamera.ScanLabGallery(g.assetsDir())
+			items := scanLabGalleryCached(g.assetsDir())
 			stacks := scicamera.BuildSampleStacks(items)
 			picked := false
 			for _, st := range stacks {
@@ -443,6 +537,7 @@ func (g *galleryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditP
 								_ = scicamera.WriteSidecarJSON(mp, ch.Meta)
 							}
 						}
+						invalidateGalleryScanCache(g.assetsDir())
 						picked = true
 						break
 					}
@@ -527,11 +622,84 @@ func (k *krtAdapter) Actions() []string {
 	}
 }
 
+type krtCacheEntry struct {
+	sig string
+	res labio.KRTResult
+	seq uint64
+}
+
+var krtScanCache = struct {
+	mu      sync.RWMutex
+	seq     uint64
+	entries map[string]krtCacheEntry
+}{
+	entries: make(map[string]krtCacheEntry),
+}
+
+func computeKRTStatSig(vaultRoot string) string {
+	var parts []string
+	_ = filepath.WalkDir(vaultRoot, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if p == vaultRoot {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if name == vault.SystemDirName || name == vault.AssetsDirName || name == vault.TemplatesDirName || strings.HasPrefix(name, ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(name), ".asterml") {
+			return nil
+		}
+		if fi, iErr := d.Info(); iErr == nil {
+			if rel, rErr := filepath.Rel(vaultRoot, p); rErr == nil {
+				parts = append(parts, fmt.Sprintf("D:%s:%d:%d", filepath.ToSlash(rel), fi.Size(), fi.ModTime().UnixNano()))
+			}
+		}
+		return nil
+	})
+	sort.Strings(parts)
+	h := sha256.New()
+	for _, s := range parts {
+		h.Write([]byte(s))
+		h.Write([]byte{'\n'})
+	}
+	pantryPath := canonicalPantryPath(vaultRoot)
+	if fi, err := os.Stat(pantryPath); err == nil {
+		fmt.Fprintf(h, "P:%d:%d\n", fi.Size(), fi.ModTime().UnixNano())
+	} else {
+		h.Write([]byte("P:missing\n"))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func cloneKRTResult(src labio.KRTResult) labio.KRTResult {
+	out := src
+	if len(src.Rows) > 0 {
+		out.Rows = append([]labio.KRTRow(nil), src.Rows...)
+	}
+	return out
+}
+
 func (k *krtAdapter) extractAll(scope, relPath, folderRel string) (labio.KRTResult, error) {
 	if k.a.p.Bridge != nil {
 		return k.a.p.Bridge.ExtractKRT(scope, relPath, folderRel)
 	}
 	root := k.a.p.vaultRoot()
+	cacheKey := filepath.Clean(root) + "|" + scope + "|" + relPath + "|" + folderRel
+	sig := computeKRTStatSig(root)
+	krtScanCache.mu.RLock()
+	if ent, ok := krtScanCache.entries[cacheKey]; ok && ent.sig == sig {
+		cached := cloneKRTResult(ent.res)
+		krtScanCache.mu.RUnlock()
+		return cached, nil
+	}
+	krtScanCache.mu.RUnlock()
+
 	var docs []labio.KRTDocInput
 	if v, err := vault.Open(root); err == nil {
 		if _, entries, err := v.ScanTree(); err == nil {
@@ -549,7 +717,7 @@ func (k *krtAdapter) extractAll(scope, relPath, folderRel string) (labio.KRTResu
 			}
 		}
 	}
-	st, err := loadCanonicalPantryStore(root)
+	st, err := loadCanonicalPantryStoreReadOnly(root)
 	if err != nil {
 		return labio.KRTResult{}, err
 	}
@@ -624,6 +792,26 @@ func (k *krtAdapter) extractAll(scope, relPath, folderRel string) (labio.KRTResu
 		})
 	}
 	labio.ComputeKRTMissing(res.Rows)
+
+	krtScanCache.mu.Lock()
+	if _, exists := krtScanCache.entries[cacheKey]; !exists && len(krtScanCache.entries) >= 16 {
+		var oldestKey string
+		var oldestSeq uint64
+		first := true
+		for ck, v := range krtScanCache.entries {
+			if first || v.seq < oldestSeq {
+				oldestKey = ck
+				oldestSeq = v.seq
+				first = false
+			}
+		}
+		if oldestKey != "" {
+			delete(krtScanCache.entries, oldestKey)
+		}
+	}
+	krtScanCache.seq++
+	krtScanCache.entries[cacheKey] = krtCacheEntry{sig: sig, res: cloneKRTResult(res), seq: krtScanCache.seq}
+	krtScanCache.mu.Unlock()
 	return res, nil
 }
 

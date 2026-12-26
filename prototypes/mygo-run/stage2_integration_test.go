@@ -204,7 +204,13 @@ func TestStage2_OnNousInsertAsterMLGuardsApprovalAndUndoStack(t *testing.T) {
 		t.Fatal("ModeLab shield failed: source was mutated")
 	}
 
-	// 2. AlwaysAskEdit=true: user declines -> no mutation
+	// 2. OMP default is ApprovalAutoEdit (AlwaysAskEdit=false); explicitly opt into AlwaysAskEdit=true to test decline guard.
+	if a.nousAlwaysAskEdit() {
+		t.Fatal("expected OMP default AlwaysAskEdit=false")
+	}
+	if err := nousui.SaveSettingsFile(vRoot, nousui.SettingsState{AlwaysAskEdit: true}); err != nil {
+		t.Fatalf("SaveSettingsFile(AlwaysAskEdit=true): %v", err)
+	}
 	sh.SetActiveTabMode(shell.ModeEdit)
 	a.nousApproveInsertFn = func(diffPreview string) bool {
 		return false

@@ -2468,7 +2468,17 @@ func computeVaultDiskSignatures(vaultRoot string) (vaultSig, pantrySig string) {
 		vh.Write([]byte{'\n'})
 	}
 	vaultSig = hex.EncodeToString(vh.Sum(nil))
+	pantrySig = computePantryDiskSignature(vaultRoot)
+	return vaultSig, pantrySig
+}
 
+// computePantryDiskSignature computes a fast stat-only signature over
+// `<vaultRoot>/.asterlab/pantry.jsonl` (and legacy JSON files) without walking
+// the vault directory tree.
+func computePantryDiskSignature(vaultRoot string) string {
+	if strings.TrimSpace(vaultRoot) == "" {
+		return ""
+	}
 	ph := sha256.New()
 	for _, fname := range []string{pantryJSONLFileName, "pantry-ledger.json", "pantry-meta.json", "pantry-boxes.json"} {
 		p := filepath.Join(vaultRoot, vault.SystemDirName, fname)
@@ -2478,8 +2488,7 @@ func computeVaultDiskSignatures(vaultRoot string) (vaultSig, pantrySig string) {
 			fmt.Fprintf(ph, "%s:missing\n", fname)
 		}
 	}
-	pantrySig = hex.EncodeToString(ph.Sum(nil))
-	return vaultSig, pantrySig
+	return hex.EncodeToString(ph.Sum(nil))
 }
 
 // syncVaultDiskChangesNow compares current disk signatures against cached signatures
@@ -3194,6 +3203,12 @@ func (a *app) openHomePin(pin shell.HomePinItem) {
 		}
 	case vault.PinKindTool:
 		a.shell.OpenWorkbench(pin.Target, pin.SubTarget)
+	case vault.PinKindURI:
+		if strings.TrimSpace(pin.Target) != "" {
+			if err := a.handleWorkspaceURI(pin.Target); err != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+			}
+		}
 	}
 }
 

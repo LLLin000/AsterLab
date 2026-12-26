@@ -56,47 +56,74 @@ func (a *app) notifyDomainMutated(schemes ...string) {
 		return
 	}
 	refreshAll := len(schemes) == 0
-	var refreshPantry, refreshCalendar, refreshGallery, refreshConfig bool
+	var refreshPantry, refreshVivarium, refreshVaultTree, refreshCalendarProj, refreshGallery, refreshConfig bool
+	var updateVaultSig, updatePantrySig bool
 	for _, raw := range schemes {
 		switch strings.ToLower(strings.TrimSpace(raw)) {
 		case "", "*":
 			refreshAll = true
-		case "pantry", "vivarium", "box", "boxes", "krt", "reagent", "reagents":
+		case "pantry", "box", "boxes", "krt", "reagent", "reagents":
 			refreshPantry = true
-			refreshCalendar = true
-		case "calendar", "schedule", "vault", "doc", "docs", "experiment":
-			refreshCalendar = true
+			refreshCalendarProj = true
+			updatePantrySig = true
+		case "vivarium":
+			refreshVivarium = true
+			refreshCalendarProj = true
+			updatePantrySig = true
+		case "calendar", "schedule":
+			refreshCalendarProj = true
+		case "vault", "doc", "docs", "experiment":
+			refreshVaultTree = true
+			updateVaultSig = true
 		case "gallery", "photo", "photos", "camera":
 			refreshGallery = true
-		case "config", "settings":
+		case "config", "settings", "cfg":
 			refreshConfig = true
+		case "timer":
+			// Timer updates only require UI invalidation; no vault/pantry reload.
 		}
 	}
 	if refreshAll {
 		refreshPantry = true
-		refreshCalendar = true
+		refreshVivarium = true
+		refreshVaultTree = true
+		refreshCalendarProj = true
 		refreshGallery = true
 		refreshConfig = true
+		updateVaultSig = true
+		updatePantrySig = true
 	}
 
 	a.postUI(func() {
 		if refreshPantry {
 			if a.tools != nil && !a.tools.PantryDialogOpen && !a.tools.PantryBoxDialogOpen {
-				a.tools.ResetPantryState()
 				a.tools.ReloadPantry()
-				a.tools.EnsurePantryMetaLoaded()
-				a.tools.EnsurePantryBoxesLoaded()
-				a.tools.EnsureVivariumLoaded()
+				if meta, err := a.loadPantryMeta(); err == nil {
+					a.tools.PantryMeta = meta
+				}
+				if boxes, err := a.loadPantryBoxes(); err == nil {
+					a.tools.PantryBoxes = boxes
+				}
 			}
 			a.syncPantrySnapshotToShell()
 			a.syncHomePinsToShell()
 		}
-		if refreshCalendar {
+		if refreshVivarium {
+			if a.tools != nil && !a.tools.VivariumDialogOpen {
+				if cages, err := a.loadVivarium(); err == nil {
+					a.tools.VivariumCages = cages
+				}
+			}
+			a.syncPaletteCagesToShell()
+		}
+		if refreshVaultTree {
 			if a.vault != nil && a.shell != nil {
 				a.refreshVaultTreeAndCalendar()
 			} else {
 				a.syncCalendarEventsToShell()
 			}
+		} else if refreshCalendarProj {
+			a.syncCalendarEventsToShell()
 		}
 		if refreshGallery {
 			if a.labGallery != nil {
@@ -108,12 +135,18 @@ func (a *app) notifyDomainMutated(schemes ...string) {
 			a.syncVaultConfigToShell()
 		}
 		if a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
-			nextVaultSig, nextPantrySig := computeVaultDiskSignatures(a.vault.Root)
-			if nextVaultSig != "" {
-				a.lastVaultSig = nextVaultSig
-			}
-			if nextPantrySig != "" {
-				a.lastPantrySig = nextPantrySig
+			if updateVaultSig {
+				nextVaultSig, nextPantrySig := computeVaultDiskSignatures(a.vault.Root)
+				if nextVaultSig != "" {
+					a.lastVaultSig = nextVaultSig
+				}
+				if nextPantrySig != "" {
+					a.lastPantrySig = nextPantrySig
+				}
+			} else if updatePantrySig {
+				if nextPantrySig := computePantryDiskSignature(a.vault.Root); nextPantrySig != "" {
+					a.lastPantrySig = nextPantrySig
+				}
 			}
 		}
 		a.invalidateUI()
@@ -1264,25 +1297,30 @@ type nousPantrySnapshot struct {
 }
 
 func (a *app) nousListPantry() (nousPantrySnapshot, error) {
-	ledger, err := a.localListPantry()
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	store, err := loadPantryStore(a.pantryDataDir())
 	if err != nil {
 		return nousPantrySnapshot{}, err
 	}
-	meta, err := a.loadPantryMeta()
-	if err != nil {
-		return nousPantrySnapshot{}, err
+	items := make([]runs.PantryItem, 0, len(store.Items))
+	for _, it := range store.Items {
+		items = append(items, computePantryDerived(it, today))
 	}
-	if meta == nil {
-		meta = map[string]tools.PantryItemMeta{}
+	meta := make(map[string]tools.PantryItemMeta, len(store.Meta))
+	for k, v := range store.Meta {
+		meta[k] = v
 	}
-	boxes, err := a.loadPantryBoxes()
-	if err != nil {
-		return nousPantrySnapshot{}, err
-	}
+	boxes := make([]tools.PantryBox, len(store.Boxes))
+	copy(boxes, store.Boxes)
 	return nousPantrySnapshot{
-		Ledger: ledger,
-		Meta:   meta,
-		Boxes:  boxes,
+		Ledger: runs.PantryLedger{
+			AsOf:           today.Format("2006-01-02"),
+			NearExpiryDays: pantryNearExpiryWindowDays,
+			Items:          items,
+		},
+		Meta:  meta,
+		Boxes: boxes,
 	}, nil
 }
 
@@ -1484,6 +1522,79 @@ func (a *app) nousMovePantryBoxSlot(itemID, boxID, fromSlot, toSlot string) erro
 	return nil
 }
 
+func (a *app) nousRemovePantryBoxSlots(itemID, boxID string, slots []string) ([]string, error) {
+	w := a.ensureToolsForBridge()
+	if w == nil {
+		return nil, errors.New("tools workspace unavailable")
+	}
+	wantBox := strings.TrimSpace(boxID)
+	wantItem := ""
+	if strings.TrimSpace(itemID) != "" {
+		wantItem = a.resolvePantryItemID(w, itemID)
+	}
+	removeSet := make(map[string]bool, len(slots))
+	for _, sl := range slots {
+		if norm := tools.NormalizeBoxSlot(sl); norm != "" {
+			removeSet[norm] = true
+		}
+	}
+	// Collect matching targets first so mutating PantryMeta doesn't race iteration.
+	type target struct {
+		id           string
+		matchedSlots []string
+		removeAll    bool
+	}
+	var targets []target
+	for id, m := range w.PantryMeta {
+		if wantBox != "" && m.BoxID != wantBox {
+			continue
+		}
+		if wantItem != "" && id != wantItem {
+			continue
+		}
+		curSlots := tools.ItemBoxSlots(m)
+		if len(curSlots) == 0 && m.BoxID == "" {
+			continue
+		}
+		if len(removeSet) == 0 {
+			targets = append(targets, target{id: id, removeAll: true})
+			continue
+		}
+		var hit []string
+		for _, sl := range curSlots {
+			if removeSet[tools.NormalizeBoxSlot(sl)] {
+				hit = append(hit, sl)
+			}
+		}
+		if len(hit) > 0 {
+			targets = append(targets, target{
+				id:           id,
+				matchedSlots: hit,
+				removeAll:    len(hit) >= len(curSlots),
+			})
+		}
+	}
+	var aff []string
+	for _, tgt := range targets {
+		if tgt.removeAll {
+			if err := w.RemoveReagentFromBox(tgt.id); err != nil {
+				return aff, err
+			}
+		} else {
+			for _, sl := range tgt.matchedSlots {
+				if err := w.RemoveSlotFromReagent(tgt.id, sl); err != nil {
+					return aff, err
+				}
+			}
+		}
+		aff = append(aff, tgt.id)
+	}
+	if len(aff) > 0 {
+		a.notifyDomainMutated("pantry")
+	}
+	return aff, nil
+}
+
 func (a *app) nousSelectedPantryIDs() []string {
 	w := a.ensureToolsForBridge()
 	if w == nil {
@@ -1534,7 +1645,17 @@ func (a *app) nousListCalendarEvents() nousCalendarSnapshot {
 	}
 	a.ensureToolsForBridge()
 	if a.vault != nil && a.shell != nil {
-		a.refreshVaultTreeAndCalendar()
+		nextVaultSig, nextPantrySig := computeVaultDiskSignatures(a.vault.Root)
+		vaultDirty := a.lastVaultSig == "" || nextVaultSig != a.lastVaultSig || (len(a.shell.VaultFiles) == 0 && len(a.shell.Experiments) == 0)
+		pantryDirty := a.lastPantrySig == "" || nextPantrySig != a.lastPantrySig
+		if vaultDirty {
+			a.refreshVaultTreeAndCalendar()
+			a.lastVaultSig = nextVaultSig
+			a.lastPantrySig = nextPantrySig
+		} else if pantryDirty || len(a.shell.CalendarEvents) == 0 {
+			a.syncCalendarEventsToShell()
+			a.lastPantrySig = nextPantrySig
+		}
 	} else {
 		a.syncCalendarEventsToShell()
 	}
@@ -2163,6 +2284,9 @@ func (b *appNousWorkspaceBridge) PlacePantryInBoxSlots(itemID, boxID string, slo
 }
 func (b *appNousWorkspaceBridge) MovePantryBoxSlot(itemID, boxID, fromSlot, toSlot string) error {
 	return b.a.nousMovePantryBoxSlot(itemID, boxID, fromSlot, toSlot)
+}
+func (b *appNousWorkspaceBridge) RemovePantryBoxSlots(itemID, boxID string, slots []string) ([]string, error) {
+	return b.a.nousRemovePantryBoxSlots(itemID, boxID, slots)
 }
 func (b *appNousWorkspaceBridge) SelectedPantryIDs() []string {
 	return b.a.nousSelectedPantryIDs()

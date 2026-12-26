@@ -1,11 +1,14 @@
 package nousadapter
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,15 +75,18 @@ func (p *pantryAdapter) loadAll() ([]runs.PantryItem, map[string]tools.PantryIte
 		ledger, meta, boxes, err := p.a.p.Bridge.ListPantry()
 		return ledger.Items, meta, boxes, err
 	}
-	st, err := loadCanonicalPantryStore(p.a.p.vaultRoot())
+	st, err := loadCanonicalPantryStoreReadOnly(p.a.p.vaultRoot())
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	// If disk store is empty and legacy DocProvider.PantryItems closure is populated (e.g. unit tests),
-	// project those items transparently.
+	// project those items transparently without mutating the cached snapshot.
 	if len(st.Items) == 0 && p.a.p.PantryItems != nil {
-		for _, pe := range p.a.p.PantryItems() {
-			st.Items = append(st.Items, runs.PantryItem{
+		legacy := p.a.p.PantryItems()
+		projItems := make([]runs.PantryItem, 0, len(legacy))
+		projMeta := make(map[string]tools.PantryItemMeta, len(legacy))
+		for _, pe := range legacy {
+			projItems = append(projItems, runs.PantryItem{
 				ID:        pe.ID,
 				Name:      pe.Name,
 				Location:  pe.Location,
@@ -88,12 +94,13 @@ func (p *pantryAdapter) loadAll() ([]runs.PantryItem, map[string]tools.PantryIte
 				ExpiresOn: pe.ExpiresOn,
 			})
 			if pe.LotNumber != "" || pe.CatalogNumber != "" {
-				st.Meta[pe.ID] = tools.PantryItemMeta{
+				projMeta[pe.ID] = tools.PantryItemMeta{
 					LotNo:     pe.LotNumber,
 					CatalogNo: pe.CatalogNumber,
 				}
 			}
 		}
+		return projItems, projMeta, st.Boxes, nil
 	}
 	return st.Items, st.Meta, st.Boxes, nil
 }
@@ -105,11 +112,7 @@ func (p *pantryAdapter) selectedIDs() []string {
 	return p.a.headlessSelectedPantryIDs()
 }
 
-func toPantryItemView(it runs.PantryItem, meta tools.PantryItemMeta) pantryItemView {
-	exp := strings.TrimSpace(meta.ExpiresOn)
-	if exp == "" {
-		exp = it.ExpiresOn
-	}
+func effectivePantryItemStatus(it runs.PantryItem, meta tools.PantryItemMeta) string {
 	st := it.Status
 	if st == "" {
 		if it.Exhausted {
@@ -121,16 +124,28 @@ func toPantryItemView(it runs.PantryItem, meta tools.PantryItemMeta) pantryItemV
 	if meta.LowStockThreshold > 0 && meta.RemainingQty <= meta.LowStockThreshold && !it.Exhausted {
 		st = "low"
 	}
+	return st
+}
+
+func effectivePantryExpiresOn(it runs.PantryItem, meta tools.PantryItemMeta) string {
+	exp := strings.TrimSpace(meta.ExpiresOn)
+	if exp == "" {
+		exp = it.ExpiresOn
+	}
+	return exp
+}
+
+func toPantryItemView(it runs.PantryItem, meta tools.PantryItemMeta) pantryItemView {
 	mc := meta
 	return pantryItemView{
 		ID:                it.ID,
 		LabelCode:         it.LabelCode,
 		Name:              it.Name,
 		Location:          it.Location,
-		Status:            st,
+		Status:            effectivePantryItemStatus(it, meta),
 		PurchasedOn:       it.PurchasedOn,
 		OpenedOn:          it.OpenedOn,
-		ExpiresOn:         exp,
+		ExpiresOn:         effectivePantryExpiresOn(it, meta),
 		Exhausted:         it.Exhausted,
 		Revision:          it.Revision,
 		CatalogNo:         meta.CatalogNo,
@@ -148,59 +163,152 @@ func toPantryItemView(it runs.PantryItem, meta tools.PantryItemMeta) pantryItemV
 	}
 }
 
-func matchPantryViewFilters(it pantryItemView, u host.ParsedURI) bool {
-	if q := strings.ToLower(strings.TrimSpace(u.Query)); q != "" {
-		hay := strings.ToLower(strings.Join([]string{
-			it.ID, it.LabelCode, it.Name, it.Location, it.Status,
-			it.CatalogNo, it.LotNo, it.ItemType, it.SampleKind, it.BoxID, it.Notes,
-		}, " "))
-		if !strings.Contains(hay, q) {
+func containsASCIILower(hay, needleLower string) bool {
+	if len(needleLower) == 0 {
+		return true
+	}
+	if len(hay) < len(needleLower) {
+		return false
+	}
+	for i := 0; i < len(hay); i++ {
+		if hay[i] >= 0x80 {
+			return strings.Contains(strings.ToLower(hay), needleLower)
+		}
+	}
+	n := len(needleLower)
+	first := needleLower[0]
+	limit := len(hay) - n
+	for i := 0; i <= limit; i++ {
+		c := hay[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			hc := hay[i+j]
+			if hc >= 'A' && hc <= 'Z' {
+				hc += 'a' - 'A'
+			}
+			if hc != needleLower[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+func isASCIIString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
 			return false
 		}
 	}
+	return true
+}
+
+func matchPantryItemFilters(it runs.PantryItem, meta tools.PantryItemMeta, u host.ParsedURI, qLower string, qASCII bool, qHasSpace bool) bool {
+	status := ""
+	statusComputed := false
+	getStatus := func() string {
+		if !statusComputed {
+			status = effectivePantryItemStatus(it, meta)
+			statusComputed = true
+		}
+		return status
+	}
+
 	for k, expr := range u.Filters {
 		switch strings.ToLower(strings.TrimSpace(k)) {
 		case "status":
-			if !host.MatchStringFilter(it.Status, expr) {
+			st := getStatus()
+			if !matchStringFilterFast(st, expr) {
 				// Legacy "low" includes exhausted.
-				if !(u.LegacyAlias == "low" && strings.EqualFold(it.Status, "exhausted")) {
+				if !(u.LegacyAlias == "low" && strings.EqualFold(st, "exhausted")) {
 					return false
 				}
 			}
 		case "location", "zone":
-			if !host.MatchStringFilter(it.Location, expr) {
+			if !matchStringFilterFast(it.Location, expr) {
 				return false
 			}
 		case "catalog_no", "catalog_number", "catalog":
-			if !host.MatchStringFilter(it.CatalogNo, expr) {
+			if !matchStringFilterFast(meta.CatalogNo, expr) {
 				return false
 			}
 		case "lot_no", "lot_number", "lot":
-			if !host.MatchStringFilter(it.LotNo, expr) {
+			if !matchStringFilterFast(meta.LotNo, expr) {
 				return false
 			}
 		case "item_type", "type":
-			if !host.MatchStringFilter(it.ItemType, expr) {
+			if !matchStringFilterFast(meta.ItemType, expr) {
 				return false
 			}
 		case "sample_kind":
-			if !host.MatchStringFilter(it.SampleKind, expr) {
+			if !matchStringFilterFast(meta.SampleKind, expr) {
 				return false
 			}
 		case "box_id":
-			if !host.MatchStringFilter(it.BoxID, expr) {
+			if !matchStringFilterFast(meta.BoxID, expr) {
 				return false
 			}
 		case "expires_on":
-			if !host.MatchStringFilter(it.ExpiresOn, expr) {
+			if !matchStringFilterFast(effectivePantryExpiresOn(it, meta), expr) {
 				return false
 			}
 		case "remaining_qty", "qty":
-			if !host.MatchFloatFilter(it.RemainingQty, expr) {
+			if !host.MatchFloatFilter(meta.RemainingQty, expr) {
 				return false
 			}
 		case "exhausted":
 			if !host.MatchFilter(it.Exhausted, expr) {
+				return false
+			}
+		}
+	}
+
+	if qLower != "" {
+		st := getStatus()
+		if qHasSpace {
+			hay := strings.ToLower(strings.Join([]string{
+				it.ID, it.LabelCode, it.Name, it.Location, st,
+				meta.CatalogNo, meta.LotNo, meta.ItemType, meta.SampleKind, meta.BoxID, meta.Notes,
+			}, " "))
+			if !strings.Contains(hay, qLower) {
+				return false
+			}
+		} else if qASCII {
+			if !containsASCIILower(it.Name, qLower) &&
+				!containsASCIILower(it.ID, qLower) &&
+				!containsASCIILower(it.LabelCode, qLower) &&
+				!containsASCIILower(it.Location, qLower) &&
+				!containsASCIILower(st, qLower) &&
+				!containsASCIILower(meta.CatalogNo, qLower) &&
+				!containsASCIILower(meta.LotNo, qLower) &&
+				!containsASCIILower(meta.ItemType, qLower) &&
+				!containsASCIILower(meta.SampleKind, qLower) &&
+				!containsASCIILower(meta.BoxID, qLower) &&
+				!containsASCIILower(meta.Notes, qLower) {
+				return false
+			}
+		} else {
+			if !strings.Contains(strings.ToLower(it.Name), qLower) &&
+				!strings.Contains(strings.ToLower(it.ID), qLower) &&
+				!strings.Contains(strings.ToLower(it.LabelCode), qLower) &&
+				!strings.Contains(strings.ToLower(it.Location), qLower) &&
+				!strings.Contains(strings.ToLower(st), qLower) &&
+				!strings.Contains(strings.ToLower(meta.CatalogNo), qLower) &&
+				!strings.Contains(strings.ToLower(meta.LotNo), qLower) &&
+				!strings.Contains(strings.ToLower(meta.ItemType), qLower) &&
+				!strings.Contains(strings.ToLower(meta.SampleKind), qLower) &&
+				!strings.Contains(strings.ToLower(meta.BoxID), qLower) &&
+				!strings.Contains(strings.ToLower(meta.Notes), qLower) {
 				return false
 			}
 		}
@@ -340,11 +448,18 @@ func (p *pantryAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 		return map[string]any{"engine": "asterlab-live", "total": len(matched), "items": matched}, nil
 
 	default:
-		views := make([]pantryItemView, 0, len(items))
+		qLower := strings.ToLower(strings.TrimSpace(u.Query))
+		qASCII := isASCIIString(qLower)
+		qHasSpace := strings.ContainsRune(qLower, ' ')
+		initCap := len(items)
+		if (len(u.Filters) > 0 || qLower != "") && initCap > 64 {
+			initCap = 64
+		}
+		views := make([]pantryItemView, 0, initCap)
 		for _, it := range items {
-			v := toPantryItemView(it, metaMap[it.ID])
-			if matchPantryViewFilters(v, u) {
-				views = append(views, v)
+			meta := metaMap[it.ID]
+			if matchPantryItemFilters(it, meta, u, qLower, qASCII, qHasSpace) {
+				views = append(views, toPantryItemView(it, meta))
 			}
 		}
 		sortBySpecs(views, u.Sort, func(a, b pantryItemView, field string) int {
@@ -535,10 +650,6 @@ func buildPantryUpsertAndMeta(id string, base *runs.PantryItem, baseMeta tools.P
 }
 
 func (p *pantryAdapter) Prepare(_ context.Context, action string, u host.ParsedURI, params map[string]any) (*host.WorkspaceEditPrepared, error) {
-	items, metaMap, boxes, err := p.loadAll()
-	if err != nil {
-		return nil, err
-	}
 	payload := cloneMap(params)
 	if u.Raw != "" {
 		payload["_target_uri"] = u.Raw
@@ -566,6 +677,10 @@ func (p *pantryAdapter) Prepare(_ context.Context, action string, u host.ParsedU
 		var basePtr *runs.PantryItem
 		var baseMeta tools.PantryItemMeta
 		if id != "" {
+			items, metaMap, _, err := p.loadAll()
+			if err != nil {
+				return nil, err
+			}
 			if _, cur, ok := findPantryItemIdx(items, id); ok {
 				cp := cur
 				basePtr = &cp
@@ -644,12 +759,18 @@ func (p *pantryAdapter) Prepare(_ context.Context, action string, u host.ParsedU
 
 	case "pantry.box_upsert":
 		bx := tools.PantryBox{ID: firstNonEmptyStr(strField(payload, "_box_id"), strField(params, "id", "box_id"))}
-		for _, cur := range boxes {
-			if bx.ID != "" && cur.ID == bx.ID {
-				bx = cur
-				ob, _ := json.MarshalIndent(cur, "", "  ")
-				oldStr = string(ob) + "\n"
-				break
+		if bx.ID != "" {
+			_, _, boxes, err := p.loadAll()
+			if err != nil {
+				return nil, err
+			}
+			for _, cur := range boxes {
+				if cur.ID == bx.ID {
+					bx = cur
+					ob, _ := json.MarshalIndent(cur, "", "  ")
+					oldStr = string(ob) + "\n"
+					break
+				}
 			}
 		}
 		if s := strField(params, "name"); s != "" {
@@ -660,6 +781,12 @@ func (p *pantryAdapter) Prepare(_ context.Context, action string, u host.ParsedU
 		}
 		if s := strField(params, "zone_key", "zoneKey"); s != "" {
 			bx.ZoneKey = s
+		}
+		if s := strField(params, "canister"); s != "" {
+			bx.Canister = s
+		}
+		if s := strField(params, "rack"); s != "" {
+			bx.Rack = s
 		}
 		if s := strField(params, "shelf_pos", "shelfPos"); s != "" {
 			bx.ShelfPos = s
@@ -760,9 +887,9 @@ func (p *pantryAdapter) upsertOne(id string, params map[string]any) (runs.Pantry
 	var baseMeta tools.PantryItemMeta
 	if id != "" {
 		if _, cur, ok := findPantryItemIdx(items, id); ok {
-			cp := cur
+			cp := clonePantryItem(cur)
 			basePtr = &cp
-			baseMeta = metaMap[cur.ID]
+			baseMeta = clonePantryItemMeta(metaMap[cur.ID])
 		}
 	}
 	up, meta := buildPantryUpsertAndMeta(id, basePtr, baseMeta, params)
@@ -776,16 +903,16 @@ func (p *pantryAdapter) upsertOne(id string, params map[string]any) (runs.Pantry
 		}
 		return p.a.p.Bridge.UpsertPantryItem(up, &meta)
 	}
-	st, err := loadCanonicalPantryStore(p.a.p.vaultRoot())
+	st, err := loadCanonicalPantryStoreReadOnly(p.a.p.vaultRoot())
 	if err != nil {
 		return runs.PantryItem{}, tools.PantryItemMeta{}, err
 	}
 	now := time.Now()
 	nowRFC := now.UTC().Format(time.RFC3339)
-	idx, existing, found := findPantryItemIdx(st.Items, id)
+	_, existing, found := findPantryItemIdx(st.Items, id)
 	var saved runs.PantryItem
 	if found {
-		saved = existing
+		saved = clonePantryItem(existing)
 		saved.Name = up.Name
 		saved.Location = up.Location
 		saved.PurchasedOn = up.PurchasedOn
@@ -796,7 +923,6 @@ func (p *pantryAdapter) upsertOne(id string, params map[string]any) (runs.Pantry
 		saved.Revision = existing.Revision + 1
 		saved.UpdatedAt = nowRFC
 		saved = derivePantryItemStatus(saved, now)
-		st.Items[idx] = saved
 	} else {
 		newID := id
 		if newID == "" {
@@ -816,10 +942,11 @@ func (p *pantryAdapter) upsertOne(id string, params map[string]any) (runs.Pantry
 			CreatedAt:           nowRFC,
 			UpdatedAt:           nowRFC,
 		}, now)
-		st.Items = append(st.Items, saved)
 	}
-	st.Meta[saved.ID] = meta
-	if err := saveCanonicalPantryStore(p.a.p.vaultRoot(), st); err != nil {
+	if err := appendCanonicalPantryDelta(p.a.p.vaultRoot(), canonicalPantryDelta{
+		UpsertItems: []runs.PantryItem{saved},
+		UpsertMeta:  map[string]tools.PantryItemMeta{saved.ID: meta},
+	}); err != nil {
 		return runs.PantryItem{}, tools.PantryItemMeta{}, err
 	}
 	return saved, meta, nil
@@ -921,29 +1048,53 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 				return nil, err
 			}
 		} else {
-			st, err := loadCanonicalPantryStore(p.a.p.vaultRoot())
+			cur, curMeta, ok, err := lookupCanonicalPantryItemAndMeta(p.a.p.vaultRoot(), ids[0])
 			if err != nil {
 				return nil, err
 			}
-			_, cur, ok := findPantryItemIdx(st.Items, ids[0])
 			if !ok {
 				return nil, fmt.Errorf("[NOT_FOUND] pantry item %q not found", ids[0])
 			}
-			m := st.Meta[cur.ID]
-			u := firstNonEmptyStr(unit, m.QtyUnit, "mL")
-			m.QtyUnit = u
-			delta := -qty
+			m := clonePantryItemMeta(curMeta)
+			targetUnit := firstNonEmptyStr(m.QtyUnit, unit, "mL")
+			srcUnit := firstNonEmptyStr(unit, targetUnit)
+			deduct := qty
+			if conv, cErr := tools.ConvertQuantityUnit(qty, srcUnit, targetUnit); cErr == nil {
+				deduct = conv
+			}
+			m.QtyUnit = targetUnit
+			delta := -deduct
+			clamped := false
 			if m.RemainingQty+delta < 0 {
 				delta = -m.RemainingQty
+				clamped = true
+			}
+			note := strField(params, "note")
+			if note == "" {
+				if clamped {
+					actualDisp := -delta
+					if conv, cErr := tools.ConvertQuantityUnit(actualDisp, targetUnit, srcUnit); cErr == nil {
+						actualDisp = conv
+					}
+					note = fmt.Sprintf("领用 %g %s（请求 %g %s，按实扣清）", actualDisp, srcUnit, qty, srcUnit)
+				} else {
+					note = fmt.Sprintf("领用 %g %s", qty, srcUnit)
+				}
+			}
+			effOp := strings.TrimSpace(firstNonEmptyStr(op, m.Operator))
+			if effOp != "" {
+				note += " · 领用人:" + effOp
+				m.Operator = effOp
 			}
 			reagent.ApplyTransaction(&m.RemainingQty, &m.StockLedger, reagent.StockTx{
 				Kind:  reagent.TxOut,
 				Delta: delta,
-				Unit:  u,
-				Note:  firstNonEmptyStr(strField(params, "note"), fmt.Sprintf("领用 %g %s", qty, u)),
+				Unit:  targetUnit,
+				Note:  note,
 			})
-			st.Meta[cur.ID] = m
-			if err := saveCanonicalPantryStore(p.a.p.vaultRoot(), st); err != nil {
+			if err := appendCanonicalPantryDelta(p.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertMeta: map[string]tools.PantryItemMeta{cur.ID: m},
+			}); err != nil {
 				return nil, err
 			}
 		}
@@ -958,33 +1109,42 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 
 	case "pantry.discard":
 		op := strField(params, "operator")
-		for _, id := range ids {
-			if p.a.p.Bridge != nil {
+		if p.a.p.Bridge != nil {
+			for _, id := range ids {
 				if err := p.a.p.Bridge.DiscardPantryItem(id, op); err != nil {
 					return nil, err
 				}
-			} else {
-				st, err := loadCanonicalPantryStore(p.a.p.vaultRoot())
-				if err != nil {
-					return nil, err
-				}
-				idx, cur, ok := findPantryItemIdx(st.Items, id)
+			}
+		} else {
+			st, err := loadCanonicalPantryStoreReadOnly(p.a.p.vaultRoot())
+			if err != nil {
+				return nil, err
+			}
+			var updItems []runs.PantryItem
+			updMeta := make(map[string]tools.PantryItemMeta, len(ids))
+			for _, id := range ids {
+				_, cur, ok := findPantryItemIdx(st.Items, id)
 				if !ok {
 					return nil, fmt.Errorf("[NOT_FOUND] pantry item %q not found", id)
 				}
-				m := st.Meta[cur.ID]
+				m := clonePantryItemMeta(st.Meta[cur.ID])
 				reagent.ApplyTransaction(&m.RemainingQty, &m.StockLedger, reagent.StockTx{
 					Kind:  reagent.TxDiscard,
 					Delta: -m.RemainingQty,
 					Unit:  firstNonEmptyStr(m.QtyUnit, "mL"),
 					Note:  firstNonEmptyStr(strField(params, "reason"), "报废清理"),
 				})
-				st.Meta[cur.ID] = m
-				st.Items[idx].Exhausted = true
-				st.Items[idx].Status = "exhausted"
-				if err := saveCanonicalPantryStore(p.a.p.vaultRoot(), st); err != nil {
-					return nil, err
-				}
+				it := clonePantryItem(cur)
+				it.Exhausted = true
+				it.Status = "exhausted"
+				updItems = append(updItems, it)
+				updMeta[cur.ID] = m
+			}
+			if err := appendCanonicalPantryDelta(p.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertItems: updItems,
+				UpsertMeta:  updMeta,
+			}); err != nil {
+				return nil, err
 			}
 		}
 		p.a.notifyWorkspaceMutated("pantry", strings.Join(ids, ","))
@@ -1013,27 +1173,51 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 				AffectedIDs: ids,
 			}, nil
 		}
-		st, err := loadCanonicalPantryStore(p.a.p.vaultRoot())
+		st, err := loadCanonicalPantryStoreReadOnly(p.a.p.vaultRoot())
 		if err != nil {
 			return nil, err
 		}
 		targetLoc := firstNonEmptyStr(loc, zoneKey)
+		var updItems []runs.PantryItem
+		updMeta := make(map[string]tools.PantryItemMeta)
+		bxID := strField(params, "box_id")
+		sl := strField(params, "box_slot")
 		for _, id := range ids {
-			if idx, cur, ok := findPantryItemIdx(st.Items, id); ok {
-				st.Items[idx].Location = targetLoc
-				st.Items[idx].Revision++
-				if bxID := strField(params, "box_id"); bxID != "" {
-					m := st.Meta[cur.ID]
+			if _, cur, ok := findPantryItemIdx(st.Items, id); ok {
+				it := clonePantryItem(cur)
+				it.Location = targetLoc
+				it.Revision++
+				updItems = append(updItems, it)
+				if bxID != "" {
+					m := clonePantryItemMeta(st.Meta[cur.ID])
 					m.BoxID = bxID
-					if sl := strField(params, "box_slot"); sl != "" {
+					if sl != "" {
 						m.BoxSlot = tools.NormalizeBoxSlot(sl)
 					}
-					st.Meta[cur.ID] = m
+					updMeta[cur.ID] = m
 				}
 			}
 		}
-		if err := saveCanonicalPantryStore(p.a.p.vaultRoot(), st); err != nil {
-			return nil, err
+		if len(updItems) <= 16 {
+			if err := appendCanonicalPantryDelta(p.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertItems: updItems,
+				UpsertMeta:  updMeta,
+			}); err != nil {
+				return nil, err
+			}
+		} else {
+			full := cloneCanonicalPantryStore(st)
+			for _, it := range updItems {
+				if idx, _, ok := findPantryItemIdx(full.Items, it.ID); ok {
+					full.Items[idx] = it
+				}
+			}
+			for id, m := range updMeta {
+				full.Meta[id] = m
+			}
+			if err := saveCanonicalPantryStore(p.a.p.vaultRoot(), full); err != nil {
+				return nil, err
+			}
 		}
 		p.a.notifyWorkspaceMutated("pantry", strings.Join(ids, ","))
 		return &host.WorkspaceEditResult{
@@ -1059,21 +1243,43 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 				AffectedIDs: ids,
 			}, nil
 		}
-		st, err := loadCanonicalPantryStore(p.a.p.vaultRoot())
+		st, err := loadCanonicalPantryStoreReadOnly(p.a.p.vaultRoot())
 		if err != nil {
 			return nil, err
 		}
+		var updItems []runs.PantryItem
+		updMeta := make(map[string]tools.PantryItemMeta, len(ids))
 		for _, id := range ids {
-			if idx, cur, ok := findPantryItemIdx(st.Items, id); ok {
-				st.Items[idx].Exhausted = true
-				st.Items[idx].Status = "exhausted"
-				m := st.Meta[cur.ID]
+			if _, cur, ok := findPantryItemIdx(st.Items, id); ok {
+				it := clonePantryItem(cur)
+				it.Exhausted = true
+				it.Status = "exhausted"
+				updItems = append(updItems, it)
+				m := clonePantryItemMeta(st.Meta[cur.ID])
 				m.RemainingQty = 0
-				st.Meta[cur.ID] = m
+				updMeta[cur.ID] = m
 			}
 		}
-		if err := saveCanonicalPantryStore(p.a.p.vaultRoot(), st); err != nil {
-			return nil, err
+		if len(updItems) <= 16 {
+			if err := appendCanonicalPantryDelta(p.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertItems: updItems,
+				UpsertMeta:  updMeta,
+			}); err != nil {
+				return nil, err
+			}
+		} else {
+			full := cloneCanonicalPantryStore(st)
+			for _, it := range updItems {
+				if idx, _, ok := findPantryItemIdx(full.Items, it.ID); ok {
+					full.Items[idx] = it
+				}
+			}
+			for id, m := range updMeta {
+				full.Meta[id] = m
+			}
+			if err := saveCanonicalPantryStore(p.a.p.vaultRoot(), full); err != nil {
+				return nil, err
+			}
 		}
 		p.a.notifyWorkspaceMutated("pantry", strings.Join(ids, ","))
 		return &host.WorkspaceEditResult{
@@ -1088,15 +1294,15 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 		if len(ids) == 0 {
 			return nil, fmt.Errorf("[INVALID_ARGS] missing item id")
 		}
-		st, err := loadCanonicalPantryStore(p.a.p.vaultRoot())
+		items, metaMap, _, err := p.loadAll()
 		if err != nil {
 			return nil, err
 		}
-		_, cur, ok := findPantryItemIdx(st.Items, ids[0])
+		_, cur, ok := findPantryItemIdx(items, ids[0])
 		if !ok {
 			return nil, fmt.Errorf("[NOT_FOUND] pantry item %q not found", ids[0])
 		}
-		m := st.Meta[cur.ID]
+		m := clonePantryItemMeta(metaMap[cur.ID])
 		if u := strField(params, "url"); u != "" {
 			m.ProductURL = u
 		}
@@ -1110,15 +1316,22 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 		}
 		if p.a.p.Bridge != nil {
 			if _, _, err := p.a.p.Bridge.UpsertPantryItem(runs.PantryUpsert{
-				ID:       cur.ID,
-				Name:     cur.Name,
-				Location: cur.Location,
+				ID:                  cur.ID,
+				ProjectID:           cur.ProjectID,
+				Name:                cur.Name,
+				Location:            cur.Location,
+				PurchasedOn:         cur.PurchasedOn,
+				OpenedOn:            cur.OpenedOn,
+				ShelfLifeDays:       cloneUint32Ptr(cur.ShelfLifeDays),
+				OpenedShelfLifeDays: cloneUint32Ptr(cur.OpenedShelfLifeDays),
+				Exhausted:           cur.Exhausted,
 			}, &m); err != nil {
 				return nil, err
 			}
 		} else {
-			st.Meta[cur.ID] = m
-			if err := saveCanonicalPantryStore(p.a.p.vaultRoot(), st); err != nil {
+			if err := appendCanonicalPantryDelta(p.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertMeta: map[string]tools.PantryItemMeta{cur.ID: m},
+			}); err != nil {
 				return nil, err
 			}
 		}
@@ -1132,18 +1345,42 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 		}, nil
 
 	case "pantry.box_upsert":
-		bx := tools.PantryBox{
-			ID:       firstNonEmptyStr(strField(params, "_box_id"), strField(params, "id", "box_id")),
-			Name:     strField(params, "name"),
-			Kind:     tools.PantryBoxKind(strField(params, "kind")),
-			ZoneKey:  strField(params, "zone_key", "zoneKey"),
-			ShelfPos: strField(params, "shelf_pos", "shelfPos"),
-			Notes:    strField(params, "notes"),
+		boxID := firstNonEmptyStr(strField(params, "_box_id"), strField(params, "id", "box_id"))
+		bx := tools.PantryBox{ID: boxID}
+		// Preserve existing box fields on partial update.
+		if _, _, existingBoxes, lErr := p.loadAll(); lErr == nil && boxID != "" {
+			for _, cur := range existingBoxes {
+				if cur.ID == boxID {
+					bx = cur
+					break
+				}
+			}
 		}
-		if n, ok := intField(params, "rows"); ok {
+		if s := strField(params, "name"); s != "" {
+			bx.Name = s
+		}
+		if s := strField(params, "kind"); s != "" {
+			bx.Kind = tools.PantryBoxKind(s)
+		}
+		if s := strField(params, "zone_key", "zoneKey"); s != "" {
+			bx.ZoneKey = s
+		}
+		if s := strField(params, "canister"); s != "" {
+			bx.Canister = s
+		}
+		if s := strField(params, "rack"); s != "" {
+			bx.Rack = s
+		}
+		if s := strField(params, "shelf_pos", "shelfPos"); s != "" {
+			bx.ShelfPos = s
+		}
+		if s := strField(params, "notes"); s != "" {
+			bx.Notes = s
+		}
+		if n, ok := intField(params, "rows"); ok && n > 0 {
 			bx.Rows = n
 		}
-		if n, ok := intField(params, "cols"); ok {
+		if n, ok := intField(params, "cols"); ok && n > 0 {
 			bx.Cols = n
 		}
 		spec := tools.LookupPantryBoxSpec(bx.Kind)
@@ -1167,25 +1404,12 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 				return nil, err
 			}
 		} else {
-			st, err := loadCanonicalPantryStore(p.a.p.vaultRoot())
-			if err != nil {
-				return nil, err
-			}
 			if bx.ID == "" {
 				bx.ID = fmt.Sprintf("box-%d", time.Now().UnixNano()%1000000)
 			}
-			updated := false
-			for i := range st.Boxes {
-				if st.Boxes[i].ID == bx.ID {
-					st.Boxes[i] = bx
-					updated = true
-					break
-				}
-			}
-			if !updated {
-				st.Boxes = append(st.Boxes, bx)
-			}
-			if err := saveCanonicalPantryStore(p.a.p.vaultRoot(), st); err != nil {
+			if err := appendCanonicalPantryDelta(p.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertBoxes: []tools.PantryBox{bx},
+			}); err != nil {
 				return nil, err
 			}
 			saved = bx
@@ -1248,7 +1472,7 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 				return nil, err
 			}
 		} else {
-			st, err := loadCanonicalPantryStore(p.a.p.vaultRoot())
+			st, err := loadCanonicalPantryStoreReadOnly(p.a.p.vaultRoot())
 			if err != nil {
 				return nil, err
 			}
@@ -1260,7 +1484,7 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 			for _, sl := range slots {
 				normSlots = append(normSlots, tools.NormalizeBoxSlot(sl))
 			}
-			m := st.Meta[cur.ID]
+			m := clonePantryItemMeta(st.Meta[cur.ID])
 			m.BoxID = boxID
 			m.BoxSlot = normSlots[0]
 			if len(normSlots) > 1 {
@@ -1268,8 +1492,9 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 			} else {
 				m.BoxSlots = nil
 			}
-			st.Meta[cur.ID] = m
-			if err := saveCanonicalPantryStore(p.a.p.vaultRoot(), st); err != nil {
+			if err := appendCanonicalPantryDelta(p.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertMeta: map[string]tools.PantryItemMeta{cur.ID: m},
+			}); err != nil {
 				return nil, err
 			}
 		}
@@ -1287,23 +1512,46 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 		fromSlot := tools.NormalizeBoxSlot(strField(params, "from_slot", "from"))
 		toSlot := tools.NormalizeBoxSlot(strField(params, "to_slot", "to"))
 		itemID := strField(params, "item_id")
-		if p.a.p.Bridge != nil && itemID != "" {
+		if p.a.p.Bridge != nil {
+			if itemID == "" {
+				if _, metaMap, _, lErr := p.loadAll(); lErr == nil {
+					for id, m := range metaMap {
+						if m.BoxID != boxID {
+							continue
+						}
+						for _, sl := range tools.ItemBoxSlots(m) {
+							if tools.NormalizeBoxSlot(sl) == fromSlot {
+								itemID = id
+								break
+							}
+						}
+						if itemID != "" {
+							break
+						}
+					}
+				}
+			}
+			if itemID == "" {
+				return nil, fmt.Errorf("[NOT_FOUND] slot %s not occupied in box %s", fromSlot, boxID)
+			}
 			if err := p.a.p.Bridge.MovePantryBoxSlot(itemID, boxID, fromSlot, toSlot); err != nil {
 				return nil, err
 			}
 		} else {
-			st, err := loadCanonicalPantryStore(p.a.p.vaultRoot())
+			st, err := loadCanonicalPantryStoreReadOnly(p.a.p.vaultRoot())
 			if err != nil {
 				return nil, err
 			}
 			moved := false
-			for id, m := range st.Meta {
-				if m.BoxID != boxID {
+			var updatedMeta tools.PantryItemMeta
+			for id, mOrig := range st.Meta {
+				if mOrig.BoxID != boxID {
 					continue
 				}
 				if itemID != "" && id != itemID {
 					continue
 				}
+				m := clonePantryItemMeta(mOrig)
 				slots := tools.ItemBoxSlots(m)
 				for i, sl := range slots {
 					if tools.NormalizeBoxSlot(sl) == fromSlot {
@@ -1321,7 +1569,7 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 					} else {
 						m.BoxSlots = nil
 					}
-					st.Meta[id] = m
+					updatedMeta = m
 					itemID = id
 					break
 				}
@@ -1329,7 +1577,9 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 			if !moved {
 				return nil, fmt.Errorf("[NOT_FOUND] slot %s not occupied in box %s", fromSlot, boxID)
 			}
-			if err := saveCanonicalPantryStore(p.a.p.vaultRoot(), st); err != nil {
+			if err := appendCanonicalPantryDelta(p.a.p.vaultRoot(), canonicalPantryDelta{
+				UpsertMeta: map[string]tools.PantryItemMeta{itemID: updatedMeta},
+			}); err != nil {
 				return nil, err
 			}
 		}
@@ -1346,49 +1596,63 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 		boxID := firstNonEmptyStr(strField(params, "_box_id"), strField(params, "box_id"))
 		slots := stringSliceField(params, "_slots", "slots")
 		itemID := strField(params, "item_id")
-		removeSet := map[string]bool{}
-		for _, sl := range slots {
-			removeSet[tools.NormalizeBoxSlot(sl)] = true
-		}
-		st, err := loadCanonicalPantryStore(p.a.p.vaultRoot())
-		if err != nil {
-			return nil, err
-		}
 		var aff []string
-		for id, m := range st.Meta {
-			if boxID != "" && m.BoxID != boxID {
-				continue
+		if p.a.p.Bridge != nil {
+			var err error
+			aff, err = p.a.p.Bridge.RemovePantryBoxSlots(itemID, boxID, slots)
+			if err != nil {
+				return nil, err
 			}
-			if itemID != "" && id != itemID {
-				continue
+		} else {
+			removeSet := map[string]bool{}
+			for _, sl := range slots {
+				removeSet[tools.NormalizeBoxSlot(sl)] = true
 			}
-			curSlots := tools.ItemBoxSlots(m)
-			var kept []string
-			for _, sl := range curSlots {
-				if len(removeSet) == 0 || removeSet[tools.NormalizeBoxSlot(sl)] {
+			st, err := loadCanonicalPantryStoreReadOnly(p.a.p.vaultRoot())
+			if err != nil {
+				return nil, err
+			}
+			updMeta := make(map[string]tools.PantryItemMeta)
+			for id, mOrig := range st.Meta {
+				if boxID != "" && mOrig.BoxID != boxID {
 					continue
 				}
-				kept = append(kept, sl)
-			}
-			if len(kept) != len(curSlots) {
-				if len(kept) == 0 {
-					m.BoxID = ""
-					m.BoxSlot = ""
-					m.BoxSlots = nil
-				} else {
-					m.BoxSlot = kept[0]
-					if len(kept) > 1 {
-						m.BoxSlots = kept
-					} else {
-						m.BoxSlots = nil
-					}
+				if itemID != "" && id != itemID {
+					continue
 				}
-				st.Meta[id] = m
-				aff = append(aff, id)
+				curSlots := tools.ItemBoxSlots(mOrig)
+				var kept []string
+				for _, sl := range curSlots {
+					if len(removeSet) == 0 || removeSet[tools.NormalizeBoxSlot(sl)] {
+						continue
+					}
+					kept = append(kept, sl)
+				}
+				if len(kept) != len(curSlots) {
+					m := clonePantryItemMeta(mOrig)
+					if len(kept) == 0 {
+						m.BoxID = ""
+						m.BoxSlot = ""
+						m.BoxSlots = nil
+					} else {
+						m.BoxSlot = kept[0]
+						if len(kept) > 1 {
+							m.BoxSlots = kept
+						} else {
+							m.BoxSlots = nil
+						}
+					}
+					updMeta[id] = m
+					aff = append(aff, id)
+				}
 			}
-		}
-		if err := saveCanonicalPantryStore(p.a.p.vaultRoot(), st); err != nil {
-			return nil, err
+			if len(updMeta) > 0 {
+				if err := appendCanonicalPantryDelta(p.a.p.vaultRoot(), canonicalPantryDelta{
+					UpsertMeta: updMeta,
+				}); err != nil {
+					return nil, err
+				}
+			}
 		}
 		p.a.notifyWorkspaceMutated("pantry", strings.Join(aff, ","))
 		return &host.WorkspaceEditResult{
@@ -1400,13 +1664,21 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 		}, nil
 
 	case "pantry.export":
-		format := strings.ToLower(firstNonEmptyStr(strField(params, "format"), "csv"))
+		rawFmt := strings.ToLower(strings.TrimPrefix(firstNonEmptyStr(strField(params, "format"), "csv"), "."))
+		if rawFmt == "markdown" {
+			rawFmt = "md"
+		}
+		switch rawFmt {
+		case "csv", "tsv", "md", "xlsx":
+		default:
+			return nil, fmt.Errorf("[INVALID_ARGS] unsupported pantry.export format %q (supported: csv, tsv, md, xlsx)", rawFmt)
+		}
 		scope := tools.ExportInventory
 		if strings.EqualFold(strField(params, "scope"), "restock") {
 			scope = tools.ExportRestock
 		}
 		if p.a.p.Bridge != nil {
-			fn, data, savedPath, rowCount, err := p.a.p.Bridge.ExportPantry(scope, format, false)
+			fn, data, savedPath, rowCount, err := p.a.p.Bridge.ExportPantry(scope, rawFmt, false)
 			if err != nil {
 				return nil, err
 			}
@@ -1415,35 +1687,110 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 				Action:  prepared.Action,
 				Target:  prepared.Target,
 				Summary: fmt.Sprintf("Exported %d pantry rows (%s)", rowCount, fn),
-				Data:    map[string]any{"filename": fn, "saved_path": savedPath, "row_count": rowCount, "preview": string(data)},
+				Data:    map[string]any{"filename": fn, "format": rawFmt, "saved_path": savedPath, "row_count": rowCount, "preview": string(data)},
 			}, nil
+		}
+		if rawFmt == "xlsx" {
+			return nil, fmt.Errorf("[INVALID_ARGS] pantry.export format %q requires live desktop bridge (headless supports csv, tsv, md)", rawFmt)
 		}
 		items, metaMap, _, err := p.loadAll()
 		if err != nil {
 			return nil, err
 		}
-		var b strings.Builder
-		b.WriteString("id,label_code,name,location,catalog_no,lot_no,status,remaining_qty,qty_unit\n")
+		headers := []string{"id", "label_code", "name", "location", "catalog_no", "lot_no", "status", "remaining_qty", "qty_unit"}
+		var rows [][]string
 		for _, it := range items {
 			m := metaMap[it.ID]
-			fmt.Fprintf(&b, "%s,%s,%q,%q,%q,%q,%s,%g,%s\n", it.ID, it.LabelCode, it.Name, it.Location, m.CatalogNo, m.LotNo, it.Status, m.RemainingQty, m.QtyUnit)
+			stStr := effectivePantryItemStatus(it, m)
+			if scope == tools.ExportRestock && stStr != "low" && stStr != "exhausted" && stStr != "near_expiry" && stStr != "expired" {
+				continue
+			}
+			rows = append(rows, []string{
+				it.ID,
+				it.LabelCode,
+				it.Name,
+				it.Location,
+				m.CatalogNo,
+				m.LotNo,
+				stStr,
+				strconv.FormatFloat(m.RemainingQty, 'g', -1, 64),
+				m.QtyUnit,
+			})
 		}
+		content := formatHeadlessPantryExport(rawFmt, headers, rows)
 		outPath := strField(params, "output_path")
 		if outPath != "" {
 			abs := outPath
 			if !filepath.IsAbs(abs) {
 				abs = filepath.Join(p.a.p.vaultRoot(), abs)
 			}
-			_ = os.MkdirAll(filepath.Dir(abs), 0o755)
-			_ = os.WriteFile(abs, []byte(b.String()), 0o644)
+			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+				return nil, err
+			}
 		}
 		return &host.WorkspaceEditResult{
 			OK:      true,
 			Action:  prepared.Action,
 			Target:  prepared.Target,
-			Summary: fmt.Sprintf("Exported %d pantry rows (%s)", len(items), format),
-			Data:    map[string]any{"row_count": len(items), "format": format, "content": b.String()},
+			Summary: fmt.Sprintf("Exported %d pantry rows (%s)", len(rows), rawFmt),
+			Data:    map[string]any{"row_count": len(rows), "format": rawFmt, "content": content},
 		}, nil
 	}
 	return nil, fmt.Errorf("[UNKNOWN_ACTION] unsupported pantry action %q", prepared.Action)
+}
+
+func formatHeadlessPantryExport(format string, headers []string, rows [][]string) string {
+	switch format {
+	case "tsv":
+		var buf bytes.Buffer
+		cw := csv.NewWriter(&buf)
+		cw.Comma = '\t'
+		_ = cw.Write(headers)
+		for _, r := range rows {
+			_ = cw.Write(r)
+		}
+		cw.Flush()
+		return buf.String()
+	case "md":
+		var b strings.Builder
+		esc := func(s string) string {
+			s = strings.ReplaceAll(s, "\r\n", " ")
+			s = strings.ReplaceAll(s, "\n", " ")
+			return strings.ReplaceAll(s, "|", `\|`)
+		}
+		b.WriteByte('|')
+		for _, h := range headers {
+			b.WriteByte(' ')
+			b.WriteString(esc(h))
+			b.WriteString(" |")
+		}
+		b.WriteByte('\n')
+		b.WriteByte('|')
+		for range headers {
+			b.WriteString(" --- |")
+		}
+		b.WriteByte('\n')
+		for _, r := range rows {
+			b.WriteByte('|')
+			for _, c := range r {
+				b.WriteByte(' ')
+				b.WriteString(esc(c))
+				b.WriteString(" |")
+			}
+			b.WriteByte('\n')
+		}
+		return b.String()
+	default:
+		var buf bytes.Buffer
+		cw := csv.NewWriter(&buf)
+		_ = cw.Write(headers)
+		for _, r := range rows {
+			_ = cw.Write(r)
+		}
+		cw.Flush()
+		return buf.String()
+	}
 }

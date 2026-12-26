@@ -173,17 +173,29 @@ type RightCalcState struct {
 	MolarMass       string // g/mol
 }
 
+// BenchTimerStep describes one segmented phase (hands_on vs incubation/wait) of a timer plan.
+type BenchTimerStep struct {
+	Title       string `json:"title"`
+	DurationSec int    `json:"duration_sec"`
+	Mode        string `json:"mode,omitempty"`
+	Temp        string `json:"temp,omitempty"`
+}
+
 // BenchTimerState stores the companion drawer's lightweight standalone bench countdown timer.
 type BenchTimerState struct {
-	Initialized  bool
-	PresetMin    int
-	CustomMin    string
-	TotalSec     int
-	RemainingSec int
-	BaseRemSec   int
-	Running      bool
-	StartedAt    time.Time
-	tickQueued   bool
+	Initialized   bool
+	ID            string
+	Title         string
+	PresetMin     int
+	CustomMin     string
+	TotalSec      int
+	RemainingSec  int
+	BaseRemSec    int
+	Running       bool
+	StartedAt     time.Time
+	Steps         []BenchTimerStep
+	ActiveStepIdx int
+	tickQueued    bool
 }
 
 // WorkspacePersistState serializes the Obsidian pane tree and sidebar visibility into `.asterlab/workspace.json`.

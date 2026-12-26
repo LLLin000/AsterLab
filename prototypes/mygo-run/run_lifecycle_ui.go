@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"math"
 	"os"
 	"path/filepath"
@@ -6667,6 +6668,83 @@ func (a *app) exportDocumentMarkdown(relPath string, doc *asterdoc.Document, sel
 	}
 	_, err := a.saveExportBytes(stem+".md", "导出 Markdown 文档 (.md)", mygo.FileFilter{Name: "Markdown", Extensions: []string{"md"}}, []byte(md))
 	return err
+}
+
+func (a *app) exportDocumentHTML(relPath string, doc *asterdoc.Document, selRun *asterdoc.ScientificRun) error {
+	if doc == nil {
+		return errors.New("文档尚未解析")
+	}
+	title := docDisplayTitle(doc, relPath)
+	md := buildHumanReadableMarkdown(doc, title, selRun)
+	var body strings.Builder
+	for _, line := range strings.Split(md, "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(trimmed, "### "):
+			body.WriteString("<h3>" + html.EscapeString(strings.TrimPrefix(trimmed, "### ")) + "</h3>\n")
+		case strings.HasPrefix(trimmed, "## "):
+			body.WriteString("<h2>" + html.EscapeString(strings.TrimPrefix(trimmed, "## ")) + "</h2>\n")
+		case strings.HasPrefix(trimmed, "# "):
+			body.WriteString("<h1>" + html.EscapeString(strings.TrimPrefix(trimmed, "# ")) + "</h1>\n")
+		case trimmed == "":
+			body.WriteString("<br/>\n")
+		default:
+			body.WriteString("<p>" + html.EscapeString(line) + "</p>\n")
+		}
+	}
+	htmlDoc := fmt.Sprintf("<!doctype html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\"/><title>%s</title><style>body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;max-width:860px;margin:32px auto;padding:0 20px;line-height:1.65;color:#18181b;}h1,h2,h3{margin-top:1.4em;}</style></head><body>\n%s</body></html>\n",
+		html.EscapeString(title), body.String())
+	stem := sanitizeExportStem(title)
+	if selRun != nil {
+		stem += fmt.Sprintf("-run%d", selRun.RunNumber)
+	}
+	_, err := a.saveExportBytes(stem+".html", "导出 HTML 文档 (.html)", mygo.FileFilter{Name: "HTML", Extensions: []string{"html"}}, []byte(htmlDoc))
+	return err
+}
+
+func (a *app) exportActiveDocByFormat(format string) error {
+	fmtKey := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), "."))
+	switch fmtKey {
+	case "markdown":
+		fmtKey = "md"
+	case "word":
+		fmtKey = "docx"
+	}
+	if fmtKey == "krt" {
+		a.openKRTModal()
+		return nil
+	}
+	if a.shell == nil || a.docStore == nil || a.vault == nil {
+		return errors.New("当前实验库未就绪")
+	}
+	tab := a.shell.ActiveTab()
+	if tab == nil || tab.Kind != shell.TabFile || strings.TrimSpace(tab.FilePath) == "" {
+		return errors.New("请先打开一份 .asterml 实验文档再导出")
+	}
+	ld, err := a.docStore.Open(tab.FilePath)
+	if err != nil {
+		return err
+	}
+	if ld == nil || ld.Parsed == nil {
+		return errors.New("当前文档语法尚未闭合，请先修复后再导出")
+	}
+	var selRun *asterdoc.ScientificRun
+	if tab.Mode == shell.ModeReview {
+		selRun = a.selectedReviewRunForDesign(tab.FilePath)
+	}
+	switch fmtKey {
+	case "pdf":
+		a.startDocumentPDFExport(firstNonEmpty(tab.Title, "实验方案"), "", "", a.vault.Root, ld.Parsed)
+		return nil
+	case "docx":
+		return a.exportDocumentDocx(tab.FilePath, ld.Parsed)
+	case "md":
+		return a.exportDocumentMarkdown(tab.FilePath, ld.Parsed, selRun)
+	case "html":
+		return a.exportDocumentHTML(tab.FilePath, ld.Parsed, selRun)
+	default:
+		return fmt.Errorf("不支持的导出格式 %q（支持 krt / md / html / pdf / docx）", format)
+	}
 }
 
 type visibleFindHit struct {

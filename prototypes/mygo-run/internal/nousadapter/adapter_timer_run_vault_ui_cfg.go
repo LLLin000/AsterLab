@@ -42,13 +42,70 @@ func (t *timerAdapter) Actions() []string {
 }
 
 type canonicalBenchTimer struct {
-	PresetMin    int    `json:"presetMin"`
-	CustomMin    string `json:"customMin,omitempty"`
-	TotalSec     int    `json:"totalSec"`
-	RemainingSec int    `json:"remainingSec"`
-	BaseRemSec   int    `json:"baseRemSec"`
-	Running      bool   `json:"running"`
-	StartedAt    string `json:"startedAt,omitempty"`
+	ID            string          `json:"id,omitempty"`
+	Title         string          `json:"title,omitempty"`
+	PresetMin     int             `json:"presetMin"`
+	CustomMin     string          `json:"customMin,omitempty"`
+	TotalSec      int             `json:"totalSec"`
+	RemainingSec  int             `json:"remainingSec"`
+	BaseRemSec    int             `json:"baseRemSec"`
+	Running       bool            `json:"running"`
+	StartedAt     string          `json:"startedAt,omitempty"`
+	Steps         []TimerPlanStep `json:"steps,omitempty"`
+	ActiveStepIdx int             `json:"activeStepIdx,omitempty"`
+}
+
+func parseTimerPlanSteps(params map[string]any) []TimerPlanStep {
+	if params == nil {
+		return nil
+	}
+	if typed, ok := params["_steps"].([]TimerPlanStep); ok && len(typed) > 0 {
+		out := make([]TimerPlanStep, len(typed))
+		copy(out, typed)
+		return out
+	}
+	var rawList []any
+	for _, k := range []string{"steps", "segments", "phases"} {
+		if arr, ok := params[k].([]any); ok && len(arr) > 0 {
+			rawList = arr
+			break
+		}
+		if arr, ok := params[k].([]map[string]any); ok && len(arr) > 0 {
+			for _, m := range arr {
+				rawList = append(rawList, m)
+			}
+			break
+		}
+	}
+	if len(rawList) == 0 {
+		return nil
+	}
+	steps := make([]TimerPlanStep, 0, len(rawList))
+	for i, item := range rawList {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		sec := 0
+		if sVal, ok := floatField(m, "duration_sec", "seconds"); ok && sVal > 0 {
+			sec = int(sVal)
+		} else if mVal, ok := floatField(m, "duration_min", "minutes", "duration"); ok && mVal > 0 {
+			sec = int(mVal * 60)
+		}
+		if sec <= 0 {
+			continue
+		}
+		title := firstNonEmptyStr(strField(m, "title", "label", "name"), fmt.Sprintf("Step %d", i+1))
+		mode := strings.ToLower(strings.TrimSpace(strField(m, "mode", "kind")))
+		temp := strings.TrimSpace(strField(m, "temp", "temperature"))
+		steps = append(steps, TimerPlanStep{
+			Title:       title,
+			DurationSec: sec,
+			Mode:        mode,
+			Temp:        temp,
+		})
+	}
+	return steps
 }
 
 func canonicalBenchTimerPath(vaultRoot string) string {
@@ -118,13 +175,15 @@ func (t *timerAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 				elapsed = 0
 			}
 			timers = append(timers, TimerEntry{
-				Source:       "bench",
-				ID:           "bench-timer",
-				Title:        "Bench Countdown",
-				Status:       status,
-				Mode:         "countdown",
-				ElapsedSec:   elapsed,
-				RemainingSec: rem,
+				Source:        "bench",
+				ID:            firstNonEmptyStr(bt.ID, "bench-timer"),
+				Title:         firstNonEmptyStr(bt.Title, "Bench Countdown"),
+				Status:        status,
+				Mode:          "countdown",
+				ElapsedSec:    elapsed,
+				RemainingSec:  rem,
+				Steps:         bt.Steps,
+				ActiveStepIdx: bt.ActiveStepIdx,
 			})
 		}
 	}
@@ -161,8 +220,14 @@ func (t *timerAdapter) Prepare(_ context.Context, action string, u host.ParsedUR
 	if id == "bench" {
 		id = "bench-timer"
 	}
+	steps := parseTimerPlanSteps(params)
 	sec := 0
-	if sVal, ok := floatField(params, "duration_sec", "seconds"); ok && sVal > 0 {
+	if len(steps) > 0 {
+		// Keep segmented timer_plan phases separate (Iron Law #3: never blend hands_on + incubation).
+		// Start segment 0 directly while preserving all segments on BenchTimer.Steps.
+		sec = steps[0].DurationSec
+		payload["_steps"] = steps
+	} else if sVal, ok := floatField(params, "duration_sec", "seconds"); ok && sVal > 0 {
 		sec = int(sVal)
 	} else if mVal, ok := floatField(params, "minutes", "duration_min", "total_min"); ok && mVal > 0 {
 		sec = int(mVal * 60)
@@ -174,6 +239,9 @@ func (t *timerAdapter) Prepare(_ context.Context, action string, u host.ParsedUR
 
 	verb := strings.TrimPrefix(action, "timer.")
 	summary := fmt.Sprintf("timer.%s (%s): %s [%ds]", verb, id, title, sec)
+	if len(steps) > 0 {
+		summary = fmt.Sprintf("timer.%s (%s): %s [%d steps, step 1 = %ds]", verb, id, title, len(steps), sec)
+	}
 	return &host.WorkspaceEditPrepared{
 		Action:      action,
 		Target:      u.Raw,
@@ -189,9 +257,10 @@ func (t *timerAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPre
 	id := firstNonEmptyStr(strField(params, "_timer_id"), "bench-timer")
 	sec, _ := intField(params, "_seconds")
 	title := firstNonEmptyStr(strField(params, "_title"), "Bench Countdown")
+	steps := parseTimerPlanSteps(params)
 	verb := strings.TrimPrefix(prepared.Action, "timer.")
 
-	if t.a.p.OnTimerAction != nil {
+	if t.a.p.OnTimerPlanAction != nil || t.a.p.OnTimerAction != nil {
 		actVerb := verb
 		if verb == "set" {
 			if autoStart, _ := boolField(params, "auto_start"); autoStart {
@@ -200,12 +269,28 @@ func (t *timerAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPre
 				actVerb = "reset"
 			}
 		}
-		if err := t.a.p.OnTimerAction(actVerb, id, sec, title); err != nil {
+		if t.a.p.OnTimerPlanAction != nil {
+			if err := t.a.p.OnTimerPlanAction(actVerb, id, sec, title, steps); err != nil {
+				return nil, err
+			}
+		} else if err := t.a.p.OnTimerAction(actVerb, id, sec, title); err != nil {
 			return nil, err
 		}
 	} else {
 		bt, _ := loadCanonicalBenchTimer(t.a.p.vaultRoot())
 		now := time.Now()
+		if id != "" {
+			bt.ID = id
+		}
+		if title != "" && title != "Bench Countdown" {
+			bt.Title = title
+		} else if bt.Title == "" {
+			bt.Title = title
+		}
+		if len(steps) > 0 {
+			bt.Steps = steps
+			bt.ActiveStepIdx = 0
+		}
 		switch verb {
 		case "start":
 			if sec > 0 {
@@ -271,13 +356,18 @@ func (t *timerAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPre
 		}
 	}
 	t.a.notifyWorkspaceMutated("timer", id)
+	data := map[string]any{"id": id, "action": verb, "seconds": sec, "title": title}
+	if len(steps) > 0 {
+		data["steps"] = steps
+		data["active_step_idx"] = 0
+	}
 	return &host.WorkspaceEditResult{
 		OK:          true,
 		Action:      prepared.Action,
 		Target:      prepared.Target,
 		Summary:     prepared.Summary,
 		AffectedIDs: []string{id},
-		Data:        map[string]any{"id": id, "action": verb, "seconds": sec, "title": title},
+		Data:        data,
 	}, nil
 }
 
@@ -1087,7 +1177,9 @@ func (u *uiAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepar
 		verb := strings.TrimPrefix(prepared.Action, "ui.")
 		tgt := firstNonEmptyStr(targetURI, strField(params, "format", "target"), verb)
 		if u.a.p.OnAppAction != nil {
-			_ = u.a.p.OnAppAction(verb, tgt, params)
+			if err := u.a.p.OnAppAction(verb, tgt, params); err != nil {
+				return nil, err
+			}
 		}
 		return &host.WorkspaceEditResult{OK: true, Action: prepared.Action, Target: prepared.Target, Summary: prepared.Summary}, nil
 	}

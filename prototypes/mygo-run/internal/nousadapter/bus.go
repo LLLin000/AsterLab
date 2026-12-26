@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"asterlab-mygo-prototype/internal/labio"
+	"asterlab-mygo-prototype/internal/reagent"
 	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/scicamera"
 	"asterlab-mygo-prototype/internal/tools"
@@ -72,6 +75,7 @@ type WorkspaceBridge interface {
 	DeletePantryBox(boxID string) error
 	PlacePantryInBoxSlots(itemID, boxID string, slots []string, appendSlot bool) error
 	MovePantryBoxSlot(itemID, boxID, fromSlot, toSlot string) error
+	RemovePantryBoxSlots(itemID, boxID string, slots []string) ([]string, error)
 	SelectedPantryIDs() []string
 	SelectPantryIDs(ids []string)
 	ExportPantry(scope tools.PantryExportScope, format string, selectedOnly bool) (filename string, data []byte, savedPath string, rowCount int, err error)
@@ -381,25 +385,566 @@ func canonicalPantryPath(vaultRoot string) string {
 	return filepath.Join(vaultRoot, ".asterlab", "pantry.jsonl")
 }
 
-func loadCanonicalPantryStore(vaultRoot string) (canonicalPantryStore, error) {
-	st := canonicalPantryStore{
+func canonicalPantryCacheKey(path string) string {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
+}
+
+func emptyCanonicalPantryStore() canonicalPantryStore {
+	return canonicalPantryStore{
 		Items:    []runs.PantryItem{},
 		Meta:     map[string]tools.PantryItemMeta{},
 		Boxes:    []tools.PantryBox{},
 		Vivarium: []tools.VivariumCage{},
 	}
-	raw, err := os.ReadFile(canonicalPantryPath(vaultRoot))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return st, nil
+}
+
+const maxPantrySnapshotCacheEntries = 32
+
+type canonicalMetaRec struct {
+	Type string               `json:"type"`
+	ID   string               `json:"id"`
+	Meta tools.PantryItemMeta `json:"meta"`
+}
+
+func isEmptyCanonicalPantryMeta(m tools.PantryItemMeta) bool {
+	return m.ItemType == "" &&
+		m.SampleKind == "" &&
+		m.Passage == "" &&
+		m.FrozenOn == "" &&
+		m.CryoMedium == "" &&
+		m.Concentration == "" &&
+		m.Operator == "" &&
+		m.VesselID == "" &&
+		m.CustomStickerRel == "" &&
+		m.CatalogNo == "" &&
+		m.LotNo == "" &&
+		m.VolumeNote == "" &&
+		m.ProductURL == "" &&
+		m.Notes == "" &&
+		len(m.Manuals) == 0 &&
+		m.BoxID == "" &&
+		m.BoxSlot == "" &&
+		len(m.BoxSlots) == 0 &&
+		m.RemainingQty == 0 &&
+		m.QtyUnit == "" &&
+		m.LowStockThreshold == 0 &&
+		m.ExpiresOn == "" &&
+		m.RestockBy == "" &&
+		len(m.StockLedger) == 0
+}
+
+type pantrySnapshotEntry struct {
+	modTimeUnixNano int64
+	size            int64
+	derivedYear     int
+	derivedMonth    time.Month
+	derivedDay      int
+	insertedSeq     uint64
+	deltaLines      int
+	endsWithNL      bool
+	store           canonicalPantryStore
+	metaDelta       map[string]*tools.PantryItemMeta // nil value means deleted; lazily merged into store.Meta on full read
+	itemsByID       map[string]int
+	boxesByID       map[string]int
+	vivByID         map[string]int
+}
+
+func (e *pantrySnapshotEntry) metaForID(id string) (tools.PantryItemMeta, bool) {
+	if len(e.metaDelta) > 0 {
+		if ptr, ok := e.metaDelta[id]; ok {
+			if ptr == nil {
+				return tools.PantryItemMeta{}, false
+			}
+			return *ptr, true
 		}
-		return st, err
 	}
+	m, ok := e.store.Meta[id]
+	return m, ok
+}
+
+func (e *pantrySnapshotEntry) materializeMeta() canonicalPantryStore {
+	if len(e.metaDelta) == 0 {
+		return e.store
+	}
+	nextMeta := make(map[string]tools.PantryItemMeta, len(e.store.Meta)+len(e.metaDelta))
+	for k, v := range e.store.Meta {
+		nextMeta[k] = v
+	}
+	for id, ptr := range e.metaDelta {
+		if ptr == nil || isEmptyCanonicalPantryMeta(*ptr) {
+			delete(nextMeta, id)
+		} else {
+			nextMeta[id] = *ptr
+		}
+	}
+	st := e.store
+	st.Meta = nextMeta
+	return st
+}
+
+func buildCanonicalIndices(st canonicalPantryStore) (map[string]int, map[string]int, map[string]int) {
+	itemsByID := make(map[string]int, len(st.Items))
+	for i, it := range st.Items {
+		itemsByID[it.ID] = i
+	}
+	boxesByID := make(map[string]int, len(st.Boxes))
+	for i, bx := range st.Boxes {
+		boxesByID[bx.ID] = i
+	}
+	vivByID := make(map[string]int, len(st.Vivarium))
+	for i, cg := range st.Vivarium {
+		vivByID[cg.ID] = i
+	}
+	return itemsByID, boxesByID, vivByID
+}
+
+// pantrySnapshotCache caches parsed canonical `pantry.jsonl` snapshots keyed by
+// normalized file path and validated against (ModTime().UnixNano(), Size()) plus
+// the local calendar date used for derived expiry status.
+type pantrySnapshotCache struct {
+	mu       sync.RWMutex
+	saveMu   sync.Mutex
+	writeGen uint64
+	seq      uint64
+	entries  map[string]pantrySnapshotEntry
+}
+
+func newPantrySnapshotCache() *pantrySnapshotCache {
+	return &pantrySnapshotCache{
+		entries: make(map[string]pantrySnapshotEntry),
+	}
+}
+
+var canonicalPantryCache = newPantrySnapshotCache()
+
+func (c *pantrySnapshotCache) get(key string, fi os.FileInfo, now time.Time) (canonicalPantryStore, uint64, bool) {
+	ent, gen, ok := c.getEntry(key, fi, now)
+	if !ok {
+		return canonicalPantryStore{}, gen, false
+	}
+	if len(ent.metaDelta) == 0 {
+		return ent.store, gen, true
+	}
+	// Lazily materialize pending metaDelta once on full read and store back if unchanged.
+	st := ent.materializeMeta()
+	c.mu.Lock()
+	if cur, exists := c.entries[key]; exists && c.writeGen == gen && len(cur.metaDelta) > 0 {
+		cur.store = st
+		cur.metaDelta = nil
+		c.entries[key] = cur
+	}
+	c.mu.Unlock()
+	return st, gen, true
+}
+
+func (c *pantrySnapshotCache) getEntry(key string, fi os.FileInfo, now time.Time) (pantrySnapshotEntry, uint64, bool) {
+	y, m, d := now.Date()
+	c.mu.RLock()
+	gen := c.writeGen
+	entry, ok := c.entries[key]
+	c.mu.RUnlock()
+	if ok &&
+		entry.modTimeUnixNano == fi.ModTime().UnixNano() &&
+		entry.size == fi.Size() &&
+		entry.derivedYear == y &&
+		entry.derivedMonth == m &&
+		entry.derivedDay == d {
+		return entry, gen, true
+	}
+	return pantrySnapshotEntry{}, gen, false
+}
+
+func (c *pantrySnapshotCache) hasKey(key string) bool {
+	c.mu.RLock()
+	_, ok := c.entries[key]
+	c.mu.RUnlock()
+	return ok
+}
+
+func (c *pantrySnapshotCache) invalidate(key string) {
+	c.mu.Lock()
+	c.writeGen++
+	delete(c.entries, key)
+	c.mu.Unlock()
+}
+
+func (c *pantrySnapshotCache) putIfUnchanged(key string, expectedGen uint64, fi os.FileInfo, now time.Time, st canonicalPantryStore, deltaLines int, endsWithNL bool) {
+	y, m, d := now.Date()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.writeGen != expectedGen {
+		return
+	}
+	itemsByID, boxesByID, vivByID := buildCanonicalIndices(st)
+	c.putEntryLocked(key, pantrySnapshotEntry{
+		modTimeUnixNano: fi.ModTime().UnixNano(),
+		size:            fi.Size(),
+		derivedYear:     y,
+		derivedMonth:    m,
+		derivedDay:      d,
+		deltaLines:      deltaLines,
+		endsWithNL:      endsWithNL,
+		store:           st,
+		itemsByID:       itemsByID,
+		boxesByID:       boxesByID,
+		vivByID:         vivByID,
+	})
+}
+
+func (c *pantrySnapshotCache) putAfterSave(key string, fi os.FileInfo, statErr error, now time.Time, st canonicalPantryStore) {
+	y, m, d := now.Date()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writeGen++
+	if statErr != nil {
+		delete(c.entries, key)
+		return
+	}
+	itemsByID, boxesByID, vivByID := buildCanonicalIndices(st)
+	c.putEntryLocked(key, pantrySnapshotEntry{
+		modTimeUnixNano: fi.ModTime().UnixNano(),
+		size:            fi.Size(),
+		derivedYear:     y,
+		derivedMonth:    m,
+		derivedDay:      d,
+		deltaLines:      0,
+		endsWithNL:      true,
+		store:           st,
+		itemsByID:       itemsByID,
+		boxesByID:       boxesByID,
+		vivByID:         vivByID,
+	})
+}
+
+func (c *pantrySnapshotCache) putEntryAfterDelta(key string, fi os.FileInfo, statErr error, ent pantrySnapshotEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writeGen++
+	if statErr != nil || fi == nil {
+		delete(c.entries, key)
+		return
+	}
+	ent.modTimeUnixNano = fi.ModTime().UnixNano()
+	ent.size = fi.Size()
+	c.putEntryLocked(key, ent)
+}
+
+func (c *pantrySnapshotCache) putEntryLocked(key string, ent pantrySnapshotEntry) {
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= maxPantrySnapshotCacheEntries {
+		var oldestKey string
+		var oldestSeq uint64
+		first := true
+		for k, cur := range c.entries {
+			if first || cur.insertedSeq < oldestSeq {
+				oldestKey = k
+				oldestSeq = cur.insertedSeq
+				first = false
+			}
+		}
+		if oldestKey != "" {
+			delete(c.entries, oldestKey)
+		}
+	}
+	c.seq++
+	ent.insertedSeq = c.seq
+	c.entries[key] = ent
+}
+
+func cloneUint32Ptr(p *uint32) *uint32 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneInt64Ptr(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func clonePantryItem(it runs.PantryItem) runs.PantryItem {
+	it.ShelfLifeDays = cloneUint32Ptr(it.ShelfLifeDays)
+	it.OpenedShelfLifeDays = cloneUint32Ptr(it.OpenedShelfLifeDays)
+	it.DaysRemaining = cloneInt64Ptr(it.DaysRemaining)
+	return it
+}
+
+func clonePantryItemMeta(m tools.PantryItemMeta) tools.PantryItemMeta {
+	if len(m.Manuals) > 0 {
+		m.Manuals = append([]tools.PantryManual(nil), m.Manuals...)
+	} else {
+		m.Manuals = nil
+	}
+	if len(m.BoxSlots) > 0 {
+		m.BoxSlots = append([]string(nil), m.BoxSlots...)
+	} else {
+		m.BoxSlots = nil
+	}
+	if len(m.StockLedger) > 0 {
+		m.StockLedger = append([]reagent.StockTx(nil), m.StockLedger...)
+	} else {
+		m.StockLedger = nil
+	}
+	return m
+}
+
+func cloneVivariumCage(cg tools.VivariumCage) tools.VivariumCage {
+	if len(cg.WeightHistory) > 0 {
+		cg.WeightHistory = append([]tools.WeightEntry(nil), cg.WeightHistory...)
+	} else {
+		cg.WeightHistory = nil
+	}
+	if len(cg.Milestones) > 0 {
+		cg.Milestones = append([]vivarium.Milestone(nil), cg.Milestones...)
+	} else {
+		cg.Milestones = nil
+	}
+	if len(cg.IndividualWeights) > 0 {
+		cg.IndividualWeights = append([]vivarium.IndividualWeight(nil), cg.IndividualWeights...)
+	} else {
+		cg.IndividualWeights = nil
+	}
+	if len(cg.HarvestRefs) > 0 {
+		cg.HarvestRefs = append([]vivarium.HarvestCryoRef(nil), cg.HarvestRefs...)
+	} else {
+		cg.HarvestRefs = nil
+	}
+	if len(cg.Attritions) > 0 {
+		cg.Attritions = append([]vivarium.AttritionRecord(nil), cg.Attritions...)
+	} else {
+		cg.Attritions = nil
+	}
+	return cg
+}
+
+func cloneCanonicalPantryStore(src canonicalPantryStore) canonicalPantryStore {
+	dst := canonicalPantryStore{
+		Items:    make([]runs.PantryItem, len(src.Items)),
+		Meta:     make(map[string]tools.PantryItemMeta, len(src.Meta)),
+		Boxes:    make([]tools.PantryBox, len(src.Boxes)),
+		Vivarium: make([]tools.VivariumCage, len(src.Vivarium)),
+	}
+	for i, it := range src.Items {
+		dst.Items[i] = clonePantryItem(it)
+	}
+	for k, m := range src.Meta {
+		dst.Meta[k] = clonePantryItemMeta(m)
+	}
+	copy(dst.Boxes, src.Boxes)
+	for i, cg := range src.Vivarium {
+		dst.Vivarium[i] = cloneVivariumCage(cg)
+	}
+	return dst
+}
+
+// normalizeCanonicalPantryStore produces an immutable, deeply-cloned snapshot
+// matching the exact deduplication and derived-status semantics of parsing
+// `pantry.jsonl` from disk.
+func normalizeCanonicalPantryStore(src canonicalPantryStore, now time.Time) canonicalPantryStore {
+	dst := canonicalPantryStore{
+		Items:    make([]runs.PantryItem, 0, len(src.Items)),
+		Meta:     make(map[string]tools.PantryItemMeta, len(src.Meta)),
+		Boxes:    make([]tools.PantryBox, 0, len(src.Boxes)),
+		Vivarium: make([]tools.VivariumCage, 0, len(src.Vivarium)),
+	}
+
+	boxIdx := make(map[string]int, len(src.Boxes))
+	for _, bx := range src.Boxes {
+		if strings.TrimSpace(bx.ID) == "" {
+			continue
+		}
+		if i, ok := boxIdx[bx.ID]; ok {
+			dst.Boxes[i] = bx
+		} else {
+			boxIdx[bx.ID] = len(dst.Boxes)
+			dst.Boxes = append(dst.Boxes, bx)
+		}
+	}
+
+	itemIdx := make(map[string]int, len(src.Items))
+	for _, it := range src.Items {
+		if strings.TrimSpace(it.ID) == "" {
+			continue
+		}
+		persisted := runs.PantryItem{
+			ID:                  it.ID,
+			LabelCode:           it.LabelCode,
+			ProjectID:           it.ProjectID,
+			Name:                it.Name,
+			Location:            it.Location,
+			PurchasedOn:         it.PurchasedOn,
+			OpenedOn:            it.OpenedOn,
+			ShelfLifeDays:       cloneUint32Ptr(it.ShelfLifeDays),
+			OpenedShelfLifeDays: cloneUint32Ptr(it.OpenedShelfLifeDays),
+			Exhausted:           it.Exhausted,
+			Revision:            it.Revision,
+			CreatedAt:           it.CreatedAt,
+			UpdatedAt:           it.UpdatedAt,
+		}
+		derived := derivePantryItemStatus(persisted, now)
+		if i, ok := itemIdx[it.ID]; ok {
+			dst.Items[i] = derived
+		} else {
+			itemIdx[it.ID] = len(dst.Items)
+			dst.Items = append(dst.Items, derived)
+		}
+	}
+
+	for id, m := range src.Meta {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		dst.Meta[id] = clonePantryItemMeta(m)
+	}
+
+	vivIdx := make(map[string]int, len(src.Vivarium))
+	for _, cg := range src.Vivarium {
+		if strings.TrimSpace(cg.ID) == "" {
+			continue
+		}
+		cloned := cloneVivariumCage(cg)
+		if i, ok := vivIdx[cg.ID]; ok {
+			dst.Vivarium[i] = cloned
+		} else {
+			vivIdx[cg.ID] = len(dst.Vivarium)
+			dst.Vivarium = append(dst.Vivarium, cloned)
+		}
+	}
+
+	return dst
+}
+
+func peekCanonicalJSONLType(line []byte) (string, bool) {
+	n := len(line)
+	i := 0
+	for i < n && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n') {
+		i++
+	}
+	if i >= n || line[i] != '{' {
+		return "", false
+	}
+	i++
+	depth := 1
+	inStr := false
+	expectKey := true
+	for i < n {
+		c := line[i]
+		if inStr {
+			if c == '\\' {
+				i += 2
+				continue
+			}
+			if c == '"' {
+				inStr = false
+			}
+			i++
+			continue
+		}
+		switch c {
+		case ' ', '\t', '\r', '\n':
+			i++
+		case '{', '[':
+			depth++
+			expectKey = (c == '{')
+			i++
+		case '}', ']':
+			depth--
+			if depth <= 0 {
+				return "", true
+			}
+			expectKey = false
+			i++
+		case ',':
+			if depth == 1 {
+				expectKey = true
+			}
+			i++
+		case '"':
+			if depth == 1 && expectKey {
+				start := i + 1
+				j := start
+				escaped := false
+				for j < n {
+					if line[j] == '\\' {
+						escaped = true
+						j += 2
+						continue
+					}
+					if line[j] == '"' {
+						break
+					}
+					j++
+				}
+				if j >= n {
+					return "", false
+				}
+				key := line[start:j]
+				i = j + 1
+				expectKey = false
+				if !escaped && len(key) == 4 && string(key) == "type" {
+					for i < n && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n') {
+						i++
+					}
+					if i >= n || line[i] != ':' {
+						return "", false
+					}
+					i++
+					for i < n && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n') {
+						i++
+					}
+					if i >= n || line[i] != '"' {
+						return "", false
+					}
+					vStart := i + 1
+					vEnd := vStart
+					for vEnd < n {
+						if line[vEnd] == '\\' {
+							return "", false
+						}
+						if line[vEnd] == '"' {
+							break
+						}
+						vEnd++
+					}
+					if vEnd >= n {
+						return "", false
+					}
+					return string(line[vStart:vEnd]), true
+				}
+			} else {
+				inStr = true
+				i++
+			}
+		default:
+			i++
+		}
+	}
+	return "", false
+}
+
+func parseCanonicalPantryBytes(raw []byte, now time.Time) canonicalPantryStore {
+	st, _ := parseCanonicalPantryBytesWithStats(raw, now)
+	return st
+}
+
+func parseCanonicalPantryBytesWithStats(raw []byte, now time.Time) (canonicalPantryStore, int) {
+	st := emptyCanonicalPantryStore()
 	raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
 	itemsByID := map[string]runs.PantryItem{}
 	boxesByID := map[string]tools.PantryBox{}
 	vivByID := map[string]tools.VivariumCage{}
 	var itemOrder, boxOrder, vivOrder []string
+	dataLines := 0
 
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	sc.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
@@ -408,16 +953,21 @@ func loadCanonicalPantryStore(vaultRoot string) (canonicalPantryStore, error) {
 		if len(line) == 0 || line[0] == '#' {
 			continue
 		}
-		var probe struct {
-			Type string `json:"type"`
+		recType, ok := peekCanonicalJSONLType(line)
+		if !ok {
+			var probe struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(line, &probe) != nil {
+				continue
+			}
+			recType = probe.Type
 		}
-		if json.Unmarshal(line, &probe) != nil {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(probe.Type)) {
+		switch strings.ToLower(strings.TrimSpace(recType)) {
 		case "schema":
 			continue
 		case "box":
+			dataLines++
 			var br canonicalBoxRec
 			if json.Unmarshal(line, &br) != nil || strings.TrimSpace(br.ID) == "" {
 				continue
@@ -438,6 +988,7 @@ func loadCanonicalPantryStore(vaultRoot string) (canonicalPantryStore, error) {
 				Notes:    br.Notes,
 			}
 		case "vivarium":
+			dataLines++
 			var vr canonicalVivariumRec
 			if json.Unmarshal(line, &vr) != nil || strings.TrimSpace(vr.ID) == "" {
 				continue
@@ -447,14 +998,20 @@ func loadCanonicalPantryStore(vaultRoot string) (canonicalPantryStore, error) {
 			}
 			vivByID[vr.ID] = vr.VivariumCage
 		case "meta":
+			dataLines++
 			var mr struct {
 				ID   string               `json:"id"`
 				Meta tools.PantryItemMeta `json:"meta"`
 			}
 			if json.Unmarshal(line, &mr) == nil && strings.TrimSpace(mr.ID) != "" {
-				st.Meta[mr.ID] = mr.Meta
+				if isEmptyCanonicalPantryMeta(mr.Meta) {
+					delete(st.Meta, mr.ID)
+				} else {
+					st.Meta[mr.ID] = mr.Meta
+				}
 			}
 		case "reagent", "item", "":
+			dataLines++
 			var rr canonicalReagentRec
 			if json.Unmarshal(line, &rr) != nil || strings.TrimSpace(rr.ID) == "" {
 				continue
@@ -477,9 +1034,13 @@ func loadCanonicalPantryStore(vaultRoot string) (canonicalPantryStore, error) {
 				CreatedAt:           rr.CreatedAt,
 				UpdatedAt:           rr.UpdatedAt,
 			}
-			itemsByID[rr.ID] = derivePantryItemStatus(it, time.Now())
+			itemsByID[rr.ID] = derivePantryItemStatus(it, now)
 			if rr.Meta != nil {
-				st.Meta[rr.ID] = *rr.Meta
+				if isEmptyCanonicalPantryMeta(*rr.Meta) {
+					delete(st.Meta, rr.ID)
+				} else {
+					st.Meta[rr.ID] = *rr.Meta
+				}
 			}
 		}
 	}
@@ -492,11 +1053,75 @@ func loadCanonicalPantryStore(vaultRoot string) (canonicalPantryStore, error) {
 	for _, id := range vivOrder {
 		st.Vivarium = append(st.Vivarium, vivByID[id])
 	}
-	return st, nil
+	uniqueRecords := len(st.Items) + len(st.Boxes) + len(st.Vivarium)
+	deltaLines := dataLines - uniqueRecords
+	if deltaLines < 0 {
+		deltaLines = 0
+	}
+	return st, deltaLines
 }
 
-func saveCanonicalPantryStore(vaultRoot string, st canonicalPantryStore) error {
+// loadCanonicalPantryStoreReadOnly returns the cached immutable snapshot of
+// `<vaultRoot>/.asterlab/pantry.jsonl` validated by (ModTime().UnixNano(), Size()).
+// Callers MUST NOT mutate the returned slices, maps, or nested slices/pointers.
+func loadCanonicalPantryStoreReadOnly(vaultRoot string) (canonicalPantryStore, error) {
 	path := canonicalPantryPath(vaultRoot)
+	key := canonicalPantryCacheKey(path)
+	fi, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			if canonicalPantryCache.hasKey(key) {
+				canonicalPantryCache.invalidate(key)
+			}
+			return emptyCanonicalPantryStore(), nil
+		}
+		return emptyCanonicalPantryStore(), err
+	}
+
+	now := time.Now()
+	if snap, gen, ok := canonicalPantryCache.get(key, fi, now); ok {
+		return snap, nil
+	} else {
+		f, openErr := os.Open(path)
+		if openErr != nil {
+			if os.IsNotExist(openErr) {
+				if canonicalPantryCache.hasKey(key) {
+					canonicalPantryCache.invalidate(key)
+				}
+				return emptyCanonicalPantryStore(), nil
+			}
+			return emptyCanonicalPantryStore(), openErr
+		}
+		readFi, statErr := f.Stat()
+		raw, readErr := io.ReadAll(f)
+		_ = f.Close()
+		if statErr != nil {
+			return emptyCanonicalPantryStore(), statErr
+		}
+		if readErr != nil {
+			return emptyCanonicalPantryStore(), readErr
+		}
+		now = time.Now()
+		st, deltaLines := parseCanonicalPantryBytesWithStats(raw, now)
+		endsWithNL := len(raw) == 0 || raw[len(raw)-1] == '\n'
+		canonicalPantryCache.putIfUnchanged(key, gen, readFi, now, st, deltaLines, endsWithNL)
+		return st, nil
+	}
+}
+
+// loadCanonicalPantryStore returns a defensive clone of the cached canonical
+// `pantry.jsonl` snapshot so mutating callers can safely edit slices/maps in place.
+func loadCanonicalPantryStore(vaultRoot string) (canonicalPantryStore, error) {
+	st, err := loadCanonicalPantryStoreReadOnly(vaultRoot)
+	if err != nil {
+		return emptyCanonicalPantryStore(), err
+	}
+	return cloneCanonicalPantryStore(st), nil
+}
+
+// saveCanonicalPantryStoreLocked atomically writes the full canonical pantry.jsonl
+// and refreshes canonicalPantryCache. Caller MUST hold canonicalPantryCache.saveMu.
+func saveCanonicalPantryStoreLocked(path, key string, st canonicalPantryStore) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -533,7 +1158,7 @@ func saveCanonicalPantryStore(vaultRoot string, st canonicalPantryStore) error {
 	seenMeta := map[string]bool{}
 	for _, it := range st.Items {
 		var metaPtr *tools.PantryItemMeta
-		if m, ok := st.Meta[it.ID]; ok {
+		if m, ok := st.Meta[it.ID]; ok && !isEmptyCanonicalPantryMeta(m) {
 			mc := m
 			metaPtr = &mc
 			seenMeta[it.ID] = true
@@ -559,14 +1184,10 @@ func saveCanonicalPantryStore(vaultRoot string, st canonicalPantryStore) error {
 		}
 	}
 	for id, m := range st.Meta {
-		if seenMeta[id] {
+		if seenMeta[id] || isEmptyCanonicalPantryMeta(m) {
 			continue
 		}
-		if err := writeLine(struct {
-			Type string               `json:"type"`
-			ID   string               `json:"id"`
-			Meta tools.PantryItemMeta `json:"meta"`
-		}{Type: "meta", ID: id, Meta: m}); err != nil {
+		if err := writeLine(canonicalMetaRec{Type: "meta", ID: id, Meta: m}); err != nil {
 			return err
 		}
 	}
@@ -575,15 +1196,360 @@ func saveCanonicalPantryStore(vaultRoot string, st canonicalPantryStore) error {
 			return err
 		}
 	}
+
+	now := time.Now()
+	cachedSnap := normalizeCanonicalPantryStore(st, now)
+
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
+		canonicalPantryCache.invalidate(key)
 		return err
 	}
+	fi, statErr := os.Stat(path)
+	canonicalPantryCache.putAfterSave(key, fi, statErr, now, cachedSnap)
 	return nil
+}
+
+func saveCanonicalPantryStore(vaultRoot string, st canonicalPantryStore) error {
+	path := canonicalPantryPath(vaultRoot)
+	key := canonicalPantryCacheKey(path)
+	canonicalPantryCache.saveMu.Lock()
+	defer canonicalPantryCache.saveMu.Unlock()
+	return saveCanonicalPantryStoreLocked(path, key, st)
+}
+
+// canonicalPantryDelta describes a targeted set of record upserts (boxes,
+// reagents, meta, vivarium cages) to persist in O(1) via append-only JSONL.
+type canonicalPantryDelta struct {
+	UpsertBoxes []tools.PantryBox
+	UpsertItems []runs.PantryItem
+	UpsertMeta  map[string]tools.PantryItemMeta // empty meta deletes key
+	UpsertCages []tools.VivariumCage
+}
+
+// appendCanonicalPantryDelta appends only the mutated records to
+// `<vaultRoot>/.asterlab/pantry.jsonl` in O(1) time, updates
+// canonicalPantryCache coherently using copy-on-write on touched collections
+// only, and compacts atomically only when deltaLines > max(64, totalRecords).
+func appendCanonicalPantryDelta(vaultRoot string, delta canonicalPantryDelta) error {
+	if len(delta.UpsertBoxes) == 0 && len(delta.UpsertItems) == 0 && len(delta.UpsertMeta) == 0 && len(delta.UpsertCages) == 0 {
+		return nil
+	}
+	path := canonicalPantryPath(vaultRoot)
+	key := canonicalPantryCacheKey(path)
+
+	canonicalPantryCache.saveMu.Lock()
+	defer canonicalPantryCache.saveMu.Unlock()
+
+	now := time.Now()
+	fi, statErr := os.Stat(path)
+	if statErr != nil {
+		if !os.IsNotExist(statErr) {
+			return statErr
+		}
+		// File does not exist yet: materialize initial canonical store with schema header.
+		st := emptyCanonicalPantryStore()
+		for _, bx := range delta.UpsertBoxes {
+			st.Boxes = append(st.Boxes, bx)
+		}
+		for _, it := range delta.UpsertItems {
+			st.Items = append(st.Items, derivePantryItemStatus(clonePantryItem(it), now))
+		}
+		for id, m := range delta.UpsertMeta {
+			if !isEmptyCanonicalPantryMeta(m) {
+				st.Meta[id] = clonePantryItemMeta(m)
+			}
+		}
+		for _, cg := range delta.UpsertCages {
+			st.Vivarium = append(st.Vivarium, cloneVivariumCage(cg))
+		}
+		return saveCanonicalPantryStoreLocked(path, key, st)
+	}
+
+	ent, _, ok := canonicalPantryCache.getEntry(key, fi, now)
+	if !ok {
+		raw, rErr := os.ReadFile(path)
+		if rErr != nil {
+			return rErr
+		}
+		parsed, dLines := parseCanonicalPantryBytesWithStats(raw, now)
+		itemsByID, boxesByID, vivByID := buildCanonicalIndices(parsed)
+		y, m, d := now.Date()
+		ent = pantrySnapshotEntry{
+			modTimeUnixNano: fi.ModTime().UnixNano(),
+			size:            fi.Size(),
+			derivedYear:     y,
+			derivedMonth:    m,
+			derivedDay:      d,
+			deltaLines:      dLines,
+			endsWithNL:      len(raw) == 0 || raw[len(raw)-1] == '\n',
+			store:           parsed,
+			itemsByID:       itemsByID,
+			boxesByID:       boxesByID,
+			vivByID:         vivByID,
+		}
+	}
+
+	var buf bytes.Buffer
+	if !ent.endsWithNL && ent.size > 0 {
+		buf.WriteByte('\n')
+	}
+	linesAppended := 0
+	writeLine := func(v any) error {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		buf.Write(b)
+		buf.WriteByte('\n')
+		linesAppended++
+		return nil
+	}
+
+	for _, bx := range delta.UpsertBoxes {
+		if err := writeLine(canonicalBoxRec{
+			Type:     "box",
+			ID:       bx.ID,
+			Name:     bx.Name,
+			Kind:     bx.Kind,
+			ZoneKey:  bx.ZoneKey,
+			Canister: bx.Canister,
+			Rack:     bx.Rack,
+			ShelfPos: bx.ShelfPos,
+			Rows:     bx.Rows,
+			Cols:     bx.Cols,
+			Notes:    bx.Notes,
+		}); err != nil {
+			return err
+		}
+	}
+
+	emittedMeta := make(map[string]bool, len(delta.UpsertItems))
+	for _, it := range delta.UpsertItems {
+		var metaPtr *tools.PantryItemMeta
+		if m, hasNew := delta.UpsertMeta[it.ID]; hasNew {
+			if !isEmptyCanonicalPantryMeta(m) {
+				mc := m
+				metaPtr = &mc
+				emittedMeta[it.ID] = true
+			}
+		} else if curM, hasCur := ent.metaForID(it.ID); hasCur && !isEmptyCanonicalPantryMeta(curM) {
+			mc := curM
+			metaPtr = &mc
+		}
+		if err := writeLine(canonicalReagentRec{
+			Type:                "reagent",
+			ID:                  it.ID,
+			LabelCode:           it.LabelCode,
+			ProjectID:           it.ProjectID,
+			Name:                it.Name,
+			Location:            it.Location,
+			PurchasedOn:         it.PurchasedOn,
+			OpenedOn:            it.OpenedOn,
+			ShelfLifeDays:       it.ShelfLifeDays,
+			OpenedShelfLifeDays: it.OpenedShelfLifeDays,
+			Exhausted:           it.Exhausted,
+			Revision:            it.Revision,
+			CreatedAt:           it.CreatedAt,
+			UpdatedAt:           it.UpdatedAt,
+			Meta:                metaPtr,
+		}); err != nil {
+			return err
+		}
+	}
+
+	if len(delta.UpsertMeta) > 0 {
+		metaIDs := make([]string, 0, len(delta.UpsertMeta))
+		for id := range delta.UpsertMeta {
+			if !emittedMeta[id] {
+				metaIDs = append(metaIDs, id)
+			}
+		}
+		sort.Strings(metaIDs)
+		for _, id := range metaIDs {
+			if err := writeLine(canonicalMetaRec{
+				Type: "meta",
+				ID:   id,
+				Meta: delta.UpsertMeta[id],
+			}); err != nil {
+				return err
+			}
+		}
+	}
+
+	for _, cg := range delta.UpsertCages {
+		if err := writeLine(canonicalVivariumRec{Type: "vivarium", VivariumCage: cg}); err != nil {
+			return err
+		}
+	}
+
+	if linesAppended == 0 {
+		return nil
+	}
+
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, wErr := f.Write(buf.Bytes())
+	var postFi os.FileInfo
+	var postStatErr error
+	if wErr == nil {
+		postFi, postStatErr = f.Stat()
+	}
+	cErr := f.Close()
+	if wErr != nil {
+		canonicalPantryCache.invalidate(key)
+		return wErr
+	}
+	if cErr != nil {
+		canonicalPantryCache.invalidate(key)
+		return cErr
+	}
+
+	// Copy-on-write ONLY the collections touched by this delta so concurrent
+	// readers holding prior immutable snapshots never race while untouched
+	// collections stay zero-copy.
+	nextEnt := ent
+	nextEnt.deltaLines = ent.deltaLines + linesAppended
+	nextEnt.endsWithNL = true
+	y, m, d := now.Date()
+	nextEnt.derivedYear = y
+	nextEnt.derivedMonth = m
+	nextEnt.derivedDay = d
+
+	if len(delta.UpsertBoxes) > 0 {
+		nextBoxes := append([]tools.PantryBox(nil), ent.store.Boxes...)
+		nextIdx := make(map[string]int, len(ent.boxesByID)+len(delta.UpsertBoxes))
+		for k, v := range ent.boxesByID {
+			nextIdx[k] = v
+		}
+		for _, bx := range delta.UpsertBoxes {
+			if idx, exists := nextIdx[bx.ID]; exists {
+				nextBoxes[idx] = bx
+			} else {
+				nextIdx[bx.ID] = len(nextBoxes)
+				nextBoxes = append(nextBoxes, bx)
+			}
+		}
+		nextEnt.store.Boxes = nextBoxes
+		nextEnt.boxesByID = nextIdx
+	}
+
+	if len(delta.UpsertItems) > 0 {
+		nextItems := append([]runs.PantryItem(nil), ent.store.Items...)
+		nextIdx := make(map[string]int, len(ent.itemsByID)+len(delta.UpsertItems))
+		for k, v := range ent.itemsByID {
+			nextIdx[k] = v
+		}
+		for _, it := range delta.UpsertItems {
+			derived := derivePantryItemStatus(clonePantryItem(it), now)
+			if idx, exists := nextIdx[derived.ID]; exists {
+				nextItems[idx] = derived
+			} else {
+				nextIdx[derived.ID] = len(nextItems)
+				nextItems = append(nextItems, derived)
+			}
+		}
+		nextEnt.store.Items = nextItems
+		nextEnt.itemsByID = nextIdx
+	}
+
+	if len(delta.UpsertMeta) > 0 {
+		// O(1) pointer-overlay update: avoids copying all 2,000+ PantryItemMeta structs
+		// (which are >128B and heap-allocated per map entry in Go's map runtime).
+		nextDelta := make(map[string]*tools.PantryItemMeta, len(ent.metaDelta)+len(delta.UpsertMeta))
+		for k, v := range ent.metaDelta {
+			nextDelta[k] = v
+		}
+		for id, meta := range delta.UpsertMeta {
+			if isEmptyCanonicalPantryMeta(meta) {
+				nextDelta[id] = nil
+			} else {
+				mc := clonePantryItemMeta(meta)
+				nextDelta[id] = &mc
+			}
+		}
+		nextEnt.metaDelta = nextDelta
+	}
+
+	if len(delta.UpsertCages) > 0 {
+		nextViv := append([]tools.VivariumCage(nil), ent.store.Vivarium...)
+		nextIdx := make(map[string]int, len(ent.vivByID)+len(delta.UpsertCages))
+		for k, v := range ent.vivByID {
+			nextIdx[k] = v
+		}
+		for _, cg := range delta.UpsertCages {
+			cloned := cloneVivariumCage(cg)
+			if idx, exists := nextIdx[cloned.ID]; exists {
+				nextViv[idx] = cloned
+			} else {
+				nextIdx[cloned.ID] = len(nextViv)
+				nextViv = append(nextViv, cloned)
+			}
+		}
+		nextEnt.store.Vivarium = nextViv
+		nextEnt.vivByID = nextIdx
+	}
+
+	totalRecords := len(nextEnt.store.Items) + len(nextEnt.store.Boxes) + len(nextEnt.store.Vivarium)
+	compactLimit := max(64, totalRecords)
+	if nextEnt.deltaLines > compactLimit {
+		return saveCanonicalPantryStoreLocked(path, key, nextEnt.materializeMeta())
+	}
+
+	canonicalPantryCache.putEntryAfterDelta(key, postFi, postStatErr, nextEnt)
+	return nil
+}
+
+// lookupCanonicalPantryItemAndMeta performs an O(1) warm-cache lookup of a
+// single pantry item and its current metadata (including unmaterialized
+// metaDelta entries) without copying or materializing the full Meta map.
+func lookupCanonicalPantryItemAndMeta(vaultRoot, idOrCode string) (runs.PantryItem, tools.PantryItemMeta, bool, error) {
+	path := canonicalPantryPath(vaultRoot)
+	key := canonicalPantryCacheKey(path)
+	fi, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return runs.PantryItem{}, tools.PantryItemMeta{}, false, nil
+		}
+		return runs.PantryItem{}, tools.PantryItemMeta{}, false, err
+	}
+	now := time.Now()
+	ent, _, ok := canonicalPantryCache.getEntry(key, fi, now)
+	if !ok {
+		if _, err := loadCanonicalPantryStoreReadOnly(vaultRoot); err != nil {
+			return runs.PantryItem{}, tools.PantryItemMeta{}, false, err
+		}
+		ent, _, ok = canonicalPantryCache.getEntry(key, fi, now)
+		if !ok {
+			st, err := loadCanonicalPantryStoreReadOnly(vaultRoot)
+			if err != nil {
+				return runs.PantryItem{}, tools.PantryItemMeta{}, false, err
+			}
+			_, cur, found := findPantryItemIdx(st.Items, idOrCode)
+			if !found {
+				return runs.PantryItem{}, tools.PantryItemMeta{}, false, nil
+			}
+			return cur, st.Meta[cur.ID], true, nil
+		}
+	}
+	want := strings.TrimSpace(idOrCode)
+	if idx, found := ent.itemsByID[want]; found && idx >= 0 && idx < len(ent.store.Items) {
+		cur := ent.store.Items[idx]
+		m, _ := ent.metaForID(cur.ID)
+		return cur, m, true, nil
+	}
+	_, cur, found := findPantryItemIdx(ent.store.Items, want)
+	if !found {
+		return runs.PantryItem{}, tools.PantryItemMeta{}, false, nil
+	}
+	m, _ := ent.metaForID(cur.ID)
+	return cur, m, true, nil
 }
 
 func derivePantryItemStatus(it runs.PantryItem, now time.Time) runs.PantryItem {
@@ -746,3 +1712,94 @@ func sortBySpecs[T any](items []T, specs []host.SortSpec, cmpField func(a, b T, 
 		return false
 	})
 }
+
+func looksFiniteFloat(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	hasDigit := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		case c == '+' || c == '-' || c == '.' || c == 'e' || c == 'E':
+		default:
+			return false
+		}
+	}
+	return hasDigit
+}
+
+func matchStringAtomEqFast(vTrim, target string) bool {
+	tTrim := strings.TrimSpace(target)
+	if strings.EqualFold(vTrim, tTrim) {
+		return true
+	}
+	if !looksFiniteFloat(vTrim) || !looksFiniteFloat(tTrim) {
+		return false
+	}
+	a, err1 := strconv.ParseFloat(vTrim, 64)
+	if err1 != nil || math.IsNaN(a) || math.IsInf(a, 0) {
+		return false
+	}
+	b, err2 := strconv.ParseFloat(tTrim, 64)
+	if err2 != nil || math.IsNaN(b) || math.IsInf(b, 0) {
+		return false
+	}
+	return math.Abs(a-b) < 1e-9
+}
+
+func matchStringTermsFast(vTrim string, terms []host.FilterTerm) (matched bool, ok bool) {
+	if len(terms) == 0 {
+		return true, true
+	}
+	hasPositive := false
+	matchedPositive := false
+	for _, t := range terms {
+		if t.Negated || t.Op == host.FilterOpNotEq {
+			if matchStringAtomEqFast(vTrim, t.Value) {
+				return false, true
+			}
+			continue
+		}
+		if t.Op != host.FilterOpEq {
+			return false, false
+		}
+		hasPositive = true
+		if !matchedPositive && matchStringAtomEqFast(vTrim, t.Value) {
+			matchedPositive = true
+		}
+	}
+	if hasPositive {
+		return matchedPositive, true
+	}
+	return true, true
+}
+
+// matchStringFilterFast matches host.MatchStringFilter semantics while avoiding
+// strconv.ParseFloat error allocations when comparing non-numeric strings.
+func matchStringFilterFast(val string, expr host.FilterExpr) bool {
+	if expr.IsEmpty() {
+		return true
+	}
+	vTrim := strings.TrimSpace(val)
+	if len(expr.Groups) > 0 {
+		for _, grp := range expr.Groups {
+			m, ok := matchStringTermsFast(vTrim, grp.Terms)
+			if !ok {
+				return host.MatchStringFilter(val, expr)
+			}
+			if !m {
+				return false
+			}
+		}
+		return true
+	}
+	m, ok := matchStringTermsFast(vTrim, expr.Terms)
+	if !ok {
+		return host.MatchStringFilter(val, expr)
+	}
+	return m
+}
+

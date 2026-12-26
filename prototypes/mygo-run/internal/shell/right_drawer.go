@@ -69,13 +69,17 @@ func (s *Shell) ensureRightDrawerDefaults() {
 }
 
 type benchTimerPersist struct {
-	PresetMin    int    `json:"presetMin"`
-	CustomMin    string `json:"customMin,omitempty"`
-	TotalSec     int    `json:"totalSec"`
-	RemainingSec int    `json:"remainingSec"`
-	BaseRemSec   int    `json:"baseRemSec"`
-	Running      bool   `json:"running"`
-	StartedAt    string `json:"startedAt,omitempty"`
+	ID            string           `json:"id,omitempty"`
+	Title         string           `json:"title,omitempty"`
+	PresetMin     int              `json:"presetMin"`
+	CustomMin     string           `json:"customMin,omitempty"`
+	TotalSec      int              `json:"totalSec"`
+	RemainingSec  int              `json:"remainingSec"`
+	BaseRemSec    int              `json:"baseRemSec"`
+	Running       bool             `json:"running"`
+	StartedAt     string           `json:"startedAt,omitempty"`
+	Steps         []BenchTimerStep `json:"steps,omitempty"`
+	ActiveStepIdx int              `json:"activeStepIdx,omitempty"`
 }
 
 func (s *Shell) benchTimerStatePath() string {
@@ -105,12 +109,16 @@ func (s *Shell) saveBenchTimerState() {
 	}
 	bt := &s.BenchTimer
 	p := benchTimerPersist{
-		PresetMin:    bt.PresetMin,
-		CustomMin:    bt.CustomMin,
-		TotalSec:     bt.TotalSec,
-		RemainingSec: bt.RemainingSec,
-		BaseRemSec:   bt.BaseRemSec,
-		Running:      bt.Running,
+		ID:            bt.ID,
+		Title:         bt.Title,
+		PresetMin:     bt.PresetMin,
+		CustomMin:     bt.CustomMin,
+		TotalSec:      bt.TotalSec,
+		RemainingSec:  bt.RemainingSec,
+		BaseRemSec:    bt.BaseRemSec,
+		Running:       bt.Running,
+		Steps:         bt.Steps,
+		ActiveStepIdx: bt.ActiveStepIdx,
 	}
 	if bt.Running && !bt.StartedAt.IsZero() {
 		p.StartedAt = bt.StartedAt.UTC().Format(time.RFC3339Nano)
@@ -148,6 +156,10 @@ func (s *Shell) loadBenchTimerState() {
 	}
 	bt := &s.BenchTimer
 	bt.Initialized = true
+	bt.ID = p.ID
+	bt.Title = p.Title
+	bt.Steps = p.Steps
+	bt.ActiveStepIdx = p.ActiveStepIdx
 	bt.PresetMin = p.PresetMin
 	bt.CustomMin = p.CustomMin
 	if strings.TrimSpace(bt.CustomMin) == "" && p.PresetMin > 0 {

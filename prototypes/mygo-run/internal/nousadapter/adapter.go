@@ -48,16 +48,27 @@ type PantryEntry struct {
 	CatalogNumber string `json:"catalog_number,omitempty"`
 }
 
+// TimerPlanStep describes a single segmented phase (hands_on vs incubation/wait)
+// passed by timer_plan cards or timer.start actions without blending durations.
+type TimerPlanStep struct {
+	Title       string `json:"title"`
+	DurationSec int    `json:"duration_sec"`
+	Mode        string `json:"mode,omitempty"` // "hands_on" | "incubation" | "wait"
+	Temp        string `json:"temp,omitempty"`
+}
+
 // TimerEntry is a lightweight projection of an active bench/run/vault timer.
 type TimerEntry struct {
-	Source       string `json:"source"`
-	ID           string `json:"id"`
-	Title        string `json:"title"`
-	Status       string `json:"status"`
-	Mode         string `json:"mode,omitempty"`
-	ElapsedSec   int    `json:"elapsed_sec"`
-	RemainingSec int    `json:"remaining_sec,omitempty"`
-	RelPath      string `json:"rel_path,omitempty"`
+	Source        string          `json:"source"`
+	ID            string          `json:"id"`
+	Title         string          `json:"title"`
+	Status        string          `json:"status"`
+	Mode          string          `json:"mode,omitempty"`
+	ElapsedSec    int             `json:"elapsed_sec"`
+	RemainingSec  int             `json:"remaining_sec,omitempty"`
+	RelPath       string          `json:"rel_path,omitempty"`
+	Steps         []TimerPlanStep `json:"steps,omitempty"`
+	ActiveStepIdx int             `json:"active_step_idx,omitempty"`
 }
 
 // VaultFileEntry is a lightweight projection of an indexed vault `.asterml` file.
@@ -89,6 +100,7 @@ type DocProvider struct {
 	VaultFiles         func() []VaultFileEntry
 	ActiveSelection    func() string
 	OnTimerAction      func(action, id string, seconds int, title string) error
+	OnTimerPlanAction  func(action, id string, seconds int, title string, steps []TimerPlanStep) error
 	OnAppAction        func(action, target string, props map[string]any) error
 	OnWorkspaceMutated func(scheme, id string)
 	Bridge             WorkspaceBridge

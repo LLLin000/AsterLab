@@ -31,10 +31,11 @@ type LiveController struct {
 // LiveControllerOptions configures optional Scientific ACI & semantic assist
 // settings on LiveController without breaking existing NewLiveController callers.
 type LiveControllerOptions struct {
-	ACIMode       asternous.ACIMode
-	Advisor       asternous.SemanticAdvisor
-	AlwaysAskEdit *bool
-	ReagentLookup *source.ReagentLookupService
+	ACIMode        asternous.ACIMode
+	Advisor        asternous.SemanticAdvisor
+	AlwaysAskEdit  *bool
+	ReagentLookup  *source.ReagentLookupService
+	EvalMobileMode bool
 }
 
 func NewLiveController(p DocProvider, store *nousui.ChatStore) *LiveController {
@@ -57,8 +58,14 @@ func NewLiveControllerWithOptions(p DocProvider, store *nousui.ChatStore, postFn
 	initModel := store.SelectedModel.Peek()
 	hasInitOverride := false
 	if st, err := nousui.LoadSettingsFile(vaultRoot); err == nil {
+		if st.ApprovalMode == "" {
+			st.ApprovalMode = asternous.ApprovalAutoEdit
+		}
 		initSettings = st
 		initModel = st.ModelID
+		hasInitOverride = true
+	} else if initSettings.ApprovalMode == "" {
+		initSettings.ApprovalMode = asternous.ApprovalAutoEdit
 		hasInitOverride = true
 	}
 	if opts.AlwaysAskEdit != nil {
@@ -96,6 +103,7 @@ func NewLiveControllerWithOptions(p DocProvider, store *nousui.ChatStore, postFn
 		Advisor:         advisor,
 		ActiveSelection: activeSel,
 		ReagentLookup:   opts.ReagentLookup,
+		EvalMobileMode:  opts.EvalMobileMode,
 	})
 	ctrl := &LiveController{
 		Host:            h,
