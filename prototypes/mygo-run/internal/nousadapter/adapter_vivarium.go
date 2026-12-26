@@ -131,6 +131,7 @@ func vivariumCageEngineInput(c tools.VivariumCage) vivarium.CageInput {
 const (
 	supportedVivariumFilters    = "strain, species, status, grade, facility_grade, sex, age_wk, age_weeks, room, rack_pos, genotype, iacuc_no, experiment_ref, cage_code, weight_g, count, male_count, female_count, alert"
 	supportedVivariumSortFields = "id, cage_code, code, strain, weight_g, weight, count, total_animals, room, status, age_wk, age_weeks, grade, facility_grade"
+	vivariumFilterExamples      = "grade=SPF, sex=M|F, age_wk=8-10, sort=age_wk:asc"
 )
 
 type vivariumCageView struct {
@@ -185,7 +186,7 @@ func validateVivariumFiltersAndSort(u host.ParsedURI) error {
 			"weight_g", "weight", "count", "total_animals", "total",
 			"male_count", "males", "female_count", "females", "alert", "alerts":
 		default:
-			return fmt.Errorf("[INVALID_FILTER] unsupported vivarium filter %q | hint: supported filters are %s", k, supportedVivariumFilters)
+			return fmt.Errorf("[INVALID_FILTER] unsupported vivarium filter %q | hint: supported filters are %s (e.g. %s)", k, supportedVivariumFilters, vivariumFilterExamples)
 		}
 	}
 	for _, sp := range u.Sort {
@@ -194,7 +195,7 @@ func validateVivariumFiltersAndSort(u host.ParsedURI) error {
 			"count", "total_animals", "room", "status", "age_wk", "age_weeks", "age",
 			"grade", "facility_grade":
 		default:
-			return fmt.Errorf("[INVALID_FILTER] unsupported vivarium sort field %q | hint: supported sort fields are %s", sp.Field, supportedVivariumSortFields)
+			return fmt.Errorf("[INVALID_FILTER] unsupported vivarium sort field %q | hint: supported sort fields are %s (e.g. sort=age_wk:asc, sort=weight_g:desc)", sp.Field, supportedVivariumSortFields)
 		}
 	}
 	return nil

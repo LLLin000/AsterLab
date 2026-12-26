@@ -382,8 +382,19 @@ func TestClosedLoop_VivariumCanonicalURIAndUnknownFilterRejectionAll5Domains(t *
 		"krt://rows?nonexistent_key=foo",
 	}
 	for _, u := range badURIs {
-		if out, err := h.Workspace.ReadWorkspace(u, "", 0, 0); err == nil || !strings.Contains(err.Error(), "[INVALID_FILTER]") {
+		out, err := h.Workspace.ReadWorkspace(u, "", 0, 0)
+		if err == nil || !strings.Contains(err.Error(), "[INVALID_FILTER]") {
 			t.Fatalf("URI %q expected [INVALID_FILTER], got err=%v out=%s", u, err, out)
+		}
+		if u == "vivarium://cages?nonexistent_key=foo" {
+			for _, want := range []string{"grade=SPF", "sex=M|F", "age_wk=8-10", "sort=age_wk:asc"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("vivarium [INVALID_FILTER] hint missing %q: %v", want, err)
+				}
+			}
+		}
+		if u == "vivarium://cages?sort=nonexistent_sort:asc" && !strings.Contains(err.Error(), "sort=age_wk:asc") {
+			t.Fatalf("vivarium sort [INVALID_FILTER] hint missing sort example: %v", err)
 		}
 	}
 }
