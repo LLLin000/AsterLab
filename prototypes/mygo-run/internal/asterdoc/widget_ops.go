@@ -133,7 +133,7 @@ func (v *View) renderChecklist(data map[string]any) {
 							mygostyle.Width(mygostyle.Fill),
 							mygostyle.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 							mygostyle.Radius(float32(tok.ControlRadius)),
-							mygostyle.Align(mygostyle.Center),
+							mygostyle.Align(mygostyle.Start),
 							mygostyle.Gap(float32(tok.Spacing8)),
 							theme.AccordionTransition(),
 							ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true}),
@@ -152,66 +152,117 @@ func (v *View) renderChecklist(data map[string]any) {
 							targetTxtCol = tok.TextMuted
 						}
 						row.Children(func() {
-							if interactiveLive {
-								chkSig := ui.NewSignal(checkedVal)
-								ui.Watch(chkSig.Get, func(cur, _ bool) {
-									if cur != checkedVal {
-										*chkPtr = cur
-										v.applyChecklistItemState(moduleID, items, idx, cid, cur)
+							ui.Box().Style(mygostyle.Padding(float32(tok.Spacing4)*0.5, 0, 0, 0), mygostyle.NoShrink(true)).Children(func() {
+								if interactiveLive {
+									chkSig := ui.NewSignal(checkedVal)
+									ui.Watch(chkSig.Get, func(cur, _ bool) {
+										if cur != checkedVal {
+											*chkPtr = cur
+											v.applyChecklistItemState(moduleID, items, idx, cid, cur)
+										}
+									})
+									components.Checkbox(chkSig, "")
+								} else {
+									mark := "☐"
+									if *chkPtr {
+										mark = "☑"
 									}
-								})
-								components.Checkbox(chkSig, "")
-							} else {
-								mark := "☐"
-								if *chkPtr {
-									mark = "☑"
+									ui.Text(mark).Style(mygostyle.FontSize(float32(tok.TextBody)), mygostyle.TextColor(tok.TextMuted))
 								}
-								ui.Text(mark).Style(mygostyle.FontSize(float32(tok.TextBody)), mygostyle.TextColor(tok.TextMuted))
-							}
+							})
 
 							if editableDesign {
-								lblDraft := v.ensureWidgetDraft("chk_lbl:"+moduleID+":"+cid, label)
+								itemEditKey := moduleID + ":" + cid
+								lblDraft := v.ensureWidgetDraft("chk_lbl:"+itemEditKey, label)
+								isEditingItem := v.editingChecklistItemKey == itemEditKey || strings.TrimSpace(label) == ""
 								ui.Box().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
-									ti := BorderlessTextInput(tok, lblDraft, float32(tok.TextBody), false, "输入检查项内容，按 Enter 新增下一项…")
-									ti.Style(mygostyle.TextColor(targetTxtCol))
-									ti.OnTextKey(func(k ui.TextKey) bool {
-										if k.Key == ui.KeyBackspace && strings.TrimSpace(*lblDraft) == "" && len(items) > 1 {
-											next := removeSliceIndex(items, idx)
-											v.emitAnyModuleEdit(moduleID, map[string]any{"items": next})
-											return true
+									if isEditingItem {
+										ti := BorderlessTextInput(tok, lblDraft, float32(tok.TextBody), false, "输入检查项内容，按 Enter 新增下一项…")
+										ti.Style(mygostyle.TextColor(targetTxtCol))
+										if v.editingChecklistItemKey == itemEditKey {
+											ti.AutoFocus(ui.FocusOptions{PreventScroll: true})
 										}
-										return false
-									})
-									ti.OnSubmit(func() {
-										next := cloneRowsSlice(items)
-										if idx < len(next) {
-											next[idx]["label"] = strings.TrimSpace(*lblDraft)
-										}
-										newItem := map[string]any{
-											"id":    nextUniqueChecklistID(next),
-											"label": "",
-											"done":  false,
-										}
-										if idx+1 <= len(next) {
-											tail := append([]map[string]any{newItem}, next[idx+1:]...)
-											next = append(next[:idx+1], tail...)
-										} else {
-											next = append(next, newItem)
-										}
-										v.emitAnyModuleEdit(moduleID, map[string]any{"items": next})
-									})
-									ti.OnFocus(func(focused bool) {
-										if !focused && strings.TrimSpace(*lblDraft) != strings.TrimSpace(label) {
+										ti.OnTextKey(func(k ui.TextKey) bool {
+											if k.Key == ui.KeyEscape {
+												v.editingChecklistItemKey = ""
+												v.invalidate()
+												return true
+											}
+											if k.Key == ui.KeyBackspace && strings.TrimSpace(*lblDraft) == "" && len(items) > 1 {
+												v.editingChecklistItemKey = ""
+												next := removeSliceIndex(items, idx)
+												v.emitAnyModuleEdit(moduleID, map[string]any{"items": next})
+												return true
+											}
+											return false
+										})
+										ti.OnSubmit(func() {
 											next := cloneRowsSlice(items)
 											if idx < len(next) {
 												next[idx]["label"] = strings.TrimSpace(*lblDraft)
-												v.emitAnyModuleEdit(moduleID, map[string]any{"items": next})
 											}
-										}
-									})
+											newID := nextUniqueChecklistID(next)
+											newItem := map[string]any{
+												"id":    newID,
+												"label": "",
+												"done":  false,
+											}
+											if idx+1 <= len(next) {
+												tail := append([]map[string]any{newItem}, next[idx+1:]...)
+												next = append(next[:idx+1], tail...)
+											} else {
+												next = append(next, newItem)
+											}
+											v.editingChecklistItemKey = moduleID + ":" + newID
+											v.emitAnyModuleEdit(moduleID, map[string]any{"items": next})
+										})
+										ti.OnFocus(func(focused bool) {
+											if !focused {
+												if v.editingChecklistItemKey == itemEditKey {
+													v.editingChecklistItemKey = ""
+												}
+												if strings.TrimSpace(*lblDraft) != strings.TrimSpace(label) {
+													next := cloneRowsSlice(items)
+													if idx < len(next) {
+														next[idx]["label"] = strings.TrimSpace(*lblDraft)
+														v.emitAnyModuleEdit(moduleID, map[string]any{"items": next})
+													}
+												} else {
+													v.invalidate()
+												}
+											}
+										})
+									} else {
+										editTrigger := ui.ButtonBase().Key("chk-lbl-btn:"+itemEditKey).
+											Label("编辑检查项："+label).
+											Style(
+												mygostyle.Width(mygostyle.Fill),
+												mygostyle.MinWidth(0),
+												mygostyle.Justify(mygostyle.Start),
+												mygostyle.Align(mygostyle.Start),
+												mygostyle.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
+												mygostyle.Radius(float32(tok.ControlRadius)),
+												mygostyle.Background(mygostyle.Transparent),
+												mygostyle.Hover(mygostyle.Background(tok.Text.Alpha(0.04))),
+												mygostyle.Cursor(mygostyle.CursorText),
+											).
+											OnClick(func() {
+												*lblDraft = label
+												v.editingChecklistItemKey = itemEditKey
+												v.invalidate()
+											})
+										editTrigger.Children(func() {
+											ui.Text(label).Style(
+												mygostyle.FontSize(float32(tok.TextBody)),
+												mygostyle.TextColor(targetTxtCol),
+												mygostyle.Grow(1),
+												mygostyle.MinWidth(0),
+											)
+										})
+									}
 								})
 							} else {
-								ui.Box().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
+								ui.Box().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Padding(float32(tok.Spacing4)*0.5, 0)).Children(func() {
 									ui.Text(label).Style(mygostyle.FontSize(float32(tok.TextBody)), mygostyle.TextColor(targetTxtCol))
 								})
 							}

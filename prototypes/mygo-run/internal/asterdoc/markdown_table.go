@@ -1,0 +1,688 @@
+package asterdoc
+
+import (
+	"fmt"
+	"math"
+	"regexp"
+	"strings"
+
+	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"asterlab-mygo-prototype/internal/theme"
+)
+
+type gfmTableAlign uint8
+
+const (
+	gfmAlignLeft gfmTableAlign = iota
+	gfmAlignCenter
+	gfmAlignRight
+)
+
+// gfmTableBlock represents one parsed GitHub Flavored Markdown pipe table slice
+// within a Markdown prose string, retaining exact byte offsets [Start, End).
+type gfmTableBlock struct {
+	Start   int
+	End     int
+	Raw     string
+	Headers []string
+	Aligns  []gfmTableAlign
+	Rows    [][]string
+}
+
+type proseOrTableChunk struct {
+	IsTable bool
+	Start   int
+	End     int
+	Text    string
+	Table   *gfmTableBlock
+}
+
+var (
+	reGFMDelimiterCell = regexp.MustCompile(`^:?-{1,}:?$`)
+	reGFMInlineBold    = regexp.MustCompile(`\*\*([^*\r\n]+?)\*\*`)
+	reGFMInlineCode    = regexp.MustCompile("`([^`\r\n]+?)`")
+	reGFMInlineStrike  = regexp.MustCompile(`~~([^~\r\n]+?)~~`)
+	reStepTagOpenLine  = regexp.MustCompile(`(?i)^[ \t]*<step(?:[ \t]+[^>\r\n]*)?[ \t]*>[ \t]*$`)
+	reStepTagCloseLine = regexp.MustCompile(`(?i)^[ \t]*</step>[ \t]*$`)
+	reStepTagSingleLn  = regexp.MustCompile(`(?i)^([ \t]*<step(?:[ \t]+[^>\r\n]*)?[ \t]*>)(.*?)(</step>[ \t]*)$`)
+)
+
+// parseGFMPipeRow splits a Markdown table row into trimmed cell texts,
+// honoring escaped pipes `\|` and optional leading/trailing outer pipes.
+func parseGFMPipeRow(line string) ([]string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || !strings.Contains(trimmed, "|") {
+		return nil, false
+	}
+	// Strip outer pipes if present (avoid stripping an escaped trailing `\|`).
+	if strings.HasPrefix(trimmed, "|") {
+		trimmed = trimmed[1:]
+	}
+	if strings.HasSuffix(trimmed, "|") && !strings.HasSuffix(trimmed, `\|`) {
+		trimmed = trimmed[:len(trimmed)-1]
+	}
+	var cells []string
+	var cur strings.Builder
+	escaped := false
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' && i+1 < len(trimmed) && trimmed[i+1] == '|' {
+			escaped = true
+			continue
+		}
+		if ch == '|' {
+			cells = append(cells, strings.TrimSpace(cur.String()))
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	cells = append(cells, strings.TrimSpace(cur.String()))
+	if len(cells) < 2 {
+		return nil, false
+	}
+	return cells, true
+}
+
+func parseGFMDelimiterRow(line string) ([]gfmTableAlign, bool) {
+	cells, ok := parseGFMPipeRow(line)
+	if !ok || len(cells) < 2 {
+		return nil, false
+	}
+	aligns := make([]gfmTableAlign, len(cells))
+	for i, raw := range cells {
+		c := strings.TrimSpace(raw)
+		if !reGFMDelimiterCell.MatchString(c) {
+			return nil, false
+		}
+		left := strings.HasPrefix(c, ":")
+		right := strings.HasSuffix(c, ":")
+		switch {
+		case left && right:
+			aligns[i] = gfmAlignCenter
+		case right:
+			aligns[i] = gfmAlignRight
+		default:
+			aligns[i] = gfmAlignLeft
+		}
+	}
+	return aligns, true
+}
+
+// hasGFMPipeTable quickly detects whether text contains at least one valid GFM
+// pipe table outside fenced code blocks.
+func hasGFMPipeTable(text string) bool {
+	if !strings.Contains(text, "|") || !strings.Contains(text, "-") {
+		return false
+	}
+	chunks := splitProseAroundGFMTables(text)
+	for _, ch := range chunks {
+		if ch.IsTable {
+			return true
+		}
+	}
+	return false
+}
+
+// splitProseAroundGFMTables partitions Markdown prose into alternating plain-prose
+// slices and parsed GFM pipe tables while strictly respecting fenced code blocks
+// and keeping exact byte offsets into text.
+func splitProseAroundGFMTables(text string) []proseOrTableChunk {
+	if text == "" {
+		return nil
+	}
+	lines := strings.SplitAfter(text, "\n")
+	starts := make([]int, len(lines))
+	ends := make([]int, len(lines))
+	off := 0
+	for i, rl := range lines {
+		starts[i] = off
+		off += len(rl)
+		ends[i] = off
+	}
+
+	var out []proseOrTableChunk
+	proseStart := 0
+	inFence := false
+	fenceTicks := 0
+
+	flushProse := func(end int) {
+		if end <= proseStart {
+			return
+		}
+		out = append(out, proseOrTableChunk{
+			IsTable: false,
+			Start:   proseStart,
+			End:     end,
+			Text:    text[proseStart:end],
+		})
+	}
+
+	for i := 0; i < len(lines); {
+		lineText := strings.TrimRight(lines[i], "\r\n")
+		trimmed := strings.TrimSpace(lineText)
+
+		if !inFence {
+			if tk := countLeadingBackticks(trimmed); tk >= 3 {
+				inFence = true
+				fenceTicks = tk
+				i++
+				continue
+			}
+		} else {
+			if isClosingBacktickFence(trimmed, fenceTicks) {
+				inFence = false
+				fenceTicks = 0
+			}
+			i++
+			continue
+		}
+
+		// Detect GFM header row + delimiter row pair.
+		if i+1 < len(lines) {
+			headers, okH := parseGFMPipeRow(lineText)
+			nextText := strings.TrimRight(lines[i+1], "\r\n")
+			aligns, okD := parseGFMDelimiterRow(nextText)
+			if okH && okD && len(headers) == len(aligns) {
+				colCount := len(headers)
+				rows := make([][]string, 0, 4)
+				j := i + 2
+				for j < len(lines) {
+					rLine := strings.TrimRight(lines[j], "\r\n")
+					rTrim := strings.TrimSpace(rLine)
+					if rTrim == "" ||
+						countLeadingBackticks(rTrim) >= 3 ||
+						rePlainHeadingLine.MatchString(rLine) ||
+						reThematicBreakLine.MatchString(rLine) ||
+						reStepTagOpenLine.MatchString(rLine) ||
+						reStepTagCloseLine.MatchString(rLine) ||
+						reStepTagSingleLn.MatchString(rLine) {
+						break
+					}
+					cells, okR := parseGFMPipeRow(rLine)
+					if !okR {
+						break
+					}
+					normRow := make([]string, colCount)
+					for c := 0; c < colCount && c < len(cells); c++ {
+						normRow[c] = cells[c]
+					}
+					rows = append(rows, normRow)
+					j++
+				}
+
+				tblStart := starts[i]
+				tblEnd := ends[j-1]
+				// Keep trailing newline out of table span if followed by more prose so round-trip edits stay clean.
+				if tblEnd > tblStart && text[tblEnd-1] == '\n' {
+					tblEnd--
+					if tblEnd > tblStart && text[tblEnd-1] == '\r' {
+						tblEnd--
+					}
+				}
+				flushProse(tblStart)
+				out = append(out, proseOrTableChunk{
+					IsTable: true,
+					Start:   tblStart,
+					End:     tblEnd,
+					Text:    text[tblStart:tblEnd],
+					Table: &gfmTableBlock{
+						Start:   tblStart,
+						End:     tblEnd,
+						Raw:     text[tblStart:tblEnd],
+						Headers: headers,
+						Aligns:  aligns,
+						Rows:    rows,
+					},
+				})
+				proseStart = ends[j-1]
+				i = j
+				continue
+			}
+		}
+		i++
+	}
+	flushProse(len(text))
+	return out
+}
+
+// formatGFMCellText cleans inline Markdown formatting and inline `$...$` LaTeX inside a
+// table cell so scientific values (e.g. `$T_{\text{gel}} \approx 31\text{–}33\ ^\circ\text{C}$`)
+// render cleanly without raw `$` or `**` markers.
+func formatGFMCellText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "—"
+	}
+	s = strings.ReplaceAll(s, "<br>", "\n")
+	s = strings.ReplaceAll(s, "<br/>", "\n")
+	s = strings.ReplaceAll(s, "<br />", "\n")
+	s = reGFMInlineBold.ReplaceAllString(s, "$1")
+	s = reGFMInlineStrike.ReplaceAllString(s, "$1")
+	s = reGFMInlineCode.ReplaceAllString(s, "$1")
+	s = reMDInlineMath.ReplaceAllStringFunc(s, func(match string) string {
+		if len(match) < 2 {
+			return match
+		}
+		inner := match[1 : len(match)-1]
+		if !looksLikeInlineLatex(inner) {
+			return match
+		}
+		pretty := formatLatexInlinePretty(inner)
+		if pretty == "" {
+			return match
+		}
+		return pretty
+	})
+	return FormatDisplayText(s)
+}
+
+type gfmTableColMetrics struct {
+	Widths   []float32
+	Mins     []float32
+	SumWidth float32
+	SumMin   float32
+}
+
+func computeGFMTableColMetrics(tok theme.Tokens, tbl *gfmTableBlock) gfmTableColMetrics {
+	cols := len(tbl.Headers)
+	if cols == 0 {
+		return gfmTableColMetrics{}
+	}
+	const (
+		minColW    float32 = 64
+		maxColW    float32 = 220
+		minWrapCap float32 = 136
+	)
+	padX := float32(tok.Spacing12)
+	metaSz := float32(tok.TextMeta)
+	dataSz := float32(tok.TextData)
+
+	widths := make([]float32, cols)
+	mins := make([]float32, cols)
+
+	measure := func(col int, text string, sz float32) {
+		disp := formatGFMCellText(text)
+		nat := measureInlineTextSpanWidth(disp, sz, false)
+		if nat > maxColW {
+			nat = maxColW
+		}
+		if w := nat + 2*padX + 4; w > widths[col] {
+			widths[col] = w
+		}
+		minTok := float32(0)
+		for _, f := range strings.Fields(disp) {
+			fw := measureInlineTextSpanWidth(f, sz, false)
+			if fw > minTok {
+				minTok = fw
+			}
+		}
+		if minTok > minWrapCap {
+			minTok = minWrapCap
+		}
+		if mw := minTok + 2*padX + 4; mw > mins[col] {
+			mins[col] = mw
+		}
+	}
+
+	for c, h := range tbl.Headers {
+		widths[c] = minColW + 2*padX
+		mins[c] = minColW + 2*padX
+		measure(c, h, metaSz)
+	}
+	for _, row := range tbl.Rows {
+		for c := 0; c < cols && c < len(row); c++ {
+			measure(c, row[c], dataSz)
+		}
+	}
+
+	var sumW, sumM float32
+	for c := 0; c < cols; c++ {
+		if mins[c] > widths[c] {
+			mins[c] = widths[c]
+		}
+		if math.IsNaN(float64(widths[c])) {
+			widths[c] = minColW + 2*padX
+		}
+		if math.IsNaN(float64(mins[c])) {
+			mins[c] = minColW + 2*padX
+		}
+		sumW += widths[c]
+		sumM += mins[c]
+	}
+	return gfmTableColMetrics{
+		Widths:   widths,
+		Mins:     mins,
+		SumWidth: sumW,
+		SumMin:   sumM,
+	}
+}
+
+func (v *View) ensureGFMTableScroll(tableKey string) *ui.ScrollState {
+	if v == nil {
+		return ui.NewScrollState()
+	}
+	if v.gfmTableScrolls == nil {
+		v.gfmTableScrolls = map[string]*ui.ScrollState{}
+	}
+	st := v.gfmTableScrolls[tableKey]
+	if st == nil {
+		st = ui.NewScrollState()
+		v.gfmTableScrolls[tableKey] = st
+	}
+	return st
+}
+
+// renderGFMPipeTableWidget draws a calm, horizontally-scrollable styled Markdown table
+// matching AsterLab's pure-paper design system (header tint, 1px hairlines, alternating
+// soft stripes, wrapping cells, and optional hover click-to-edit in Design mode).
+func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *gfmTableBlock, editable bool, onEdit func()) {
+	if tbl == nil || len(tbl.Headers) == 0 {
+		return
+	}
+	metrics := computeGFMTableColMetrics(tok, tbl)
+	scrollState := v.ensureGFMTableScroll(tableKey)
+	padX := float32(tok.Spacing12)
+	padY := float32(tok.Spacing8) * 0.75
+
+	cellJustify := func(a gfmTableAlign) style.Attr {
+		switch a {
+		case gfmAlignCenter:
+			return style.Justify(style.Center)
+		case gfmAlignRight:
+			return style.Justify(style.End)
+		default:
+			return style.Justify(style.Start)
+		}
+	}
+
+	outer := ui.Box().Key("gfm-tbl:" + tableKey).Style(
+		style.Width(style.Fill),
+		style.Margin(float32(tok.Spacing4), 0, float32(tok.Spacing4), 0),
+		style.Radius(float32(tok.ControlRadius)),
+		style.BorderWidth(1),
+		style.BorderColor(tok.Line1),
+		style.Background(tok.Surface),
+		style.Overflow(style.Clip),
+	).Group()
+
+	outer.Children(func() {
+		ui.Row().
+			TrackScroll(scrollState).
+			Style(
+				style.Width(style.Fill),
+				style.AlignSelf(style.Stretch),
+				style.Overflow(style.ScrollX),
+			).
+			Children(func() {
+				ui.Column().
+					Role(ui.RoleTable).
+					Style(
+						style.Grow(1),
+						style.Basis(metrics.SumWidth),
+						style.Shrink(1),
+						style.MinWidth(metrics.SumMin),
+					).
+					Children(func() {
+						// Header row
+						ui.Row().Role(ui.RoleRow).Style(
+							style.Width(style.Fill),
+							style.Align(style.Stretch),
+							style.Background(tok.Fill1.Alpha(0.75)),
+						).Children(func() {
+							for cIdx, h := range tbl.Headers {
+								var al gfmTableAlign
+								if cIdx < len(tbl.Aligns) {
+									al = tbl.Aligns[cIdx]
+								}
+								ui.Row().Role(ui.RoleCell).Style(
+									style.Grow(1),
+									style.Basis(metrics.Widths[cIdx]),
+									style.Shrink(1),
+									style.MinWidth(metrics.Mins[cIdx]),
+									style.Padding(padY, padX),
+									style.Align(style.Center),
+									cellJustify(al),
+								).Children(func() {
+									ui.Text(formatGFMCellText(h)).Selectable().Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.FontWeight(style.Semibold),
+										style.TextColor(tok.Text),
+										style.MinWidth(0),
+									)
+								})
+							}
+						})
+
+						// Body rows
+						for rIdx, row := range tbl.Rows {
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Line1))
+							rowBg := style.Transparent
+							if rIdx%2 == 1 {
+								rowBg = tok.Fill1.Alpha(0.28)
+							}
+							ui.Row().Role(ui.RoleRow).Style(
+								style.Width(style.Fill),
+								style.Align(style.Stretch),
+								style.Background(rowBg),
+							).Children(func() {
+								for cIdx := 0; cIdx < len(tbl.Headers); cIdx++ {
+									val := ""
+									if cIdx < len(row) {
+										val = row[cIdx]
+									}
+									var al gfmTableAlign
+									if cIdx < len(tbl.Aligns) {
+										al = tbl.Aligns[cIdx]
+									}
+									ui.Row().Role(ui.RoleCell).Style(
+										style.Grow(1),
+										style.Basis(metrics.Widths[cIdx]),
+										style.Shrink(1),
+										style.MinWidth(metrics.Mins[cIdx]),
+										style.Padding(padY, padX),
+										style.Align(style.Start),
+										cellJustify(al),
+									).Children(func() {
+										ui.Text(formatGFMCellText(val)).Selectable().Style(
+											style.FontSize(float32(tok.TextData)),
+											style.TextColor(tok.Text),
+											style.FontFeatures("tnum"),
+											style.MinWidth(0),
+										)
+									})
+								}
+							})
+						}
+					})
+			})
+
+		if editable && onEdit != nil {
+			editBtn := ui.ButtonBase().Key("gfm-tbl-edit:"+tableKey).
+				Label("编辑表格").
+				Style(
+					style.Position(style.Absolute),
+					style.Top(float32(tok.Spacing4)),
+					style.Right(float32(tok.Spacing4)),
+					style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(tok.Surface.Alpha(0.92)),
+					style.BorderWidth(1),
+					style.BorderColor(tok.BorderSubtle),
+					style.Opacity(0),
+					style.GroupHover(style.Opacity(1)),
+					style.Hover(style.Background(tok.Elevated)),
+					ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true, Opacity: true}),
+				).
+				OnClick(onEdit)
+			editBtn.Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Icon(lucide.Pencil()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
+					ui.Text("编辑表格").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+				})
+			})
+		}
+	})
+}
+
+// renderProseWithGFMTables renders a Markdown prose segment that contains one or more
+// GFM pipe tables by alternating native live-Markdown prose editors and calm styled
+// scrollable tables (with click-to-edit raw Markdown support in Design mode).
+func (v *View) renderProseWithGFMTables(
+	key string,
+	a11yLabel string,
+	norm string,
+	docOffset int,
+	readOnly bool,
+	allowCheckToggle bool,
+	placeholder string,
+	stepID string,
+	isTail bool,
+	onCommit func(nextText string) (ownedSource string),
+	onBlur func(curText string),
+) {
+	c := ui.Current()
+	tok := theme.GetTokens(ui.Untrack(c.Theme))
+	chunks := splitProseAroundGFMTables(norm)
+	if len(chunks) == 0 {
+		return
+	}
+	curFull := norm
+	ui.Column().Key("gfm-prose-wrap:" + key).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+		for ci, ch := range chunks {
+			ci, ch := ci, ch
+			chunkKey := fmt.Sprintf("gfm-prose:%s:%d", key, ci)
+			subCommit := func(nextChunk string) string {
+				if onCommit == nil || ch.Start < 0 || ch.End > len(curFull) || ch.Start > ch.End {
+					return ""
+				}
+				nextAll := curFull[:ch.Start] + nextChunk + curFull[ch.End:]
+				delta := len(nextChunk) - (ch.End - ch.Start)
+				ch.End += delta
+				curFull = nextAll
+				return onCommit(nextAll)
+			}
+			if !ch.IsTable {
+				txt := strings.Trim(ch.Text, "\r\n")
+				if strings.TrimSpace(txt) == "" && !(isTail && ci == len(chunks)-1 && !readOnly) {
+					continue
+				}
+				trimStart := ch.Start
+				for trimStart < ch.End && (norm[trimStart] == '\r' || norm[trimStart] == '\n') {
+					trimStart++
+				}
+				trimEnd := ch.End
+				for trimEnd > trimStart && (norm[trimEnd-1] == '\r' || norm[trimEnd-1] == '\n') {
+					trimEnd--
+				}
+				subText := norm[trimStart:trimEnd]
+				leadSep := norm[ch.Start:trimStart]
+				trailSep := norm[trimEnd:ch.End]
+				v.renderLiveMarkdownSegmentFull(
+					chunkKey,
+					a11yLabel,
+					subText,
+					docOffset+trimStart,
+					readOnly,
+					allowCheckToggle,
+					placeholder,
+					stepID,
+					isTail && ci == len(chunks)-1,
+					func(nextSub string) string {
+						return subCommit(leadSep + nextSub + trailSep)
+					},
+					onBlur,
+				)
+				continue
+			}
+
+			tblKey := fmt.Sprintf("%s:tbl:%d", key, ci)
+			if !readOnly && v.editingGFMTableKey == tblKey {
+				ui.Column().Key("gfm-tbl-ed:"+tblKey).Style(
+					style.Width(style.Fill),
+					style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(tok.Elevated.Alpha(0.5)),
+					style.BorderWidth(1),
+					style.BorderColor(tok.Border),
+					style.Gap(float32(tok.Spacing4)),
+				).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
+						ui.Text("编辑 Markdown 表格").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted))
+						doneBtn := ui.ButtonBase().Key("gfm-tbl-done:"+tblKey).Label("完成表格编辑").
+							Style(style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg)).
+							OnClick(func() {
+								v.editingGFMTableKey = ""
+								v.invalidate()
+							})
+						doneBtn.Children(func() {
+							ui.Text("完成").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true))
+						})
+					})
+					v.renderLiveMarkdownSegmentFull(
+						"gfm-raw:"+tblKey,
+						"Markdown 表格源码",
+						ch.Text,
+						docOffset+ch.Start,
+						false,
+						false,
+						"",
+						stepID,
+						false,
+						subCommit,
+						func(_ string) {
+							if v.editingGFMTableKey == tblKey {
+								v.editingGFMTableKey = ""
+								v.invalidate()
+							}
+						},
+					)
+				})
+				continue
+			}
+
+			v.renderGFMPipeTableWidget(tok, tblKey, ch.Table, !readOnly, func() {
+				v.editingGFMTableKey = tblKey
+				v.pendingFocusLiveKey = "gfm-raw:" + tblKey
+				v.invalidate()
+			})
+		}
+	})
+}
+
+// titleHasLeadingStepNumber reports whether a step heading title already begins with
+// explicit numbering such as "01 ", "1. ", "1.2 ", "二、", "步骤 1", or "Step 1"
+// so the renderer NEVER double-prefixes it (e.g. "1. 01 ..." or "2. 二、...").
+func titleHasLeadingStepNumber(title string) bool {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		return false
+	}
+	if LeadingStepNumberPrefixLen(t) > 0 {
+		return true
+	}
+	// Zero-padded / bare numeric labels like "01 配液", "02-孵育", "01·洗膜"
+	i := 0
+	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+		i++
+	}
+	if i >= 2 && i < len(t) {
+		switch t[i] {
+		case ' ', '\t', '.', '-', ':', ')':
+			return true
+		}
+		rest := t[i:]
+		if strings.HasPrefix(rest, "、") || strings.HasPrefix(rest, "：") || strings.HasPrefix(rest, "）") || strings.HasPrefix(rest, "·") || strings.HasPrefix(rest, "—") {
+			return true
+		}
+	}
+	return false
+}

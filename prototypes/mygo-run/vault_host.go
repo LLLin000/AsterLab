@@ -31,6 +31,7 @@ import (
 	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/diag"
 	"asterlab-mygo-prototype/internal/schedule"
+	"asterlab-mygo-prototype/internal/scicamera"
 	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/tools"
@@ -446,6 +447,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 		_, _ = v.MigrateLegacyExperiments(dataDir)
 	}
 	a.stopInstrumentWatcher()
+	a.stopVaultWatcher()
 	a.stopActiveLANHost()
 	if a.docStore != nil {
 		for _, ld := range a.docStore.Docs {
@@ -459,6 +461,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 	}
 	a.newExpFolder = ""
 	a.vault = v
+	a.filePreviewCache = nil
 	a.syncVaultCustomComponents()
 	a.resetDevFeedbackDirCache()
 	a.vaultIndex = vault.NewVaultIndex(v)
@@ -489,6 +492,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 		a.shell.VaultPathInput = v.Root
 		a.shell.TemplateFolder = v.TemplateFolder()
 		a.shell.FolderTemplates = v.Config.FolderTemplates
+		a.shell.PinnedNotes = append([]string(nil), v.Config.PinnedNotes...)
 		a.shell.VaultLauncherSeedDemo = true
 		mobileNative := runtime.GOOS == "ios" || runtime.GOOS == "android"
 		if firstRunNoVault {
@@ -534,6 +538,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 		a.shell.ResetWorkspaceForVault()
 		a.wireShellAuthoring()
 		a.wireObsidianTemplateAndCreationCallbacks()
+		a.wireScientificNotebookV2Callbacks()
 		var persist shell.WorkspacePersistState
 		if err := v.LoadWorkspaceJSON(&persist); err == nil {
 			repaired := a.shell.RestorePersistState(persist)
@@ -557,7 +562,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 		hasExp := false
 		if a.shell != nil {
 			for _, f := range a.shell.VaultFiles {
-				if !f.IsTemplate && !f.IsAsset {
+				if !f.IsTemplate && !f.IsAsset && vault.IsNoteFileName(f.RelPath) {
 					hasExp = true
 					break
 				}
@@ -568,6 +573,9 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 		}
 	}
 	a.loadAndWireWatchIngest()
+	if !testing.Testing() {
+		a.startVaultWatcher()
+	}
 	if testing.Testing() {
 		a.syncRecentVaultsToShell()
 		a.lastVaultSig, a.lastPantrySig = computeVaultDiskSignatures(v.Root)
@@ -640,18 +648,20 @@ func (a *app) refreshVaultTreeAndCalendar() {
 	a.shell.VaultFiles = files
 	a.shell.VaultFolders = a.vault.ProjectFolders()
 	a.shell.TemplateFolder = a.vault.TemplateFolder()
+	a.shell.PinnedNotes = append([]string(nil), a.vault.Config.PinnedNotes...)
 	a.shell.TrashItems = a.vault.ListTrash()
 	if a.vaultIndex != nil {
 		_ = a.vaultIndex.RefreshWithEntries(files)
 		a.vaultIndex.WarmSearchIndexAsync()
 		a.shell.VaultTimers = a.vaultIndex.ActiveTimers()
 		a.shell.TodayAgenda = a.vaultIndex.TodayAgenda(time.Now())
+		a.shell.VaultTagsByPath = a.vaultIndex.TagsByPath()
 	}
 
 	var exps []shell.ExperimentItem
 	var designs []shell.DesignItem
 	for _, f := range files {
-		if f.IsTemplate || f.IsAsset {
+		if f.IsTemplate || f.IsAsset || !vault.IsNoteFileName(f.RelPath) {
 			continue
 		}
 		stage := shell.StageReady
@@ -669,6 +679,11 @@ func (a *app) refreshVaultTreeAndCalendar() {
 		dayBadge := ""
 		spanDays := 0
 		resumeStepID := ""
+		docDuration := f.Duration
+		endDateYMD := f.Date
+		startTimeSet := strings.TrimSpace(f.StartTime) != ""
+		var daySteps []shell.CalendarDayStep
+
 		var idxDoc vault.IndexedDoc
 		hasIdxDoc := false
 		if a.vaultIndex != nil {
@@ -679,6 +694,17 @@ func (a *app) refreshVaultTreeAndCalendar() {
 		primaryHandsOnMin := 0
 		hasPrimaryStepOnDate := false
 		if hasIdxDoc {
+			if strings.TrimSpace(idxDoc.Duration) != "" {
+				docDuration = strings.TrimSpace(idxDoc.Duration)
+			}
+			if strings.TrimSpace(idxDoc.EndDate) != "" && idxDoc.EndDate > maxDate {
+				maxDate = idxDoc.EndDate
+			}
+			if idxDoc.SpanDays > spanDays {
+				spanDays = idxDoc.SpanDays
+			}
+			startTimeSet = idxDoc.StartTimeSet
+
 			for _, ss := range idxDoc.StepSummaries {
 				if ss.Status == string(asterdoc.StepSkipped) {
 					continue
@@ -687,27 +713,72 @@ func (a *app) refreshVaultTreeAndCalendar() {
 				if ss.ForecastAtRFC != "" {
 					effRFC = ss.ForecastAtRFC
 				}
-				if effRFC == "" {
-					continue
+				effDate := strings.TrimSpace(ss.DateYMD)
+				atHHMM := strings.TrimSpace(ss.AtHHMM)
+				startMin := -1
+				if atHHMM != "" {
+					if hh, mm, ok := parseClockHM(atHHMM); ok {
+						startMin = hh*60 + mm
+					}
 				}
-				ts, err := time.Parse(time.RFC3339, effRFC)
-				if err != nil {
-					continue
+				if effRFC != "" {
+					if ts, err := time.Parse(time.RFC3339, effRFC); err == nil {
+						locTS := ts.In(time.Local)
+						if effDate == "" {
+							effDate = locTS.Format("2006-01-02")
+						}
+						if startMin < 0 && idxDoc.StartTimeSet {
+							atHHMM = locTS.Format("15:04")
+							startMin = locTS.Hour()*60 + locTS.Minute()
+						}
+					}
 				}
-				effDate := ts.In(time.Local).Format("2006-01-02")
-				if effDate == "" {
-					continue
+				if effDate != "" {
+					if minDate == "" || effDate < minDate {
+						minDate = effDate
+					}
+					if maxDate == "" || effDate > maxDate {
+						maxDate = effDate
+					}
+					if effDate == f.Date {
+						hasPrimaryStepOnDate = true
+						primaryHandsOnMin += ss.HandsOnMin
+					}
 				}
-				if minDate == "" || effDate < minDate {
-					minDate = effDate
+				dayOff := 0
+				if ss.DayOffset != nil {
+					dayOff = *ss.DayOffset
 				}
-				if maxDate == "" || effDate > maxDate {
-					maxDate = effDate
+				stepStatus := "todo"
+				switch asterdoc.StepStatus(ss.Status) {
+				case asterdoc.StepCompleted:
+					stepStatus = "done"
+				case asterdoc.StepInProgress:
+					stepStatus = "in_progress"
 				}
-				if effDate == f.Date {
-					hasPrimaryStepOnDate = true
-					primaryHandsOnMin += ss.HandsOnMin
+				actKind := "hands_on"
+				if strings.EqualFold(strings.TrimSpace(ss.ActionKind), string(asterdoc.ActionWait)) {
+					actKind = "wait"
 				}
+				stepDurMin := 0
+				if ss.HasDuration {
+					stepDurMin = ss.DurationMin
+					if stepDurMin == 0 && ss.DurationSec > 0 {
+						stepDurMin = (ss.DurationSec + 59) / 60
+					}
+				}
+				daySteps = append(daySteps, shell.CalendarDayStep{
+					StepID:      ss.StepID,
+					Title:       ss.Title,
+					DateYMD:     effDate,
+					DayOffset:   dayOff,
+					AtHHMM:      atHHMM,
+					StartMin:    startMin,
+					HasDuration: ss.HasDuration,
+					DurationMin: stepDurMin,
+					ActionKind:  actKind,
+					Status:      stepStatus,
+				})
 			}
 			if hasPrimaryStepOnDate {
 				durMin = primaryHandsOnMin
@@ -717,13 +788,16 @@ func (a *app) refreshVaultTreeAndCalendar() {
 			if minDate != "" && maxDate != "" && maxDate > minDate {
 				if minT, err1 := time.ParseInLocation("2006-01-02", minDate, time.Local); err1 == nil {
 					if maxT, err2 := time.ParseInLocation("2006-01-02", maxDate, time.Local); err2 == nil {
-						if span := int(math.Round(maxT.Sub(minT).Hours()/24)) + 1; span > 1 {
+						if span := int(math.Round(maxT.Sub(minT).Hours()/24)) + 1; span > spanDays {
 							spanDays = span
-							dayBadge = "D0"
 						}
 					}
 				}
 			}
+			if spanDays > 1 {
+				dayBadge = "D0"
+			}
+			endDateYMD = maxDate
 			resumeStepID = vault.SelectResumeStepFromSummaries(idxDoc.StepSummaries, time.Now())
 		}
 
@@ -742,6 +816,10 @@ func (a *app) refreshVaultTreeAndCalendar() {
 			ResumeStepID: resumeStepID,
 			DayBadge:     dayBadge,
 			SpanDays:     spanDays,
+			Duration:     docDuration,
+			EndDateYMD:   endDateYMD,
+			StartTimeSet: startTimeSet,
+			DaySteps:     daySteps,
 		})
 
 		// Project cross-day derived step items onto Calendar without duplicating the primary day.
@@ -810,6 +888,7 @@ func (a *app) refreshVaultTreeAndCalendar() {
 					ForecastLabel: fcLbl,
 					ActionKind:    ss.ActionKind,
 					DayBadge:      stepBadge,
+					StartTimeSet:  ss.AtHHMM != "" || idxDoc.StartTimeSet,
 				})
 			}
 		}
@@ -825,6 +904,21 @@ func (a *app) refreshVaultTreeAndCalendar() {
 	a.syncPantrySnapshotToShell()
 	a.syncPaletteCagesToShell()
 	a.syncHomePinsToShell()
+}
+
+func parseClockHM(raw string) (int, int, bool) {
+	parts := strings.Split(strings.TrimSpace(raw), ":")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	var hh, mm int
+	if _, err := fmt.Sscanf(parts[0], "%d", &hh); err != nil || hh < 0 || hh > 23 {
+		return 0, 0, false
+	}
+	if _, err := fmt.Sscanf(parts[1], "%d", &mm); err != nil || mm < 0 || mm > 59 {
+		return 0, 0, false
+	}
+	return hh, mm, true
 }
 
 func stripLeadingDayBadge(title, badge string) string {
@@ -1910,6 +2004,13 @@ func (a *app) migrateDocPathState(oldRel, newRel string) {
 			}
 		}
 	}
+	if a.vault != nil {
+		_ = scicamera.MoveGalleryMeta(a.vault.Root, oldRel, newRel)
+	}
+	a.filePreviewCache = nil
+	if a.labGallery != nil {
+		a.labGallery.dirty = true
+	}
 	if a.shell != nil {
 		if nk, ok := remapRelPathOrPrefix(a.shell.CurrentDocRelPath, oldRel, newRel); ok {
 			a.shell.CurrentDocRelPath = nk
@@ -2423,8 +2524,9 @@ func (a *app) setFolderDefaultTemplate(folderRel, templateRel string) {
 }
 
 // computeVaultDiskSignatures hashes the directory structure + file mtimes/sizes of
-// user-visible `.asterml`/assets files and Vault-local `.asterlab/pantry-*.json` files.
-// Runs safely off the main UI goroutine so external Agent/editor writes appear automatically.
+// all polyglot Vault files (`.md`, `.asterml`, `.csv`, `.tsv`, `.xlsx`, images, `.pdf`, `.txt`,
+// and `assets/**`) plus Vault-local `.asterlab/pantry-*.json` files.
+// Runs safely off the main UI goroutine so external Agent/editor/Python writes appear automatically.
 func computeVaultDiskSignatures(vaultRoot string) (vaultSig, pantrySig string) {
 	if strings.TrimSpace(vaultRoot) == "" {
 		return "", ""
@@ -2438,17 +2540,10 @@ func computeVaultDiskSignatures(vaultRoot string) (vaultSig, pantrySig string) {
 			return nil
 		}
 		name := d.Name()
-		if d.IsDir() {
-			if name == vault.SystemDirName || strings.HasPrefix(name, ".") {
+		if vault.IsHiddenVaultFileName(name) {
+			if d.IsDir() {
 				return filepath.SkipDir
 			}
-			rel, rErr := filepath.Rel(vaultRoot, path)
-			if rErr == nil {
-				entries = append(entries, "D:"+filepath.ToSlash(rel))
-			}
-			return nil
-		}
-		if strings.HasPrefix(name, ".") {
 			return nil
 		}
 		rel, rErr := filepath.Rel(vaultRoot, path)
@@ -2456,9 +2551,12 @@ func computeVaultDiskSignatures(vaultRoot string) (vaultSig, pantrySig string) {
 			return nil
 		}
 		slash := filepath.ToSlash(rel)
-		lower := strings.ToLower(name)
+		if d.IsDir() {
+			entries = append(entries, "D:"+slash)
+			return nil
+		}
 		inAssets := strings.HasPrefix(slash, vault.AssetsDirName+"/")
-		if !inAssets && !strings.HasSuffix(lower, ".asterml") {
+		if !inAssets && vault.ClassifyFileKind(name) == "" {
 			return nil
 		}
 		info, iErr := d.Info()
@@ -2499,8 +2597,8 @@ func computePantryDiskSignature(vaultRoot string) string {
 }
 
 // syncVaultDiskChangesNow compares current disk signatures against cached signatures
-// and refreshes the left file tree, calendar, open LiveDocuments, and Vault Pantry on change.
-// Must be called on the main UI thread (or directly in single-threaded tests).
+// and refreshes the left file tree, calendar, open clean LiveDocuments, gallery, and Pantry on change.
+// Respects dirty open buffers so unsaved edits are NEVER overwritten.
 func (a *app) syncVaultDiskChangesNow() bool {
 	if a.vault == nil || a.vault.Root == "" {
 		return false
@@ -2523,9 +2621,13 @@ func (a *app) applyVaultDiskSignatures(nextVaultSig, nextPantrySig string) bool 
 
 	if vaultChanged {
 		if a.docStore != nil {
-			for _, rel := range a.docStore.ReloadAllExternalChanged() {
+			for _, rel := range a.docStore.ReloadAllExternalChangedRespectingDirty() {
 				a.resetLiveDraftCachesForFile(rel)
 			}
+		}
+		a.filePreviewCache = nil
+		if a.labGallery != nil {
+			a.labGallery.dirty = true
 		}
 		a.lastCompanionKey = ""
 		a.refreshVaultTreeAndCalendar()
@@ -2537,6 +2639,206 @@ func (a *app) applyVaultDiskSignatures(nextVaultSig, nextPantrySig string) bool 
 		a.syncPantrySnapshotToShell()
 	}
 	return true
+}
+
+// startVaultWatcher starts the lightweight debounced background VaultWatcher for the active Vault.
+// External file creates/modifies/deletes refresh the file tree, calendar, and gallery while
+// strictly respecting unsaved dirty open LiveDocument buffers.
+func (a *app) startVaultWatcher() {
+	if a == nil || a.vault == nil || strings.TrimSpace(a.vault.Root) == "" {
+		return
+	}
+	a.stopVaultWatcher()
+	curVault := a.vault
+	w, err := vault.NewVaultWatcher(curVault, vault.VaultWatcherOptions{
+		PollInterval: 350 * time.Millisecond,
+		Debounce:     120 * time.Millisecond,
+		OnChange: func(_ []vault.VaultEvent) {
+			a.postUI(func() {
+				if a.vault != curVault {
+					return
+				}
+				if a.syncVaultDiskChangesNow() {
+					a.invalidateUI()
+				}
+			})
+		},
+	})
+	if err != nil {
+		return
+	}
+	if err := w.Start(context.Background()); err != nil {
+		return
+	}
+	a.vaultWatcher = w
+}
+
+// stopVaultWatcher cleanly stops the background VaultWatcher and drains its goroutines.
+func (a *app) stopVaultWatcher() {
+	if a == nil || a.vaultWatcher == nil {
+		return
+	}
+	a.vaultWatcher.Stop()
+	a.vaultWatcher = nil
+}
+
+// wireScientificNotebookV2Callbacks connects all Wave-1 3-Zoom Calendar direct-manipulation
+// callbacks and all Wave-2 polyglot file tree / preview / tab / AsterNous callbacks.
+func (a *app) wireScientificNotebookV2Callbacks() {
+	if a == nil || a.shell == nil {
+		return
+	}
+
+	editDocAtomic := func(relPath string, transform func(src string) (string, error)) {
+		if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
+			return
+		}
+		if a.isDocumentSealed(relPath) {
+			if a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "当前实验记录已电子签章锁定，只读状态下不可修改"})
+			}
+			a.invalidateUI()
+			return
+		}
+		ld, err := a.docStore.Open(relPath)
+		if err != nil || ld == nil {
+			return
+		}
+		next, tErr := transform(ld.Source)
+		if tErr != nil {
+			if a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "更新日程失败：" + tErr.Error()})
+			}
+			a.invalidateUI()
+			return
+		}
+		if next == ld.Source {
+			return
+		}
+		if err := a.commitDocumentEdit(relPath, next, false); err != nil {
+			if a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "保存日程变更失败：" + err.Error()})
+			}
+		}
+		if a.vaultWatcher != nil {
+			a.vaultWatcher.SyncSnapshot()
+		}
+		a.invalidateUI()
+	}
+
+	// Wave-1 Calendar 3-Zoom direct manipulation hooks (atomic single-source writes):
+	a.shell.OnCalendarSetStartTime = func(relPath, dateYMD, startHHMM string) {
+		normDate := asterdoc.NormalizeDateYMD(dateYMD)
+		normTime := asterdoc.NormalizeStartTimeHHMM(startHHMM)
+		editDocAtomic(relPath, func(src string) (string, error) {
+			return asterdoc.PatchFrontmatterSchedule(src, asterdoc.ScheduleFrontmatterPatch{
+				SetDate:      normDate != "",
+				Date:         normDate,
+				SetStartTime: true,
+				StartTime:    normTime,
+			}), nil
+		})
+	}
+	a.shell.OnCalendarStepUpdateDuration = func(relPath, stepID string, durationMin int) {
+		if strings.TrimSpace(stepID) == "" || durationMin <= 0 {
+			return
+		}
+		durStr := asterdoc.FormatDurationCompact(time.Duration(durationMin) * time.Minute)
+		editDocAtomic(relPath, func(src string) (string, error) {
+			return asterdoc.UpdateStepTagAttrsInSource(src, stepID, asterdoc.StepTagAttrPatch{
+				SetDuration: true,
+				Duration:    durStr,
+			})
+		})
+	}
+	a.shell.OnCalendarStepUpdateAt = func(relPath, stepID, atHHMM string) {
+		if strings.TrimSpace(stepID) == "" {
+			return
+		}
+		normTime := asterdoc.NormalizeStartTimeHHMM(atHHMM)
+		editDocAtomic(relPath, func(src string) (string, error) {
+			return asterdoc.UpdateStepTagAttrsInSource(src, stepID, asterdoc.StepTagAttrPatch{
+				SetAt: true,
+				At:    normTime,
+			})
+		})
+	}
+	a.shell.OnCalendarStepToggleMode = func(relPath, stepID, nextMode string) {
+		if strings.TrimSpace(stepID) == "" {
+			return
+		}
+		mode := asterdoc.ActionHandsOn
+		if strings.EqualFold(strings.TrimSpace(nextMode), string(asterdoc.ActionWait)) {
+			mode = asterdoc.ActionWait
+		}
+		editDocAtomic(relPath, func(src string) (string, error) {
+			return asterdoc.UpdateStepTagAttrsInSource(src, stepID, asterdoc.StepTagAttrPatch{
+				SetMode: true,
+				Mode:    mode,
+			})
+		})
+	}
+	a.shell.OnCalendarOpenStep = func(relPath, stepID string) {
+		a.openVaultIntentInActivePane(shell.OpenExperimentIntent{
+			FilePath: relPath,
+			StepID:   stepID,
+			Mode:     shell.OpenModeDefault,
+		})
+	}
+
+	// Wave-2 Scientific Notebook File Tree, Preview, Tab & AsterNous hooks:
+	a.shell.OnTogglePinFile = func(relPath string) {
+		if a.vault == nil {
+			return
+		}
+		pinned, err := a.vault.TogglePinnedNote(relPath)
+		if err != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "更新置顶失败：" + err.Error()})
+			return
+		}
+		a.shell.PinnedNotes = append([]string(nil), a.vault.Config.PinnedNotes...)
+		msg := "已取消置顶"
+		if pinned {
+			msg = "已置顶到实验库顶部"
+		}
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: msg})
+		a.invalidateUI()
+	}
+	a.shell.OnRefreshVault = func() {
+		a.syncVaultDiskChangesNow()
+		a.refreshVaultTreeAndCalendar()
+		if a.labGallery != nil {
+			a.labGallery.dirty = true
+		}
+		a.invalidateUI()
+	}
+	a.shell.OnCloseOtherTabs = func(_, _ string) {
+		a.saveVaultWorkspace()
+	}
+	a.shell.OnSendFileToNous = func(relPath string) {
+		if a.shell != nil {
+			a.shell.SendFileToNous(relPath)
+		}
+	}
+	a.shell.OnOpenSystemFile = func(relPath string) {
+		if a.vault == nil || strings.TrimSpace(relPath) == "" {
+			return
+		}
+		abs := a.vault.AbsPath(relPath)
+		go mygo.Shell.OpenPath(abs)
+	}
+	a.shell.OnOpenImageFile = func(relPath string) {
+		if err := a.handleOpenMediaArtifact(relPath); err != nil && a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+			a.invalidateUI()
+		}
+	}
+	a.shell.OnBacklinksForFile = func(relPath string) []vault.LinkRef {
+		if a.vaultIndex == nil {
+			return nil
+		}
+		return a.vaultIndex.BacklinksFor(relPath)
+	}
 }
 
 func (a *app) wireObsidianTemplateAndCreationCallbacks() {
@@ -2617,6 +2919,7 @@ func (a *app) wireHomeAndWorkbenchCallbacks() {
 		return
 	}
 	a.wireObsidianTemplateAndCreationCallbacks()
+	a.wireScientificNotebookV2Callbacks()
 	a.shell.HomeAgendaForDate = func(targetDate, now time.Time) vault.DayAgendaProjection {
 		if a.vaultIndex == nil {
 			return vault.DayAgendaProjection{}

@@ -638,21 +638,33 @@ func applyVivariumParams(cg *tools.VivariumCage, params map[string]any) {
 }
 
 func attritionCauseLabelCN(cause string) string {
-	switch strings.ToLower(strings.TrimSpace(cause)) {
-	case "euthanasia", "humane_endpoint", "humane":
+	raw := strings.TrimSpace(cause)
+	switch strings.ToLower(raw) {
+	case "euthanasia_humane_endpoint", "euthanasia", "humane_endpoint", "humane":
 		return "人道终点安乐死"
-	case "natural", "natural_death", "found_dead":
-		return "自然死亡"
-	case "sacrifice", "terminal", "harvest":
-		return "实验取材处死"
+	case "found_dead", "natural", "natural_death":
+		return "笼内自然死亡"
+	case "experimental_endpoint", "sacrifice", "terminal", "harvest":
+		return "实验终点取材"
+	case "fighting_injury", "fighting", "injury":
+		return "打斗受伤剔除"
+	case "illness", "sick", "disease", "health_issue":
+		return "健康异常剔除"
 	case "escape", "missing":
 		return "逃逸/遗失"
 	case "transfer":
 		return "转出"
+	case "other":
+		return "其他原因"
 	case "":
 		return "减员登记"
 	default:
-		return strings.TrimSpace(cause)
+		for _, r := range raw {
+			if r >= 0x4E00 && r <= 0x9FFF {
+				return raw
+			}
+		}
+		return "其他原因"
 	}
 }
 

@@ -19,7 +19,7 @@ import (
 
 const (
 	IndexCacheFile          = "cache/index.json"
-	IndexCacheSchemaVersion = 5
+	IndexCacheSchemaVersion = 6
 	indexSaveDebounceDelay  = 500 * time.Millisecond
 )
 
@@ -28,13 +28,17 @@ type indexCacheFile struct {
 	Docs          map[string]IndexedDoc `json:"docs"`
 }
 
-// IndexedDoc holds cached Obsidian-MetadataCache-equivalent metadata for one `.asterml` file.
+// IndexedDoc holds cached Obsidian-MetadataCache-equivalent metadata for one `.md`/`.asterml` note.
 type IndexedDoc struct {
 	RelPath       string               `json:"relPath"`
 	Title         string               `json:"title"`
 	Folder        string               `json:"folder"`
 	Date          string               `json:"date"`
 	StartTime     string               `json:"startTime,omitempty"`
+	Duration      string               `json:"duration,omitempty"`
+	EndDate       string               `json:"endDate,omitempty"`
+	SpanDays      int                  `json:"spanDays,omitempty"`
+	StartTimeSet  bool                 `json:"startTimeSet,omitempty"`
 	Status        string               `json:"status"`
 	RepeatOf      string               `json:"repeatOf,omitempty"`
 	PlanSnapshot  string               `json:"planSnapshot,omitempty"`
@@ -45,6 +49,7 @@ type IndexedDoc struct {
 	PantryCodes   []string             `json:"pantryCodes,omitempty"`
 	CageCodes     []string             `json:"cageCodes,omitempty"`
 	WikiLinks     []string             `json:"wikiLinks,omitempty"`
+	MDLinks       []string             `json:"mdLinks,omitempty"`
 	Relations     []IndexedRelation    `json:"relations,omitempty"`
 	ActiveTimers  []VaultTimerEntry    `json:"activeTimers,omitempty"`
 	GroupCount    int                  `json:"groupCount,omitempty"`
@@ -78,6 +83,10 @@ type IndexedStepSummary struct {
 	ActualAtRFC     string `json:"actualAt,omitempty"`
 	CompletedAtRFC  string `json:"completedAt,omitempty"`
 	WindowEndRFC    string `json:"windowEnd,omitempty"`
+	DateYMD         string `json:"dateYmd,omitempty"`
+	AtHHMM          string `json:"atHhmm,omitempty"`
+	HasDuration     bool   `json:"hasDuration,omitempty"`
+	DurationSec     int    `json:"durationSec,omitempty"`
 	ChecksDone      int    `json:"checksDone,omitempty"`
 	ChecksTotal     int    `json:"checksTotal,omitempty"`
 	HasRunningTimer bool   `json:"hasRunningTimer,omitempty"`
@@ -86,6 +95,7 @@ type IndexedStepSummary struct {
 	DurationMin     int    `json:"durationMin,omitempty"`
 	HandsOnMin      int    `json:"handsOnMin,omitempty"`
 	DayOffset       *int   `json:"dayOffset,omitempty"`
+	DayInherited    bool   `json:"dayInherited,omitempty"`
 }
 
 // DocRef is a lightweight back-reference from Pantry/Vivarium or Unscheduled agenda to an `.asterml` file.
@@ -412,7 +422,7 @@ func (idx *VaultIndex) RefreshWithEntries(files []FileEntry) error {
 	var changedDocs []searchDoc
 	var deletedRels []string
 	for _, f := range files {
-		if f.IsAsset {
+		if f.IsAsset || !IsNoteFileName(f.RelPath) {
 			continue
 		}
 		present[f.RelPath] = true
@@ -460,7 +470,7 @@ func (idx *VaultIndex) RefreshWithEntries(files []FileEntry) error {
 // CoW overlay (zero zombie postings, zero full-vault rebuild on the edit hot path),
 // and debounces both cache persistence and background snapshot compaction.
 func (idx *VaultIndex) UpsertSource(relPath, source string) {
-	if idx == nil || idx.vault == nil || relPath == "" {
+	if idx == nil || idx.vault == nil || relPath == "" || !IsNoteFileName(relPath) {
 		return
 	}
 	abs := idx.vault.AbsPath(relPath)
@@ -479,9 +489,10 @@ func (idx *VaultIndex) UpsertSource(relPath, source string) {
 	fe := FileEntry{
 		RelPath:    relPath,
 		AbsPath:    abs,
-		Name:       strings.TrimSuffix(filepath.Base(relPath), filepath.Ext(relPath)),
+		Name:       trimNoteExt(filepath.Base(relPath)),
 		Folder:     folder,
-		IsTemplate: folder == TemplatesDirName || strings.HasPrefix(folder, TemplatesDirName+"/"),
+		FileKind:   FileKindNote,
+		IsTemplate: idx.vault.isTemplatePath(relPath),
 		Size:       size,
 	}
 	rec := indexOneSource(fe, source, mtime)
@@ -512,6 +523,13 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 	if date == "" {
 		date = f.Date
 	}
+	docDuration := strings.TrimSpace(fm.Duration)
+	if docDuration == "" {
+		docDuration = f.Duration
+	}
+	endDate := ""
+	spanDays := 0
+	startTimeSet := asterdoc.NormalizeStartTimeHHMM(fm.StartTime) != ""
 
 	var steps []string
 	var stepSummaries []IndexedStepSummary
@@ -556,6 +574,16 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 		proj := asterdoc.ProjectSchedule(parsed, graph, time.Now())
 		handsOnMin = (proj.HandsOnSec + 59) / 60
 		totalSpanMin = (proj.TotalSpanSec + 59) / 60
+		if strings.TrimSpace(proj.DocDuration) != "" {
+			docDuration = strings.TrimSpace(proj.DocDuration)
+		}
+		if strings.TrimSpace(proj.EndDateYMD) != "" {
+			endDate = strings.TrimSpace(proj.EndDateYMD)
+		}
+		if proj.SpanDays > 0 {
+			spanDays = proj.SpanDays
+		}
+		startTimeSet = proj.StartTimeSet
 
 		if graph != nil {
 			groupCount = len(graph.Groups)
@@ -578,10 +606,11 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 			if !st.WindowEnd.IsZero() {
 				wRFC = st.WindowEnd.Format(time.RFC3339)
 			}
-			var durMin, handsOnStepMin int
-			if st.DurationSec > 0 {
+			durMin := st.DurationMin
+			if durMin == 0 && st.DurationSec > 0 {
 				durMin = (st.DurationSec + 59) / 60
 			}
+			var handsOnStepMin int
 			if st.HandsOnSec > 0 {
 				handsOnStepMin = (st.HandsOnSec + 59) / 60
 			}
@@ -597,6 +626,10 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 				ActualAtRFC:     aRFC,
 				CompletedAtRFC:  cRFC,
 				WindowEndRFC:    wRFC,
+				DateYMD:         st.DateYMD,
+				AtHHMM:          st.AtHHMM,
+				HasDuration:     st.HasDuration,
+				DurationSec:     st.DurationSec,
 				ChecksDone:      st.ChecksDone,
 				ChecksTotal:     st.ChecksTotal,
 				HasRunningTimer: st.HasRunningTimer,
@@ -605,6 +638,7 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 				DurationMin:     durMin,
 				HandsOnMin:      handsOnStepMin,
 				DayOffset:       st.DayOffset,
+				DayInherited:    st.DayInherited,
 			})
 		}
 		for _, tm := range proj.ActiveTimers {
@@ -663,6 +697,10 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 	if strings.Contains(src, "[[") {
 		wikiLinks = ExtractWikiLinks(src)
 	}
+	var mdLinks []string
+	if strings.Contains(src, "](") {
+		mdLinks = ExtractMarkdownLinks(f.RelPath, src)
+	}
 
 	return IndexedDoc{
 		RelPath:       f.RelPath,
@@ -670,6 +708,10 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 		Folder:        f.Folder,
 		Date:          date,
 		StartTime:     fm.StartTime,
+		Duration:      docDuration,
+		EndDate:       endDate,
+		SpanDays:      spanDays,
+		StartTimeSet:  startTimeSet,
 		Status:        status,
 		RepeatOf:      strings.TrimSpace(fm.RepeatOf),
 		PlanSnapshot:  strings.TrimSpace(fm.PlanSnapshot),
@@ -680,6 +722,7 @@ func indexOneSource(f FileEntry, src string, mtime int64) IndexedDoc {
 		PantryCodes:   pantryCodes,
 		CageCodes:     cageCodes,
 		WikiLinks:     wikiLinks,
+		MDLinks:       mdLinks,
 		Relations:     relations,
 		ActiveTimers:  timers,
 		GroupCount:    groupCount,
@@ -2223,37 +2266,81 @@ func (idx *VaultIndex) loadRunSearchEntries() []cachedRunFile {
 	return out
 }
 
-// BacklinksFor returns all experiments referencing targetRel via [[wikilinks]] or `repeat_of`.
+// BacklinksFor returns all experiments/notes referencing targetRel via [[wikilinks]],
+// Markdown relative links `[label](rel)`, or `repeat_of`.
 func (idx *VaultIndex) BacklinksFor(targetRel string) []LinkRef {
 	if idx == nil || strings.TrimSpace(targetRel) == "" {
 		return nil
 	}
-	norm := strings.TrimSuffix(filepath.ToSlash(targetRel), ".asterml")
-	base := strings.TrimSuffix(filepath.Base(targetRel), filepath.Ext(targetRel))
+	targetSlash := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(targetRel)), "/")
+	isNote := IsNoteFileName(targetSlash)
+	norm := trimNoteExt(targetSlash)
+	fileName := filepath.Base(targetSlash)
+	base := trimNoteExt(fileName)
 	idx.mu.RLock()
 	targetTitle := base
-	if td, ok := idx.docs[targetRel]; ok && td.Title != "" {
+	if td, ok := idx.docs[targetSlash]; ok && td.Title != "" {
 		targetTitle = td.Title
 	}
 	var out []LinkRef
 	for rel, d := range idx.docs {
-		if rel == targetRel {
+		if rel == targetSlash {
 			continue
 		}
-		if d.RepeatOf != "" && (d.RepeatOf == targetRel || d.RepeatOf == norm || strings.EqualFold(d.RepeatOf, base) || strings.EqualFold(d.RepeatOf, targetTitle)) {
-			out = append(out, LinkRef{SourceRel: rel, SourceTitle: d.Title, SourceDate: d.Date, Kind: "repeat_of"})
-			continue
+		if isNote && d.RepeatOf != "" {
+			rNorm := trimNoteExt(strings.TrimPrefix(filepath.ToSlash(d.RepeatOf), "/"))
+			if d.RepeatOf == targetSlash || rNorm == norm || strings.EqualFold(rNorm, base) || strings.EqualFold(d.RepeatOf, targetTitle) {
+				out = append(out, LinkRef{SourceRel: rel, SourceTitle: d.Title, SourceDate: d.Date, Kind: "repeat_of"})
+				continue
+			}
 		}
+		matched := false
 		for _, wl := range d.WikiLinks {
-			wNorm := strings.TrimSuffix(filepath.ToSlash(wl), ".asterml")
-			if wNorm == norm || strings.EqualFold(wNorm, base) || strings.EqualFold(wNorm, targetTitle) {
-				out = append(out, LinkRef{SourceRel: rel, SourceTitle: d.Title, SourceDate: d.Date, Kind: "wikilink"})
+			wSlash := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(wl)), "./")
+			wSlash = strings.TrimPrefix(wSlash, "/")
+			if isNote {
+				wNorm := trimNoteExt(wSlash)
+				if wSlash == targetSlash || wNorm == norm || strings.EqualFold(wNorm, base) || strings.EqualFold(wNorm, targetTitle) {
+					out = append(out, LinkRef{SourceRel: rel, SourceTitle: d.Title, SourceDate: d.Date, Kind: "wikilink"})
+					matched = true
+					break
+				}
+			} else {
+				if wSlash == targetSlash || strings.EqualFold(wSlash, targetSlash) || strings.EqualFold(wSlash, fileName) {
+					out = append(out, LinkRef{SourceRel: rel, SourceTitle: d.Title, SourceDate: d.Date, Kind: "wikilink"})
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			continue
+		}
+		for _, ml := range d.MDLinks {
+			if ml == targetSlash || strings.EqualFold(ml, targetSlash) || (isNote && trimNoteExt(ml) == norm) {
+				out = append(out, LinkRef{SourceRel: rel, SourceTitle: d.Title, SourceDate: d.Date, Kind: "markdown"})
 				break
 			}
 		}
 	}
 	idx.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].SourceTitle < out[j].SourceTitle })
+	return out
+}
+
+// TagsByPath returns a shallow copy mapping each indexed document's relPath to its tags.
+func (idx *VaultIndex) TagsByPath() map[string][]string {
+	if idx == nil {
+		return nil
+	}
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	out := make(map[string][]string, len(idx.docs))
+	for rel, d := range idx.docs {
+		if len(d.Tags) > 0 {
+			out[rel] = append([]string(nil), d.Tags...)
+		}
+	}
 	return out
 }
 

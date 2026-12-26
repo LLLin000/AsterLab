@@ -1207,8 +1207,78 @@ func sliceTextLines(content string, offset, limit int) (sliced string, totalLine
 	return strings.Join(lines[start:end], "\n"), totalLines, start > 0 || end < totalLines
 }
 
+func isVaultNoteRelPath(rel string) bool {
+	low := strings.ToLower(strings.TrimSpace(rel))
+	return strings.HasSuffix(low, ".md") || strings.HasSuffix(low, ".asterml")
+}
+
+func normalizeVaultNoteRel(rel string) string {
+	if isVaultNoteRelPath(rel) {
+		return rel
+	}
+	if filepath.Ext(rel) == "" {
+		return rel + ".md"
+	}
+	return rel
+}
+
+func scanVaultNotesOnDisk(vaultRoot string) []VaultFileEntry {
+	if strings.TrimSpace(vaultRoot) == "" {
+		return nil
+	}
+	var out []VaultFileEntry
+	_ = filepath.WalkDir(vaultRoot, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if p == vaultRoot {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if name == vault.SystemDirName || name == vault.AssetsDirName || name == vault.TemplatesDirName || strings.HasPrefix(name, ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(name, ".") || !isVaultNoteRelPath(name) {
+			return nil
+		}
+		rel, rErr := filepath.Rel(vaultRoot, p)
+		if rErr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		folder := filepath.ToSlash(filepath.Dir(rel))
+		if folder == "." {
+			folder = ""
+		}
+		stem := strings.TrimSuffix(name, filepath.Ext(name))
+		title := stem
+		dateYMD := ""
+		if raw, err := os.ReadFile(p); err == nil {
+			fm, _, _ := asterdoc.ScanFrontmatter(string(raw))
+			if t := strings.TrimSpace(fm.Title); t != "" {
+				title = t
+			} else if t := strings.TrimSpace(asterdoc.ExtractTitle(string(raw))); t != "" {
+				title = t
+			}
+			dateYMD = asterdoc.NormalizeDateYMD(fm.ScheduledDate)
+		}
+		out = append(out, VaultFileEntry{
+			RelPath: rel,
+			Title:   title,
+			Folder:  folder,
+			Date:    dateYMD,
+		})
+		return nil
+	})
+	sort.Slice(out, func(i, j int) bool { return out[i].RelPath < out[j].RelPath })
+	return out
+}
+
 func (v *vaultAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
-	// Single file or asset read (supports optional offset/limit line slicing).
+	// Single file or asset read (supports optional offset/limit line slicing and .md/.asterml notes).
 	if u.Selector == host.SelectorSingle && u.ID != "" && u.LegacyAlias == "" {
 		rel, err := sanitizeVaultRel(firstNonEmptyStr(u.Path, u.ID))
 		if err != nil {
@@ -1216,6 +1286,18 @@ func (v *vaultAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 		}
 		abs := filepath.Join(v.a.p.vaultRoot(), filepath.FromSlash(rel))
 		raw, err := os.ReadFile(abs)
+		if err != nil && filepath.Ext(rel) == "" {
+			for _, ext := range []string{".md", ".asterml"} {
+				candRel := rel + ext
+				candAbs := filepath.Join(v.a.p.vaultRoot(), filepath.FromSlash(candRel))
+				if b, rErr := os.ReadFile(candAbs); rErr == nil {
+					rel = candRel
+					raw = b
+					err = nil
+					break
+				}
+			}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("[NOT_FOUND] vault file %q: %w", rel, err)
 		}
@@ -1268,15 +1350,26 @@ func (v *vaultAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 	}
 
 	var files []VaultFileEntry
+	seenRel := map[string]bool{}
+	addFile := func(f VaultFileEntry) {
+		key := strings.ToLower(filepath.ToSlash(strings.TrimSpace(f.RelPath)))
+		if key == "" || seenRel[key] {
+			return
+		}
+		seenRel[key] = true
+		files = append(files, f)
+	}
 	if v.a.p.VaultFiles != nil {
-		files = v.a.p.VaultFiles()
+		for _, f := range v.a.p.VaultFiles() {
+			addFile(f)
+		}
 	} else if vl, err := vault.Open(v.a.p.vaultRoot()); err == nil {
 		if _, entries, err := vl.ScanTree(); err == nil {
 			for _, f := range entries {
 				if f.IsTemplate || f.IsAsset {
 					continue
 				}
-				files = append(files, VaultFileEntry{
+				addFile(VaultFileEntry{
 					RelPath: f.RelPath,
 					Title:   firstNonEmptyStr(f.Title, f.Name),
 					Folder:  f.Folder,
@@ -1284,6 +1377,10 @@ func (v *vaultAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 				})
 			}
 		}
+	}
+	// Always merge real `.md` and `.asterml` files currently on disk so external files are never missed.
+	for _, df := range scanVaultNotesOnDisk(v.a.p.vaultRoot()) {
+		addFile(df)
 	}
 	var filtered []VaultFileEntry
 	for _, f := range files {
@@ -1344,6 +1441,14 @@ func (v *vaultAdapter) Prepare(_ context.Context, action string, u host.ParsedUR
 		if err != nil {
 			return nil, err
 		}
+		if action == "vault.create" {
+			rel = normalizeVaultNoteRel(rel)
+			overwrite, _ := boolField(params, "overwrite")
+			abs := filepath.Join(v.a.p.vaultRoot(), filepath.FromSlash(rel))
+			if _, statErr := os.Stat(abs); statErr == nil && !overwrite {
+				return nil, fmt.Errorf("[ALREADY_EXISTS] file %q already exists on disk; read it first or pass overwrite:true", rel)
+			}
+		}
 		payload["_rel_path"] = rel
 	}
 
@@ -1386,24 +1491,38 @@ func (v *vaultAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPre
 
 	switch prepared.Action {
 	case "vault.create":
-		if !strings.HasSuffix(strings.ToLower(rel), ".asterml") {
-			rel += ".asterml"
-		}
+		rel = normalizeVaultNoteRel(rel)
 		abs := filepath.Join(root, filepath.FromSlash(rel))
+		overwrite, _ := boolField(params, "overwrite")
+		if _, statErr := os.Stat(abs); statErr == nil && !overwrite {
+			return nil, fmt.Errorf("[ALREADY_EXISTS] file %q already exists on disk; read it first or pass overwrite:true", rel)
+		}
 		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 			return nil, err
 		}
-		content := strField(params, "content")
-		if content == "" {
-			title := firstNonEmptyStr(strField(params, "title"), strings.TrimSuffix(filepath.Base(rel), ".asterml"))
+		content, _ := params["content"].(string)
+		if strings.TrimSpace(content) == "" {
+			stem := strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel))
+			title := firstNonEmptyStr(strField(params, "title"), stem)
 			date := firstNonEmptyStr(strField(params, "date"), time.Now().Format("2006-01-02"))
-			content = fmt.Sprintf("---\nasterml: \"2.1\"\nid: %s\ntitle: %q\ndate: %s\nstage: planned\n---\n\n# %s\n", vault.NewExperimentDocID(), title, date, title)
+			if strings.HasSuffix(strings.ToLower(rel), ".asterml") {
+				content = fmt.Sprintf("---\nasterml: \"2.1\"\nid: %s\ntitle: %q\ndate: %s\nstage: planned\n---\n\n# %s\n", vault.NewExperimentDocID(), title, date, title)
+			} else {
+				content = fmt.Sprintf("---\ntitle: %q\ndate: %s\nstage: planned\n---\n\n# %s\n", title, date, title)
+			}
 		}
 		if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
 			return nil, err
 		}
 		v.a.notifyWorkspaceMutated("vault", rel)
-		return &host.WorkspaceEditResult{OK: true, Action: prepared.Action, Target: prepared.Target, Summary: "Created " + rel, AffectedIDs: []string{rel}}, nil
+		return &host.WorkspaceEditResult{
+			OK:          true,
+			Action:      prepared.Action,
+			Target:      prepared.Target,
+			Summary:     "Created " + rel,
+			AffectedIDs: []string{rel},
+			Data:        map[string]any{"rel_path": rel},
+		}, nil
 
 	case "vault.mkdir":
 		abs := filepath.Join(root, filepath.FromSlash(rel))

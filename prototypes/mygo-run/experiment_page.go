@@ -551,8 +551,11 @@ func (a *app) registerBoothPhotoSidecar(assetRel, rawSHA, expPath, stepID string
 	if stem == "" {
 		return
 	}
-	sidecarPath := filepath.Join(assetsDir, stem+".asterphoto.json")
-	if _, err := os.Stat(sidecarPath); err == nil {
+	relKey := scicamera.NormalizeGalleryRelKey(assetRel)
+	if relKey == "" {
+		relKey = "assets/" + base
+	}
+	if _, _, exists := scicamera.GetGalleryMeta(a.vault.Root, relKey); exists {
 		return
 	}
 	meta := scicamera.PhotoMetadata{
@@ -573,7 +576,7 @@ func (a *app) registerBoothPhotoSidecar(assetRel, rawSHA, expPath, stepID string
 			Bucket:       scicamera.BucketBooth,
 		},
 	}
-	if err := scicamera.WriteSidecarJSON(sidecarPath, meta); err == nil && a.labGallery != nil {
+	if err := scicamera.UpsertGalleryMeta(a.vault.Root, relKey, meta); err == nil && a.labGallery != nil {
 		a.labGallery.dirty = true
 	}
 }
@@ -658,6 +661,41 @@ func (a *app) ensureDocQuery(key string) *string {
 	return &v
 }
 
+type cachedFilePreview struct {
+	size      int64
+	modTimeNS int64
+	backlinks int
+	data      shell.FilePreviewData
+}
+
+func (a *app) loadCachedFilePreview(relPath string) shell.FilePreviewData {
+	abs := a.vault.AbsPath(relPath)
+	var backlinks []vault.LinkRef
+	if a.vaultIndex != nil {
+		backlinks = a.vaultIndex.BacklinksFor(relPath)
+	}
+	if info, err := os.Stat(abs); err == nil {
+		if a.filePreviewCache != nil {
+			if c, ok := a.filePreviewCache[relPath]; ok && c.size == info.Size() && c.modTimeNS == info.ModTime().UnixNano() && c.backlinks == len(backlinks) {
+				c.data.Backlinks = backlinks
+				return c.data
+			}
+		}
+		data := shell.LoadFilePreview(relPath, abs, backlinks)
+		if a.filePreviewCache == nil {
+			a.filePreviewCache = make(map[string]cachedFilePreview)
+		}
+		a.filePreviewCache[relPath] = cachedFilePreview{
+			size:      info.Size(),
+			modTimeNS: info.ModTime().UnixNano(),
+			backlinks: len(backlinks),
+			data:      data,
+		}
+		return data
+	}
+	return shell.LoadFilePreview(relPath, abs, backlinks)
+}
+
 func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab) {
 	c := ui.Current()
 	tok := theme.GetTokens(ui.Untrack(c.Theme))
@@ -676,6 +714,14 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		return
 	}
 
+	// Non-note polyglot files (CSV/TSV/XLSX/PDF/TXT) render via the lightweight read-only preview surface.
+	if !vault.IsNoteFileName(tab.FilePath) {
+		if a.shell != nil {
+			a.shell.RenderFilePreview(tok, a.loadCachedFilePreview(tab.FilePath))
+		}
+		return
+	}
+
 	ld, err := a.docStore.Open(tab.FilePath)
 	if err != nil {
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing24)), style.Gap(float32(tok.Spacing12))).Children(func() {
@@ -689,7 +735,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		})
 		return
 	}
-	if changed, _ := ld.ReloadIfExternalChanged(); changed {
+	if changed, _ := ld.ReloadIfExternalChangedSafe(); changed {
 		a.refreshVaultTreeAndCalendar()
 	}
 
@@ -699,7 +745,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		docTitle = strings.TrimSpace(asterdoc.ExtractTitle(ld.Source))
 	}
 	if docTitle == "" {
-		docTitle = strings.TrimSuffix(filepath.Base(tab.FilePath), ".asterml")
+		docTitle = strings.TrimSuffix(filepath.Base(tab.FilePath), filepath.Ext(tab.FilePath))
 	}
 	docDate := asterdoc.NormalizeDateYMD(fm.ScheduledDate)
 	docStatus := firstNonEmpty(strings.TrimSpace(fm.Stage), "planned")
@@ -1760,6 +1806,14 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						v.Invalidate()
 						return
 					}
+				}
+			}
+			if item.CommandID == "step.create" && (item.Preset == "" || item.Preset == "blank") {
+				if nextSrc, _, insErr := asterdoc.InsertNewHeadingStepInSource(ld.Source, insertOffset, ""); insErr == nil {
+					applyLiveSource(nextSrc)
+					v.Doc = ld.Parsed
+					v.Invalidate()
+					return
 				}
 			}
 			args := map[string]any{}

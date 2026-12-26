@@ -22,7 +22,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Gallery DomainAdapter (4 actions, real `assets/<id>.asterphoto.json` sidecars)
+// Gallery DomainAdapter (5 actions, centralized `.asterlab/gallery_meta.json` + global scan)
 // ---------------------------------------------------------------------------
 
 type galleryCacheEntry struct {
@@ -39,41 +39,89 @@ var galleryScanCache = struct {
 	entries: make(map[string]galleryCacheEntry),
 }
 
-func computeAssetsDirStatSig(assetsDir string) string {
-	dirEntries, err := os.ReadDir(assetsDir)
-	if err != nil {
+func loadGalleryScanOptionsForVault(vaultRoot string) scicamera.VaultGalleryScanOptions {
+	opts := scicamera.VaultGalleryScanOptions{
+		VaultRoot:      filepath.Clean(vaultRoot),
+		DefaultDataDir: vault.DefaultDataDir,
+	}
+	cfgPath := filepath.Join(opts.VaultRoot, vault.SystemDirName, vault.ConfigFileName)
+	if raw, err := os.ReadFile(cfgPath); err == nil {
+		var cfg vault.Config
+		if json.Unmarshal(raw, &cfg) == nil {
+			if strings.TrimSpace(cfg.DataDirName) != "" {
+				opts.DefaultDataDir = strings.TrimSpace(cfg.DataDirName)
+			}
+			if len(cfg.ProjectDataDirs) > 0 {
+				opts.ProjectDataDirs = cfg.ProjectDataDirs
+			}
+		}
+	}
+	return opts
+}
+
+func computeVaultGalleryStatSig(vaultRoot string) string {
+	root := filepath.Clean(strings.TrimSpace(vaultRoot))
+	if root == "" || root == "." {
 		return ""
 	}
-	names := make([]string, 0, len(dirEntries))
-	byName := make(map[string]fs.DirEntry, len(dirEntries))
-	for _, de := range dirEntries {
-		if de.IsDir() {
-			continue
+	var parts []string
+	// Include centralized gallery metadata and vault config.
+	for _, sysFile := range []string{
+		scicamera.GalleryMetaPath(root),
+		filepath.Join(root, vault.SystemDirName, vault.ConfigFileName),
+	} {
+		if fi, err := os.Stat(sysFile); err == nil {
+			parts = append(parts, fmt.Sprintf("S:%s:%d:%d", filepath.Base(sysFile), fi.Size(), fi.ModTime().UnixNano()))
+		} else {
+			parts = append(parts, fmt.Sprintf("S:%s:missing", filepath.Base(sysFile)))
 		}
-		n := de.Name()
-		names = append(names, n)
-		byName[n] = de
 	}
-	sort.Strings(names)
-	h := sha256.New()
-	for _, n := range names {
-		fi, err := byName[n].Info()
+	// Walk vault for images & legacy sidecars (skipping .asterlab & dotfiles).
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			continue
+			return nil
 		}
-		fmt.Fprintf(h, "%s:%d:%d\n", n, fi.Size(), fi.ModTime().UnixNano())
+		if p == root {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if name == vault.SystemDirName || strings.HasPrefix(name, ".") || name == vault.TemplatesDirName {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(name, ".") {
+			return nil
+		}
+		low := strings.ToLower(name)
+		if !scicamera.IsSupportedGalleryImageExt(filepath.Ext(name)) && !strings.HasSuffix(low, ".asterphoto.json") && !strings.HasSuffix(low, ".dng") {
+			return nil
+		}
+		if fi, iErr := d.Info(); iErr == nil {
+			if rel, rErr := filepath.Rel(root, p); rErr == nil {
+				parts = append(parts, fmt.Sprintf("I:%s:%d:%d", filepath.ToSlash(rel), fi.Size(), fi.ModTime().UnixNano()))
+			}
+		}
+		return nil
+	})
+	sort.Strings(parts)
+	h := sha256.New()
+	for _, s := range parts {
+		h.Write([]byte(s))
+		h.Write([]byte{'\n'})
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func scanLabGalleryCached(assetsDir string) []scicamera.GalleryItem {
-	key := filepath.Clean(assetsDir)
-	sig := computeAssetsDirStatSig(assetsDir)
+func scanVaultGalleryCached(vaultRoot string) []scicamera.GalleryItem {
+	key := filepath.Clean(vaultRoot)
+	sig := computeVaultGalleryStatSig(vaultRoot)
 	if sig == "" {
 		galleryScanCache.mu.Lock()
 		delete(galleryScanCache.entries, key)
 		galleryScanCache.mu.Unlock()
-		return scicamera.ScanLabGallery(assetsDir)
+		return scicamera.ScanVaultGallery(loadGalleryScanOptionsForVault(vaultRoot))
 	}
 	galleryScanCache.mu.RLock()
 	if ent, ok := galleryScanCache.entries[key]; ok && ent.sig == sig {
@@ -83,7 +131,7 @@ func scanLabGalleryCached(assetsDir string) []scicamera.GalleryItem {
 	}
 	galleryScanCache.mu.RUnlock()
 
-	scanned := scicamera.ScanLabGallery(assetsDir)
+	scanned := scicamera.ScanVaultGallery(loadGalleryScanOptionsForVault(vaultRoot))
 	stored := append([]scicamera.GalleryItem(nil), scanned...)
 	galleryScanCache.mu.Lock()
 	if _, exists := galleryScanCache.entries[key]; !exists && len(galleryScanCache.entries) >= 16 {
@@ -107,9 +155,9 @@ func scanLabGalleryCached(assetsDir string) []scicamera.GalleryItem {
 	return scanned
 }
 
-func invalidateGalleryScanCache(assetsDir string) {
+func invalidateGalleryScanCache(vaultRoot string) {
 	galleryScanCache.mu.Lock()
-	delete(galleryScanCache.entries, filepath.Clean(assetsDir))
+	delete(galleryScanCache.entries, filepath.Clean(vaultRoot))
 	galleryScanCache.mu.Unlock()
 }
 
@@ -129,6 +177,10 @@ func (g *galleryAdapter) Actions() []string {
 	}
 }
 
+func (g *galleryAdapter) vaultRoot() string {
+	return g.a.p.vaultRoot()
+}
+
 func (g *galleryAdapter) assetsDir() string {
 	return filepath.Join(g.a.p.vaultRoot(), vault.AssetsDirName)
 }
@@ -137,7 +189,7 @@ func (g *galleryAdapter) listPhotos(bucket string) ([]scicamera.GalleryItem, err
 	if g.a.p.Bridge != nil {
 		return g.a.p.Bridge.ListGalleryPhotos(bucket)
 	}
-	all := scanLabGalleryCached(g.assetsDir())
+	all := scanVaultGalleryCached(g.vaultRoot())
 	want := strings.ToLower(strings.TrimSpace(bucket))
 	if want == "" || want == "all" {
 		return all, nil
@@ -234,10 +286,10 @@ func (g *galleryAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) 
 		return map[string]any{"engine": "asterlab-live", "total": len(matched), "photos": matched}, nil
 
 	default:
-		const supportedGalleryFilters = "bucket, experiment_id, experiment, sample_key, group, pick_status, frame_role, role, channel, rating"
+		const supportedGalleryFilters = "bucket, project, sub_folder, experiment_id, experiment, sample_key, group, pick_status, frame_role, role, channel, rating"
 		for k := range u.Filters {
 			switch strings.ToLower(strings.TrimSpace(k)) {
-			case "bucket", "experiment_id", "experiment", "sample_key", "group", "pick_status", "frame_role", "role", "channel", "rating":
+			case "bucket", "project", "sub_folder", "subfolder", "experiment_id", "experiment", "sample_key", "group", "pick_status", "frame_role", "role", "channel", "rating":
 			default:
 				return nil, fmt.Errorf("[INVALID_FILTER] unsupported gallery filter %q | hint: supported filters are %s", k, supportedGalleryFilters)
 			}
@@ -246,7 +298,8 @@ func (g *galleryAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) 
 		for _, it := range items {
 			if q := strings.ToLower(strings.TrimSpace(u.Query)); q != "" {
 				hay := strings.ToLower(strings.Join([]string{
-					it.LabPhotoID, it.PreviewRel, it.Meta.Experiment.ExperimentID,
+					it.LabPhotoID, it.RelPath, it.Project, it.SubFolder,
+					it.PreviewRel, it.Meta.Experiment.ExperimentID,
 					it.Meta.Experiment.SampleKey, it.Meta.Experiment.SlotLabel,
 					it.Meta.Experiment.Timepoint,
 					it.Meta.Experiment.PickStatus, it.Meta.Experiment.Channel,
@@ -262,6 +315,14 @@ func (g *galleryAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) 
 				switch strings.ToLower(strings.TrimSpace(k)) {
 				case "bucket":
 					if !host.MatchStringFilter(it.EffectiveBucket(), expr) {
+						ok = false
+					}
+				case "project":
+					if !host.MatchStringFilter(it.Project, expr) {
+						ok = false
+					}
+				case "sub_folder", "subfolder":
+					if !host.MatchStringFilter(it.SubFolder, expr) {
 						ok = false
 					}
 				case "experiment_id", "experiment":
@@ -503,10 +564,9 @@ func (g *galleryAdapter) Prepare(_ context.Context, action string, u host.Parsed
 		payload["_import_src_abs"] = srcAbs
 		payload["_photo_ids"] = []string{photoID}
 
-		metaPath := filepath.Join(g.assetsDir(), photoID+".asterphoto.json")
 		var oldStr string
-		cur, rErr := scicamera.ReadSidecarJSON(metaPath)
-		if rErr == nil {
+		cur, _, ok := scicamera.GetGalleryMeta(g.vaultRoot(), photoID)
+		if ok {
 			ob, _ := json.MarshalIndent(cur, "", "  ")
 			oldStr = string(ob) + "\n"
 		} else {
@@ -519,12 +579,12 @@ func (g *galleryAdapter) Prepare(_ context.Context, action string, u host.Parsed
 		applyGalleryMetaParams(&next, params)
 		nb, _ := json.MarshalIndent(next, "", "  ")
 		newStr := string(nb) + "\n"
-		summary := fmt.Sprintf("Import image %s into gallery (%s.asterphoto.json)", filepath.Base(srcAbs), photoID)
+		summary := fmt.Sprintf("Import image %s into gallery (%s)", filepath.Base(srcAbs), photoID)
 		return &host.WorkspaceEditPrepared{
 			Action:      action,
 			Target:      firstNonEmptyStr(u.Raw, "gallery://photo/"+photoID),
 			Summary:     summary,
-			DiffPreview: tx.UnifiedDiff(oldStr, newStr, "assets/"+photoID+".asterphoto.json"),
+			DiffPreview: tx.UnifiedDiff(oldStr, newStr, ".asterlab/gallery_meta.json"),
 			AutoApprove: true,
 			Payload:     payload,
 		}, nil
@@ -543,9 +603,8 @@ func (g *galleryAdapter) Prepare(_ context.Context, action string, u host.Parsed
 	var oldStr, newStr, summary string
 	switch action {
 	case "gallery.update":
-		metaPath := filepath.Join(g.assetsDir(), ids[0]+".asterphoto.json")
-		cur, rErr := scicamera.ReadSidecarJSON(metaPath)
-		if rErr == nil {
+		cur, _, ok := scicamera.GetGalleryMeta(g.vaultRoot(), ids[0])
+		if ok {
 			ob, _ := json.MarshalIndent(cur, "", "  ")
 			oldStr = string(ob) + "\n"
 		} else {
@@ -555,10 +614,10 @@ func (g *galleryAdapter) Prepare(_ context.Context, action string, u host.Parsed
 		applyGalleryMetaParams(&next, params)
 		nb, _ := json.MarshalIndent(next, "", "  ")
 		newStr = string(nb) + "\n"
-		summary = fmt.Sprintf("Update gallery photo sidecar %s.asterphoto.json", ids[0])
+		summary = fmt.Sprintf("Update gallery photo metadata %s", ids[0])
 
 	case "gallery.batch_update":
-		summary = fmt.Sprintf("Batch update %d gallery photo sidecar(s)", len(ids))
+		summary = fmt.Sprintf("Batch update %d gallery photo metadata entries", len(ids))
 		newStr = summary + "\n"
 
 	case "gallery.pick_best":
@@ -577,40 +636,37 @@ func (g *galleryAdapter) Prepare(_ context.Context, action string, u host.Parsed
 		Action:      action,
 		Target:      u.Raw,
 		Summary:     summary,
-		DiffPreview: tx.UnifiedDiff(oldStr, newStr, "assets/"+ids[0]+".asterphoto.json"),
+		DiffPreview: tx.UnifiedDiff(oldStr, newStr, ".asterlab/gallery_meta.json"),
 		Payload:     payload,
 	}, nil
 }
 
 func (g *galleryAdapter) updateSidecar(photoID string, mutate func(*scicamera.PhotoMetadata)) (scicamera.PhotoMetadata, error) {
-	metaPath := filepath.Join(g.assetsDir(), photoID+".asterphoto.json")
 	if g.a.p.Bridge != nil {
-		if _, err := os.Stat(metaPath); err == nil {
+		if _, _, ok := scicamera.GetGalleryMeta(g.vaultRoot(), photoID); ok {
 			return g.a.p.Bridge.UpdateGalleryPhotoMeta(photoID, mutate)
 		}
 	}
-	if err := os.MkdirAll(g.assetsDir(), 0o755); err != nil {
-		return scicamera.PhotoMetadata{}, err
-	}
-	meta, err := scicamera.ReadSidecarJSON(metaPath)
-	if err != nil {
-		meta = scicamera.PhotoMetadata{
-			Schema:     scicamera.MetadataSchema,
-			LabPhotoID: photoID,
-			Experiment: scicamera.ExperimentInfo{
-				FrameRole:  scicamera.RoleSample,
-				Bucket:     scicamera.BucketDarkroom,
-				CapturedAt: time.Now().Format(time.RFC3339),
-			},
+	// Resolve existing gallery item relPath if the image lives inside a project's data/ tree.
+	key := photoID
+	for _, it := range scanVaultGalleryCached(g.vaultRoot()) {
+		if strings.EqualFold(it.LabPhotoID, photoID) && it.RelPath != "" {
+			key = it.RelPath
+			break
 		}
 	}
-	if mutate != nil {
-		mutate(&meta)
-	}
-	if err := scicamera.WriteSidecarJSON(metaPath, meta); err != nil {
+	meta, _, err := scicamera.UpdateGalleryMeta(g.vaultRoot(), key, func(m *scicamera.PhotoMetadata) {
+		if m.LabPhotoID == "" {
+			m.LabPhotoID = photoID
+		}
+		if mutate != nil {
+			mutate(m)
+		}
+	})
+	if err != nil {
 		return scicamera.PhotoMetadata{}, err
 	}
-	invalidateGalleryScanCache(g.assetsDir())
+	invalidateGalleryScanCache(g.vaultRoot())
 	if g.a.p.Bridge != nil {
 		g.a.p.Bridge.RefreshGallery()
 	}
@@ -645,9 +701,8 @@ func (g *galleryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditP
 				return nil, err
 			}
 		}
-		metaPath := filepath.Join(g.assetsDir(), photoID+".asterphoto.json")
-		meta, err := scicamera.ReadSidecarJSON(metaPath)
-		if err != nil {
+		meta, _, ok := scicamera.GetGalleryMeta(g.vaultRoot(), photoID)
+		if !ok {
 			meta = scicamera.PhotoMetadata{
 				Schema:     scicamera.MetadataSchema,
 				LabPhotoID: photoID,
@@ -658,7 +713,7 @@ func (g *galleryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditP
 		if err != nil {
 			return nil, err
 		}
-		invalidateGalleryScanCache(g.assetsDir())
+		invalidateGalleryScanCache(g.vaultRoot())
 		if g.a.p.Bridge != nil {
 			g.a.p.Bridge.RefreshGallery()
 		}
@@ -689,7 +744,7 @@ func (g *galleryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditP
 			OK:          true,
 			Action:      prepared.Action,
 			Target:      prepared.Target,
-			Summary:     fmt.Sprintf("Updated %s.asterphoto.json", ids[0]),
+			Summary:     fmt.Sprintf("Updated gallery metadata for %s", ids[0]),
 			AffectedIDs: []string{ids[0]},
 			Data:        map[string]any{"photo_id": ids[0], "meta": meta},
 		}, nil
@@ -707,7 +762,7 @@ func (g *galleryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditP
 			OK:          true,
 			Action:      prepared.Action,
 			Target:      prepared.Target,
-			Summary:     fmt.Sprintf("Updated %d gallery photo sidecars", len(ids)),
+			Summary:     fmt.Sprintf("Updated %d gallery photo metadata entries", len(ids)),
 			AffectedIDs: ids,
 		}, nil
 
@@ -717,18 +772,20 @@ func (g *galleryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditP
 				return nil, err
 			}
 		} else {
-			items := scanLabGalleryCached(g.assetsDir())
+			items := scanVaultGalleryCached(g.vaultRoot())
 			stacks := scicamera.BuildSampleStacks(items)
 			picked := false
 			for _, st := range stacks {
 				for _, sh := range st.Items {
 					if strings.EqualFold(sh.LabPhotoID, ids[0]) {
 						for _, ch := range scicamera.ApplyStackPick(st, sh.LabPhotoID) {
-							if mp := scicamera.SidecarPathForItem(ch); mp != "" {
-								_ = scicamera.WriteSidecarJSON(mp, ch.Meta)
+							key := ch.RelPath
+							if key == "" {
+								key = "assets/" + ch.LabPhotoID
 							}
+							_ = scicamera.UpsertGalleryMeta(g.vaultRoot(), key, ch.Meta)
 						}
-						invalidateGalleryScanCache(g.assetsDir())
+						invalidateGalleryScanCache(g.vaultRoot())
 						picked = true
 						break
 					}
@@ -843,7 +900,7 @@ func computeKRTStatSig(vaultRoot string) string {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(strings.ToLower(name), ".asterml") {
+		if !isVaultNoteRelPath(name) {
 			return nil
 		}
 		if fi, iErr := d.Info(); iErr == nil {
@@ -892,10 +949,22 @@ func (k *krtAdapter) extractAll(scope, relPath, folderRel string) (labio.KRTResu
 	krtScanCache.mu.RUnlock()
 
 	var docs []labio.KRTDocInput
+	seenDocs := map[string]bool{}
+	for _, f := range scanVaultNotesOnDisk(root) {
+		abs := filepath.Join(root, filepath.FromSlash(f.RelPath))
+		if raw, rErr := os.ReadFile(abs); rErr == nil {
+			seenDocs[strings.ToLower(f.RelPath)] = true
+			docs = append(docs, labio.KRTDocInput{
+				Name:    firstNonEmptyStr(f.Title, filepath.Base(f.RelPath)),
+				RelPath: f.RelPath,
+				Source:  string(raw),
+			})
+		}
+	}
 	if v, err := vault.Open(root); err == nil {
 		if _, entries, err := v.ScanTree(); err == nil {
 			for _, e := range entries {
-				if e.IsTemplate || e.IsAsset || !strings.HasSuffix(strings.ToLower(e.RelPath), ".asterml") {
+				if e.IsTemplate || e.IsAsset || !isVaultNoteRelPath(e.RelPath) || seenDocs[strings.ToLower(e.RelPath)] {
 					continue
 				}
 				if raw, rErr := os.ReadFile(e.AbsPath); rErr == nil {

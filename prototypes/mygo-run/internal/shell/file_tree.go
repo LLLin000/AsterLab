@@ -127,6 +127,168 @@ func isSyncConflictNode(node *vault.TreeNode) bool {
 	return node != nil && !node.IsDir && strings.Contains(strings.ToLower(node.Name), ".sync-conflict-")
 }
 
+// isHiddenTreeNode enforces strict hiding of dotfiles, `.asterlab/`, `.asterphoto.json`,
+// and sync conflict files in the left file tree.
+func isHiddenTreeNode(node *vault.TreeNode) bool {
+	if node == nil {
+		return true
+	}
+	if isSyncConflictNode(node) {
+		return true
+	}
+	return vault.IsHiddenVaultFileName(node.Name)
+}
+
+func effectiveNodeFileKind(node *vault.TreeNode) string {
+	if node == nil {
+		return ""
+	}
+	if node.FileKind != "" {
+		return node.FileKind
+	}
+	if node.Entry != nil && node.Entry.FileKind != "" {
+		return node.Entry.FileKind
+	}
+	if k := vault.ClassifyFileKind(node.RelPath); k != "" {
+		return k
+	}
+	return vault.ClassifyFileKind(node.Name)
+}
+
+func iconForTreeNode(node *vault.TreeNode) *ui.SVG {
+	if node == nil {
+		return lucide.FileText()
+	}
+	entry := node.Entry
+	kind := effectiveNodeFileKind(node)
+	switch kind {
+	case vault.FileKindData:
+		return lucide.Table()
+	case vault.FileKindImage:
+		return lucide.Image()
+	case vault.FileKindDoc:
+		return lucide.FileText()
+	default:
+		if entry != nil && entry.IsTemplate {
+			return lucide.FileText()
+		}
+		if entry != nil && (entry.HasSteps || strings.TrimSpace(entry.Date) != "") {
+			return lucide.FlaskConical()
+		}
+		if strings.HasSuffix(strings.ToLower(node.RelPath), ".asterml") {
+			return lucide.FlaskConical()
+		}
+		return lucide.FileText()
+	}
+}
+
+func (s *Shell) iconForFilePath(relPath string) *ui.SVG {
+	kind := vault.ClassifyFileKind(relPath)
+	switch kind {
+	case vault.FileKindData:
+		return lucide.Table()
+	case vault.FileKindImage:
+		return lucide.Image()
+	case vault.FileKindDoc:
+		return lucide.FileText()
+	}
+	if s != nil {
+		for i := range s.VaultFiles {
+			if s.VaultFiles[i].RelPath == relPath {
+				if s.VaultFiles[i].IsTemplate {
+					return lucide.FileText()
+				}
+				if s.VaultFiles[i].HasSteps || strings.TrimSpace(s.VaultFiles[i].Date) != "" {
+					return lucide.FlaskConical()
+				}
+				if strings.HasSuffix(strings.ToLower(relPath), ".asterml") {
+					return lucide.FlaskConical()
+				}
+				return lucide.FileText()
+			}
+		}
+	}
+	if strings.HasSuffix(strings.ToLower(relPath), ".asterml") {
+		return lucide.FlaskConical()
+	}
+	return lucide.FileText()
+}
+
+func (s *Shell) isPinnedNote(relPath string) bool {
+	if s == nil {
+		return false
+	}
+	norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")
+	if norm == "" {
+		return false
+	}
+	for _, p := range s.PinnedNotes {
+		if strings.Trim(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"), "/") == norm {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Shell) togglePinnedNote(relPath string) {
+	if s == nil {
+		return
+	}
+	norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")
+	if norm == "" {
+		return
+	}
+	if s.OnTogglePinFile != nil {
+		s.OnTogglePinFile(norm)
+		return
+	}
+	// Standalone fallback for headless shell tests without host callback.
+	kept := make([]string, 0, len(s.PinnedNotes))
+	removed := false
+	for _, p := range s.PinnedNotes {
+		pn := strings.Trim(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"), "/")
+		if pn == norm {
+			removed = true
+			continue
+		}
+		if pn != "" {
+			kept = append(kept, pn)
+		}
+	}
+	if !removed {
+		kept = append(kept, norm)
+	}
+	s.PinnedNotes = kept
+}
+
+func (s *Shell) findTreeLeafNode(relPath string) *vault.TreeNode {
+	if s == nil || s.VaultTree == nil {
+		return nil
+	}
+	norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")
+	if norm == "" {
+		return nil
+	}
+	var walk func(nodes []*vault.TreeNode) *vault.TreeNode
+	walk = func(nodes []*vault.TreeNode) *vault.TreeNode {
+		for _, n := range nodes {
+			if n == nil || isHiddenTreeNode(n) {
+				continue
+			}
+			if !n.IsDir && strings.Trim(strings.ReplaceAll(strings.TrimSpace(n.RelPath), "\\", "/"), "/") == norm {
+				return n
+			}
+			if n.IsDir {
+				if found := walk(n.Children); found != nil {
+					return found
+				}
+			}
+		}
+		return nil
+	}
+	return walk(s.VaultTree.Children)
+}
+
 func (s *Shell) selectedTreeFolder() string {
 	sel := strings.Trim(strings.ReplaceAll(strings.TrimSpace(s.SelectedTreePath), "\\", "/"), "/")
 	if sel == "" {
@@ -173,7 +335,7 @@ func (s *Shell) selectedTreeFolder() string {
 	if s.isTemplateRelPath(sel) || first == vault.AssetsDirName {
 		return ""
 	}
-	if strings.HasSuffix(strings.ToLower(sel), ".asterml") {
+	if vault.ClassifyFileKind(sel) != "" {
 		if idx := strings.LastIndexByte(sel, '/'); idx >= 0 {
 			return sel[:idx]
 		}
@@ -338,12 +500,46 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 		components.IconButton(lucide.FolderPlus(), "新建项目文件夹", components.ButtonGhost).OnClick(func() {
 			s.startNewFolderPrompt("")
 		})
+		components.IconButton(lucide.RefreshCw(), "刷新文件树", components.ButtonGhost).Key("tree-refresh-btn").OnClick(func() {
+			if s.OnRefreshVault != nil {
+				s.OnRefreshVault()
+			}
+			s.Invalidate()
+		})
 		collapseIcon, collapseLabel := s.collapseAllFolderButtonMeta(true)
 		components.IconButton(collapseIcon, collapseLabel, components.ButtonGhost).OnClick(func() {
 			s.toggleAllVaultFolders()
 			s.Invalidate()
 		})
 	})
+
+	// Compact single-line quick filter box (filename / Pinyin / #tag / ext:csv)
+	filterSig := s.signalPool().String("tree-filter-query", &s.TreeFilterQuery)
+	ui.Watch(filterSig.Get, func(cur, prev string) {
+		s.TreeFilterQuery = cur
+		if cur != prev {
+			s.Invalidate()
+		}
+	})
+	ui.Row().Key("tree-filter-row").Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing4)),
+	).Children(func() {
+		tb := components.TextBox(filterSig, components.TextBoxOptions{
+			Placeholder: "筛选文件名 / 拼音 / #标签 / ext:csv",
+		})
+		tb.Key("tree-filter-input").Style(style.Grow(1), style.MinWidth(0))
+		if strings.TrimSpace(filterSig.Get()) != "" {
+			components.IconButton(lucide.X(), "清除筛选", components.ButtonGhost).Key("tree-filter-clear").Style(style.NoShrink(true)).OnClick(func() {
+				s.TreeFilterQuery = ""
+				filterSig.Set("")
+				s.Invalidate()
+			})
+		}
+	})
+
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 	s.renderFileTreeScrollBody(tok)
 	s.renderVaultSwitcherFooter(tok)
@@ -421,10 +617,160 @@ func (s *Shell) toggleAllVaultFolders() {
 	}
 }
 
+func (s *Shell) openTreeLeafNode(node *vault.TreeNode, displayName string) {
+	if node == nil {
+		return
+	}
+	s.SelectedTreePath = node.RelPath
+	kind := effectiveNodeFileKind(node)
+	switch kind {
+	case vault.FileKindImage:
+		if s.OnOpenImageFile != nil {
+			s.OnOpenImageFile(node.RelPath)
+		} else if node.AbsPath != "" {
+			_ = s.OpenNousMediaLightbox(node.AbsPath)
+		} else if s.OnRevealInExplorer != nil {
+			s.OnRevealInExplorer(node.RelPath)
+		}
+	case vault.FileKindData, vault.FileKindDoc:
+		s.OpenFileInPane(s.ActivePaneID, node.RelPath, displayName, s.DefaultFileOpenMode(), false)
+	default:
+		title := displayName
+		if node.Entry != nil && strings.TrimSpace(node.Entry.Title) != "" {
+			title = node.Entry.Title
+		}
+		if s.PeekMobileLayout() {
+			s.openFileFromMobileSurface(node.RelPath, title)
+		} else {
+			s.OpenFileInPane(s.ActivePaneID, node.RelPath, title, s.DefaultFileOpenMode(), false)
+		}
+	}
+}
+
+func (s *Shell) renderPinnedNotesSection(tok theme.Tokens, query string) {
+	if len(s.PinnedNotes) == 0 {
+		return
+	}
+	type pinnedRow struct {
+		rel   string
+		title string
+		node  *vault.TreeNode
+	}
+	var rows []pinnedRow
+	seen := map[string]bool{}
+	for _, rawRel := range s.PinnedNotes {
+		rel := strings.Trim(strings.ReplaceAll(strings.TrimSpace(rawRel), "\\", "/"), "/")
+		if rel == "" || seen[rel] {
+			continue
+		}
+		node := s.findTreeLeafNode(rel)
+		if node == nil {
+			continue
+		}
+		if strings.TrimSpace(query) != "" && !MatchesTreeFilter(node, query, s.tagsForRelPath(rel)) {
+			continue
+		}
+		seen[rel] = true
+		disp := node.Name
+		if node.Entry != nil && !node.Entry.IsAsset && !node.Entry.IsTemplate {
+			if t := strings.TrimSpace(node.Entry.Title); t != "" {
+				disp = t
+			}
+		}
+		rows = append(rows, pinnedRow{rel: rel, title: disp, node: node})
+	}
+	if len(rows) == 0 {
+		return
+	}
+	activeTab := s.ActiveTab()
+	ui.Column().Key("tree-pinned-section").Style(
+		style.Width(style.Fill),
+		style.Gap(float32(tok.Spacing4)*0.5),
+		style.Padding(float32(tok.Spacing4), 0),
+	).Children(func() {
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Padding(0, float32(tok.Spacing8)),
+			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing4)),
+		).Children(func() {
+			ui.Icon(lucide.Pin()).Style(
+				style.Width(float32(tok.IconSm)),
+				style.Height(float32(tok.IconSm)),
+				style.TextColor(tok.TextMuted),
+				style.NoShrink(true),
+			)
+			ui.Text("置顶 / 常用").Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.FontWeight(style.Semibold),
+				style.TextColor(tok.TextMuted),
+				style.SingleLine(true),
+			)
+		})
+		for _, pr := range rows {
+			pr := pr
+			selected := s.SelectedTreePath == pr.rel || (activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == pr.rel)
+			bg := style.Transparent
+			if selected {
+				bg = tok.SelectedRow
+			}
+			row := ui.ButtonBase().Key("tree-pin:"+pr.rel).Label(pr.title).Style(
+				style.Width(style.Fill),
+				style.MinWidth(0),
+				style.Height(float32(tok.RowHeight)),
+				style.Justify(style.Start),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Padding(0, float32(tok.Spacing8)),
+				style.Background(bg),
+				style.When(!selected, style.Hover(style.Background(tok.GhostHover))),
+			).AccessSelected(selected)
+			theme.ApplyTactilePress(row)
+			row.Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+					icoCol := tok.TextMuted
+					if selected {
+						icoCol = tok.Text
+					}
+					ui.Icon(iconForTreeNode(pr.node)).Style(
+						style.Width(float32(tok.IconMd)),
+						style.Height(float32(tok.IconMd)),
+						style.TextColor(icoCol),
+						style.NoShrink(true),
+					)
+					ui.Text(pr.title).Style(
+						style.FontSize(float32(tok.TextData)),
+						style.TextColor(tok.Text),
+						style.SingleLine(true),
+						style.Ellipsis("…"),
+						style.Grow(1),
+						style.MinWidth(0),
+					).TooltipTruncated()
+				})
+			})
+			row.OnClick(func() {
+				s.openTreeLeafNode(pr.node, pr.title)
+				s.Invalidate()
+			})
+			kit.ContextMenu(row, tok, func(m *kit.Menu) {
+				m.Item("打开").OnClick(func() {
+					s.openTreeLeafNode(pr.node, pr.title)
+					s.Invalidate()
+				})
+				m.Item("取消置顶").OnClick(func() {
+					s.togglePinnedNote(pr.rel)
+					s.Invalidate()
+				})
+			})
+		}
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+	})
+}
+
 func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 	if s.folderOpen == nil {
 		s.folderOpen = map[string]bool{}
 	}
+	filterQuery := strings.TrimSpace(s.signalPool().String("tree-filter-query", &s.TreeFilterQuery).Get())
 
 	dragOver := ui.NewSignal(false)
 	scrollWrap := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
@@ -472,11 +818,24 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 					})
 					return
 				}
+
+				s.renderPinnedNotesSection(tok, filterQuery)
+
+				matchedAny := false
 				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 					for _, node := range s.VaultTree.Children {
+						if filterQuery != "" && !s.treeNodeHasFilterMatch(node, filterQuery) {
+							continue
+						}
+						matchedAny = true
 						s.renderTreeNode(tok, node, 0)
 					}
 				})
+				if filterQuery != "" && !matchedAny {
+					ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing8))).Children(func() {
+						ui.Text("未找到匹配文件").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					})
+				}
 			})
 		})
 		theme.ApplyScrollEdgeGlass(
@@ -518,6 +877,12 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 			s.Invalidate()
 		})
 		m.Separator()
+		m.Item("刷新文件树").OnClick(func() {
+			if s.OnRefreshVault != nil {
+				s.OnRefreshVault()
+			}
+			s.Invalidate()
+		})
 		m.Item("在资源管理器中显示").Disabled(s.OnRevealInExplorer == nil).OnClick(func() {
 			if s.OnRevealInExplorer != nil {
 				s.OnRevealInExplorer("")
@@ -536,7 +901,11 @@ func renderTreeIndentGuides(tok theme.Tokens, depth int) {
 }
 
 func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int) {
-	if node == nil || isSyncConflictNode(node) {
+	if node == nil || isHiddenTreeNode(node) {
+		return
+	}
+	filterQuery := strings.TrimSpace(s.signalPool().String("tree-filter-query", &s.TreeFilterQuery).Peek())
+	if filterQuery != "" && !s.treeNodeHasFilterMatch(node, filterQuery) {
 		return
 	}
 	if node.IsDir {
@@ -545,6 +914,9 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			s.folderOpen[node.RelPath] = node.Name != vault.AssetsDirName
 		}
 		open := s.folderOpen[node.RelPath]
+		if filterQuery != "" {
+			open = true
+		}
 		selected := s.SelectedTreePath == node.RelPath
 
 		// Inline F2 rename mode for folder
@@ -562,6 +934,8 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			icon = lucide.BookOpen()
 		} else if node.Name == vault.AssetsDirName {
 			icon = lucide.Paperclip()
+		} else if node.IsDataDir {
+			icon = lucide.Database()
 		}
 
 		dispName := treeFolderDisplayName(node)
@@ -701,7 +1075,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 						})
 					}
 					if !foundTpl {
-						sub.Item("（在 " + s.effectiveTemplateFolder() + "/ 放入 .asterml 即可选用）").Disabled(true)
+						sub.Item("（在 " + s.effectiveTemplateFolder() + "/ 放入 .md / .asterml 即可选用）").Disabled(true)
 					}
 				})
 			}
@@ -762,8 +1136,10 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	}
 
 	entry := node.Entry
+	fileKind := effectiveNodeFileKind(node)
+	isNote := fileKind == vault.FileKindNote
 	isTemplate := entry != nil && entry.IsTemplate
-	isAsset := entry != nil && entry.IsAsset
+	isAsset := !isNote || (entry != nil && entry.IsAsset)
 	displayName := node.Name
 	if entry != nil && !isAsset && !isTemplate {
 		if t := strings.TrimSpace(entry.Title); t != "" {
@@ -773,12 +1149,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	activeTab := s.ActiveTab()
 	selected := s.SelectedTreePath == node.RelPath || (activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == node.RelPath)
 
-	icon := lucide.FlaskConical()
-	if isTemplate {
-		icon = lucide.FileText()
-	} else if isAsset {
-		icon = lucide.Image()
-	}
+	icon := iconForTreeNode(node)
 
 	targetBg := style.Transparent
 	if selected {
@@ -834,16 +1205,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	})
 
 	row.OnClick(func() {
-		s.SelectedTreePath = node.RelPath
-		if entry != nil && !isAsset {
-			if s.PeekMobileLayout() {
-				s.openFileFromMobileSurface(entry.RelPath, entry.Title)
-			} else {
-				s.OpenFileInPane(s.ActivePaneID, entry.RelPath, entry.Title, s.DefaultFileOpenMode(), false)
-			}
-		} else if isAsset && s.OnRevealInExplorer != nil {
-			s.OnRevealInExplorer(node.RelPath)
-		}
+		s.openTreeLeafNode(node, displayName)
 		s.Invalidate()
 	})
 	row.OnShortcut(0, ui.KeyF2, func() {
@@ -860,24 +1222,20 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 		}
 	})
 
-	if !isAsset {
-		dateVal := ""
-		titleVal := node.Name
-		if entry != nil {
-			dateVal = entry.Date
+	dateVal := ""
+	titleVal := node.Name
+	if entry != nil {
+		dateVal = entry.Date
+		if strings.TrimSpace(entry.Title) != "" {
 			titleVal = entry.Title
 		}
-		row.Drag(fileDragPayload{RelPath: node.RelPath, Title: titleVal, Date: dateVal})
 	}
+	row.Drag(fileDragPayload{RelPath: node.RelPath, Title: titleVal, Date: dateVal})
 
 	kit.ContextMenu(row, tok, func(m *kit.Menu) {
 		if entry != nil && !isAsset {
 			m.Item("打开").OnClick(func() {
-				if s.PeekMobileLayout() {
-					s.openFileFromMobileSurface(entry.RelPath, entry.Title)
-				} else {
-					s.OpenFileInPane(s.ActivePaneID, entry.RelPath, entry.Title, s.DefaultFileOpenMode(), false)
-				}
+				s.openTreeLeafNode(node, displayName)
 				s.Invalidate()
 			})
 			m.Item("在新标签页打开").OnClick(func() {
@@ -951,23 +1309,48 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 					s.Invalidate()
 				})
 			}
-			if len(s.VaultFolders) > 0 && s.OnVaultMove != nil {
-				m.Submenu("移动至", func(sub *kit.Menu) {
-					sub.Item("根目录 /").OnClick(func() {
-						s.OnVaultMove(entry.RelPath, "")
+		} else {
+			m.Item("打开预览").OnClick(func() {
+				s.openTreeLeafNode(node, displayName)
+				s.Invalidate()
+			})
+			m.Item("用系统软件打开").OnClick(func() {
+				s.triggerOpenSystemFile(node.RelPath)
+			})
+		}
+
+		// Pin / Unpin to sidebar top section + Send to AsterNous on all files
+		if s.isPinnedNote(node.RelPath) {
+			m.Item("取消置顶").OnClick(func() {
+				s.togglePinnedNote(node.RelPath)
+				s.Invalidate()
+			})
+		} else {
+			m.Item("置顶").OnClick(func() {
+				s.togglePinnedNote(node.RelPath)
+				s.Invalidate()
+			})
+		}
+		m.Item("发给 AsterNous 分析").OnClick(func() {
+			s.triggerSendFileToNous(node.RelPath)
+		})
+
+		if len(s.VaultFolders) > 0 && s.OnVaultMove != nil {
+			m.Submenu("移动至", func(sub *kit.Menu) {
+				sub.Item("根目录 /").OnClick(func() {
+					s.OnVaultMove(node.RelPath, "")
+					s.Invalidate()
+				})
+				for _, dir := range s.VaultFolders {
+					dir := dir
+					sub.Item(dir).OnClick(func() {
+						s.OnVaultMove(node.RelPath, dir)
 						s.Invalidate()
 					})
-					for _, dir := range s.VaultFolders {
-						dir := dir
-						sub.Item(dir).OnClick(func() {
-							s.OnVaultMove(entry.RelPath, dir)
-							s.Invalidate()
-						})
-					}
-				})
-			}
-			m.Separator()
+				}
+			})
 		}
+		m.Separator()
 		m.Item("重命名").Shortcut("F2").OnClick(func() {
 			s.renamingRelPath = node.RelPath
 			s.renameDraft = node.Name

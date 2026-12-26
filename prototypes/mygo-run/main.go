@@ -317,6 +317,8 @@ type app struct {
 	pendingNousInsert           *pendingNousInsertState
 	nousApproveInsertFn         func(diffPreview string) bool
 	instrumentWatcher           *vault.InstrumentWatcher
+	vaultWatcher                *vault.VaultWatcher
+	filePreviewCache            map[string]cachedFilePreview
 	watchIngestPending          *vault.IngestedInstrumentFile
 	watchIngestPendingDismissed string
 	prevViewFocusedCell         map[string]string
@@ -2251,6 +2253,7 @@ func (a *app) syncDesignDiskMirror(designID, source string) {
 }
 
 func (a *app) startExternalSyncLoop() {
+	a.startVaultWatcher()
 	go func() {
 		ticker := time.NewTicker(1200 * time.Millisecond)
 		defer ticker.Stop()

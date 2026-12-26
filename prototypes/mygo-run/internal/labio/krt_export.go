@@ -63,24 +63,48 @@ func KRTCategoryLabelZH(cat KRTCategory) string {
 		return "实验模型"
 	case KRTSoftware:
 		return "软件与仪器"
+	}
+	raw := strings.TrimSpace(string(cat))
+	switch strings.ToLower(raw) {
+	case "antibody", "antibodies", "抗体":
+		return "抗体"
+	case "material", "materials", "biomaterial", "biomaterials", "hydrogel", "scaffold", "polymer", "材料":
+		return "材料"
+	case "reagent", "reagents", "chemical", "chemicals", "chemicals & reagents", "buffer", "drug", "solvent", "化学试剂", "试剂", "化学与试剂", "试剂与材料":
+		return "化学与试剂"
+	case "kit", "assay", "assays", "assay_kit", "commercial_assay", "commercial assays", "consumable", "consumables", "商业试剂盒", "试剂盒/耗材":
+		return "试剂盒/耗材"
+	case "model", "models", "organism", "animal", "cell", "cell_line", "biosample", "experimental_model", "experimental models", "实验模型":
+		return "实验模型"
+	case "software", "algorithm", "instrument", "equipment", "software & instruments", "软件与仪器", "软件与算法":
+		return "软件与仪器"
+	case "oligo", "primer", "oligonucleotide", "引物与探针":
+		return "引物与探针"
+	case "", "other", "unknown":
+		return "其他资源"
 	default:
-		return string(cat)
+		for _, r := range raw {
+			if r >= 0x4E00 && r <= 0x9FFF {
+				return raw
+			}
+		}
+		return "其他资源"
 	}
 }
 
 // KRTCategoryFromLabel maps either an English canonical category or its Chinese label back to KRTCategory.
 func KRTCategoryFromLabel(label string) KRTCategory {
 	s := strings.TrimSpace(label)
-	switch s {
-	case string(KRTAntibodies), "抗体":
+	switch strings.ToLower(s) {
+	case strings.ToLower(string(KRTAntibodies)), "antibody", "antibodies", "抗体":
 		return KRTAntibodies
-	case string(KRTChemicals), "化学与试剂", "化学与生化试剂":
+	case strings.ToLower(string(KRTChemicals)), "chemical", "chemicals", "reagent", "reagents", "material", "materials", "biomaterial", "biomaterials", "化学试剂", "化学与试剂", "化学与生化试剂", "材料", "试剂与材料":
 		return KRTChemicals
-	case string(KRTAssays), "试剂盒/耗材", "商业试剂盒":
+	case strings.ToLower(string(KRTAssays)), "assay", "assays", "kit", "assay_kit", "commercial_assay", "consumable", "consumables", "试剂盒/耗材", "商业试剂盒":
 		return KRTAssays
-	case string(KRTModels), "实验模型", "实验模型（细胞/动物）":
+	case strings.ToLower(string(KRTModels)), "model", "models", "organism", "animal", "cell_line", "biosample", "experimental_model", "实验模型", "实验模型（细胞/动物）":
 		return KRTModels
-	case string(KRTSoftware), "软件与仪器":
+	case strings.ToLower(string(KRTSoftware)), "software", "instrument", "equipment", "algorithm", "软件与仪器", "软件与算法":
 		return KRTSoftware
 	default:
 		return KRTChemicals

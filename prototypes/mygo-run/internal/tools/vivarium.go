@@ -55,9 +55,10 @@ type VivariumCage struct {
 	CertNo         string                     `json:"certNo,omitempty"`
 	IDMethod       string                     `json:"idMethod,omitempty"`
 	AnimalIDs      string                     `json:"animalIds,omitempty"`
-	Status         string                     `json:"status"` // quarantine | active | in_study | breeding | archived
+	Status            string                      `json:"status"` // quarantine | active | in_study | breeding | archived
 	ExperimentRef     string                      `json:"experimentRef,omitempty"`
 	Group             string                      `json:"group,omitempty"`
+	MaxCapacity       int                         `json:"maxCapacity,omitempty"`
 	HealthNotes       string                      `json:"healthNotes,omitempty"`
 	UpdatedAt         string                      `json:"updatedAt,omitempty"`
 	IndividualWeights []vivarium.IndividualWeight `json:"individualWeights,omitempty"`
@@ -70,6 +71,26 @@ func (c VivariumCage) TotalAnimals() int {
 	m := max(0, c.MaleCount)
 	f := max(0, c.FemaleCount)
 	return m + f
+}
+
+// CageOccupancyCapacity returns the visual capacity denominator for a cage's occupancy bar
+// so a 5-mouse cage at 4 mice shows 80% occupied rather than falsely remaining 100% full.
+func (c VivariumCage) CageOccupancyCapacity() int {
+	total := c.TotalAnimals()
+	capN := c.MaxCapacity
+	if capN <= 0 {
+		capN = vivarium.DensityLimitForSpecies(string(c.Species))
+	}
+	if capN < 5 && (c.Species == "" || strings.HasPrefix(string(c.Species), "mouse")) {
+		capN = 5
+	}
+	if capN <= 0 {
+		capN = 5
+	}
+	if total > capN {
+		capN = total
+	}
+	return capN
 }
 
 // EnsureVivariumLoaded lazily loads saved cages from Callbacks.LoadVivarium.
@@ -403,8 +424,9 @@ func vivariumSexRatioBar(tok theme.Tokens, cg VivariumCage, height, width float3
 	if total <= 0 {
 		return
 	}
-	mFrac := float32(max(0, cg.MaleCount)) / float32(total)
-	fFrac := float32(max(0, cg.FemaleCount)) / float32(total)
+	capN := cg.CageOccupancyCapacity()
+	mFrac := float32(max(0, cg.MaleCount)) / float32(capN)
+	fFrac := float32(max(0, cg.FemaleCount)) / float32(capN)
 	mCol := tok.InfoText
 	fCol := tok.TextMuted.Alpha(0.35)
 	if VivariumDensityWarning(cg) != "" {
@@ -413,7 +435,7 @@ func vivariumSexRatioBar(tok theme.Tokens, cg VivariumCage, height, width float3
 	}
 	opts := []geo.RatioOption{
 		geo.WithRatioHeight(height),
-		geo.WithRatioLabel(fmt.Sprintf("%s 性别比 %d♂/%d♀", cg.CageCode, cg.MaleCount, cg.FemaleCount)),
+		geo.WithRatioLabel(fmt.Sprintf("%s 存栏 %d/%d（%d♂/%d♀）", cg.CageCode, total, capN, cg.MaleCount, cg.FemaleCount)),
 	}
 	if width > 0 {
 		opts = append(opts, geo.WithRatioWidth(width))
@@ -1300,13 +1322,25 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 
 	card.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// Header: Cage code + Strain + Status glyph + multi-select checkbox
+			// Header: Cage code + Strain + optional experimental Group badge + Status glyph + multi-select checkbox
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				if w != nil {
 					renderVivariumSelectToggle(w, tok, cg)
 				}
 				ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
 				ui.Text(cg.Strain).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+				if grp := strings.TrimSpace(cg.Group); grp != "" {
+					ui.Row().Key("viv-card-grp-"+cg.ID).Style(
+						style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(tok.AccentSoftBg),
+						style.Align(style.Center),
+						style.NoShrink(true),
+						style.MaxWidth(float32(tok.Spacing48)*2.4),
+					).Children(func() {
+						ui.Text(grp).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true), style.Ellipsis("…"))
+					})
+				}
 				vivariumStatusGlyph(tok, cg.Status, statusTxt)
 			})
 
@@ -2403,6 +2437,18 @@ func renderMobileVivariumCageRow(w *Workspace, tok theme.Tokens, cg VivariumCage
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 					ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
 					ui.Text(cg.Strain).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+					if grp := strings.TrimSpace(cg.Group); grp != "" {
+						ui.Row().Key("mb-viv-grp-"+cg.ID).Style(
+							style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+							style.Radius(float32(tok.PillRadius)),
+							style.Background(tok.AccentSoftBg),
+							style.Align(style.Center),
+							style.NoShrink(true),
+							style.MaxWidth(float32(tok.Spacing48)*2.0),
+						).Children(func() {
+							ui.Text(grp).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true), style.Ellipsis("…"))
+						})
+					}
 					vivariumStatusGlyph(tok, cg.Status, statusTxt)
 				})
 				meta := fmt.Sprintf("♂%d ♀%d (%d%s)", cg.MaleCount, cg.FemaleCount, cg.TotalAnimals(), unit)

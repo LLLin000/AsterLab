@@ -82,6 +82,21 @@ const (
 	StageCompleted  ExperimentStage = "completed"
 )
 
+// CalendarDayStep describes one step projected onto a day for Day View
+// parallel swimlanes and direct duration/time manipulation.
+type CalendarDayStep struct {
+	StepID      string
+	Title       string
+	DateYMD     string // projected date for this step
+	DayOffset   int
+	AtHHMM      string // explicit or cascaded HH:MM (empty if unscheduled time)
+	StartMin    int    // minutes from midnight (0..1440), -1 if untimed
+	HasDuration bool   // NEVER fabricate duration when false!
+	DurationMin int    // >0 only when HasDuration == true
+	ActionKind  string // "hands_on" (default) or "wait"
+	Status      string // "todo" / "in_progress" / "done"
+}
+
 type ExperimentItem struct {
 	ID            string
 	DesignID      string
@@ -104,6 +119,10 @@ type ExperimentItem struct {
 	ActionKind    string
 	DayBadge      string
 	SpanDays      int
+	Duration      string // e.g. "14d", "4h"
+	EndDateYMD    string // max(date + duration, maxStepDate)
+	StartTimeSet  bool   // true ONLY when explicit start_time or step at is set
+	DaySteps      []CalendarDayStep
 }
 
 type DesignItem struct{ ID, Title, Meta string }
@@ -341,8 +360,8 @@ type Shell struct {
 	SelectedDate              string
 	TodayDate                 string
 	CurrentHour               float32
-	CalendarMode              int    // 0 = Month Grid, 1 = Week Time Grid
-	CalendarCursor            string // YYYY-MM-DD (month / week anchor)
+	CalendarMode              int    // 0 = Month Grid, 1 = Week Time Grid, 2 = Day Parallel Swimlanes
+	CalendarCursor            string // YYYY-MM-DD (month / week / day anchor)
 	CalendarEvents            []schedule.Event
 	CalendarDomainFilter      schedule.Filter
 	calFilterInited           bool
@@ -351,17 +370,28 @@ type Shell struct {
 	OnCreateReagentForDate    func(dateYMD string)
 	OnCreateAnimalForDate     func(dateYMD string)
 	OnOpenLabGallery          func()
-	DayPopoverOpen            bool
-	DayPopoverDate            string
-	calAnimDir                int
-	lastDayClickYMD           string
-	lastDayClickAt            time.Time
-	weekHoverOn               bool
-	weekHoverX                float32
-	weekHoverY                float32
-	weekHoverDay              int
-	weekHoverMins             int
-	weekHoverSnapped          bool
+	// 3-Zoom Calendar & Day View direct manipulation hooks:
+	OnCalendarSetStartTime       func(relPath, dateYMD, startHHMM string)
+	OnCalendarStepUpdateDuration func(relPath, stepID string, durationMin int)
+	OnCalendarStepUpdateAt       func(relPath, stepID, atHHMM string)
+	OnCalendarStepToggleMode     func(relPath, stepID, nextMode string)
+	OnCalendarOpenStep           func(relPath, stepID string)
+	DayPopoverOpen               bool
+	DayPopoverDate               string
+	calAnimDir                   int
+	lastDayClickYMD              string
+	lastDayClickAt               time.Time
+	weekHoverOn                  bool
+	weekHoverX                   float32
+	weekHoverY                   float32
+	weekHoverDay                 int
+	weekHoverMins                int
+	weekHoverSnapped             bool
+	weekUntimedDrag              weekUntimedDragState
+	weekAxisBounds               ui.Rect
+	dayDrag                      dayStepDragState
+	dayAxisBounds                ui.Rect
+	dayUntimedDrag               dayUntimedDragState
 
 	ShowAllRuns              bool
 	OnContinue               func()
@@ -590,6 +620,16 @@ type Shell struct {
 	OnVaultRestoreTrash      func(trashName string)
 	OnSetExperimentDate      func(relPath, dateYMD string)
 	OnRevealInExplorer       func(relPath string)
+	PinnedNotes              []string
+	TreeFilterQuery          string
+	VaultTagsByPath          map[string][]string
+	OnTogglePinFile          func(relPath string)
+	OnRefreshVault           func()
+	OnCloseOtherTabs         func(paneID, keepTabID string)
+	OnSendFileToNous         func(relPath string)
+	OnOpenSystemFile         func(relPath string)
+	OnOpenImageFile          func(relPath string)
+	OnBacklinksForFile       func(relPath string) []vault.LinkRef
 	OnPickVaultPath          func() string
 	OnSwitchVaultPath        func(newPath string)
 	OnSwitchVaultPathErr     func(newPath string) error
@@ -1141,13 +1181,35 @@ func (s *Shell) navigationHeader() {
 	ui.Spacer()
 }
 
+// UserNoteCount returns the number of user scientific notes/experiments in the Vault,
+// strictly excluding `templates/` and non-note polyglot assets (CSV, PNG, PDF, etc.).
+func (s *Shell) UserNoteCount() int {
+	if s == nil {
+		return 0
+	}
+	if len(s.VaultFiles) > 0 || s.VaultTree != nil {
+		n := 0
+		for _, f := range s.VaultFiles {
+			if f.IsTemplate || f.IsAsset || !vault.IsNoteFileName(f.RelPath) {
+				continue
+			}
+			n++
+		}
+		return n
+	}
+	n := 0
+	for _, e := range s.Experiments {
+		if !e.IsDerivedStep {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *Shell) navigationFooter() {
 	c := ui.Current()
 	tok := peekTokens(c)
-	label := fmt.Sprintf("AsterLab · %d 份实验", len(s.VaultFiles))
-	if len(s.VaultFiles) == 0 && len(s.Experiments) > 0 {
-		label = fmt.Sprintf("AsterLab · %d 份实验", len(s.Experiments))
-	}
+	label := fmt.Sprintf("AsterLab · %d 份笔记", s.UserNoteCount())
 	ui.Text(label).Style(
 		style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)),
 		style.SingleLine(true), style.Ellipsis("…"),
@@ -2202,7 +2264,7 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 							case TabChat:
 								icon = lucide.Sparkles()
 							default:
-								icon = lucide.FlaskConical()
+								icon = s.iconForFilePath(tab.FilePath)
 							}
 							icoCol := tok.TextMuted
 							if active {
@@ -2337,6 +2399,25 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 							})
 						}
 					})
+				})
+				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+				closeOthersBtn := ui.ButtonBase().Key("tab-ov-close-others:"+pane.ID).Label("关闭其他标签页").Style(
+					style.Width(style.Fill),
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Justify(style.Start),
+					style.Hover(style.Background(tok.GhostHover)),
+				)
+				closeOthersBtn.Children(func() {
+					ui.Text("关闭其他标签页").Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+					)
+				})
+				closeOthersBtn.OnClick(func() {
+					popSig.Set(false)
+					s.CloseOtherTabs(pane.ID, pane.ActiveTabID)
+					s.Invalidate()
 				})
 			})
 		})

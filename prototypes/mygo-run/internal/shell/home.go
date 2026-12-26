@@ -97,9 +97,31 @@ func (s *Shell) resolveHomeContentWidth(scrollEl ui.Element) float32 {
 	return est
 }
 
+// filterHomePendingUnscheduled ensures plain notes without a scheduled date never
+// pollute Home's "待安排" queue; only items with a date or active/in-progress status stay.
+func filterHomePendingUnscheduled(items []vault.DocRef) []vault.DocRef {
+	if len(items) == 0 {
+		return nil
+	}
+	var out []vault.DocRef
+	for _, u := range items {
+		if strings.TrimSpace(u.Date) != "" {
+			out = append(out, u)
+			continue
+		}
+		st := strings.ToLower(strings.TrimSpace(u.Status))
+		if st == string(StageInProgress) || st == "active" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
 func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProjection {
 	if s.HomeAgendaForDate != nil {
-		return s.HomeAgendaForDate(targetDate, now)
+		proj := s.HomeAgendaForDate(targetDate, now)
+		proj.Unscheduled = filterHomePendingUnscheduled(proj.Unscheduled)
+		return proj
 	}
 	loc := now.Location()
 	if loc == nil {
@@ -111,7 +133,7 @@ func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProj
 	proj := vault.DayAgendaProjection{
 		TargetDate:  targetYMD,
 		Waiting:     append([]vault.AgendaEntry(nil), s.TodayAgenda.Waiting...),
-		Unscheduled: append([]vault.DocRef(nil), s.TodayAgenda.Unscheduled...),
+		Unscheduled: filterHomePendingUnscheduled(s.TodayAgenda.Unscheduled),
 	}
 	for _, ov := range s.TodayAgenda.OverdueIncomplete {
 		// Overdue strictly means scheduled_date < TodayDate; never put today's in-progress items in overdue.
@@ -1085,12 +1107,13 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 	renderBucket("overdue", "需要处理", ag.OverdueIncomplete, OpenModeLab, geo.StatusOverdue, true, "继续")
 	renderBucket("wait", "正在等待", ag.Waiting, OpenModeLab, geo.StatusDraft, false, "继续")
 
-	if len(ag.Unscheduled) > 0 {
+	pendingUnsched := filterHomePendingUnscheduled(ag.Unscheduled)
+	if len(pendingUnsched) > 0 {
 		ui.Column().Key("hm-blk-unsched").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-			renderHomeSectionHeader(tok, "待安排", len(ag.Unscheduled), false)
+			renderHomeSectionHeader(tok, "待安排", len(pendingUnsched), false)
 			card := newHomeInsetGroupCard(tok, isMobile)
 			card.Children(func() {
-				for idx, u := range ag.Unscheduled {
+				for idx, u := range pendingUnsched {
 					u := u
 					if idx > 0 {
 						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
@@ -1453,9 +1476,9 @@ func (s *Shell) openHomePin(pin HomePinItem) {
 func (s *Shell) renderHomeRecentSection(tok theme.Tokens, isMobile bool) {
 	recents := s.homeRecentExperiments(5)
 	ui.Column().Key("home-recent-sec").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-		renderHomeSectionHeader(tok, "最近实验", len(recents), false)
+		renderHomeSectionHeader(tok, "最近笔记", len(recents), false)
 		if len(recents) == 0 {
-			ui.Text("暂无最近实验记录").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+			ui.Text("暂无最近笔记").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			return
 		}
 		card := newHomeInsetGroupCard(tok, isMobile)

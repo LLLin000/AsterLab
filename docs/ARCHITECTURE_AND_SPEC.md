@@ -38,23 +38,27 @@
 3. **领域显示标签文档自描述**：`endpoint_label`、`role_label`、`class_label` 等人类可读标签直接写入 `.asterml` 文档本身；Go 内置翻译字典（`materialRoleLabel` / `assayEndpointLabel` / `instrumentClassLabel`）已冻结为遗留兜底，禁止继续追加新学科词条。
 4. **学科规则内核外置**：跨学科专用质控与分析规则（如 ICH M10、化学计量学配平、Mouse-on-Mouse 等）一律通过 Custom Components 与 Domain Skills 在 Go 内核之外扩展。
 
-### 3.2 纯 Markdown 标题即步骤树（退场 `#@` 语法）
+### 3.2 原生 Markdown + 成对 `<step>` 步骤块（退场 `#@` 与 `heading-kb`）
 
-- **用户写作零专有标记**：实验步骤不再要求输入 `#@`；用户直接书写标准 Markdown `# / ## / ### / ####` 标题。
-- **10 KB 纯 Go 标题角色识别 + 严格层级树**：`AsterCore/asterdoc/heading_kb.go`（`HKC1` 量化权重 `10.09 KB`，推理 `< 10 µs/标题`）结合上下文结构特征输出三区置信门控（`Section ≤ 0.25` / `Neutral` / `Step ≥ 0.75`）；一旦某标题识别为步骤，引擎严格以 Markdown `## / ### / ####` 级数作为硬约束构建嵌套 `StepTree`（编号 `1.` / `1.1` / `1.2.1`），彻底消除同义词标题误判（如「实验步骤」下的 `Western Blot` vs 「实验结果」下的 `Western Blot`）。
+- **全库默认 `.md`（永久兼容 `.asterml`）**：日常科研笔记、文献调研、论文草稿与实验方案统一以标准 `.md` 存储（现存 `.asterml` 永久一等兼容）。普通 `# / ## / ### / ####` 标题**永远只作纯文档大纲**，彻底删除 `heading-kb` 启发式猜步骤模型，0% 误判。
+- **成对 `<step>` 块语法**（向后兼容旧版显式 `<!-- aster:step -->` 与 `kind: step` 模块）：
+  - 语法：`<step [id="s1"] [day="0"] [date="2026-08-05"] [at="09:00"] [duration="30m"] [mode="hands_on|wait"]> ... </step>`（所有属性均可选；在外部 Obsidian/GitHub 中优雅降级为纯净 Markdown）。
+  - **同天自然沿用**：单层 `<step>` 块内可自由空行、插 GFM 表格、孔板/配液块与复选框；连续步骤未写 `day` 时默认沿用前一步 `day`（首步默认为 `0`）。
+  - **Frontmatter 时间原语统一**：文档级仅用 3 个可选字段 `date`（基准日）、`start_time`（如 `"09:00"`，未写则在周视图顶部半透明白底待定时区展示）、`duration`（如 `"14d"` / `"4h"`，整体改期只改 `date` 一个字段即可整链平移）。多天跨度终点取 `max(date + duration, 最大步骤投影日)`。
+  - **日视图直接写回**：日视图中拖拽调节步骤底边 `duration`、拖动改 `at`/`start_time` 或切换 `hands_on`/`wait`，均经 `AsterCore/asterdoc` 原子写回 `<step>` 属性（保留原文其余字节无损）。
+- **科研原位混合数据目录（自定义 `data/`）**：每个课题目录允许用户自定义数据目录名（全局默认 `data/`，可按目录覆写）及任意内部嵌套子目录（如 `Fig1/`、`Fig2/`），递归归属该项目并自动汇聚进全局「科研图库」（元数据统一收归 `.asterlab/gallery_meta.json`，不再产生 `.asterphoto.json` sidecar）。
 
-### 3.3 离线双层轻量模型家族与统一文件接入（KB Tier-1 → MB Tier-2）
+### 3.3 离线轻量模型家族与统一文件接入
 
-严禁为了局部智能引入臃肿运行时或强绑云端大模型；所有本地智能采用 **Tier-1 KB 级纯 Go 编译内嵌模型 → Tier-2 MB 级按需 ONNX 兜底** 的双层漏斗：
+所有本地轻量模型仅服务高确定性提取/分类任务，不干预正文大纲写作：
 
 | 层级 | 模型 / 引擎 | 体积与位置 | 职责与性能基线 |
 |---|---|---|---|
-| **Tier-1 (KB)** | `heading-kb` (`HKC1`) | `10.09 KB` 内嵌 · `AsterCore/asterdoc/heading_kb.go` | 纯 Markdown 标题步骤角色分类（`< 10 µs/标题`，零外部依赖） |
 | **Tier-1 (KB)** | `reagent-kb-v1.0.0` | `19.12 KB` INT8 内嵌 · `AsterNous/pkg/source/reagent_model_weights.go`（训练脚本与数据在 `pkg/source/reagent_model_train/`） | 跨 24 家试剂厂商 HTML/PDF COA 字段抽取（600 样本分组零泄漏，held-out Macro-F1 `0.9979`）；配 5 直连 + 9 粘贴厂商适配器，与 AsterNous `read("reagent://...")` 同源 |
 | **Tier-1 (KB)** | `ingest-classifier` | 纯 Go 内嵌 · `AsterLab/prototypes/mygo-run/internal/labio/ingest_classifier.go` | 拖拽与打开文件**单一路径**分类（SpectraMax / BioTek / Tecan 酶标仪、QuantStudio / Bio-Rad qPCR、通用表、图片、PDF COA、SOP、安全附件）+ 试剂容器贴纸推断（绝不覆盖人工已选贴纸） |
 | **Tier-1 (KB)** | `sop-kb` & **路线 2 原生 OCR** | 纯 Go 内嵌 · `AsterLab/prototypes/mygo-run/internal/labio/{sop_import.go, native_ocr*.go, instrument_ocr_parser.go}` | 零体积增量调用 OS 原生 OCR（Windows WinRT OCR）+ KB 级科学字段整理；SOP 乱序文本解析首层拦截 |
 | **Tier-1 (KB)** | `labguide` 化学与备料引擎 | 纯 Go 内嵌 · `AsterLab/prototypes/mygo-run/internal/labguide/{chem_properties.go, inline_dilution.go, hazards.go, materials.go}` | 205 种常见化学试剂理化性质库、行内溶液稀释速算（兼容 `1:N` 实耗母液核算）、防误报安全提示（如 `Tris-HCl` 零误报浓盐酸）与备料速记本数据源 |
-| **Tier-2 (MB)** | `nl-router v2.0.0` | `22.84 MB` INT8 ONNX（发布包分发，不入 Git；训练脚本在 `AsterLab/scripts/nl-router/`） | 仅在 Tier-1 无法处理的复杂 SOP 段落或模糊语义路由时作为离线第二层兜底 |
+| **Tier-2 (MB, 评估留存)** | `nl-router v2.0.0` | `22.84 MB` INT8 ONNX（发布包分发，不入 Git；训练脚本在 `AsterLab/scripts/nl-router/`） | 暂按兵不动，待科学笔记 + `<step>` + 三级日历实测后评估去留 |
 
 ### 3.4 高性能索引、缓存与局域网同步基线（Wave P1–P3）
 

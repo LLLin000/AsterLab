@@ -204,14 +204,17 @@ blocks:
 		t.Fatalf("expected wb_study.asterml frontmatter date shifted to 2026-12-28, got:\n%s", string(docAfterShift))
 	}
 
-	// 4. Gallery: real assets/<id>.asterphoto.json sidecar
+	// 4. Gallery: central `.asterlab/gallery_meta.json` (zero `.asterphoto.json` sidecars in user dirs)
 	execAct("gallery.update", "gallery://photo/20261225_WB_SMP_001", map[string]any{
 		"caption": "Actin 42kDa band",
 		"group":   "Lane1",
 		"ref_doc": "wb_study.asterml",
 	})
-	if _, err := os.Stat(filepath.Join(vaultDir, "assets", "20261225_WB_SMP_001.asterphoto.json")); err != nil {
-		t.Fatalf("expected canonical .asterphoto.json sidecar: %v", err)
+	if _, err := os.Stat(filepath.Join(vaultDir, ".asterlab", "gallery_meta.json")); err != nil {
+		t.Fatalf("expected centralized .asterlab/gallery_meta.json: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "assets", "20261225_WB_SMP_001.asterphoto.json")); err == nil {
+		t.Fatalf("expected zero .asterphoto.json sidecar written to assets/")
 	}
 	execAct("gallery.pick_best", "gallery://photo/20261225_WB_SMP_001", nil)
 	galRead, err := tl["read"].Run(ctx, "r-gal", `{"uri":"gallery://photo/20261225_WB_SMP_001"}`)

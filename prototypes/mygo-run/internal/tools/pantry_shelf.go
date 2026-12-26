@@ -892,6 +892,7 @@ func (w *Workspace) SavePantryDetail() bool {
 	if meta.CustomStickerRel == "" && (meta.VesselID == "" || (w.PantryID == "" && !w.pantryVesselUserPicked)) {
 		meta.VesselID = SuggestPantryVesselID(saved.Name, saved.Location, meta.VolumeNote)
 	}
+	meta.Vendor = strings.TrimSpace(meta.Vendor)
 	meta.CatalogNo = strings.TrimSpace(meta.CatalogNo)
 	meta.LotNo = strings.TrimSpace(meta.LotNo)
 	meta.VolumeNote = strings.TrimSpace(meta.VolumeNote)
@@ -935,6 +936,7 @@ func (w *Workspace) pantryFormSnapshot() string {
 		strconv.Itoa(w.pantryStatusIdx),
 		w.pantryDraftMeta.ItemType,
 		w.pantryDraftMeta.SampleKind,
+		w.pantryDraftMeta.Vendor,
 		w.pantryDraftMeta.CatalogNo,
 		w.pantryDraftMeta.LotNo,
 		w.pantryDraftMeta.VolumeNote,
@@ -2070,12 +2072,31 @@ func pantryMatchesFilter(item runs.PantryItem, meta PantryItemMeta, query, zoneF
 		item.Location,
 		effLabel,
 		pantryItemStatus(item),
+		meta.Vendor,
 		meta.CatalogNo,
 		meta.LotNo,
 		meta.VolumeNote,
 		meta.Notes,
 	}, " ")
 	return pantryMatchesAllTerms(hay, query)
+}
+
+func formatPantryVendorCatalogMeta(vendor, catalogNo string) string {
+	v := strings.TrimSpace(vendor)
+	c := strings.TrimSpace(catalogNo)
+	switch {
+	case v != "" && c != "":
+		lowC := strings.ToLower(c)
+		lowV := strings.ToLower(v)
+		if lowC == lowV || strings.HasPrefix(lowC, lowV+" ") || strings.HasPrefix(lowC, lowV+" ·") {
+			return c
+		}
+		return v + " · " + c
+	case v != "":
+		return v
+	default:
+		return c
+	}
 }
 
 func toLabStickerStatus(item runs.PantryItem, meta PantryItemMeta, asOf time.Time) (labsticker.ItemStatus, string) {
@@ -2212,8 +2233,8 @@ func (w *Workspace) buildShelfTiers(items []runs.PantryItem) ([]labsticker.Shelf
 		if item.Location != "" {
 			tooltip += " · " + item.Location
 		}
-		if meta.CatalogNo != "" {
-			tooltip += " · 货号 " + meta.CatalogNo
+		if vc := formatPantryVendorCatalogMeta(meta.Vendor, meta.CatalogNo); vc != "" {
+			tooltip += " · " + vc
 		}
 		if len(meta.Manuals) > 0 {
 			tooltip += fmt.Sprintf(" · 含 %d 份说明书", len(meta.Manuals))
@@ -3903,8 +3924,8 @@ func renderPantryTableView(w *Workspace, tok theme.Tokens) {
 			})
 		case 1:
 			subParts := make([]string, 0, 3)
-			if meta.CatalogNo != "" {
-				subParts = append(subParts, meta.CatalogNo)
+			if vc := formatPantryVendorCatalogMeta(meta.Vendor, meta.CatalogNo); vc != "" {
+				subParts = append(subParts, vc)
 			}
 			if meta.LotNo != "" {
 				subParts = append(subParts, "批号 "+meta.LotNo)
@@ -4384,8 +4405,12 @@ func (w *Workspace) renderPantryDetailDialog() {
 								if p5.moreComplianceOpen {
 									ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
 										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+											ui.Text("供应商 (Vendor)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+											bindPantryTextBox(w, "pantry-vendor", &w.pantryDraftMeta.Vendor, components.TextBoxOptions{Placeholder: "如 EFL / Sigma / CST"})
+										})
+										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
 											ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(t.Space(1))).Children(func() {
-												ui.Text("品牌与货号 (Catalog #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+												ui.Text("货号 (Catalog #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 												w.renderPantryLookupTrailingChip(tok, "catalog")
 											})
 											w.pantryTextBoxWithSniff("pantry-catalog", "catalog", &w.pantryDraftMeta.CatalogNo, components.TextBoxOptions{Placeholder: "如 Takara RR820A"}, nil)
@@ -5265,8 +5290,8 @@ func (w *Workspace) renderMobilePantryQuickDeductPage(tok theme.Tokens, title st
 
 				// Compact read-only compliance summary (only non-empty values)
 				var infoLines []string
-				if meta.CatalogNo != "" {
-					infoLines = append(infoLines, "货号 "+meta.CatalogNo)
+				if vc := formatPantryVendorCatalogMeta(meta.Vendor, meta.CatalogNo); vc != "" {
+					infoLines = append(infoLines, vc)
 				}
 				if meta.LotNo != "" {
 					infoLines = append(infoLines, "批号 "+meta.LotNo)
@@ -5591,20 +5616,26 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 							})
 							ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
 								ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+									ui.Text("供应商 (Vendor)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+									bindPantryTextBox(w, "pantry-vendor", &w.pantryDraftMeta.Vendor, components.TextBoxOptions{Placeholder: "如 EFL / Sigma"}).Style(s.Width(s.Fill))
+								})
+								ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
 									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(t.Space(1))).Children(func() {
-										ui.Text("品牌与货号 (Catalog #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+										ui.Text("货号 (Catalog #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 										w.renderPantryLookupTrailingChip(tok, "catalog")
 									})
 									w.pantryTextBoxWithSniff("pantry-catalog", "catalog", &w.pantryDraftMeta.CatalogNo, components.TextBoxOptions{Placeholder: "如 Takara RR820A"}, nil).Style(s.Width(s.Fill))
 								})
+							})
+							ui.Row().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
 								ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
 									ui.Text("批次号 (Lot #)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
 									bindPantryTextBox(w, "pantry-lot", &w.pantryDraftMeta.LotNo, components.TextBoxOptions{Placeholder: "如 AJF1042A"}).Style(s.Width(s.Fill))
 								})
-							})
-							ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
-								ui.Text("货架标签说明").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-								bindPantryTextBox(w, "pantry-volnote", &w.pantryDraftMeta.VolumeNote, components.TextBoxOptions{Placeholder: "如 2 mL · 余 40%"}).Style(s.Width(s.Fill))
+								ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
+									ui.Text("货架标签说明").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
+									bindPantryTextBox(w, "pantry-volnote", &w.pantryDraftMeta.VolumeNote, components.TextBoxOptions{Placeholder: "如 2 mL · 余 40%"}).Style(s.Width(s.Fill))
+								})
 							})
 							w.renderPantryLookupDiffCardIfAnchored(tok, "catalog")
 						}

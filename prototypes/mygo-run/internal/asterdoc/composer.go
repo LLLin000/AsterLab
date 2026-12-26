@@ -141,9 +141,10 @@ func DefaultStepSlashItem() SlashCommandItem {
 	}
 }
 
-// InsertNewHeadingStepInSource inserts a clean standard Markdown `## 步骤 N`
-// heading step with an auto-incremented step number (stripping any redundant
-// manual number prefix so users never see "1 1." double numbering).
+// InsertNewHeadingStepInSource inserts a clean paired `<step>...</step>` block
+// containing a Markdown heading and starter checklist item with an auto-incremented
+// step number (stripping any redundant manual number prefix so users never see
+// duplicate numbering).
 func InsertNewHeadingStepInSource(source string, insertOffset int, title string) (nextSource string, stepNumber int, err error) {
 	doc, pErr := Parse(source)
 	if pErr != nil {
@@ -166,7 +167,7 @@ func InsertNewHeadingStepInSource(source string, insertOffset int, title string)
 	if cleanTitle == "" {
 		cleanTitle = fmt.Sprintf("步骤 %d", nextNum)
 	}
-	headerLine := coreasterdoc.FormatStandardHeadingStep(2, cleanTitle)
+	stepBlock := FormatStepTagBlock("### "+cleanTitle, "- [ ] ", StepTagAttrs{})
 
 	_, bodyStart, _ := ScanFrontmatter(source)
 	pos := insertOffset
@@ -187,7 +188,7 @@ func InsertNewHeadingStepInSource(source string, insertOffset int, title string)
 			b.WriteString("\n\n")
 		}
 	}
-	b.WriteString(headerLine)
+	b.WriteString(stepBlock)
 	b.WriteString("\n")
 	if len(suffix) > 0 && !strings.HasPrefix(suffix, "\n") {
 		b.WriteString("\n")

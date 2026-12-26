@@ -2109,7 +2109,7 @@ func (a *app) nousListGalleryPhotos(bucket string) ([]scicamera.GalleryItem, err
 	if a == nil || a.vault == nil {
 		return nil, errors.New("未打开本地实验库")
 	}
-	all := scicamera.ScanLabGallery(a.vault.AssetsDir())
+	all := a.scanVaultGallery()
 	wantBucket := strings.ToLower(strings.TrimSpace(bucket))
 	if wantBucket == "" || wantBucket == "all" {
 		return all, nil
@@ -2141,15 +2141,22 @@ func (a *app) nousUpdateGalleryPhotoMeta(labPhotoID string, mutate func(*scicame
 	if id == "" {
 		return scicamera.PhotoMetadata{}, errors.New("缺少照片 ID")
 	}
-	metaPath := filepath.Join(a.vault.AssetsDir(), id+".asterphoto.json")
-	meta, err := scicamera.ReadSidecarJSON(metaPath)
+	key := id
+	for _, it := range a.scanVaultGallery() {
+		if strings.EqualFold(it.LabPhotoID, id) && it.RelPath != "" {
+			key = it.RelPath
+			break
+		}
+	}
+	meta, _, err := scicamera.UpdateGalleryMeta(a.vault.Root, key, func(m *scicamera.PhotoMetadata) {
+		if m.LabPhotoID == "" {
+			m.LabPhotoID = id
+		}
+		if mutate != nil {
+			mutate(m)
+		}
+	})
 	if err != nil {
-		return scicamera.PhotoMetadata{}, err
-	}
-	if mutate != nil {
-		mutate(&meta)
-	}
-	if err := scicamera.WriteSidecarJSON(metaPath, meta); err != nil {
 		return scicamera.PhotoMetadata{}, err
 	}
 	a.notifyDomainMutated("gallery")
@@ -2175,7 +2182,7 @@ func (a *app) nousPickGalleryStackBest(labPhotoID string) error {
 	if id == "" {
 		return errors.New("缺少照片 ID")
 	}
-	items := scicamera.ScanLabGallery(a.vault.AssetsDir())
+	items := a.scanVaultGallery()
 	stacks := scicamera.BuildSampleStacks(items)
 	for _, st := range stacks {
 		for _, sh := range st.Items {

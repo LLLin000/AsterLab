@@ -264,22 +264,28 @@ type View struct {
 	overlayPlateState   plateui.InteractionState
 	openColPopover      string // "<moduleID>:<colKey>"
 	openFigSVGEdit      string
-	openDayOffsetStepID string
-	openReagentStepID   string
-	openReagentCode     string
-	openTimerStepID     string
-	hoveredStepID       string
-	stepCyclicTimers    map[string]*CyclicTimerState
-	reagentDeductQty    map[string]string
-	reagentDeductCustom map[string]bool
-	reagentDeductMsg    map[string]string
-	reagentDeductErr    map[string]string
-	reagentDilRatio     map[string]*string
-	reagentDilVol       map[string]*string
-	reagentDilUnit      map[string]*string
-	reagentEnrichBusy   map[string]bool
-	reagentEnrichNotice map[string]string
-	stepDayTimeBuf      map[string]*string
+	openDayOffsetStepID     string
+	openStepDurModeID       string
+	openReagentStepID       string
+	openReagentCode         string
+	openTimerStepID         string
+	hoveredStepID           string
+	stepCyclicTimers        map[string]*CyclicTimerState
+	reagentDeductQty        map[string]string
+	reagentDeductCustom     map[string]bool
+	reagentDeductMsg        map[string]string
+	reagentDeductErr        map[string]string
+	reagentDilRatio         map[string]*string
+	reagentDilVol           map[string]*string
+	reagentDilUnit          map[string]*string
+	reagentEnrichBusy       map[string]bool
+	reagentEnrichNotice     map[string]string
+	stepDayTimeBuf          map[string]*string
+	stepCustomDayBuf        map[string]*string
+	stepDurCustomBuf        map[string]*string
+	editingGFMTableKey      string
+	gfmTableScrolls         map[string]*ui.ScrollState
+	editingChecklistItemKey string
 	gridPointerDown     bool
 	gridPointerStart    ui.Point
 	gridDragging        bool
@@ -705,10 +711,71 @@ func (v *View) renderBody() {
 	if _, bodyStart, hasFM := ScanFrontmatter(src); hasFM && bodyStart > 0 && bodyStart <= len(src) {
 		src = strings.TrimLeft(src[bodyStart:], "\r\n")
 	}
-	protocol.RenderMarkdownWith(src, v.codeBlock)
+	v.renderProtocolMarkdownClean("body", src)
 	v.plateOverlay()
 	tok := theme.GetTokens(c.Theme())
 	v.renderMobileSheets(tok)
+}
+
+func stripRawStepTagsForProtocolView(src string) string {
+	if !strings.Contains(strings.ToLower(src), "<step") && !strings.Contains(strings.ToLower(src), "</step>") {
+		return src
+	}
+	lines := strings.SplitAfter(src, "\n")
+	var b strings.Builder
+	b.Grow(len(src))
+	inFence := false
+	fenceTicks := 0
+	for _, rl := range lines {
+		lt := strings.TrimRight(rl, "\r\n")
+		tr := strings.TrimSpace(lt)
+		if !inFence {
+			if tk := countLeadingBackticks(tr); tk >= 3 {
+				inFence = true
+				fenceTicks = tk
+				b.WriteString(rl)
+				continue
+			}
+			if reStepTagOpenLine.MatchString(lt) || reStepTagCloseLine.MatchString(lt) {
+				continue
+			}
+			if sm := reStepTagSingleLn.FindStringSubmatch(lt); sm != nil {
+				b.WriteString(strings.TrimSpace(sm[2]))
+				if strings.HasSuffix(rl, "\n") {
+					b.WriteByte('\n')
+				}
+				continue
+			}
+		} else if isClosingBacktickFence(tr, fenceTicks) {
+			inFence = false
+			fenceTicks = 0
+		}
+		b.WriteString(rl)
+	}
+	return b.String()
+}
+
+func (v *View) renderProtocolMarkdownClean(scopeKey, src string) {
+	c := ui.Current()
+	tok := theme.GetTokens(c.Theme())
+	cleaned := stripRawStepTagsForProtocolView(src)
+	if !hasGFMPipeTable(cleaned) {
+		protocol.RenderMarkdownWith(cleaned, v.codeBlock)
+		return
+	}
+	chunks := splitProseAroundGFMTables(cleaned)
+	ui.Column().Key("proto-md-gfm:" + scopeKey).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+		for ci, ch := range chunks {
+			if ch.IsTable {
+				v.renderGFMPipeTableWidget(tok, fmt.Sprintf("proto:%s:%d", scopeKey, ci), ch.Table, false, nil)
+				continue
+			}
+			if strings.TrimSpace(ch.Text) == "" {
+				continue
+			}
+			protocol.RenderMarkdownWith(ch.Text, v.codeBlock)
+		}
+	})
 }
 
 func (v *View) renderUnifiedLiveDocument() {
@@ -1127,20 +1194,31 @@ func (v *View) renderUnifiedLiveDocument() {
 							)
 						}
 					} else {
-						v.renderLiveMarkdownSegmentFull(
+						proseWrap := ui.Box().Key("prose-ctx:" + segKey).Style(style.Width(style.Fill))
+						if editableDesign && !vs.isStepHeader && trimmed != "" && StepOwnerAtOffset(stepTree, editStart) == nil {
+							wrapStart, wrapEnd := editStart, editEnd
+							asterContextMenu(proseWrap, func(m *asterMenu) {
+								m.Item("转为步骤").OnClick(func() {
+									v.WrapRangeAsStep(wrapStart, wrapEnd, StepTagAttrs{})
+								})
+							})
+						}
+						proseWrap.Children(func() {
+							v.renderLiveMarkdownSegmentFull(
 
-							segKey,
-							"科学笔记正文",
-							editText,
-							editStart,
-							isReadOnly,
-							!v.ReadOnly,
-							placeholder,
-							"",
-							isLastVisual,
-							makeSpanCommit(editStart, editEnd),
-							nil,
-						)
+								segKey,
+								"科学笔记正文",
+								editText,
+								editStart,
+								isReadOnly,
+								!v.ReadOnly,
+								placeholder,
+								"",
+								isLastVisual,
+								makeSpanCommit(editStart, editEnd),
+								nil,
+							)
+						})
 					}
 
 				case SegmentEmbed:
@@ -1311,7 +1389,20 @@ func (v *View) renderUnifiedLiveDocument() {
 								topGap = float32(tok.Spacing12)
 							}
 						}
-						scopeCol := ui.Column().Key("step-scope:"+sn.ID).Style(style.Width(style.Fill), style.Padding(topGap, 0, 0, 0), style.Gap(0))
+						scopeAttrs := []style.Attr{style.Width(style.Fill), style.Gap(0)}
+						if sn.IsStepTag {
+							scopeAttrs = append(scopeAttrs,
+								style.Margin(topGap, 0, 0, 0),
+								style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.Surface.Alpha(0.55)),
+								style.BorderWidth(1),
+								style.BorderColor(tok.BorderSubtle),
+							)
+						} else {
+							scopeAttrs = append(scopeAttrs, style.Padding(topGap, 0, 0, 0))
+						}
+						scopeCol := ui.Column().Key("step-scope:" + sn.ID).Style(scopeAttrs...)
 						if !v.ReadOnly && v.OnIngestDroppedFile != nil {
 							dropStepID := sn.ID
 							scopeCol.OnFileDrop(func(dropped []string) {
@@ -1336,7 +1427,7 @@ func (v *View) renderUnifiedLiveDocument() {
 							isRowHovered := v.hoveredStepID == sn.ID
 
 							// 1. Z1 single-axis step header row: zero-footprint left fold chevron (hovered/collapsed only)
-							//    + flush-left baseline-locked number & heading + on-demand/hover right-side schedule/timer pills.
+							//    + flush-left baseline-locked number & heading + on-demand/hover right-side schedule/duration capsules.
 							hdrStepID := sn.ID
 							hdrRow := ui.Row().Key("step-hdr-row:"+sn.ID).
 								Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).
@@ -1352,10 +1443,17 @@ func (v *View) renderUnifiedLiveDocument() {
 										v.invalidate()
 									}
 								})
-							if !v.ReadOnly && sn.HeadingSyntax != "legacy" {
+							if !v.ReadOnly && sn.IsStepTag {
+								unwrapID := sn.ID
+								asterContextMenu(hdrRow, func(m *asterMenu) {
+									m.Item("解散为普通正文").OnClick(func() {
+										v.UnwrapStep(unwrapID)
+									})
+								})
+							} else if !v.ReadOnly && sn.HeadingSyntax != "legacy" {
 								absLine := sn.LineStart
 								asterContextMenu(hdrRow, func(m *asterMenu) {
-									m.Item("设为普通章节").OnClick(func() {
+									m.Item("解散为普通正文").OnClick(func() {
 										v.ToggleHeadingRoleAtLine(absLine, false)
 									})
 								})
@@ -1399,7 +1497,20 @@ func (v *View) renderUnifiedLiveDocument() {
 									})
 								}
 								ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-									renderSingleSegment(vs, false)
+									if vs.isVirtualStepHeader {
+										titleTxt := strings.TrimSpace(sn.Title)
+										if titleTxt == "" {
+											titleTxt = "实验步骤 " + sn.Number
+										}
+										ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+											if sn.Number != "" && !titleHasLeadingStepNumber(titleTxt) {
+												ui.Text(sn.Number+".").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+											}
+											ui.Text(titleTxt).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+										})
+									} else {
+										renderSingleSegment(vs, false)
+									}
 								})
 								if (collapsed && !v.MobileCompact && len(badges) > 0) || sn.ChecksTotal > 0 || sn.RunningTimers > 0 {
 									ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -1526,10 +1637,11 @@ func (v *View) renderUnifiedLiveDocument() {
 									})
 								}
 								_, hasStepTimerMod := v.stepTimerModule(sn)
-								hasSched := (sn.DayOffset != nil && *sn.DayOffset > 0) || sn.FixedTimeHHMM != ""
+								hasSched := stepHasExplicitSchedule(sn)
+								hasDurMode := stepHasExplicitDurOrMode(sn)
 								hasActiveTimer := v.stepCyclicTimers[sn.ID] != nil || hasStepTimerMod != nil
-								hasPopOpen := v.openDayOffsetStepID == sn.ID || v.openTimerStepID == sn.ID
-								if hasSched || hasActiveTimer || hasPopOpen || (!v.MobileCompact && isRowHovered) {
+								hasPopOpen := v.openDayOffsetStepID == sn.ID || v.openStepDurModeID == sn.ID || v.openTimerStepID == sn.ID
+								if hasSched || hasDurMode || hasActiveTimer || hasPopOpen || (!v.MobileCompact && isRowHovered) {
 									ui.Row().Key("step-hdr-pills-wrap:"+sn.ID).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.End), style.Gap(float32(tok.Spacing4))).Children(func() {
 										v.renderStepHeaderGeometricPills(tok, sn, !v.ReadOnly)
 									})
@@ -1538,6 +1650,9 @@ func (v *View) renderUnifiedLiveDocument() {
 
 							if v.openDayOffsetStepID == sn.ID {
 								v.renderStepDayOffsetPopover(tok, sn)
+							}
+							if v.openStepDurModeID == sn.ID {
+								v.renderStepDurModePopover(tok, sn)
 							}
 							if v.openTimerStepID == sn.ID {
 								v.renderCyclicTimerPopover(tok, sn)
@@ -5396,27 +5511,31 @@ func genericPortLabel(name string) string {
 }
 
 type visualFlowSeg struct {
-	seg          DocSegment
-	isStepHeader bool
-	stepNode     *StepNode
-	stableKey    string
+	seg                 DocSegment
+	isStepHeader        bool
+	isVirtualStepHeader bool
+	stepNode            *StepNode
+	stableKey           string
 }
 
-// expandSegmentsForStepContainers splits SegmentProse slices at heading-step headers and
-// step-exit boundaries (`## 讨论` / `---`) purely for visual container grouping so every
-// STEP and Sub-step renders inside ONE continuous indented layout container with unbroken
-// guide rails across mixed prose + embedded components.
+// expandSegmentsForStepContainers splits SegmentProse slices at `<step>` blocks,
+// legacy heading-step headers, and step-exit boundaries purely for visual container
+// grouping so every `<step>` renders as a calm subtle-bordered section card with raw
+// `<step ...>` and `</step>` tags cleanly hidden while preserving exact edit offsets.
 func expandSegmentsForStepContainers(source string, segs []DocSegment, stepTree *StepTree, activeByteOffset int) []visualFlowSeg {
-	hasHeadingSteps := false
+	hasStepContainers := false
+	closeTagByStart := map[int]*StepNode{}
 	if stepTree != nil {
 		for _, sn := range stepTree.Flat {
-			if sn.SourceKind == "heading" {
-				hasHeadingSteps = true
-				break
+			if sn.SourceKind == "heading" || sn.IsStepTag {
+				hasStepContainers = true
+			}
+			if sn.IsStepTag && sn.CloseTagStart > sn.OpenTagEnd {
+				closeTagByStart[sn.CloseTagStart] = sn
 			}
 		}
 	}
-	if !hasHeadingSteps {
+	if !hasStepContainers {
 		out := make([]visualFlowSeg, len(segs))
 		for i, s := range segs {
 			out[i] = visualFlowSeg{seg: s}
@@ -5466,7 +5585,8 @@ func expandSegmentsForStepContainers(source string, segs []DocSegment, stepTree 
 			})
 		}
 
-		for _, rawLine := range lines {
+		for li := 0; li < len(lines); li++ {
+			rawLine := lines[li]
 			lineEnd := off + len(rawLine)
 			lineText := strings.TrimRight(rawLine, "\r\n")
 			trimmed := strings.TrimSpace(lineText)
@@ -5476,6 +5596,88 @@ func expandSegmentsForStepContainers(source string, segs []DocSegment, stepTree 
 					inFence = true
 					fenceTicks = ticks
 					off = lineEnd
+					continue
+				}
+				// Closing `</step>` line of a multi-line `<step>` block -> hide tag line cleanly.
+				if closeTagByStart[off] != nil {
+					flushProse(off)
+					curStart = lineEnd
+					off = lineEnd
+					continue
+				}
+				if sn := stepTree.ByLineStart[off]; sn != nil && sn.IsStepTag {
+					flushProse(off)
+					// Single-line `<step ...>inner</step>`
+					if sn.CloseTagEnd <= lineEnd && sn.OpenTagEnd <= sn.CloseTagStart && sn.CloseTagStart <= len(source) {
+						out = append(out, visualFlowSeg{
+							seg: DocSegment{
+								Kind:  SegmentProse,
+								Index: seg.Index,
+								Start: sn.OpenTagEnd,
+								End:   sn.CloseTagStart,
+								Text:  source[sn.OpenTagEnd:sn.CloseTagStart],
+							},
+							isStepHeader: true,
+							stepNode:     sn,
+							stableKey:    "step-hdr:" + sn.ID,
+						})
+						curStart = lineEnd
+						off = lineEnd
+						continue
+					}
+					// Multi-line `<step ...>\n...\n</step>`: hide `<step ...>` line and promote
+					// the first non-blank inner heading/title line as the editable step header row.
+					scanOff := lineEnd
+					promoted := false
+					for k := li + 1; k < len(lines); k++ {
+						kRaw := lines[k]
+						kEnd := scanOff + len(kRaw)
+						if scanOff >= sn.CloseTagStart || closeTagByStart[scanOff] != nil {
+							break
+						}
+						kTrim := strings.TrimSpace(strings.TrimRight(kRaw, "\r\n"))
+						if kTrim == "" {
+							scanOff = kEnd
+							continue
+						}
+						if countLeadingBackticks(kTrim) >= 3 {
+							break
+						}
+						out = append(out, visualFlowSeg{
+							seg: DocSegment{
+								Kind:  SegmentProse,
+								Index: seg.Index,
+								Start: scanOff,
+								End:   kEnd,
+								Text:  kRaw,
+							},
+							isStepHeader: true,
+							stepNode:     sn,
+							stableKey:    "step-hdr:" + sn.ID,
+						})
+						li = k
+						curStart = kEnd
+						off = kEnd
+						promoted = true
+						break
+					}
+					if !promoted {
+						out = append(out, visualFlowSeg{
+							seg: DocSegment{
+								Kind:  SegmentProse,
+								Index: seg.Index,
+								Start: lineEnd,
+								End:   lineEnd,
+								Text:  "",
+							},
+							isStepHeader:        true,
+							isVirtualStepHeader: true,
+							stepNode:            sn,
+							stableKey:           "step-hdr:" + sn.ID,
+						})
+						curStart = lineEnd
+						off = lineEnd
+					}
 					continue
 				}
 				if sn := stepTree.ByLineStart[off]; sn != nil && sn.SourceKind == "heading" {
@@ -5501,8 +5703,9 @@ func expandSegmentsForStepContainers(source string, segs []DocSegment, stepTree 
 					isActiveLine = false
 				}
 				if !isActiveLine && (rePlainHeadingLine.MatchString(lineText) || reThematicBreakLine.MatchString(lineText)) && off > curStart {
-					// Exit any open step scope cleanly BEFORE the plain heading or `---` divider
-					if StepOwnerAtOffset(stepTree, curStart) != nil {
+					// Exit any open legacy heading step scope cleanly BEFORE a plain heading or `---` divider
+					// (never exit an explicit paired `<step>...</step>` block before its `</step>` tag).
+					if ow := StepOwnerAtOffset(stepTree, curStart); ow != nil && !ow.IsStepTag {
 						flushProse(off)
 						curStart = off
 					}

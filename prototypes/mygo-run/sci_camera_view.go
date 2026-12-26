@@ -513,6 +513,47 @@ func (a *app) openLabGalleryPicker(onSelect func(relAsset, labID string)) {
 	a.invalidateUI()
 }
 
+func (a *app) scanVaultGallery() []scicamera.GalleryItem {
+	if a == nil || a.vault == nil {
+		return nil
+	}
+	return scicamera.ScanVaultGallery(scicamera.VaultGalleryScanOptions{
+		VaultRoot:         a.vault.Root,
+		DefaultDataDir:    a.vault.DefaultDataDirName(),
+		ProjectDataDirs:   a.vault.Config.ProjectDataDirs,
+		DataDirForProject: a.vault.DataDirNameForProject,
+	})
+}
+
+func (a *app) galleryItemMetaKey(it scicamera.GalleryItem) string {
+	if rel := scicamera.NormalizeGalleryRelKey(it.RelPath); rel != "" {
+		return rel
+	}
+	if rel := scicamera.NormalizeGalleryRelKey(it.PreviewRel); rel != "" {
+		return rel
+	}
+	if a != nil && a.vault != nil && it.PreviewAbs != "" {
+		if rel := scicamera.NormalizeGalleryRelKey(a.vault.RelPath(it.PreviewAbs)); rel != "" {
+			return rel
+		}
+	}
+	if it.LabPhotoID != "" {
+		return "assets/" + it.LabPhotoID
+	}
+	return ""
+}
+
+func (a *app) saveGalleryItemMeta(it scicamera.GalleryItem) error {
+	if a == nil || a.vault == nil {
+		return fmt.Errorf("vault is nil")
+	}
+	key := a.galleryItemMetaKey(it)
+	if key == "" {
+		return fmt.Errorf("missing gallery item key")
+	}
+	return scicamera.UpsertGalleryMeta(a.vault.Root, key, it.Meta)
+}
+
 func (a *app) refreshLabGallery() {
 	g := a.ensureLabGallery()
 	if a.vault == nil {
@@ -521,7 +562,7 @@ func (a *app) refreshLabGallery() {
 		g.dirty = false
 		return
 	}
-	g.items = scicamera.ScanLabGallery(a.vault.AssetsDir())
+	g.items = a.scanVaultGallery()
 	for i := range g.items {
 		if g.items[i].Meta.Experiment.DHash == 0 && g.items[i].PreviewAbs != "" {
 			if h := g.cachedDHash(g.items[i].PreviewAbs); h != 0 {
@@ -549,21 +590,19 @@ func (a *app) recordLabPhotoRefDoc(labID, docPath string) {
 	if a.vault == nil || strings.TrimSpace(labID) == "" || strings.TrimSpace(docPath) == "" {
 		return
 	}
-	metaPath := filepath.Join(a.vault.AssetsDir(), labID+".asterphoto.json")
-	meta, err := scicamera.ReadSidecarJSON(metaPath)
-	if err != nil {
-		return
-	}
-	if scicamera.AddRefDoc(&meta, docPath) {
-		if wErr := scicamera.WriteSidecarJSON(metaPath, meta); wErr == nil && a.labGallery != nil {
-			a.labGallery.dirty = true
+	changed := false
+	_, _, err := scicamera.UpdateGalleryMeta(a.vault.Root, labID, func(meta *scicamera.PhotoMetadata) {
+		if scicamera.AddRefDoc(meta, docPath) {
+			changed = true
 		}
+	})
+	if err == nil && changed && a.labGallery != nil {
+		a.labGallery.dirty = true
 	}
 }
 
 func (a *app) setLabPhotoBucket(it scicamera.GalleryItem, targetBucket string) {
-	metaPath := scicamera.SidecarPathForItem(it)
-	if metaPath == "" {
+	if a.vault == nil {
 		return
 	}
 	prevBucket := it.EffectiveBucket()
@@ -579,7 +618,7 @@ func (a *app) setLabPhotoBucket(it scicamera.GalleryItem, targetBucket string) {
 			it.Meta.Experiment.SampleKey = e
 		}
 	}
-	if err := scicamera.WriteSidecarJSON(metaPath, it.Meta); err != nil {
+	if err := a.saveGalleryItemMeta(it); err != nil {
 		a.pushLabGalleryToast(kit.Toast{Tone: kit.ToastWarning, Message: "移动失败：" + err.Error(), Duration: 4 * time.Second})
 		return
 	}
@@ -599,7 +638,7 @@ func (a *app) setLabPhotoBucket(it scicamera.GalleryItem, targetBucket string) {
 		OnUndo: func() {
 			captured.Meta.Experiment.Bucket = prevBucket
 			captured.Meta.Experiment.SampleKey = prevSample
-			if uErr := scicamera.WriteSidecarJSON(metaPath, captured.Meta); uErr == nil {
+			if uErr := a.saveGalleryItemMeta(captured); uErr == nil {
 				g.dirty = true
 				a.refreshLabGallery()
 				a.invalidateUI()
@@ -2189,9 +2228,7 @@ func (a *app) pickStackBest(stack scicamera.SampleStack, targetID string) {
 	g := a.ensureLabGallery()
 	changed := scicamera.ApplyStackPick(stack, targetID)
 	for _, ch := range changed {
-		if mp := scicamera.SidecarPathForItem(ch); mp != "" {
-			_ = scicamera.WriteSidecarJSON(mp, ch.Meta)
-		}
+		_ = a.saveGalleryItemMeta(ch)
 	}
 	g.dirty = true
 	a.refreshLabGallery()
@@ -2214,9 +2251,7 @@ func (a *app) toggleShotRejected(shot scicamera.GalleryItem) {
 		msg = "已恢复"
 	}
 	shot.Meta.Experiment.PickStatus = nextStatus
-	if mp := scicamera.SidecarPathForItem(shot); mp != "" {
-		_ = scicamera.WriteSidecarJSON(mp, shot.Meta)
-	}
+	_ = a.saveGalleryItemMeta(shot)
 	g.dirty = true
 	a.refreshLabGallery()
 	a.pushLabGalleryToast(kit.Toast{
@@ -3368,17 +3403,11 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 							OnClick(func() {
 								prevRole := it.Meta.Experiment.FrameRole
 								it.Meta.Experiment.FrameRole = rp.id
-								metaDir := filepath.Dir(it.PreviewAbs)
-								if it.PreviewAbs == "" {
-									metaDir = filepath.Dir(it.RawAbs)
-								}
-								metaPath := filepath.Join(metaDir, it.LabPhotoID+".asterphoto.json")
-								if err := scicamera.WriteSidecarJSON(metaPath, it.Meta); err == nil {
+								if err := a.saveGalleryItemMeta(it); err == nil {
 									g.dirty = true
 									a.refreshLabGallery()
 									if prevRole != rp.id {
 										capturedItem := it
-										capturedMetaPath := metaPath
 										a.pushLabGalleryToast(kit.Toast{
 											Tone:      kit.ToastInfo,
 											Message:   fmt.Sprintf("已标注为「%s」", rp.lbl),
@@ -3386,7 +3415,7 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 											Duration:  5 * time.Second,
 											OnUndo: func() {
 												capturedItem.Meta.Experiment.FrameRole = prevRole
-												if uErr := scicamera.WriteSidecarJSON(capturedMetaPath, capturedItem.Meta); uErr == nil {
+												if uErr := a.saveGalleryItemMeta(capturedItem); uErr == nil {
 													g.dirty = true
 													a.refreshLabGallery()
 												}

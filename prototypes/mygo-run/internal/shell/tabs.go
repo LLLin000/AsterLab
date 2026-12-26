@@ -1422,6 +1422,9 @@ func (s *Shell) CloseOtherTabs(paneID, keepTabID string) {
 	pane.Tabs = kept
 	pane.ActiveTabID = keepTabID
 	s.SwitchTabInPane(paneID, keepTabID, false)
+	if s.OnCloseOtherTabs != nil {
+		s.OnCloseOtherTabs(paneID, keepTabID)
+	}
 }
 
 // CloseTabsToRight closes all non-pinned tabs strictly to the right of tabID inside paneID.
@@ -1738,7 +1741,7 @@ func (s *Shell) RestorePersistState(st WorkspacePersistState) bool {
 	if st.RightTab >= 0 && st.RightTab <= 2 {
 		s.RightTab = st.RightTab
 	}
-	if st.CalendarMode == 0 || st.CalendarMode == 1 {
+	if st.CalendarMode >= 0 && st.CalendarMode <= 2 {
 		s.CalendarMode = st.CalendarMode
 	}
 	coercedMobile := false
@@ -1768,7 +1771,14 @@ func fileStem(relPath string) string {
 	if idx >= 0 {
 		base = relPath[idx+1:]
 	}
-	return strings.TrimSuffix(base, ".asterml")
+	low := strings.ToLower(base)
+	if strings.HasSuffix(low, ".asterml") {
+		return base[:len(base)-len(".asterml")]
+	}
+	if strings.HasSuffix(low, ".md") {
+		return base[:len(base)-len(".md")]
+	}
+	return base
 }
 
 // TabOverflowThreshold is the tab count above which desktop tab strips should show

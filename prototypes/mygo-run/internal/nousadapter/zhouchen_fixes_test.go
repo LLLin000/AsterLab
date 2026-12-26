@@ -291,10 +291,14 @@ func TestZhouchenFix3_GalleryImportVaultAndExternalImage(t *testing.T) {
 		t.Fatalf("unexpected gallery.import result: %+v", impRes)
 	}
 
-	// Sidecar must exist on disk and appear immediately in gallery://photos.
+	// Metadata must persist in centralized `.asterlab/gallery_meta.json` (zero `.asterphoto.json` in assets/)
+	// and appear immediately in gallery://photos.
+	if _, err := os.Stat(filepath.Join(vaultDir, ".asterlab", "gallery_meta.json")); err != nil {
+		t.Fatalf("expected centralized .asterlab/gallery_meta.json on disk: %v", err)
+	}
 	sidecarPath := filepath.Join(vaultDir, "assets", "wound_macro_panel_202608.asterphoto.json")
-	if _, err := os.Stat(sidecarPath); err != nil {
-		t.Fatalf("expected sidecar %s on disk: %v", sidecarPath, err)
+	if _, err := os.Stat(sidecarPath); err == nil {
+		t.Fatalf("expected zero legacy .asterphoto.json sidecar written at %s", sidecarPath)
 	}
 	afterRaw, err := bus.ReadURI(ctx, "gallery://photos", "", 0, 0)
 	if err != nil {

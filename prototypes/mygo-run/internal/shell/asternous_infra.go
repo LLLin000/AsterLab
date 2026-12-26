@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -292,11 +293,13 @@ func formatCageAgeZH(dob string) string {
 	if raw == "" {
 		return ""
 	}
-	t, err := time.Parse("2006-01-02", raw)
+	t, err := time.ParseInLocation("2006-01-02", raw, time.Local)
 	if err != nil {
 		return ""
 	}
-	days := int(time.Since(t).Hours() / 24)
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	days := int(math.Round(today.Sub(t).Hours() / 24))
 	if days < 0 {
 		return ""
 	}
@@ -848,6 +851,9 @@ func (s *Shell) renderWorkspaceChatTab(tok theme.Tokens, tab WorkspaceTab) {
 				dockBtn := components.IconButton(lucide.PanelRight(), "停靠到右侧栏", components.ButtonGhost).OnClick(func() {
 					if mgr != nil {
 						mgr.OpenOrActivateSession(sid)
+					}
+					if pane := findPaneWithTab(s.RootPane, tab.ID); pane != nil {
+						s.CloseTabInPane(pane.ID, tab.ID)
 					}
 					s.RightOpen = true
 					s.RightTab = 3

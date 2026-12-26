@@ -180,10 +180,11 @@ func (a *app) collectKRTDocs(scope, currentRel, currentDir string) (docs []labio
 	var all []candidate
 	for _, e := range entries {
 		rel := filepath.ToSlash(strings.TrimSpace(e.RelPath))
-		if !strings.HasSuffix(strings.ToLower(rel), ".asterml") {
+		lowRel := strings.ToLower(rel)
+		if !strings.HasSuffix(lowRel, ".asterml") && !strings.HasSuffix(lowRel, ".md") {
 			continue
 		}
-		if strings.HasPrefix(strings.ToLower(rel), "templates/") || strings.HasPrefix(strings.ToLower(rel), ".asterlab/") {
+		if strings.HasPrefix(lowRel, "templates/") || strings.HasPrefix(lowRel, ".asterlab/") {
 			continue
 		}
 		title := strings.TrimSpace(e.Title)

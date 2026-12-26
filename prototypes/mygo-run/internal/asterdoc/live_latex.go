@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"asterlab-mygo-prototype/internal/theme"
 
@@ -15,13 +16,14 @@ import (
 )
 
 var (
-	reLatexTextCmd  = regexp.MustCompile(`\\(?:text|mathrm|operatorname)\{([^{}]*)\}`)
+	reLatexTextCmd  = regexp.MustCompile(`\\(?:text|mathrm|operatorname|mathbf|mathit|mathsf|mathtt|mathbb|mathcal)\{([^{}]*)\}`)
 	reLatexFracCmd  = regexp.MustCompile(`\\d?frac\{([^{}]*)\}\{([^{}]*)\}`)
 	reLatexSqrtCmd  = regexp.MustCompile(`\\sqrt\{([^{}]*)\}`)
 	reLatexSupBrace = regexp.MustCompile(`\^\{([^{}]+)\}`)
 	reLatexSubBrace = regexp.MustCompile(`_\{([^{}]+)\}`)
 	reLatexSupOne   = regexp.MustCompile(`\^([0-9+\-n])`)
 	reLatexSubOne   = regexp.MustCompile(`_([0-9+\-a-zA-Z])`)
+	reLatexSpaces   = regexp.MustCompile(`[ \t]{2,}`)
 )
 
 // looksLikeInlineLatex guards `$...$` against accidental currency spans like "$10 to $20".
@@ -44,10 +46,7 @@ func looksLikeInlineLatex(inner string) bool {
 	return hasAlphaOrCmd
 }
 
-// formatLatexInlinePretty turns scientific LaTeX expressions such as
-// `V = \pi r^2 h \approx 201.1\ \mu\text{L}` or `\text{SR} = \frac{W_t - W_0}{W_0} \times 100\%`
-// into clean, readable Unicode mathematical typography for labels, widths, and accessibility.
-func formatLatexInlinePretty(expr string) string {
+func normalizeLatexCommands(expr string) string {
 	s := strings.TrimSpace(expr)
 	if s == "" {
 		return ""
@@ -62,6 +61,18 @@ func formatLatexInlinePretty(expr string) string {
 		}
 	}
 	s = latexSymbolReplacer.Replace(s)
+	s = reLatexSpaces.ReplaceAllString(s, " ")
+	return strings.TrimSpace(s)
+}
+
+// formatLatexInlinePretty turns scientific LaTeX expressions such as
+// `V = \pi r^2 h \approx 201.1\ \mu\text{L}` or `T_{\text{gel}} \approx 31\text{–}33\ ^\circ\text{C}`
+// into clean, readable Unicode mathematical typography for labels, widths, and accessibility.
+func formatLatexInlinePretty(expr string) string {
+	s := normalizeLatexCommands(expr)
+	if s == "" {
+		return ""
+	}
 
 	s = reLatexSupBrace.ReplaceAllStringFunc(s, func(m string) string {
 		sub := reLatexSupBrace.FindStringSubmatch(m)
@@ -83,8 +94,16 @@ func formatLatexInlinePretty(expr string) string {
 }
 
 var latexSymbolReplacer = strings.NewReplacer(
+	// Degree forms MUST precede bare \circ / \degree so `^\circ` renders directly as `°`
+	// with zero leftover `^` and zero UTF-8 byte-splitting.
+	`^{\circ}`, "°",
+	`^\circ`, "°",
+	`^{\degree}`, "°",
+	`^\degree`, "°",
+	`^°`, "°",
 	`\times`, "×",
 	`\cdot`, "·",
+	`\div`, "÷",
 	`\approx`, "≈",
 	`\sim`, "~",
 	`\pm`, "±",
@@ -95,17 +114,49 @@ var latexSymbolReplacer = strings.NewReplacer(
 	`\ge`, "≥",
 	`\neq`, "≠",
 	`\ne`, "≠",
-	`\to`, "→",
+	`\equiv`, "≡",
+	`\propto`, "∝",
+	`\leftrightarrow`, "↔",
 	`\rightarrow`, "→",
+	`\leftarrow`, "←",
+	`\Rightarrow`, "⇒",
+	`\to`, "→",
 	`\infty`, "∞",
-	`\pi`, "π",
-	`\mu`, "μ",
+	`\partial`, "∂",
+	`\nabla`, "∇",
+	`\sum`, "∑",
+	`\prod`, "∏",
+	`\int`, "∫",
+	`\ldots`, "…",
+	`\cdots`, "⋯",
+	`\dots`, "…",
+	`\varepsilon`, "ε",
+	`\epsilon`, "ε",
+	`\varphi`, "φ",
+	`\phi`, "φ",
+	`\psi`, "ψ",
+	`\chi`, "χ",
+	`\tau`, "τ",
+	`\eta`, "η",
+	`\kappa`, "κ",
+	`\nu`, "ν",
+	`\xi`, "ξ",
+	`\zeta`, "ζ",
 	`\alpha`, "α",
 	`\beta`, "β",
 	`\gamma`, "γ",
 	`\delta`, "δ",
 	`\Delta`, "Δ",
+	`\Gamma`, "Γ",
+	`\Sigma`, "Σ",
+	`\Phi`, "Φ",
+	`\Psi`, "Ψ",
+	`\Theta`, "Θ",
+	`\Lambda`, "Λ",
+	`\Pi`, "Π",
 	`\lambda`, "λ",
+	`\pi`, "π",
+	`\mu`, "μ",
 	`\rho`, "ρ",
 	`\sigma`, "σ",
 	`\theta`, "θ",
@@ -115,11 +166,12 @@ var latexSymbolReplacer = strings.NewReplacer(
 	`\circ`, "°",
 	`\%`, "%",
 	`\_`, "_",
-	`\quad`, " ",
 	`\qquad`, "  ",
+	`\quad`, " ",
 	`\,`, " ",
 	`\;`, " ",
 	`\:`, " ",
+	`\!`, "",
 	`\ `, " ",
 	`\left`, "",
 	`\right`, "",
@@ -230,20 +282,10 @@ type scriptRun struct {
 // superscript (^), and subscript (_) runs so the UI renders real raised/lowered
 // smaller spans (UI-01) instead of uneven Unicode superscript/subscript glyphs.
 func parseRichScriptRuns(expr string) []scriptRun {
-	s := strings.TrimSpace(expr)
+	s := normalizeLatexCommands(expr)
 	if s == "" {
 		return nil
 	}
-	for pass := 0; pass < 3; pass++ {
-		prev := s
-		s = reLatexTextCmd.ReplaceAllString(s, "$1")
-		s = reLatexFracCmd.ReplaceAllString(s, "($1)/($2)")
-		s = reLatexSqrtCmd.ReplaceAllString(s, "√($1)")
-		if s == prev {
-			break
-		}
-	}
-	s = latexSymbolReplacer.Replace(s)
 
 	var runs []scriptRun
 	var normBuf strings.Builder
@@ -290,8 +332,19 @@ func parseRichScriptRuns(expr string) []scriptRun {
 				content = s[j:k]
 				i = k
 			} else {
-				content = s[j : j+1]
-				i = j + 1
+				r, sz := utf8.DecodeRuneInString(s[j:])
+				if r == utf8.RuneError && sz == 1 {
+					i = j + 1
+					continue
+				}
+				// Degree sign is already superscripted in Unicode; keep as normal glyph.
+				if kind == scriptSup && r == '°' {
+					normBuf.WriteRune('°')
+					i = j + sz
+					continue
+				}
+				content = s[j : j+sz]
+				i = j + sz
 			}
 			flushNormal()
 			if content != "" {
@@ -299,11 +352,88 @@ func parseRichScriptRuns(expr string) []scriptRun {
 			}
 			continue
 		}
-		normBuf.WriteByte(ch)
-		i++
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && sz == 1 {
+			i++
+			continue
+		}
+		normBuf.WriteRune(r)
+		i += sz
 	}
 	flushNormal()
 	return runs
+}
+
+// estimateProportionalTextWidth computes a realistic pixel advance for scientific inline text
+// (avoiding treating symbols like ≈, –, °, µ as full-width CJK ideographs).
+func estimateProportionalTextWidth(s string, fontSize float32) float32 {
+	var w float32
+	for _, r := range s {
+		switch {
+		case r == ' ':
+			w += fontSize * 0.28
+		case r == '.' || r == ',' || r == ':' || r == ';' || r == '!' || r == '\'' || r == 'i' || r == 'l' || r == 'I' || r == '|' || r == '·':
+			w += fontSize * 0.30
+		case r == '(' || r == ')' || r == '[' || r == ']' || r == '/' || r == '-' || r == '°' || r == 't' || r == 'f' || r == 'r' || r == 'j':
+			w += fontSize * 0.38
+		case r == '–' || r == '−' || r == '+' || r == '=' || r == '~' || r == '≈' || r == '±' || r == '×' || r == '≤' || r == '≥' || r == '≠' || r == '÷':
+			w += fontSize * 0.56
+		case (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z'):
+			w += fontSize * 0.54
+		case r >= 'A' && r <= 'Z':
+			w += fontSize * 0.66
+		case unicode.Is(unicode.Han, r) || (r >= 0x3000 && r <= 0x303F) || (r >= 0xFF00 && r <= 0xFFEF):
+			w += fontSize * 1.00
+		default:
+			// Greek letters, math symbols, Latin extended, etc.
+			w += fontSize * 0.58
+		}
+	}
+	return w
+}
+
+func measureInlineTextSpanWidth(text string, fontSize float32, _ bool) float32 {
+	if text == "" {
+		return 0
+	}
+	return estimateProportionalTextWidth(text, fontSize)
+}
+
+// measureInlineLatexWidth returns a snug pixel width for an inline `$...$` replacement slot
+// so rendered math never clips and never leaves a giant trailing blank gap before punctuation.
+func measureInlineLatexWidth(tok theme.Tokens, expr, pretty string, use2D bool, baseSize float32) float32 {
+	padX := float32(tok.Spacing4)*1.5 + 3
+	if use2D {
+		w := measureInlineTextSpanWidth(pretty, baseSize, true) + padX
+		if strings.Contains(expr, `\frac`) || strings.Contains(expr, `\dfrac`) {
+			w += float32(tok.Spacing8)
+		}
+		if w < float32(tok.Spacing24) {
+			w = float32(tok.Spacing24)
+		}
+		return w
+	}
+	runs := parseRichScriptRuns(expr)
+	if len(runs) == 0 {
+		return float32(tok.Spacing24)
+	}
+	scriptSize := baseSize * 0.72
+	if scriptSize < 10 {
+		scriptSize = 10
+	}
+	var total float32
+	for _, r := range runs {
+		if r.Kind == scriptSup || r.Kind == scriptSub {
+			total += measureInlineTextSpanWidth(r.Text, scriptSize, false)
+		} else {
+			total += measureInlineTextSpanWidth(r.Text, baseSize, true)
+		}
+	}
+	w := total + padX
+	if w < float32(tok.Spacing20) {
+		w = float32(tok.Spacing20)
+	}
+	return w
 }
 
 // renderNativeScriptRow renders scientific expressions with native raised superscript

@@ -64,6 +64,7 @@ type (
 	ResolvedRelation = coreasterdoc.ResolvedRelation
 	ReviewStepComparison = coreasterdoc.ReviewStepComparison
 	RunCellCountOverride = coreasterdoc.RunCellCountOverride
+	ScheduleFrontmatterPatch = coreasterdoc.ScheduleFrontmatterPatch
 	ScheduleProjection = coreasterdoc.ScheduleProjection
 	ScheduledStep = coreasterdoc.ScheduledStep
 	SciAllocationMatrix = coreasterdoc.SciAllocationMatrix
@@ -85,6 +86,8 @@ type (
 	StepNode = coreasterdoc.StepNode
 	StepObservation = coreasterdoc.StepObservation
 	StepStatus = coreasterdoc.StepStatus
+	StepTagAttrPatch = coreasterdoc.StepTagAttrPatch
+	StepTagAttrs = coreasterdoc.StepTagAttrs
 	StepTree = coreasterdoc.StepTree
 	TargetContext = coreasterdoc.TargetContext
 	Template = coreasterdoc.Template
@@ -98,6 +101,7 @@ type (
 // --- Exported Constants ---
 const (
 	ActionActive = coreasterdoc.ActionActive
+	ActionHandsOn = coreasterdoc.ActionHandsOn
 	ActionUnspecified = coreasterdoc.ActionUnspecified
 	ActionWait = coreasterdoc.ActionWait
 	CalcStructureDilution = coreasterdoc.CalcStructureDilution
@@ -153,6 +157,7 @@ const (
 // --- Exported Functions ---
 var (
 	AddStepInSource = coreasterdoc.AddStepInSource
+	AppendStepBlockInSource = coreasterdoc.AppendStepBlockInSource
 	AppendStepObservationInSource = coreasterdoc.AppendStepObservationInSource
 	ApplyStagedPlateLayoutPatch = coreasterdoc.ApplyStagedPlateLayoutPatch
 	ApplyTimerActionInSource = coreasterdoc.ApplyTimerActionInSource
@@ -171,6 +176,7 @@ var (
 	CalcInputsMap = coreasterdoc.CalcInputsMap
 	CalcStringSlice = coreasterdoc.CalcStringSlice
 	ClearExecutionDataForTemplate = coreasterdoc.ClearExecutionDataForTemplate
+	ClearFrontmatterStartTime = coreasterdoc.ClearFrontmatterStartTime
 	CloneAnyMap = coreasterdoc.CloneAnyMap
 	ComposeEnvelope = coreasterdoc.ComposeEnvelope
 	ComputeBudgetSummary = coreasterdoc.ComputeBudgetSummary
@@ -200,9 +206,11 @@ var (
 	FlattenEnvelopeToSingleSource = coreasterdoc.FlattenEnvelopeToSingleSource
 	ForkEnvelopeAsDraft = coreasterdoc.ForkEnvelopeAsDraft
 	FormatAnnotatedEmbed = coreasterdoc.FormatAnnotatedEmbed
+	FormatDurationCompact = coreasterdoc.FormatDurationCompact
 	FormatForecastSummary = coreasterdoc.FormatForecastSummary
 	FormatHeadingStep = coreasterdoc.FormatHeadingStep
 	FormatRelationAttr = coreasterdoc.FormatRelationAttr
+	FormatStepTagBlock = coreasterdoc.FormatStepTagBlock
 	FoundationSchema = coreasterdoc.FoundationSchema
 	GeometryFor = coreasterdoc.GeometryFor
 	GeometryForPlate = coreasterdoc.GeometryForPlate
@@ -243,6 +251,7 @@ var (
 	Parse = coreasterdoc.Parse
 	ParseResilient = coreasterdoc.ParseResilient
 	ParseDocumentOutline = coreasterdoc.ParseDocumentOutline
+	ParseDurationString = coreasterdoc.ParseDurationString
 	ParseEnvelope = coreasterdoc.ParseEnvelope
 	ParseFootnotes = coreasterdoc.ParseFootnotes
 	ParseHeadingStepLine = coreasterdoc.ParseHeadingStepLine
@@ -255,6 +264,7 @@ var (
 	ParseUnknownInputs = coreasterdoc.ParseUnknownInputs
 	PatchEnvelopeExecution = coreasterdoc.PatchEnvelopeExecution
 	PatchEnvelopeRecord = coreasterdoc.PatchEnvelopeRecord
+	PatchFrontmatterSchedule = coreasterdoc.PatchFrontmatterSchedule
 	PlateHasRecordedData = coreasterdoc.PlateHasRecordedData
 	PlateToCoreWellStates = coreasterdoc.PlateToCoreWellStates
 	PointXY = coreasterdoc.PointXY
@@ -281,6 +291,7 @@ var (
 	SelectResumeStep = coreasterdoc.SelectResumeStep
 	SetFrontmatterMetadata = coreasterdoc.SetFrontmatterMetadata
 	SetFrontmatterPlanSnapshot = coreasterdoc.SetFrontmatterPlanSnapshot
+	SetFrontmatterSchedule = coreasterdoc.SetFrontmatterSchedule
 	SetFrontmatterStartTime = coreasterdoc.SetFrontmatterStartTime
 	SetInlineRelationAtSpan = coreasterdoc.SetInlineRelationAtSpan
 	SetInlineRelationByAsset = coreasterdoc.SetInlineRelationByAsset
@@ -299,13 +310,16 @@ var (
 	TemplateManifestKeys = coreasterdoc.TemplateManifestKeys
 	TimerBudgetSec = coreasterdoc.TimerBudgetSec
 	UnitDimension = coreasterdoc.UnitDimension
+	UnwrapStepInSource = coreasterdoc.UnwrapStepInSource
 	UpdateStepBlockInSource = coreasterdoc.UpdateStepBlockInSource
+	UpdateStepTagAttrsInSource = coreasterdoc.UpdateStepTagAttrsInSource
 	UpsertFootnoteBody = coreasterdoc.UpsertFootnoteBody
 	ValidPlateWell = coreasterdoc.ValidPlateWell
 	ValidWell = coreasterdoc.ValidWell
 	ValidateFormulaExpr = coreasterdoc.ValidateFormulaExpr
 	ValidatePlate = coreasterdoc.ValidatePlate
 	ValidateReadoutFields = coreasterdoc.ValidateReadoutFields
+	WrapRangeAsStepInSource = coreasterdoc.WrapRangeAsStepInSource
 	WriteFileAtomic = coreasterdoc.WriteFileAtomic
 )
 

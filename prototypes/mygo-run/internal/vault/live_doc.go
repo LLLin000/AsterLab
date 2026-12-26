@@ -151,6 +151,28 @@ func (s *DocStore) ReloadAllExternalChanged() []string {
 	return changedPaths
 }
 
+// ReloadAllExternalChangedRespectingDirty reloads externally modified cached documents
+// ONLY when their in-memory buffer is NOT dirty, ensuring unsaved edits are never overwritten.
+func (s *DocStore) ReloadAllExternalChangedRespectingDirty() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	snapshot := make([]*LiveDocument, 0, len(s.Docs))
+	for _, ld := range s.Docs {
+		snapshot = append(snapshot, ld)
+	}
+	s.mu.Unlock()
+
+	var changedPaths []string
+	for _, ld := range snapshot {
+		if changed, _ := ld.ReloadIfExternalChangedSafe(); changed {
+			changedPaths = append(changedPaths, ld.RelPath)
+		}
+	}
+	return changedPaths
+}
+
 // ApplyEdit replaces Source (pushing previous Source onto the Undo stack),
 // re-parses the document, and writes atomically to disk. If disk write fails,
 // all in-memory fields and undo/redo stacks are rolled back so memory never diverges from disk.
@@ -312,8 +334,32 @@ func (ld *LiveDocument) Redo() bool {
 
 // ReloadIfExternalChanged reloads disk content if another tool (Agent/editor) modified the file.
 func (ld *LiveDocument) ReloadIfExternalChanged() (bool, error) {
+	return ld.reloadIfExternalChanged(false)
+}
+
+// IsDirty reports whether the in-memory document currently holds unsaved draft edits.
+func (ld *LiveDocument) IsDirty() bool {
+	if ld == nil {
+		return false
+	}
 	ld.mu.Lock()
 	defer ld.mu.Unlock()
+	return ld.Dirty
+}
+
+// ReloadIfExternalChangedSafe reloads disk content if externally modified,
+// EXCEPT when the document has unsaved local edits (Dirty == true), preventing
+// external watchers from ever clobbering active typing buffers.
+func (ld *LiveDocument) ReloadIfExternalChangedSafe() (bool, error) {
+	return ld.reloadIfExternalChanged(true)
+}
+
+func (ld *LiveDocument) reloadIfExternalChanged(skipWhenDirty bool) (bool, error) {
+	ld.mu.Lock()
+	defer ld.mu.Unlock()
+	if skipWhenDirty && ld.Dirty {
+		return false, nil
+	}
 	info, err := os.Stat(ld.AbsPath)
 	if err != nil {
 		return false, err

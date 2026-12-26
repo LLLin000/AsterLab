@@ -588,6 +588,36 @@ func (s *Shell) BindNousSelection(selection string, openDrawer bool) {
 	}
 }
 
+// SendFileToNous attaches `@vault://file/<relPath>` into the AsterNous composer draft
+// idempotently and opens the docked AsterNous drawer so the user can analyze any note,
+// CSV/TSV dataset, image, or PDF right away.
+func (s *Shell) SendFileToNous(relPath string) {
+	if s == nil {
+		return
+	}
+	norm := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "./")
+	norm = strings.TrimLeft(norm, "/")
+	if norm == "" {
+		return
+	}
+	token := "@vault://file/" + norm
+	store := s.ensureNousStore()
+	curInput := strings.TrimSpace(store.Input.Peek())
+	switch {
+	case curInput == "":
+		store.SetComposerDraft(token + " 请帮我分析这份文件：")
+	case !strings.Contains(curInput, token):
+		store.SetComposerDraft(token + "\n" + curInput)
+	}
+	s.SyncNousContext()
+	s.RightOpen = true
+	s.RightTab = 3
+	s.ensureNousDockedSettings().Set(false)
+	s.ensureNousOpen().Set(false)
+	s.markActiveNousSessionRead()
+	s.Invalidate()
+}
+
 // CloseNous flushes unsent composer drafts and cleanly closes all managed
 // AsterNous session controllers (used on app shutdown and vault switch).
 func (s *Shell) CloseNous() {
@@ -1982,9 +2012,24 @@ func (s *Shell) nousChatCallbacksForSession(ms *nousui.ManagedSession, allowExpa
 		StaticOrb: s.nousStaticOrb,
 	}
 	if allowExpand {
-		cb.OnExpandSessionTab = s.OpenChatTab
+		cb.OnExpandSessionTab = s.expandNousSessionToTab
 	}
 	return cb
+}
+
+// expandNousSessionToTab opens or focuses full-width TabChat for sessionID and
+// automatically collapses the right AsterNous companion drawer (plus any floating
+// AsterNous popover) so two identical AsterNous chats never render side-by-side.
+func (s *Shell) expandNousSessionToTab(sessionID string) {
+	if s == nil {
+		return
+	}
+	s.OpenChatTab(sessionID)
+	s.RightOpen = false
+	if s.nousOpen != nil && s.nousOpen.Peek() {
+		s.nousOpen.Set(false)
+	}
+	s.Invalidate()
 }
 
 func (s *Shell) nousChatCallbacks(_ *nousadapter.LiveController) nousui.ChatCallbacks {

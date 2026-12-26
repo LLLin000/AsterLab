@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"asterlab-mygo-prototype/internal/protocol"
 	"asterlab-mygo-prototype/internal/theme"
 )
 
@@ -149,12 +148,12 @@ func (v *View) renderDocumentSheetBody() {
 
 			ui.Divider()
 
-			// Pure Markdown / heading-step documents (no structured `kind: step` blocks):
-			// render full Markdown prose + embedded modules faithfully instead of a blank sheet.
+			// Pure Markdown / <step> documents (no structured `kind: step` blocks):
+			// render full Markdown prose, styled GFM pipe tables, and embedded modules faithfully.
 			if len(steps) == 0 && strings.TrimSpace(bodySrc) != "" {
 				renderedBody := stripDuplicateLeadingH1(bodySrc, expTitle)
 				if strings.TrimSpace(renderedBody) != "" {
-					protocol.RenderMarkdownWith(renderedBody, v.codeBlock)
+					v.renderProtocolMarkdownClean("sheet", renderedBody)
 				}
 				return
 			}

@@ -84,7 +84,7 @@ func (c *calendarAdapter) listAllEvents() []CalendarEntry {
 		}
 	}
 
-	// Scan real vault `.asterml` files and canonical vivarium milestones (ZERO shadow files).
+	// Scan real vault `.md` and `.asterml` files and canonical vivarium milestones (ZERO shadow files).
 	root := c.a.p.vaultRoot()
 	if v, err := vault.Open(root); err == nil {
 		if _, files, err := v.ScanTree(); err == nil {
@@ -105,6 +105,21 @@ func (c *calendarAdapter) listAllEvents() []CalendarEntry {
 				})
 			}
 		}
+	}
+	for _, f := range scanVaultNotesOnDisk(root) {
+		if strings.TrimSpace(f.Date) == "" {
+			continue
+		}
+		add(CalendarEntry{
+			ID:         f.RelPath,
+			Domain:     "experiment",
+			Kind:       "experiment",
+			DateYMD:    f.Date,
+			Title:      firstNonEmptyStr(f.Title, strings.TrimSuffix(filepath.Base(f.RelPath), filepath.Ext(f.RelPath))),
+			Subtitle:   f.Folder,
+			SourceID:   f.RelPath,
+			SourceType: "vault",
+		})
 	}
 	if st, err := loadCanonicalPantryStoreReadOnly(root); err == nil && len(st.Vivarium) > 0 {
 		ins := make([]vivarium.CageInput, 0, len(st.Vivarium))
@@ -289,7 +304,7 @@ func (c *calendarAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 func (c *calendarAdapter) resolveRelPath(u host.ParsedURI, params map[string]any) string {
 	if p := strField(params, "rel_path", "file_path", "experiment_ref", "path"); p != "" {
 		clean := filepath.ToSlash(strings.TrimLeft(strings.TrimPrefix(p, "vault://"), "/"))
-		if strings.HasSuffix(strings.ToLower(clean), ".asterml") {
+		if isVaultNoteRelPath(clean) {
 			return clean
 		}
 		if resolved := c.resolveEventIDToRelPath(clean); resolved != "" {
@@ -302,7 +317,7 @@ func (c *calendarAdapter) resolveRelPath(u host.ParsedURI, params map[string]any
 	}
 	candID := firstNonEmptyStr(u.ID, strField(params, "event_id", "id"))
 	if candID != "" {
-		if strings.HasSuffix(strings.ToLower(candID), ".asterml") {
+		if isVaultNoteRelPath(candID) {
 			return filepath.ToSlash(strings.TrimLeft(candID, "/"))
 		}
 		if resolved := c.resolveEventIDToRelPath(candID); resolved != "" {
@@ -319,26 +334,114 @@ func (c *calendarAdapter) resolveEventIDToRelPath(id string) string {
 	}
 	for _, ev := range c.listAllEvents() {
 		if ev.ID == want || ev.SourceID == want || strings.EqualFold(ev.ID, want) {
-			if src := strings.TrimSpace(ev.SourceID); src != "" && (ev.SourceType == "vault" || strings.HasSuffix(strings.ToLower(src), ".asterml")) {
+			if src := strings.TrimSpace(ev.SourceID); src != "" && (ev.SourceType == "vault" || isVaultNoteRelPath(src)) {
 				return filepath.ToSlash(strings.TrimLeft(strings.TrimPrefix(src, "vault://"), "/"))
 			}
 		}
 	}
 	root := c.a.p.vaultRoot()
-	if v, err := vault.Open(root); err == nil {
-		if _, files, err := v.ScanTree(); err == nil {
-			for _, f := range files {
-				if f.IsTemplate || f.IsAsset {
-					continue
-				}
-				stem := strings.TrimSuffix(filepath.Base(f.RelPath), filepath.Ext(f.RelPath))
-				if strings.EqualFold(f.RelPath, want) || strings.EqualFold(f.Name, want) || strings.EqualFold(stem, want) || strings.EqualFold(f.Title, want) {
-					return filepath.ToSlash(strings.TrimLeft(f.RelPath, "/"))
-				}
-			}
+	for _, f := range scanVaultNotesOnDisk(root) {
+		base := filepath.Base(f.RelPath)
+		stem := strings.TrimSuffix(base, filepath.Ext(base))
+		if strings.EqualFold(f.RelPath, want) || strings.EqualFold(base, want) || strings.EqualFold(stem, want) || strings.EqualFold(f.Title, want) {
+			return filepath.ToSlash(strings.TrimLeft(f.RelPath, "/"))
 		}
 	}
 	return ""
+}
+
+func (c *calendarAdapter) resolveExistingExperimentNote(root, ref string) (relPath, absPath string, ok bool) {
+	want := strings.TrimSpace(ref)
+	if want == "" || strings.TrimSpace(root) == "" {
+		return "", "", false
+	}
+	clean := filepath.ToSlash(strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(want, "vault://file/"), "vault://"), "/"))
+	candidates := []string{clean}
+	if !isVaultNoteRelPath(clean) && filepath.Ext(clean) == "" {
+		candidates = append(candidates, clean+".md", clean+".asterml")
+	}
+	for _, cand := range candidates {
+		safe, err := sanitizeVaultRel(cand)
+		if err != nil {
+			continue
+		}
+		abs := filepath.Join(root, filepath.FromSlash(safe))
+		if fi, err := os.Stat(abs); err == nil && !fi.IsDir() && isVaultNoteRelPath(safe) {
+			return safe, abs, true
+		}
+	}
+	if resolved := c.resolveEventIDToRelPath(clean); resolved != "" {
+		if safe, err := sanitizeVaultRel(resolved); err == nil {
+			abs := filepath.Join(root, filepath.FromSlash(safe))
+			if fi, err := os.Stat(abs); err == nil && !fi.IsDir() {
+				return safe, abs, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func sanitizeCalendarNoteFilename(title string) string {
+	s := strings.TrimSpace(title)
+	if s == "" {
+		return "实验计划"
+	}
+	repl := strings.NewReplacer(
+		"/", "-",
+		"\\", "-",
+		":", "-",
+		"：", "-",
+		"*", "",
+		"?", "",
+		"\"", "",
+		"<", "",
+		">", "",
+		"|", "-",
+		"\r", " ",
+		"\n", " ",
+		"\t", " ",
+	)
+	s = repl.Replace(s)
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Trim(s, " .-_")
+	if s == "" || s == "." || s == ".." {
+		return "实验计划"
+	}
+	runes := []rune(s)
+	if len(runes) > 72 {
+		s = strings.TrimRight(string(runes[:72]), " .-_")
+	}
+	if s == "" {
+		return "实验计划"
+	}
+	return s
+}
+
+func allocateUniqueCalendarNoteRel(root, folder, title string) (relPath, absPath string, err error) {
+	base := sanitizeCalendarNoteFilename(title)
+	cleanFolder := ""
+	if strings.TrimSpace(folder) != "" {
+		f, fErr := sanitizeVaultRel(folder)
+		if fErr != nil {
+			return "", "", fErr
+		}
+		cleanFolder = f
+	}
+	for idx := 1; idx <= 200; idx++ {
+		name := base + ".md"
+		if idx > 1 {
+			name = fmt.Sprintf("%s-%d.md", base, idx)
+		}
+		rel := name
+		if cleanFolder != "" {
+			rel = filepath.ToSlash(filepath.Join(cleanFolder, name))
+		}
+		abs := filepath.Join(root, filepath.FromSlash(rel))
+		if _, statErr := os.Stat(abs); os.IsNotExist(statErr) {
+			return rel, abs, nil
+		}
+	}
+	return "", "", fmt.Errorf("failed to allocate unique note filename for %q", title)
 }
 
 func (c *calendarAdapter) Prepare(_ context.Context, action string, u host.ParsedURI, params map[string]any) (*host.WorkspaceEditPrepared, error) {
@@ -417,7 +520,7 @@ func (c *calendarAdapter) Prepare(_ context.Context, action string, u host.Parse
 		Action:      action,
 		Target:      u.Raw,
 		Summary:     summary,
-		DiffPreview: tx.UnifiedDiff("", summary+"\n", firstNonEmptyStr(rel, "vault/.asterml")),
+		DiffPreview: tx.UnifiedDiff("", summary+"\n", firstNonEmptyStr(rel, "vault/.md")),
 		AutoApprove: autoApprove,
 		Payload:     payload,
 	}, nil
@@ -433,12 +536,14 @@ func (c *calendarAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 	switch prepared.Action {
 	case "calendar.create_event":
 		title := strField(params, "title")
-		dateYMD := firstNonEmptyStr(strField(params, "date", "date_ymd"), time.Now().Format("2006-01-02"))
-		startTime := strField(params, "start_time", "time")
+		dateYMD := firstNonEmptyStr(asterdoc.NormalizeDateYMD(strField(params, "date", "date_ymd")), strField(params, "date", "date_ymd"), time.Now().Format("2006-01-02"))
+		startTime := strField(params, "start_time", "at", "time")
+		duration := strField(params, "duration")
+		modeRaw := strings.ToLower(strings.TrimSpace(strField(params, "mode", "action")))
 		folder := strField(params, "folder")
 		domain := firstNonEmptyStr(strField(params, "domain"), "experiment")
 		kind := firstNonEmptyStr(strField(params, "kind"), "experiment")
-		expRef := strField(params, "experiment_ref")
+		expRef := strField(params, "experiment_ref", "rel_path", "file_path")
 		notes := strField(params, "notes", "note")
 
 		var extraLines []string
@@ -448,54 +553,110 @@ func (c *calendarAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 		if kind != "" && kind != "experiment" {
 			extraLines = append(extraLines, fmt.Sprintf("- 类型：%s", kind))
 		}
-		if expRef != "" {
-			extraLines = append(extraLines, fmt.Sprintf("- 关联实验：%s", expRef))
-		}
 		if notes != "" {
-			extraLines = append(extraLines, "\n"+notes)
+			extraLines = append(extraLines, notes)
+		}
+
+		// Branch 1: `experiment_ref` resolves to an existing `.md` or `.asterml` document ->
+		// append a clean paired `<step ...>...</step>` block directly inside THAT document
+		// (ZERO stray files, ZERO `未命名实验*.asterml`, ZERO forced tab spam!).
+		if targetRel, targetAbs, found := c.resolveExistingExperimentNote(root, expRef); found {
+			rawBytes, rErr := os.ReadFile(targetAbs)
+			if rErr != nil {
+				return nil, rErr
+			}
+			rawStr := string(rawBytes)
+			fm, _, _ := asterdoc.ScanFrontmatter(rawStr)
+			attrs := asterdoc.StepTagAttrs{}
+			baseYMD := asterdoc.NormalizeDateYMD(fm.ScheduledDate)
+			normTarget := asterdoc.NormalizeDateYMD(dateYMD)
+			if baseYMD != "" && normTarget != "" {
+				if tBase, e1 := time.ParseInLocation("2006-01-02", baseYMD, time.Local); e1 == nil {
+					if tTarget, e2 := time.ParseInLocation("2006-01-02", normTarget, time.Local); e2 == nil {
+						diff := int(math.Round(tTarget.Sub(tBase).Hours() / 24.0))
+						if diff >= 0 {
+							attrs.Day = &diff
+						} else {
+							attrs.Date = normTarget
+						}
+					}
+				}
+			} else if normTarget != "" {
+				attrs.Date = normTarget
+			}
+			if startTime != "" {
+				attrs.At = firstNonEmptyStr(asterdoc.NormalizeStartTimeHHMM(startTime), startTime)
+			}
+			if duration != "" {
+				attrs.Duration = duration
+			}
+			switch modeRaw {
+			case "wait":
+				attrs.Mode = asterdoc.ActionWait
+			case "hands_on", "active":
+				attrs.Mode = asterdoc.ActionHandsOn
+			}
+			stepBody := strings.Join(extraLines, "\n")
+			nextSrc, aErr := asterdoc.AppendStepBlockInSource(rawStr, title, stepBody, attrs)
+			if aErr != nil {
+				return nil, aErr
+			}
+			if wErr := asterdoc.WriteFileAtomic(targetAbs, []byte(nextSrc)); wErr != nil {
+				return nil, wErr
+			}
+			c.a.notifyWorkspaceMutated("calendar", targetRel)
+			data := map[string]any{
+				"rel_path":       targetRel,
+				"appended_step":  true,
+				"date":           dateYMD,
+				"title":          title,
+				"domain":         domain,
+				"kind":           kind,
+				"start_time":     startTime,
+				"duration":       duration,
+				"folder":         folder,
+				"experiment_ref": expRef,
+			}
+			if notes != "" {
+				data["notes"] = notes
+			}
+			return &host.WorkspaceEditResult{
+				OK:          true,
+				Action:      prepared.Action,
+				Target:      prepared.Target,
+				Summary:     fmt.Sprintf("Appended scheduled <step> %q (%s) to %s", title, dateYMD, targetRel),
+				AffectedIDs: []string{targetRel},
+				Data:        data,
+			}, nil
+		}
+
+		// Branch 2: Standalone new scheduled event -> create ONE cleanly named `<title>.md`
+		// directly on disk without calling Bridge.CreateExperimentOnDate (no `未命名实验`, no forced tabs).
+		if expRef != "" {
+			extraLines = append([]string{fmt.Sprintf("- 关联实验：%s", expRef)}, extraLines...)
 		}
 		extraSection := ""
 		if len(extraLines) > 0 {
 			extraSection = "\n" + strings.Join(extraLines, "\n") + "\n"
 		}
-
-		var relPath string
-		if c.a.p.Bridge != nil {
-			var err error
-			relPath, err = c.a.p.Bridge.CreateExperimentOnDate(folder, dateYMD, startTime)
-			if err != nil {
-				return nil, err
-			}
-			// Stamp requested title, heading, and optional notes into the newly created canonical `.asterml` file.
-			abs := filepath.Join(root, filepath.FromSlash(relPath))
-			if raw, rErr := os.ReadFile(abs); rErr == nil {
-				next := asterdoc.SetFrontmatterMetadata(string(raw), title, dateYMD, "")
-				_, bodyStart, _ := asterdoc.ScanFrontmatter(next)
-				if bodyStart >= 0 && bodyStart <= len(next) && strings.TrimSpace(next[bodyStart:]) == "" {
-					next = strings.TrimRight(next, "\n") + "\n\n# " + title + "\n"
-				}
-				if extraSection != "" {
-					next = strings.TrimRight(next, "\n") + "\n" + extraSection
-				}
-				_ = os.WriteFile(abs, []byte(next), 0o644)
-			}
-		} else {
-			slug := slugID("exp", firstNonEmptyStr(strField(params, "_target_id"), title))
-			relPath = slug + ".asterml"
-			if folder != "" {
-				relPath = filepath.ToSlash(filepath.Join(folder, relPath))
-			}
-			abs := filepath.Join(root, filepath.FromSlash(relPath))
-			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-				return nil, err
-			}
-			body := fmt.Sprintf("---\nasterml: \"2.1\"\nid: %s\ntitle: %q\ndate: %s\nstage: planned\n---\n\n# %s\n%s", vault.NewExperimentDocID(), title, dateYMD, title, extraSection)
-			if startTime != "" {
-				body = asterdoc.SetFrontmatterStartTime(body, startTime)
-			}
-			if err := os.WriteFile(abs, []byte(body), 0o644); err != nil {
-				return nil, err
-			}
+		relPath, absPath, aErr := allocateUniqueCalendarNoteRel(root, folder, title)
+		if aErr != nil {
+			return nil, aErr
+		}
+		if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+			return nil, err
+		}
+		body := fmt.Sprintf("---\ntitle: %q\ndate: %s\nstage: planned\n---\n\n# %s\n%s", title, dateYMD, title, extraSection)
+		if startTime != "" || duration != "" {
+			body = asterdoc.PatchFrontmatterSchedule(body, asterdoc.ScheduleFrontmatterPatch{
+				SetStartTime: startTime != "",
+				StartTime:    startTime,
+				SetDuration:  duration != "",
+				Duration:     duration,
+			})
+		}
+		if err := asterdoc.WriteFileAtomic(absPath, []byte(body)); err != nil {
+			return nil, err
 		}
 		c.a.notifyWorkspaceMutated("calendar", relPath)
 		data := map[string]any{
@@ -505,6 +666,7 @@ func (c *calendarAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			"domain":     domain,
 			"kind":       kind,
 			"start_time": startTime,
+			"duration":   duration,
 			"folder":     folder,
 		}
 		if expRef != "" {

@@ -189,7 +189,10 @@ func (v *Vault) snapshotDirFor(relPath string) string {
 	return v.systemPath(SnapshotsDirName, hex.EncodeToString(h[:8]))
 }
 
-var wikilinkRe = regexp.MustCompile(`\[\[([^\]|#]+)(#[^\]|]+)?(\|[^\]]+)?\]\]`)
+var (
+	wikilinkRe = regexp.MustCompile(`\[\[([^\]|#]+)(#[^\]|]+)?(\|[^\]]+)?\]\]`)
+	mdLinkRe   = regexp.MustCompile(`(!?\[[^\]]*\])\(([^)\r\n]+)\)`)
+)
 
 // ExtractWikiLinks returns normalized target note names/paths referenced via [[...]].
 func ExtractWikiLinks(source string) []string {
@@ -213,16 +216,161 @@ func ExtractWikiLinks(source string) []string {
 	return out
 }
 
-// RewriteWikiAndRepeatLinks updates cross-file references (`[[old]]` and `repeat_of`)
-// across all vault `.asterml` files whenever a file is renamed or moved.
+// splitMarkdownLinkInner parses the inner portion of `(...)` in a Markdown link,
+// separating optional angle-brackets, destination path, `#anchor`, and optional `"title"`.
+func splitMarkdownLinkInner(inner string) (dest, anchor, suffix string, angled bool, ok bool) {
+	trimmed := strings.TrimSpace(inner)
+	if trimmed == "" {
+		return "", "", "", false, false
+	}
+	if strings.HasPrefix(trimmed, "<") {
+		end := strings.IndexByte(trimmed, '>')
+		if end <= 1 {
+			return "", "", "", false, false
+		}
+		dest = trimmed[1:end]
+		suffix = trimmed[end+1:]
+		angled = true
+	} else {
+		// Split destination from optional whitespace + title (`"..."` / `'...'`).
+		idx := strings.IndexAny(trimmed, " \t")
+		if idx >= 0 {
+			dest = trimmed[:idx]
+			suffix = trimmed[idx:]
+		} else {
+			dest = trimmed
+		}
+	}
+	if hashIdx := strings.IndexByte(dest, '#'); hashIdx >= 0 {
+		anchor = dest[hashIdx:]
+		dest = dest[:hashIdx]
+	}
+	return dest, anchor, suffix, angled, dest != ""
+}
+
+func isExternalLinkTarget(dest string) bool {
+	low := strings.ToLower(strings.TrimSpace(dest))
+	if low == "" || strings.HasPrefix(low, "#") {
+		return true
+	}
+	for _, pfx := range []string{"http://", "https://", "mailto:", "data:", "tel:", "file://", "asterlab://"} {
+		if strings.HasPrefix(low, pfx) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveVaultLinkPath resolves a Markdown link destination against noteRel's folder.
+// Returns (resolvedNoteRel, resolvedVaultRootRel).
+func resolveVaultLinkPath(noteRel, dest string) (relResolved, rootResolved string) {
+	slash := filepath.ToSlash(strings.TrimSpace(dest))
+	if slash == "" {
+		return "", ""
+	}
+	if strings.HasPrefix(strings.ToLower(slash), "vault://file/") {
+		p := strings.TrimPrefix(slash[len("vault://file/"):], "/")
+		clean := filepath.ToSlash(filepath.Clean(p))
+		return clean, clean
+	}
+	if strings.HasPrefix(strings.ToLower(slash), "vault://") {
+		p := strings.TrimPrefix(slash[len("vault://"):], "/")
+		clean := filepath.ToSlash(filepath.Clean(p))
+		return clean, clean
+	}
+	noteDir := filepath.ToSlash(filepath.Dir(filepath.ToSlash(noteRel)))
+	if noteDir == "." {
+		noteDir = ""
+	}
+	if noteDir != "" {
+		relResolved = filepath.ToSlash(filepath.Clean(noteDir + "/" + slash))
+	} else {
+		relResolved = filepath.ToSlash(filepath.Clean(slash))
+	}
+	relResolved = strings.TrimPrefix(relResolved, "./")
+	rootResolved = filepath.ToSlash(filepath.Clean(strings.TrimPrefix(slash, "./")))
+	rootResolved = strings.TrimPrefix(rootResolved, "/")
+	return relResolved, rootResolved
+}
+
+// ExtractMarkdownLinks extracts normalized vault-relative paths referenced via
+// `[label](target)` or `![alt](target)` from a note at noteRel.
+func ExtractMarkdownLinks(noteRel, source string) []string {
+	if !strings.Contains(source, "](") {
+		return nil
+	}
+	matches := mdLinkRe.FindAllStringSubmatch(source, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		p = strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./")
+		p = strings.TrimPrefix(p, "/")
+		if p == "" || p == "." || strings.HasPrefix(p, "..") || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for _, m := range matches {
+		if len(m) < 3 {
+			continue
+		}
+		dest, _, _, _, ok := splitMarkdownLinkInner(m[2])
+		if !ok || isExternalLinkTarget(dest) {
+			continue
+		}
+		relRes, rootRes := resolveVaultLinkPath(noteRel, dest)
+		add(relRes)
+		if rootRes != "" && rootRes != relRes {
+			add(rootRes)
+		}
+	}
+	return out
+}
+
+func computeRelativeMarkdownPath(noteRel, targetRel string, preferDotSlash bool) string {
+	noteDir := filepath.ToSlash(filepath.Dir(filepath.ToSlash(noteRel)))
+	if noteDir == "." {
+		noteDir = ""
+	}
+	targetClean := strings.TrimPrefix(filepath.ToSlash(targetRel), "/")
+	var rel string
+	if noteDir == "" {
+		rel = targetClean
+	} else if r, err := filepath.Rel(filepath.FromSlash(noteDir), filepath.FromSlash(targetClean)); err == nil {
+		rel = filepath.ToSlash(r)
+	} else {
+		rel = targetClean
+	}
+	if preferDotSlash && !strings.HasPrefix(rel, "./") && !strings.HasPrefix(rel, "../") {
+		rel = "./" + rel
+	}
+	return rel
+}
+
+// RewriteWikiAndRepeatLinks updates cross-file references (`[[old]]`, Markdown relative links
+// `[label](rel)` / `![alt](rel)`, and frontmatter `repeat_of`) across all vault `.md` and `.asterml`
+// files whenever any note, data file, image, or document is renamed or moved.
+// Files with no matching references are left completely untouched.
 func (v *Vault) RewriteWikiAndRepeatLinks(oldRel, newRel string) (int, error) {
 	if v == nil || oldRel == "" || newRel == "" || oldRel == newRel {
 		return 0, nil
 	}
-	oldBase := strings.TrimSuffix(filepath.Base(oldRel), filepath.Ext(oldRel))
-	newBase := strings.TrimSuffix(filepath.Base(newRel), filepath.Ext(newRel))
-	oldRelNoExt := strings.TrimSuffix(filepath.ToSlash(oldRel), ".asterml")
-	newRelNoExt := strings.TrimSuffix(filepath.ToSlash(newRel), ".asterml")
+	oldSlash := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(oldRel)), "/")
+	newSlash := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(newRel)), "/")
+	if oldSlash == "" || newSlash == "" || oldSlash == newSlash {
+		return 0, nil
+	}
+	oldIsNote := IsNoteFileName(oldSlash)
+	oldFileName := filepath.Base(oldSlash)
+	newFileName := filepath.Base(newSlash)
+	oldBase := trimNoteExt(oldFileName)
+	newBase := trimNoteExt(newFileName)
+	oldRelNoExt := trimNoteExt(oldSlash)
+	newRelNoExt := trimNoteExt(newSlash)
 
 	_, files, err := v.ScanTree()
 	if err != nil {
@@ -230,7 +378,7 @@ func (v *Vault) RewriteWikiAndRepeatLinks(oldRel, newRel string) (int, error) {
 	}
 	updatedCount := 0
 	for _, f := range files {
-		if f.IsAsset {
+		if f.IsAsset || !IsNoteFileName(f.RelPath) {
 			continue
 		}
 		rawBytes, rErr := os.ReadFile(f.AbsPath)
@@ -244,21 +392,109 @@ func (v *Vault) RewriteWikiAndRepeatLinks(oldRel, newRel string) (int, error) {
 				return full
 			}
 			tgt := strings.TrimSpace(sub[1])
-			tgtNorm := strings.TrimSuffix(filepath.ToSlash(tgt), ".asterml")
+			tgtSlash := strings.TrimPrefix(filepath.ToSlash(tgt), "./")
+			tgtSlash = strings.TrimPrefix(tgtSlash, "/")
 			var replaced string
-			switch {
-			case tgtNorm == oldRelNoExt || tgt == oldRel:
-				replaced = newRelNoExt
-			case oldBase != newBase && strings.EqualFold(tgtNorm, oldBase):
-				replaced = newBase
-			default:
-				return full
+			if oldIsNote {
+				hasExplicitExt := IsNoteFileName(tgtSlash)
+				tgtNorm := trimNoteExt(tgtSlash)
+				switch {
+				case tgtSlash == oldSlash:
+					replaced = newSlash
+				case tgtNorm == oldRelNoExt:
+					if hasExplicitExt {
+						replaced = newSlash
+					} else {
+						replaced = newRelNoExt
+					}
+				case oldBase != newBase && strings.EqualFold(tgtNorm, oldBase) && !strings.Contains(tgtNorm, "/"):
+					if hasExplicitExt {
+						replaced = newFileName
+					} else {
+						replaced = newBase
+					}
+				default:
+					return full
+				}
+			} else {
+				switch {
+				case tgtSlash == oldSlash || strings.EqualFold(tgtSlash, oldSlash):
+					replaced = newSlash
+				case !strings.Contains(tgtSlash, "/") && strings.EqualFold(tgtSlash, oldFileName):
+					if oldFileName != newFileName {
+						replaced = newFileName
+					} else {
+						replaced = newSlash
+					}
+				default:
+					return full
+				}
 			}
 			return "[[" + replaced + sub[2] + sub[3] + "]]"
 		})
-		if fm, _, hasFM := asterdoc.ScanFrontmatter(next); hasFM && fm.RepeatOf != "" {
-			if fm.RepeatOf == oldRel || fm.RepeatOf == oldRelNoExt || (oldBase != newBase && fm.RepeatOf == oldBase) {
-				next = strings.Replace(next, "repeat_of: "+fm.RepeatOf, "repeat_of: "+newRelNoExt, 1)
+
+		if strings.Contains(next, "](") {
+			next = mdLinkRe.ReplaceAllStringFunc(next, func(full string) string {
+				sub := mdLinkRe.FindStringSubmatch(full)
+				if len(sub) < 3 {
+					return full
+				}
+				dest, anchor, suffix, angled, ok := splitMarkdownLinkInner(sub[2])
+				if !ok || isExternalLinkTarget(dest) {
+					return full
+				}
+				lowDest := strings.ToLower(dest)
+				if strings.HasPrefix(lowDest, "vault://file/") {
+					p := strings.TrimPrefix(filepath.ToSlash(dest[len("vault://file/"):]), "/")
+					if p == oldSlash {
+						rebuilt := "vault://file/" + newSlash + anchor
+						if angled {
+							rebuilt = "<" + rebuilt + ">"
+						}
+						return sub[1] + "(" + rebuilt + suffix + ")"
+					}
+					return full
+				}
+				if strings.HasPrefix(lowDest, "vault://") {
+					p := strings.TrimPrefix(filepath.ToSlash(dest[len("vault://"):]), "/")
+					if p == oldSlash {
+						rebuilt := "vault://" + newSlash + anchor
+						if angled {
+							rebuilt = "<" + rebuilt + ">"
+						}
+						return sub[1] + "(" + rebuilt + suffix + ")"
+					}
+					return full
+				}
+
+				relRes, rootRes := resolveVaultLinkPath(f.RelPath, dest)
+				preferDotSlash := strings.HasPrefix(dest, "./")
+				var newDest string
+				switch {
+				case relRes == oldSlash:
+					newDest = computeRelativeMarkdownPath(f.RelPath, newSlash, preferDotSlash)
+				case rootRes == oldSlash:
+					if preferDotSlash {
+						newDest = "./" + newSlash
+					} else {
+						newDest = newSlash
+					}
+				default:
+					return full
+				}
+				rebuilt := newDest + anchor
+				if angled {
+					rebuilt = "<" + rebuilt + ">"
+				}
+				return sub[1] + "(" + rebuilt + suffix + ")"
+			})
+		}
+
+		if oldIsNote {
+			if fm, _, hasFM := asterdoc.ScanFrontmatter(next); hasFM && fm.RepeatOf != "" {
+				if fm.RepeatOf == oldSlash || fm.RepeatOf == oldRelNoExt || (oldBase != newBase && fm.RepeatOf == oldBase) {
+					next = strings.Replace(next, "repeat_of: "+fm.RepeatOf, "repeat_of: "+newRelNoExt, 1)
+				}
 			}
 		}
 		if next != orig {

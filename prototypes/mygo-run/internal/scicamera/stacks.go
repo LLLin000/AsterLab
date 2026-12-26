@@ -182,8 +182,8 @@ func ApplyStackPick(stack SampleStack, targetID string) []GalleryItem {
 	return changed
 }
 
-// RemoveRejectedFromStack deletes preview/raw/sidecar files ONLY for items marked
-// PickStatusRejected in stack, strictly preserving pick/archived/unmarked shots.
+// RemoveRejectedFromStack deletes preview/raw/legacy-sidecar files AND central gallery metadata
+// ONLY for items marked PickStatusRejected in stack, strictly preserving pick/archived/unmarked shots.
 func RemoveRejectedFromStack(stack SampleStack) (int, error) {
 	removed := 0
 	var firstErr error
@@ -204,6 +204,21 @@ func RemoveRejectedFromStack(stack SampleStack) (int, error) {
 				continue
 			}
 			deletedAny = true
+		}
+		// Also purge central `.asterlab/gallery_meta.json` record if derivable.
+		dir := ""
+		if it.PreviewAbs != "" {
+			dir = filepath.Dir(it.PreviewAbs)
+		} else if it.RawAbs != "" {
+			dir = filepath.Dir(it.RawAbs)
+		}
+		if dir != "" {
+			vaultRoot := VaultRootFromAssetsDir(dir)
+			key := it.RelPath
+			if key == "" {
+				key = it.LabPhotoID
+			}
+			_ = DeleteGalleryMeta(vaultRoot, key)
 		}
 		if deletedAny {
 			removed++

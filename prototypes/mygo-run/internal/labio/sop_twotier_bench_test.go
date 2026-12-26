@@ -24,7 +24,7 @@ func openRealNLRouterForBench(t *testing.T) (*nlengine.Engine, int64) {
 	}
 	eng, err := nlengine.OpenBundle(bundleDir)
 	if err != nil {
-		t.Fatalf("failed to load real ONNX nl-router bundle at %q (set ASTERLAB_ORT_DLL and ASTERLAB_NL_ROUTER_DIR): %v", bundleDir, err)
+		t.Skipf("real ONNX nl-router bundle not available at %q (set ASTERLAB_ORT_DLL and ASTERLAB_NL_ROUTER_DIR): %v", bundleDir, err)
 	}
 	onnxPath := filepath.Join(bundleDir, eng.Manifest().ONNXFile)
 	vocabPath := filepath.Join(bundleDir, eng.Manifest().VocabFile)

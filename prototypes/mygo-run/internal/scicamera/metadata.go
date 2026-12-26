@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -139,6 +138,9 @@ type ArchivedPhoto struct {
 // GalleryItem summarizes a vault lab photo for fast in-app Lab Gallery rendering.
 type GalleryItem struct {
 	LabPhotoID     string        `json:"lab_photo_id"`
+	RelPath        string        `json:"rel_path,omitempty"`
+	Project        string        `json:"project,omitempty"`
+	SubFolder      string        `json:"sub_folder,omitempty"`
 	ExperimentPath string        `json:"experiment_path,omitempty"`
 	PreviewRel     string        `json:"preview_rel,omitempty"`
 	PreviewAbs     string        `json:"preview_abs,omitempty"`
@@ -353,8 +355,7 @@ func WriteSidecarJSON(path string, meta PhotoMetadata) error {
 	return os.Rename(tmp, path)
 }
 
-// ReadSidecarJSON reads a `.asterphoto.json` sidecar from path.
-func ReadSidecarJSON(path string) (PhotoMetadata, error) {
+func readDirectSidecarFile(path string) (PhotoMetadata, error) {
 	var meta PhotoMetadata
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -364,8 +365,47 @@ func ReadSidecarJSON(path string) (PhotoMetadata, error) {
 	return meta, err
 }
 
-// SaveCapturedTrio stores `<labPhotoID>.jpg`, optional `<labPhotoID>.dng` (hashing raw bytes),
-// and `<labPhotoID>.asterphoto.json` inside assetsDir.
+// ReadSidecarJSON reads a legacy `.asterphoto.json` sidecar if present on disk,
+// or seamlessly resolves the entry from centralized `<Vault>/.asterlab/gallery_meta.json`.
+func ReadSidecarJSON(path string) (PhotoMetadata, error) {
+	if strings.EqualFold(filepath.Base(path), GalleryMetaFileName) {
+		vaultRoot := filepath.Dir(filepath.Dir(filepath.Clean(path)))
+		st, err := LoadGalleryMetaStore(vaultRoot)
+		if err != nil {
+			return PhotoMetadata{}, err
+		}
+		if len(st.Photos) == 0 {
+			return PhotoMetadata{}, os.ErrNotExist
+		}
+		var best PhotoMetadata
+		bestAt := ""
+		first := true
+		for _, m := range st.Photos {
+			if first || m.Experiment.CapturedAt > bestAt {
+				best = m
+				bestAt = m.Experiment.CapturedAt
+				first = false
+			}
+		}
+		return best, nil
+	}
+	meta, err := readDirectSidecarFile(path)
+	if err == nil {
+		return meta, nil
+	}
+	if os.IsNotExist(err) && strings.HasSuffix(strings.ToLower(path), ".asterphoto.json") {
+		id := strings.TrimSuffix(filepath.Base(path), ".asterphoto.json")
+		vaultRoot := VaultRootFromAssetsDir(filepath.Dir(path))
+		if m, _, ok := GetGalleryMeta(vaultRoot, id); ok {
+			return m, nil
+		}
+	}
+	return meta, err
+}
+
+// SaveCapturedTrio stores `<labPhotoID>.jpg` and optional `<labPhotoID>.dng` (hashing raw bytes)
+// inside assetsDir, and records metadata centrally in `<Vault>/.asterlab/gallery_meta.json`
+// (NEVER writing `.asterphoto.json` sidecars into user directories).
 func SaveCapturedTrio(assetsDir, labPhotoID, previewSrcPath, rawSrcPath string, meta PhotoMetadata) (ArchivedPhoto, error) {
 	var out ArchivedPhoto
 	if strings.TrimSpace(assetsDir) == "" {
@@ -390,6 +430,13 @@ func SaveCapturedTrio(assetsDir, labPhotoID, previewSrcPath, rawSrcPath string, 
 		meta.Experiment.Bucket = BucketDarkroom
 	}
 
+	vaultRoot := VaultRootFromAssetsDir(assetsDir)
+	isAssetsSubdir := strings.EqualFold(filepath.Base(filepath.Clean(assetsDir)), "assets")
+	relKey := labPhotoID
+	if isAssetsSubdir {
+		relKey = "assets/" + labPhotoID
+	}
+
 	out.LabPhotoID = labPhotoID
 	if strings.TrimSpace(previewSrcPath) != "" {
 		ext := strings.ToLower(filepath.Ext(previewSrcPath))
@@ -401,7 +448,13 @@ func SaveCapturedTrio(assetsDir, labPhotoID, previewSrcPath, rawSrcPath string, 
 		if err := copyFileAtomic(previewSrcPath, dst); err != nil {
 			return out, err
 		}
-		out.PreviewRel = "./assets/" + name
+		if isAssetsSubdir {
+			relKey = "assets/" + name
+			out.PreviewRel = "./assets/" + name
+		} else {
+			relKey = name
+			out.PreviewRel = "./" + name
+		}
 		out.PreviewAbs = dst
 		if meta.Experiment.DHash == 0 {
 			if h, hErr := ComputeFileDHash(dst); hErr == nil && h != 0 {
@@ -421,18 +474,20 @@ func SaveCapturedTrio(assetsDir, labPhotoID, previewSrcPath, rawSrcPath string, 
 			if err == nil {
 				meta.Raw.RawSHA256 = sum
 			}
-			out.RawRel = "./assets/" + rawName
+			if isAssetsSubdir {
+				out.RawRel = "./assets/" + rawName
+			} else {
+				out.RawRel = "./" + rawName
+			}
 			out.RawAbs = rawDst
 		}
 	}
 
-	metaName := labPhotoID + ".asterphoto.json"
-	metaDst := filepath.Join(assetsDir, metaName)
-	if err := WriteSidecarJSON(metaDst, meta); err != nil {
+	if err := UpsertGalleryMeta(vaultRoot, relKey, meta); err != nil {
 		return out, err
 	}
-	out.MetaRel = "./assets/" + metaName
-	out.MetaAbs = metaDst
+	out.MetaRel = vaultSystemDirName + "/" + GalleryMetaFileName
+	out.MetaAbs = GalleryMetaPath(vaultRoot)
 	out.Meta = meta
 	return out, nil
 }
@@ -448,9 +503,9 @@ func IsSupportedGalleryImageExt(ext string) bool {
 	}
 }
 
-// ImportImageToGallery registers an existing image in assetsDir (in-place when already
-// located directly in assetsDir with the same photo ID) or atomically copies srcAbsPath
-// into assetsDir and writes its canonical `<labPhotoID>.asterphoto.json` sidecar.
+// ImportImageToGallery registers an image already inside the Vault (in-place without duplicating)
+// or atomically copies an external srcAbsPath into assetsDir, storing all metadata centrally
+// in `<Vault>/.asterlab/gallery_meta.json` (NEVER creating `.asterphoto.json` sidecar files).
 func ImportImageToGallery(assetsDir, srcAbsPath, labPhotoID string, meta PhotoMetadata) (ArchivedPhoto, error) {
 	var out ArchivedPhoto
 	if strings.TrimSpace(assetsDir) == "" {
@@ -484,13 +539,29 @@ func ImportImageToGallery(assetsDir, srcAbsPath, labPhotoID string, meta PhotoMe
 		}
 	}
 
-	targetName := labPhotoID + ext
-	targetAbs := filepath.Join(assetsDir, targetName)
+	vaultRoot := VaultRootFromAssetsDir(assetsDir)
+	absRoot, _ := filepath.Abs(vaultRoot)
 	absSrc, _ := filepath.Abs(srcClean)
-	absDst, _ := filepath.Abs(targetAbs)
-	if !strings.EqualFold(filepath.Clean(absSrc), filepath.Clean(absDst)) {
-		if err := copyFileAtomic(srcClean, targetAbs); err != nil {
-			return out, err
+	isAssetsSubdir := strings.EqualFold(filepath.Base(filepath.Clean(assetsDir)), "assets")
+
+	var targetAbs, relKey string
+	// Keep images already inside the Vault in-place so project `data/` images are never duplicated into `assets/`.
+	if relInside, rErr := filepath.Rel(absRoot, absSrc); rErr == nil && relInside != "" && !strings.HasPrefix(relInside, "..") && !filepath.IsAbs(relInside) {
+		targetAbs = absSrc
+		relKey = NormalizeGalleryRelKey(relInside)
+	} else {
+		targetName := labPhotoID + ext
+		targetAbs = filepath.Join(assetsDir, targetName)
+		absDst, _ := filepath.Abs(targetAbs)
+		if !strings.EqualFold(filepath.Clean(absSrc), filepath.Clean(absDst)) {
+			if err := copyFileAtomic(srcClean, targetAbs); err != nil {
+				return out, err
+			}
+		}
+		if isAssetsSubdir {
+			relKey = "assets/" + targetName
+		} else {
+			relKey = targetName
 		}
 	}
 
@@ -517,73 +588,28 @@ func ImportImageToGallery(assetsDir, srcAbsPath, labPhotoID string, meta PhotoMe
 		}
 	}
 
-	metaName := labPhotoID + ".asterphoto.json"
-	metaDst := filepath.Join(assetsDir, metaName)
-	if err := WriteSidecarJSON(metaDst, meta); err != nil {
+	if err := UpsertGalleryMeta(vaultRoot, relKey, meta); err != nil {
 		return out, err
 	}
 	out.LabPhotoID = labPhotoID
-	out.PreviewRel = "./assets/" + targetName
+	out.PreviewRel = "./" + relKey
 	out.PreviewAbs = targetAbs
-	out.MetaRel = "./assets/" + metaName
-	out.MetaAbs = metaDst
+	out.MetaRel = vaultSystemDirName + "/" + GalleryMetaFileName
+	out.MetaAbs = GalleryMetaPath(vaultRoot)
 	out.Meta = meta
 	return out, nil
 }
 
-// ScanLabGallery enumerates all captured `.asterphoto.json` items in assetsDir newest-first.
+// ScanLabGallery enumerates all vault gallery images (recursively aggregating `<Vault>/assets/**`
+// and project `<project>/data/**`, backed by central `.asterlab/gallery_meta.json` and read-only
+// legacy `.asterphoto.json` fallback) newest-first.
 func ScanLabGallery(assetsDir string) []GalleryItem {
-	entries, err := os.ReadDir(assetsDir)
-	if err != nil {
+	clean := filepath.Clean(strings.TrimSpace(assetsDir))
+	if clean == "" || clean == "." {
 		return nil
 	}
-	items := make([]GalleryItem, 0, len(entries)/2)
-	for _, ent := range entries {
-		name := ent.Name()
-		if ent.IsDir() || !strings.HasSuffix(name, ".asterphoto.json") {
-			continue
-		}
-		metaAbs := filepath.Join(assetsDir, name)
-		meta, err := ReadSidecarJSON(metaAbs)
-		if err != nil {
-			continue
-		}
-		id := strings.TrimSuffix(name, ".asterphoto.json")
-		if meta.LabPhotoID != "" {
-			id = meta.LabPhotoID
-		}
-		if meta.Experiment.Bucket == "" {
-			meta.Experiment.Bucket = BucketDarkroom
-		}
-		item := GalleryItem{
-			LabPhotoID:     id,
-			ExperimentPath: meta.Experiment.ExperimentID,
-			Meta:           meta,
-		}
-		for _, ext := range []string{".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".gif"} {
-			cand := filepath.Join(assetsDir, id+ext)
-			if _, sErr := os.Stat(cand); sErr == nil {
-				item.PreviewAbs = cand
-				item.PreviewRel = "./assets/" + id + ext
-				break
-			}
-		}
-		rawCand := filepath.Join(assetsDir, id+".dng")
-		if _, sErr := os.Stat(rawCand); sErr == nil {
-			item.RawAbs = rawCand
-			item.RawRel = "./assets/" + id + ".dng"
-			item.HasRaw = true
-		}
-		items = append(items, item)
-	}
-	sort.Slice(items, func(i, j int) bool {
-		ci, cj := items[i].Meta.Experiment.CapturedAt, items[j].Meta.Experiment.CapturedAt
-		if ci != cj {
-			return ci > cj
-		}
-		return items[i].LabPhotoID > items[j].LabPhotoID
-	})
-	return items
+	vaultRoot := VaultRootFromAssetsDir(clean)
+	return ScanVaultGallery(VaultGalleryScanOptions{VaultRoot: vaultRoot})
 }
 
 // ExportBundleReport summarizes files packaged for Lightroom / ImageJ / journal submission.
@@ -634,14 +660,12 @@ func ExportBatchBundle(assetsDir, batchID, destDir string) (ExportBundleReport, 
 			rep.RawCount++
 			rep.ExportedFiles = append(rep.ExportedFiles, dst)
 		}
-		metaPath := filepath.Join(assetsDir, it.LabPhotoID+".asterphoto.json")
-		if _, err := os.Stat(metaPath); err == nil {
-			dst := filepath.Join(destDir, it.LabPhotoID+".asterphoto.json")
-			if err := copyFileAtomic(metaPath, dst); err != nil {
-				return rep, err
-			}
-			rep.ExportedFiles = append(rep.ExportedFiles, dst)
+		// Materialize calibration JSON into the external export bundle directory (never into the Vault).
+		dstMeta := filepath.Join(destDir, it.LabPhotoID+".asterphoto.json")
+		if err := WriteSidecarJSON(dstMeta, it.Meta); err != nil {
+			return rep, err
 		}
+		rep.ExportedFiles = append(rep.ExportedFiles, dstMeta)
 		rows = append(rows, []string{
 			it.LabPhotoID,
 			it.Meta.Experiment.BatchID,

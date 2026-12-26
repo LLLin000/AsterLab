@@ -385,6 +385,31 @@ func computeLivePreviewDecorationsFull(
 			continue
 		}
 
+		// 1a-step-tag. Paired `<step ...>` / `</step>` lines -> 0-height invisible on non-active lines
+		// so researchers never see raw XML tag chrome during normal editing or reading.
+		if reStepTagOpenLine.MatchString(lineText) || reStepTagCloseLine.MatchString(lineText) {
+			if !isActive {
+				styles = append(styles, editor.LineStyle{
+					Line:       lineIdx,
+					Font:       editor.Font{Family: fontFamily, Size: 1},
+					LineHeight: 0.01,
+				})
+				repls = append(repls, editor.Replacement{
+					Start: lineStart,
+					End:   lineStart + len(lineText),
+					Text:  "",
+				})
+			}
+			lineStart += len(rawLine)
+			continue
+		}
+		if sm := reStepTagSingleLn.FindStringSubmatchIndex(lineText); sm != nil && !isActive {
+			repls = append(repls,
+				editor.Replacement{Start: lineStart + sm[2], End: lineStart + sm[3], Text: ""},
+				editor.Replacement{Start: lineStart + sm[6], End: lineStart + sm[7], Text: ""},
+			)
+		}
+
 		// 1a-meta. Standalone `<!-- aster:step ... -->` / `<!-- aster:section -->` metadata line -> 0-height invisible on non-active lines.
 		if isStMeta, isSecMeta, _ := coreasterdoc.ParseStandaloneAsterComment(lineText); isStMeta || isSecMeta {
 			if !isActive {
@@ -595,13 +620,23 @@ func computeLivePreviewDecorationsFull(
 			continue
 		}
 
-		// 1b. Plain Headings (# .. ####) -> Editorial typographic scale + inferred step pills + 0-width hidden comments
+		// 1b. Plain Headings (# .. ####) -> Editorial typographic scale;
+		// NEVER prepend step numbers onto plain headings outside <step>, and NEVER double-prefix
+		// headings inside <step> whose title already starts with explicit numbering (01, 1., 二、, etc.).
 		if m := reMDHeading.FindStringSubmatchIndex(lineText); m != nil {
 			level := m[3] - m[2]
-			var snInferred *StepNode
+			absLineOff := docOffset + lineStart
+			var snExplicit *StepNode
+			var snTagHeader *StepNode
 			if stepTree != nil && level <= 6 {
-				if cand := stepTree.ByLineStart[docOffset+lineStart]; cand != nil && cand.SourceKind == "heading" {
-					snInferred = cand
+				if cand := stepTree.ByLineStart[absLineOff]; cand != nil && cand.SourceKind == "heading" {
+					snExplicit = cand
+				} else if ow := StepOwnerAtOffset(stepTree, absLineOff); ow != nil && ow.IsStepTag && absLineOff >= ow.OpenTagEnd && absLineOff < ow.CloseTagStart {
+					// Check if this heading is the primary title heading of the <step> block.
+					titleTail := strings.TrimSpace(coreasterdoc.StripHeadingAsterComment(lineText[m[1]:]))
+					if titleTail != "" && titleTail == strings.TrimSpace(ow.Title) {
+						snTagHeader = ow
+					}
 				}
 			}
 			var fSize float32
@@ -622,8 +657,10 @@ func computeLivePreviewDecorationsFull(
 				lh = 1.45
 			}
 			var pillLabel string
-			if snInferred != nil {
-				pillLabel, _, _, fSize, weight, lh, _ = stepHeaderZ1Typography(snInferred, tok)
+			if snExplicit != nil {
+				pillLabel, _, _, fSize, weight, lh, _ = stepHeaderZ1Typography(snExplicit, tok)
+			} else if snTagHeader != nil {
+				pillLabel, _, _, fSize, weight, lh, _ = stepHeaderZ1Typography(snTagHeader, tok)
 			}
 			styles = append(styles, editor.LineStyle{
 				Line:       lineIdx,
@@ -631,14 +668,29 @@ func computeLivePreviewDecorationsFull(
 				LineHeight: lh,
 			})
 			if !isActive {
-				if snInferred != nil {
-					pillEnd := lineStart + m[1]
-					if m[1] < len(lineText) {
-						pillEnd += LeadingStepNumberPrefixLen(lineText[m[1]:])
+				titleAfterHashes := ""
+				if m[1] < len(lineText) {
+					titleAfterHashes = lineText[m[1]:]
+				}
+				if snExplicit != nil {
+					if titleHasLeadingStepNumber(titleAfterHashes) {
+						repls = append(repls, editor.Replacement{
+							Start: lineStart + m[0],
+							End:   lineStart + m[1],
+						})
+					} else {
+						repls = append(repls, editor.Replacement{
+							Start: lineStart + m[0],
+							End:   lineStart + m[1],
+							Text:  pillLabel + " ",
+							Color: tok.TextMuted,
+							Label: pillLabel,
+						})
 					}
+				} else if snTagHeader != nil && !titleHasLeadingStepNumber(titleAfterHashes) && pillLabel != "" {
 					repls = append(repls, editor.Replacement{
 						Start: lineStart + m[0],
-						End:   pillEnd,
+						End:   lineStart + m[1],
 						Text:  pillLabel + " ",
 						Color: tok.TextMuted,
 						Label: pillLabel,
@@ -1432,11 +1484,8 @@ func computeLivePreviewDecorationsFull(
 				parsedNode, pErr := ParseLatexMath(expr)
 				// Use 2D RenderMathNode when scimath parses cleanly AND contains no unsupported TeX macros;
 				// otherwise render native raised/lowered superscript/subscript spans (UI-01).
-				use2D := pErr == nil && parsedNode != nil && !strings.Contains(expr, `\approx`) && !strings.Contains(expr, `\text`) && !strings.Contains(expr, `\%`) && !strings.Contains(expr, `\sim`)
-				chipW := estimateChipWidth(pretty, float32(tok.TextBody)) + float32(tok.Spacing4)
-				if use2D && strings.Contains(expr, `\frac`) {
-					chipW += float32(tok.Spacing8)
-				}
+				use2D := pErr == nil && parsedNode != nil && !strings.Contains(expr, `\approx`) && !strings.Contains(expr, `\text`) && !strings.Contains(expr, `\%`) && !strings.Contains(expr, `\sim`) && !strings.Contains(expr, `\circ`) && !strings.Contains(expr, `\degree`)
+				chipW := measureInlineLatexWidth(tok, expr, pretty, use2D, float32(tok.TextBody)-0.5)
 				repls = append(repls, editor.Replacement{
 					Start: lineStart + m[0],
 					End:   lineStart + m[1],
@@ -1475,9 +1524,9 @@ func computeLivePreviewDecorationsFull(
 				}
 				rawPow := lineText[m[0]:m[1]]
 				prettyPow := formatLatexInlinePretty(rawPow)
-				powW := estimateChipWidth(prettyPow, float32(tok.TextBody)) - float32(tok.Spacing12)
-				if powW < float32(tok.Spacing24) {
-					powW = float32(tok.Spacing24)
+				powW := measureInlineLatexWidth(tok, rawPow, prettyPow, false, float32(tok.TextBody)) - float32(tok.Spacing4)
+				if powW < float32(tok.Spacing20) {
+					powW = float32(tok.Spacing20)
 				}
 				repls = append(repls, editor.Replacement{
 					Start: lineStart + m[0],
@@ -1843,6 +1892,14 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	}
 	entry := v.liveEditors[key]
 	norm := strings.ReplaceAll(text, "\r\n", "\n")
+	if !strings.HasPrefix(key, "gfm-raw:") &&
+		!strings.HasPrefix(key, "gfm-prose:") &&
+		!strings.HasPrefix(key, "step-hdr:") &&
+		!(entry != nil && entry.state != nil && entry.state.Focused()) &&
+		hasGFMPipeTable(norm) {
+		v.renderProseWithGFMTables(key, a11yLabel, norm, docOffset, readOnly, allowCheckToggle, placeholder, stepID, isTail, onCommit, onBlur)
+		return
+	}
 	if entry == nil {
 		buf := editor.NewBuffer(norm)
 		if lang := editor.LanguageFor("note.md"); lang != nil {

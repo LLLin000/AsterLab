@@ -1,0 +1,666 @@
+package shell
+
+import (
+	"bytes"
+	"encoding/csv"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/vault"
+)
+
+// MaxCSVPreviewRows caps the lightweight read-only CSV/TSV preview table at 50 data rows
+// so large instrument exports render instantaneously with zero spreadsheet editing bloat.
+const MaxCSVPreviewRows = 50
+
+const maxTextSnippetBytes = 64 * 1024
+const maxTextSnippetLines = 40
+
+// FilePreviewData holds parsed read-only preview data for a non-note polyglot Vault file
+// (CSV/TSV tabular preview or PDF/XLSX/TXT heavy-file metadata card).
+type FilePreviewData struct {
+	RelPath     string
+	AbsPath     string
+	Name        string
+	FileKind    string // "data" | "doc" | "image"
+	Ext         string // lowercase ext with leading dot, e.g. ".csv", ".pdf"
+	SizeBytes   int64
+	ModTime     time.Time
+	Backlinks   []vault.LinkRef
+	IsTabular   bool
+	Headers     []string
+	Rows        [][]string // strictly capped at MaxCSVPreviewRows (50) data rows
+	TotalRows   int        // total data rows in the file
+	TotalCols   int
+	TextSnippet string // optional read-only snippet for small .txt files
+	ParseErr    string
+}
+
+// FormatFileSizeZH formats a byte size into a compact human-readable string.
+func FormatFileSizeZH(n int64) string {
+	if n < 0 {
+		return "0 B"
+	}
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case n >= gb:
+		return fmt.Sprintf("%.2f GB", float64(n)/float64(gb))
+	case n >= mb:
+		return fmt.Sprintf("%.2f MB", float64(n)/float64(mb))
+	case n >= kb:
+		return fmt.Sprintf("%.1f KB", float64(n)/float64(kb))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
+
+// LoadFilePreview inspects absPath on disk and builds a lightweight read-only preview model.
+// For `.csv` / `.tsv`, parses headers and caps preview rows to MaxCSVPreviewRows (50) while
+// counting exact TotalRows and TotalCols. For `.pdf` / `.xlsx` / `.txt` / other files,
+// builds a calm metadata card with size, modified time, and backlinks.
+func LoadFilePreview(relPath, absPath string, backlinks []vault.LinkRef) FilePreviewData {
+	normRel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "/")
+	name := filepath.Base(normRel)
+	if name == "" || name == "." {
+		name = filepath.Base(absPath)
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	kind := vault.ClassifyFileKind(name)
+	if kind == "" {
+		kind = vault.FileKindDoc
+	}
+	out := FilePreviewData{
+		RelPath:   normRel,
+		AbsPath:   absPath,
+		Name:      name,
+		FileKind:  kind,
+		Ext:       ext,
+		Backlinks: append([]vault.LinkRef(nil), backlinks...),
+	}
+	if info, err := os.Stat(absPath); err == nil {
+		out.SizeBytes = info.Size()
+		out.ModTime = info.ModTime()
+	} else {
+		out.ParseErr = fmt.Sprintf("无法读取文件：%v", err)
+		return out
+	}
+
+	switch ext {
+	case ".csv", ".tsv":
+		out.IsTabular = true
+		delim := ','
+		if ext == ".tsv" {
+			delim = '\t'
+		}
+		parseTabularPreview(absPath, delim, &out)
+	case ".txt":
+		loadPlainTextSnippet(absPath, &out)
+	}
+	return out
+}
+
+func parseTabularPreview(absPath string, delim rune, out *FilePreviewData) {
+	f, err := os.Open(absPath)
+	if err != nil {
+		out.ParseErr = fmt.Sprintf("无法打开表格文件：%v", err)
+		return
+	}
+	defer f.Close()
+
+	// Strip optional UTF-8 BOM if present at byte 0.
+	var bom [3]byte
+	n, _ := io.ReadFull(f, bom[:])
+	var reader io.Reader = f
+	if n == 3 && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF {
+		reader = f
+	} else if n > 0 {
+		reader = io.MultiReader(bytes.NewReader(bom[:n]), f)
+	}
+
+	r := csv.NewReader(reader)
+	r.Comma = delim
+	r.LazyQuotes = true
+	r.FieldsPerRecord = -1
+
+	rowIdx := 0
+	maxCols := 0
+	for {
+		rec, rErr := r.Read()
+		if rErr == io.EOF {
+			break
+		}
+		if rErr != nil {
+			out.ParseErr = fmt.Sprintf("第 %d 行解析异常：%v", rowIdx+1, rErr)
+			break
+		}
+		if len(rec) > maxCols {
+			maxCols = len(rec)
+		}
+		if rowIdx == 0 {
+			out.Headers = append([]string(nil), rec...)
+		} else {
+			out.TotalRows++
+			if len(out.Rows) < MaxCSVPreviewRows {
+				out.Rows = append(out.Rows, append([]string(nil), rec...))
+			}
+		}
+		rowIdx++
+	}
+	out.TotalCols = maxCols
+	if len(out.Headers) < maxCols {
+		for i := len(out.Headers); i < maxCols; i++ {
+			out.Headers = append(out.Headers, fmt.Sprintf("列 %d", i+1))
+		}
+	}
+}
+
+func loadPlainTextSnippet(absPath string, out *FilePreviewData) {
+	f, err := os.Open(absPath)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	buf := make([]byte, maxTextSnippetBytes)
+	n, _ := io.ReadFull(f, buf)
+	if n <= 0 {
+		return
+	}
+	raw := buf[:n]
+	if !utf8.Valid(raw) {
+		return
+	}
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	if len(lines) > maxTextSnippetLines {
+		lines = append(lines[:maxTextSnippetLines], "…")
+	}
+	out.TextSnippet = strings.Join(lines, "\n")
+}
+
+// RenderFilePreview renders a calm read-only CSV/TSV preview table (capped at 50 rows)
+// or a clean heavy-file metadata card (`.pdf`, `.xlsx`, `.txt`, etc.) with 2 quiet actions:
+// "用系统软件打开" and "发给 AsterNous 分析".
+func (s *Shell) RenderFilePreview(tok theme.Tokens, data FilePreviewData) {
+	if data.IsTabular {
+		s.renderCSVPreviewSurface(tok, data)
+		return
+	}
+	s.renderHeavyFileMetadataCard(tok, data)
+}
+
+func (s *Shell) triggerOpenSystemFile(relPath string) {
+	if s == nil {
+		return
+	}
+	if s.OnOpenSystemFile != nil {
+		s.OnOpenSystemFile(relPath)
+		return
+	}
+	if s.OnRevealInExplorer != nil {
+		s.OnRevealInExplorer(relPath)
+	}
+}
+
+func (s *Shell) triggerSendFileToNous(relPath string) {
+	if s == nil {
+		return
+	}
+	if s.OnSendFileToNous != nil {
+		s.OnSendFileToNous(relPath)
+		return
+	}
+	s.SendFileToNous(relPath)
+}
+
+func (s *Shell) renderFilePreviewActionButtons(tok theme.Tokens, relPath string) {
+	ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.NoShrink(true)).Children(func() {
+		openBtn := components.Button("用系统软件打开", components.ButtonGhost).
+			Key("file-preview-open-sys").
+			Style(style.NoShrink(true))
+		openBtn.OnClick(func() {
+			s.triggerOpenSystemFile(relPath)
+		})
+
+		nousBtn := components.Button("发给 AsterNous 分析", components.ButtonOutline).
+			Key("file-preview-send-nous").
+			Style(style.NoShrink(true))
+		nousBtn.OnClick(func() {
+			s.triggerSendFileToNous(relPath)
+		})
+	})
+}
+
+func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) {
+	metaSummary := fmt.Sprintf("%d 行 × %d 列 · %s", data.TotalRows, data.TotalCols, FormatFileSizeZH(data.SizeBytes))
+
+	ui.Column().Key("csv-preview-root:"+data.RelPath).Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Background(tok.Surface),
+		style.MinWidth(0),
+		style.MinHeight(0),
+	).Children(func() {
+		// Top calm header bar
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
+			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing12)),
+			style.BorderWidth(0, 0, 1, 0),
+			style.BorderColor(tok.HairlineDivider),
+			style.NoShrink(true),
+		).Children(func() {
+			ui.Icon(lucide.Table()).Style(
+				style.Width(float32(tok.IconMd)),
+				style.Height(float32(tok.IconMd)),
+				style.TextColor(tok.TextMuted),
+				style.NoShrink(true),
+			)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(data.Name).Style(
+					style.FontSize(float32(tok.TextSection)),
+					style.FontWeight(style.Semibold),
+					style.TextColor(tok.Text),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+				)
+				ui.Text(metaSummary).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+				)
+			})
+			s.renderFilePreviewActionButtons(tok, data.RelPath)
+		})
+
+		if data.ParseErr != "" {
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing8), float32(tok.Spacing16)),
+				style.Background(tok.Elevated),
+				style.BorderWidth(0, 0, 1, 0),
+				style.BorderColor(tok.HairlineDivider),
+			).Children(func() {
+				ui.Text(data.ParseErr).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.Warning),
+				)
+			})
+		}
+
+		// Horizontally and vertically scrollable styled read-only table
+		ui.ScrollView().Style(
+			style.Width(style.Fill),
+			style.Grow(1),
+			style.MinWidth(0),
+			style.MinHeight(0),
+			style.Overflow(style.Scroll),
+		).Children(func() {
+			ui.Column().Style(
+				style.Padding(float32(tok.Spacing16)),
+				style.Gap(float32(tok.Spacing12)),
+			).Children(func() {
+				if data.TotalCols == 0 && len(data.Headers) == 0 {
+					ui.Text("当前表格为空").Style(
+						style.FontSize(float32(tok.TextBody)),
+						style.TextColor(tok.TextMuted),
+					)
+					return
+				}
+
+				colW := computePreviewColWidths(data.Headers, data.Rows, data.TotalCols)
+				rowIdxW := float32(tok.Spacing48)
+
+				ui.Column().Key("csv-preview-table").Style(
+					style.Radius(float32(tok.PanelRadius)),
+					style.BorderWidth(1),
+					style.BorderColor(tok.BorderSubtle),
+					style.Background(tok.Surface),
+				).Children(func() {
+					// Table Header Row
+					ui.Row().Style(
+						style.Background(tok.Elevated),
+						style.BorderWidth(0, 0, 1, 0),
+						style.BorderColor(tok.BorderSubtle),
+						style.Align(style.Center),
+					).Children(func() {
+						ui.Box().Style(
+							style.Width(rowIdxW),
+							style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
+							style.BorderWidth(0, 1, 0, 0),
+							style.BorderColor(tok.HairlineDivider),
+							style.NoShrink(true),
+						).Children(func() {
+							ui.Text("#").Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.FontWeight(style.Semibold),
+								style.TextColor(tok.TextMuted),
+								style.SingleLine(true),
+							)
+						})
+						for ci := 0; ci < data.TotalCols; ci++ {
+							hdr := ""
+							if ci < len(data.Headers) {
+								hdr = strings.TrimSpace(data.Headers[ci])
+							}
+							if hdr == "" {
+								hdr = fmt.Sprintf("列 %d", ci+1)
+							}
+							rightBorder := float32(1)
+							if ci == data.TotalCols-1 {
+								rightBorder = 0
+							}
+							ui.Box().Style(
+								style.Width(colW[ci]),
+								style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+								style.BorderWidth(0, rightBorder, 0, 0),
+								style.BorderColor(tok.HairlineDivider),
+								style.NoShrink(true),
+							).Children(func() {
+								ui.Text(hdr).Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.FontWeight(style.Semibold),
+									style.TextColor(tok.Text),
+									style.SingleLine(true),
+									style.Ellipsis("…"),
+								).TooltipTruncated()
+							})
+						}
+					})
+
+					// Table Data Rows (capped at MaxCSVPreviewRows = 50)
+					for ri, row := range data.Rows {
+						rowBg := tok.Surface
+						if ri%2 == 1 {
+							rowBg = tok.Elevated.Alpha(0.45)
+						}
+						bottomBorder := float32(1)
+						if ri == len(data.Rows)-1 {
+							bottomBorder = 0
+						}
+						ui.Row().Key(fmt.Sprintf("csv-row-%d", ri)).Style(
+							style.Background(rowBg),
+							style.BorderWidth(0, 0, bottomBorder, 0),
+							style.BorderColor(tok.HairlineDivider),
+							style.Align(style.Center),
+						).Children(func() {
+							ui.Box().Style(
+								style.Width(rowIdxW),
+								style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
+								style.BorderWidth(0, 1, 0, 0),
+								style.BorderColor(tok.HairlineDivider),
+								style.NoShrink(true),
+							).Children(func() {
+								ui.Text(fmt.Sprintf("%d", ri+1)).Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.TextColor(tok.TextMuted),
+									style.FontFeatures("tnum"),
+									style.SingleLine(true),
+								)
+							})
+							for ci := 0; ci < data.TotalCols; ci++ {
+								val := ""
+								if ci < len(row) {
+									val = row[ci]
+								}
+								rightBorder := float32(1)
+								if ci == data.TotalCols-1 {
+									rightBorder = 0
+								}
+								ui.Box().Style(
+									style.Width(colW[ci]),
+									style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+									style.BorderWidth(0, rightBorder, 0, 0),
+									style.BorderColor(tok.HairlineDivider),
+									style.NoShrink(true),
+								).Children(func() {
+									ui.Text(val).Style(
+										style.FontSize(float32(tok.TextData)),
+										style.TextColor(tok.Text),
+										style.FontFeatures("tnum"),
+										style.SingleLine(true),
+										style.Ellipsis("…"),
+									).TooltipTruncated()
+								})
+							}
+						})
+					}
+				})
+
+				// Calm footer note
+				footerNote := fmt.Sprintf("共 %d 行（只读预览）", data.TotalRows)
+				if data.TotalRows > len(data.Rows) {
+					footerNote = fmt.Sprintf("仅展示前 %d 行 · 共 %d 行（只读预览）", len(data.Rows), data.TotalRows)
+				}
+				ui.Text(footerNote).Key("csv-preview-footer").Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.FontFeatures("tnum"),
+				)
+			})
+		})
+	})
+}
+
+func computePreviewColWidths(headers []string, rows [][]string, totalCols int) []float32 {
+	out := make([]float32, totalCols)
+	for ci := 0; ci < totalCols; ci++ {
+		maxRunes := 6
+		if ci < len(headers) {
+			if n := utf8.RuneCountInString(headers[ci]); n > maxRunes {
+				maxRunes = n
+			}
+		}
+		for ri := 0; ri < len(rows) && ri < 20; ri++ {
+			if ci < len(rows[ri]) {
+				if n := utf8.RuneCountInString(rows[ri][ci]); n > maxRunes {
+					maxRunes = n
+				}
+			}
+		}
+		if maxRunes > 24 {
+			maxRunes = 24
+		}
+		w := float32(maxRunes)*9 + 28
+		if w < 96 {
+			w = 96
+		}
+		if w > 240 {
+			w = 240
+		}
+		out[ci] = w
+	}
+	return out
+}
+
+func (s *Shell) renderHeavyFileMetadataCard(tok theme.Tokens, data FilePreviewData) {
+	icon := lucide.FileText()
+	if data.FileKind == vault.FileKindData {
+		icon = lucide.Table()
+	} else if data.FileKind == vault.FileKindImage {
+		icon = lucide.Image()
+	}
+	extBadge := strings.ToUpper(strings.TrimPrefix(data.Ext, "."))
+	if extBadge == "" {
+		extBadge = "FILE"
+	}
+	modText := "—"
+	if !data.ModTime.IsZero() {
+		modText = data.ModTime.Format("2006-01-02 15:04")
+	}
+
+	ui.ScrollView().Key("heavy-file-card-scroll:"+data.RelPath).Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Background(tok.Surface),
+	).Children(func() {
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing24)),
+			style.Align(style.Center),
+		).Children(func() {
+			ui.Column().Key("heavy-file-card").Style(
+				style.Width(style.Fill),
+				style.MaxWidth(float32(tok.Spacing48)*12),
+				style.Padding(float32(tok.Spacing24)),
+				style.Gap(float32(tok.Spacing16)),
+				style.Radius(float32(tok.PanelRadius)),
+				style.Background(tok.Elevated),
+				style.BorderWidth(1),
+				style.BorderColor(tok.BorderSubtle),
+			).Children(func() {
+				// Title + Ext badge
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+					ui.Box().Style(
+						style.Width(float32(tok.Spacing32)),
+						style.Height(float32(tok.Spacing32)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(tok.Surface),
+						style.BorderWidth(1),
+						style.BorderColor(tok.HairlineDivider),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.NoShrink(true),
+					).Children(func() {
+						ui.Icon(icon).Style(
+							style.Width(float32(tok.IconMd)),
+							style.Height(float32(tok.IconMd)),
+							style.TextColor(tok.TextMuted),
+						)
+					})
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Text(data.Name).Style(
+							style.FontSize(float32(tok.TextSection)),
+							style.FontWeight(style.Semibold),
+							style.TextColor(tok.Text),
+							style.SingleLine(true),
+							style.Ellipsis("…"),
+						)
+						ui.Text("文件信息卡 · " + extBadge).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(tok.TextMuted),
+							style.SingleLine(true),
+						)
+					})
+				})
+
+				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+
+				// Metadata rows
+				metaRows := [][2]string{
+					{"路径", data.RelPath},
+					{"大小", FormatFileSizeZH(data.SizeBytes)},
+					{"修改时间", modText},
+				}
+				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+					for _, mr := range metaRows {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+							ui.Text(mr[0]).Style(
+								style.Width(float32(tok.Spacing48)+float32(tok.Spacing24)),
+								style.FontSize(float32(tok.TextMeta)),
+								style.TextColor(tok.TextMuted),
+								style.NoShrink(true),
+							)
+							ui.Text(mr[1]).Style(
+								style.FontSize(float32(tok.TextData)),
+								style.TextColor(tok.Text),
+								style.FontFeatures("tnum"),
+								style.Grow(1),
+								style.MinWidth(0),
+								style.SingleLine(true),
+								style.Ellipsis("…"),
+							).TooltipTruncated()
+						})
+					}
+				})
+
+				// Backlinks list
+				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Text(fmt.Sprintf("反向引用 (%d)", len(data.Backlinks))).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontWeight(style.Semibold),
+						style.TextColor(tok.TextMuted),
+					)
+					if len(data.Backlinks) == 0 {
+						ui.Text("暂无笔记引用此文件").Style(
+							style.FontSize(float32(tok.TextData)),
+							style.TextColor(tok.TextMuted),
+						)
+					} else {
+						for _, bl := range data.Backlinks {
+							bl := bl
+							lbl := firstNonEmptyStr(bl.SourceTitle, bl.SourceRel)
+							btn := ui.ButtonBase().Key("heavy-bl:" + bl.SourceRel).Label(lbl).Style(
+								style.Width(style.Fill),
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Justify(style.Start),
+								style.Hover(style.Background(tok.GhostHover)),
+							)
+							btn.Children(func() {
+								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+									ui.Icon(lucide.FileText()).Style(
+										style.Width(float32(tok.IconSm)),
+										style.Height(float32(tok.IconSm)),
+										style.TextColor(tok.TextMuted),
+									)
+									ui.Text(lbl).Style(
+										style.FontSize(float32(tok.TextData)),
+										style.TextColor(tok.Accent),
+										style.SingleLine(true),
+										style.Ellipsis("…"),
+									)
+								})
+							})
+							btn.OnClick(func() {
+								s.OpenFileInPane(s.ActivePaneID, bl.SourceRel, lbl, s.DefaultFileOpenMode(), false)
+								s.Invalidate()
+							})
+						}
+					}
+				})
+
+				if data.TextSnippet != "" {
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+					ui.Box().Style(
+						style.Width(style.Fill),
+						style.Padding(float32(tok.Spacing12)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(tok.Surface),
+						style.BorderWidth(1),
+						style.BorderColor(tok.HairlineDivider),
+					).Children(func() {
+						ui.Text(data.TextSnippet).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(tok.Text),
+						)
+					})
+				}
+
+				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+
+				// Quiet action buttons
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+					s.renderFilePreviewActionButtons(tok, data.RelPath)
+				})
+			})
+		})
+	})
+}
