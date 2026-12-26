@@ -795,6 +795,7 @@ func (s *Shell) notifyTabChange(tab WorkspaceTab) {
 	if s.OnActivateTab != nil {
 		s.OnActivateTab(tab)
 	}
+	s.SyncNousContext()
 	s.Invalidate()
 }
 

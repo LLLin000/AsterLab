@@ -119,6 +119,9 @@ type ExperimentInfo struct {
 	PickStatus string   `json:"pick_status,omitempty"` // "" | "pick" | "archived" | "rejected"
 	DHash      uint64   `json:"dhash,omitempty"`       // 64-bit difference hash (9x8 luma gradient)
 	RefDocs    []string `json:"ref_docs,omitempty"`    // reverse-reference experiment paths/IDs
+	Channel    string   `json:"channel,omitempty"`     // fluorescence / microscopy channel label
+	ScaleBar   string   `json:"scale_bar,omitempty"`   // human-readable scale bar annotation (e.g. "50 µm")
+	Rating     int      `json:"rating,omitempty"`      // 0-5 quality rating
 }
 
 // ArchivedPhoto holds resolved Vault paths and metadata after archiving a shot.
@@ -135,14 +138,14 @@ type ArchivedPhoto struct {
 
 // GalleryItem summarizes a vault lab photo for fast in-app Lab Gallery rendering.
 type GalleryItem struct {
-	LabPhotoID     string
-	ExperimentPath string
-	PreviewRel     string
-	PreviewAbs     string
-	RawRel         string
-	RawAbs         string
-	HasRaw         bool
-	Meta           PhotoMetadata
+	LabPhotoID     string        `json:"lab_photo_id"`
+	ExperimentPath string        `json:"experiment_path,omitempty"`
+	PreviewRel     string        `json:"preview_rel,omitempty"`
+	PreviewAbs     string        `json:"preview_abs,omitempty"`
+	RawRel         string        `json:"raw_rel,omitempty"`
+	RawAbs         string        `json:"raw_abs,omitempty"`
+	HasRaw         bool          `json:"has_raw"`
+	Meta           PhotoMetadata `json:"meta"`
 }
 
 // EffectiveBucket returns the canonical library bucket for the item.

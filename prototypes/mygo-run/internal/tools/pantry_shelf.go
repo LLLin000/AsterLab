@@ -1190,6 +1190,9 @@ func ConvertQuantityUnit(amount float64, fromUnit, toUnit string) (float64, erro
 }
 
 func convertQuantityUnit(amount float64, fromUnit, toUnit string) (float64, error) {
+	if samePhysicalUnit(fromUnit, toUnit) {
+		return amount, nil
+	}
 	if isMassUnit(fromUnit) && isMassUnit(toUnit) {
 		f := normalizeMassUnit(fromUnit)
 		t := normalizeMassUnit(toUnit)
@@ -1648,9 +1651,11 @@ func (w *Workspace) QuickDispensePantryItem(itemID string, delta float64, unit, 
 	if amt > 0 {
 		amt = -amt
 	}
-	if conv, err := convertQuantityUnit(-amt, srcUnit, targetUnit); err == nil {
-		amt = -conv
+	conv, err := convertQuantityUnit(-amt, srcUnit, targetUnit)
+	if err != nil {
+		return fmt.Errorf("[UNIT_MISMATCH] 无法将领用单位 %q 换算为库存单位 %q（%v） | hint: 请使用与当前库存单位 %s 兼容的量纲单位", srcUnit, targetUnit, err, targetUnit)
 	}
+	amt = -conv
 	op := strings.TrimSpace(firstNonEmptyStr(operator, meta.Operator))
 	prevQty := meta.RemainingQty
 	actualDelta := amt // amt <= 0
@@ -1693,6 +1698,17 @@ func (w *Workspace) QuickDispensePantryItem(itemID string, delta float64, unit, 
 		w.Callbacks.OnToast(kit.Toast{Tone: kit.ToastSuccess, Message: msg})
 	}
 	return nil
+}
+
+// SetPantrySearch updates the Pantry search filter query programmatically (e.g. from reagent:// deep links).
+func (w *Workspace) SetPantrySearch(query string) {
+	if w == nil {
+		return
+	}
+	w.pantrySearch = strings.TrimSpace(query)
+	if w.signals != nil {
+		w.signals.String("pantry-search", &w.pantrySearch).Set(w.pantrySearch)
+	}
 }
 
 // DiscardPantryItem logs a TxDiscard transaction and marks the reagent exhausted when UpsertPantry is wired.

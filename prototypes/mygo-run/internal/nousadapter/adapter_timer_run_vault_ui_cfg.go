@@ -290,6 +290,9 @@ func (t *timerAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPre
 		if len(steps) > 0 {
 			bt.Steps = steps
 			bt.ActiveStepIdx = 0
+		} else if verb == "start" || (verb == "set" && sec > 0) {
+			bt.Steps = nil
+			bt.ActiveStepIdx = 0
 		}
 		switch verb {
 		case "start":
@@ -390,7 +393,7 @@ func (r *runAdapter) Actions() []string {
 	}
 }
 
-func (r *runAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
+func (r *runAdapter) loadActiveDoc() (*asterdoc.Document, string, string) {
 	src := r.a.p.source()
 	docPath := r.a.p.path()
 	if strings.TrimSpace(src) == "" && docPath != "" {
@@ -400,25 +403,134 @@ func (r *runAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 	}
 	doc, err := asterdoc.Parse(src)
 	if err != nil {
+		return nil, src, docPath
+	}
+	return doc, src, docPath
+}
+
+func itemCheckedBool(im map[string]any) bool {
+	if im == nil {
+		return false
+	}
+	if b, ok := im["done"].(bool); ok {
+		return b
+	}
+	if b, ok := im["checked"].(bool); ok {
+		return b
+	}
+	return false
+}
+
+func extractParamTableEntry(stepID, modID string, data map[string]any) (map[string]any, []map[string]any) {
+	title, _ := data["title"].(string)
+	var rowsOut []map[string]any
+	var actualsOut []map[string]any
+	if rows, ok := data["rows"].([]any); ok {
+		for _, rawRow := range rows {
+			rm, ok := rawRow.(map[string]any)
+			if !ok {
+				continue
+			}
+			rowEntry := map[string]any{
+				"key":     rm["key"],
+				"label":   firstNonEmptyStr(fmt.Sprint(rm["label"]), fmt.Sprint(rm["name"]), fmt.Sprint(rm["key"])),
+				"planned": rm["planned"],
+				"value":   rm["value"],
+				"unit":    rm["unit"],
+			}
+			if rm["label"] == nil && rm["name"] == nil {
+				rowEntry["label"] = rm["key"]
+			}
+			if act, hasAct := rm["actual"]; hasAct && act != nil {
+				rowEntry["actual"] = act
+				actEntry := map[string]any{
+					"module_id": modID,
+					"block_id":  modID,
+					"key":       rm["key"],
+					"actual":    act,
+					"unit":      firstNonEmptyStr(strField(rm, "actual_unit"), strField(rm, "unit")),
+				}
+				if stepID != "" {
+					actEntry["step_id"] = stepID
+				}
+				actualsOut = append(actualsOut, actEntry)
+			}
+			if au, ok := rm["actual_unit"]; ok && au != nil {
+				rowEntry["actual_unit"] = au
+			}
+			if note, ok := rm["note"]; ok && note != nil {
+				rowEntry["note"] = note
+			}
+			rowsOut = append(rowsOut, rowEntry)
+		}
+	}
+	tbl := map[string]any{
+		"module_id": modID,
+		"block_id":  modID,
+		"title":     title,
+		"rows":      rowsOut,
+	}
+	if stepID != "" {
+		tbl["step_id"] = stepID
+	}
+	return tbl, actualsOut
+}
+
+func extractPlateEntry(stepID, modID string, data map[string]any) map[string]any {
+	title, _ := data["title"].(string)
+	entry := map[string]any{
+		"plate_id":  modID,
+		"module_id": modID,
+		"title":     title,
+	}
+	if stepID != "" {
+		entry["step_id"] = stepID
+	}
+	if f, ok := data["format"]; ok {
+		entry["format"] = f
+	}
+	if ex, ok := data["excluded_wells"]; ok {
+		entry["excluded_wells"] = ex
+	}
+	if reasons, ok := data["exclude_reasons"]; ok {
+		entry["exclude_reasons"] = reasons
+	}
+	if grps, ok := data["groups"]; ok {
+		entry["groups"] = grps
+	}
+	return entry
+}
+
+func (r *runAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
+	doc, src, docPath := r.loadActiveDoc()
+	if doc == nil {
 		return map[string]any{
-			"engine":   "asterlab-live",
-			"doc_path": docPath,
-			"mode_lab": r.a.p.modeLab(),
-			"steps":    []any{},
+			"engine":       "asterlab-live",
+			"doc_path":     docPath,
+			"mode_lab":     r.a.p.modeLab(),
+			"steps":        []any{},
+			"checklist":    []any{},
+			"param_tables": []any{},
+			"plates":       []any{},
 		}, nil
 	}
 
 	type stepSummary struct {
-		ID        string           `json:"id"`
-		Title     string           `json:"title"`
-		Checklist []map[string]any `json:"checklist,omitempty"`
-		Actuals   []map[string]any `json:"actuals,omitempty"`
+		ID          string           `json:"id"`
+		Title       string           `json:"title"`
+		Checklist   []map[string]any `json:"checklist,omitempty"`
+		ParamTables []map[string]any `json:"param_tables,omitempty"`
+		Plates      []map[string]any `json:"plates,omitempty"`
+		Actuals     []map[string]any `json:"actuals,omitempty"`
 	}
 	var steps []stepSummary
 	var allChecklist []map[string]any
+	var allParamTables []map[string]any
+	var allPlates []map[string]any
 	var allActuals []map[string]any
 	for _, m := range doc.Modules {
-		if m.Kind == "step" {
+		switch m.Kind {
+		case "step":
 			title, _ := m.Data["title"].(string)
 			ss := stepSummary{ID: m.ID, Title: title}
 			if blocks, ok := m.Data["blocks"].([]any); ok {
@@ -429,47 +541,80 @@ func (r *runAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 					}
 					kind, _ := bm["kind"].(string)
 					blkID, _ := bm["id"].(string)
-					if kind == "checklist" {
+					switch kind {
+					case "checklist":
 						if items, ok := bm["items"].([]any); ok {
 							for i, rawIt := range items {
 								if im, ok := rawIt.(map[string]any); ok {
+									done := itemCheckedBool(im)
 									entry := map[string]any{
-										"step_id":  m.ID,
-										"block_id": blkID,
-										"index":    i,
-										"id":       im["id"],
-										"label":    im["label"],
-										"checked":  im["checked"],
+										"step_id":   m.ID,
+										"module_id": blkID,
+										"block_id":  blkID,
+										"index":     i,
+										"id":        im["id"],
+										"label":     im["label"],
+										"done":      done,
+										"checked":   done,
+									}
+									if note, ok := im["note"]; ok && note != nil {
+										entry["note"] = note
 									}
 									ss.Checklist = append(ss.Checklist, entry)
 									allChecklist = append(allChecklist, entry)
 								}
 							}
 						}
+					case "param_table":
+						tbl, acts := extractParamTableEntry(m.ID, blkID, bm)
+						ss.ParamTables = append(ss.ParamTables, tbl)
+						allParamTables = append(allParamTables, tbl)
+						ss.Actuals = append(ss.Actuals, acts...)
+						allActuals = append(allActuals, acts...)
+					case "plate":
+						pl := extractPlateEntry(m.ID, blkID, bm)
+						ss.Plates = append(ss.Plates, pl)
+						allPlates = append(allPlates, pl)
 					}
 					if act, ok := bm["actual"]; ok && act != nil {
-						entry := map[string]any{"step_id": m.ID, "block_id": blkID, "actual": act}
+						entry := map[string]any{"step_id": m.ID, "module_id": blkID, "block_id": blkID, "actual": act}
 						ss.Actuals = append(ss.Actuals, entry)
 						allActuals = append(allActuals, entry)
 					}
 				}
 			}
 			steps = append(steps, ss)
-		}
-		if m.Kind == "checklist" {
+
+		case "checklist":
 			if items, ok := m.Data["items"].([]any); ok {
 				for i, rawIt := range items {
 					if im, ok := rawIt.(map[string]any); ok {
-						allChecklist = append(allChecklist, map[string]any{
-							"block_id": m.ID,
-							"index":    i,
-							"id":       im["id"],
-							"label":    im["label"],
-							"checked":  im["checked"],
-						})
+						done := itemCheckedBool(im)
+						entry := map[string]any{
+							"module_id": m.ID,
+							"block_id":  m.ID,
+							"index":     i,
+							"id":        im["id"],
+							"label":     im["label"],
+							"done":      done,
+							"checked":   done,
+						}
+						if note, ok := im["note"]; ok && note != nil {
+							entry["note"] = note
+						}
+						allChecklist = append(allChecklist, entry)
 					}
 				}
 			}
+
+		case "param_table":
+			tbl, acts := extractParamTableEntry("", m.ID, m.Data)
+			allParamTables = append(allParamTables, tbl)
+			allActuals = append(allActuals, acts...)
+
+		case "plate":
+			pl := extractPlateEntry("", m.ID, m.Data)
+			allPlates = append(allPlates, pl)
 		}
 	}
 
@@ -477,7 +622,10 @@ func (r *runAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 		return map[string]any{"engine": "asterlab-live", "doc_path": docPath, "checklist": allChecklist}, nil
 	}
 	if u.SubResource == "actuals" || u.ID == "actuals" {
-		return map[string]any{"engine": "asterlab-live", "doc_path": docPath, "actuals": allActuals}, nil
+		return map[string]any{"engine": "asterlab-live", "doc_path": docPath, "actuals": allActuals, "param_tables": allParamTables}, nil
+	}
+	if u.SubResource == "plates" || u.ID == "plates" {
+		return map[string]any{"engine": "asterlab-live", "doc_path": docPath, "plates": allPlates}, nil
 	}
 	if u.ResourceType == "step" && u.ID != "" {
 		for _, st := range steps {
@@ -489,33 +637,201 @@ func (r *runAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 	}
 	fm, _, _ := asterdoc.ScanFrontmatter(src)
 	return map[string]any{
-		"engine":    "asterlab-live",
-		"doc_path":  docPath,
-		"title":     fm.Title,
-		"stage":     fm.Stage,
-		"mode_lab":  r.a.p.modeLab(),
-		"steps":     steps,
-		"checklist": allChecklist,
-		"actuals":   allActuals,
+		"engine":       "asterlab-live",
+		"doc_path":     docPath,
+		"title":        fm.Title,
+		"stage":        fm.Stage,
+		"mode_lab":     r.a.p.modeLab(),
+		"steps":        steps,
+		"checklist":    allChecklist,
+		"param_tables": allParamTables,
+		"plates":       allPlates,
+		"actuals":      allActuals,
 	}, nil
+}
+
+// resolveRunModuleAndItem resolves checklist / param_table / plate module IDs
+// and optional item_index -> item_id against the active document without
+// silently guessing when ambiguous (Iron Law #3).
+func (r *runAdapter) resolveRunModuleID(wantKind string, candidates ...string) (string, map[string]any, error) {
+	doc, _, _ := r.loadActiveDoc()
+	if doc == nil {
+		for _, c := range candidates {
+			if t := strings.TrimSpace(c); t != "" {
+				return t, nil, nil
+			}
+		}
+		return "", nil, nil
+	}
+	findDirect := func(id string) (string, map[string]any, bool) {
+		for _, m := range doc.Modules {
+			if m.ID == id && m.Kind == wantKind {
+				return m.ID, m.Data, true
+			}
+			if m.Kind == "step" {
+				if blocks, ok := m.Data["blocks"].([]any); ok {
+					for _, rawBlk := range blocks {
+						if bm, ok := rawBlk.(map[string]any); ok {
+							bk, _ := bm["kind"].(string)
+							bid, _ := bm["id"].(string)
+							if bid == id && bk == wantKind {
+								return bid, bm, true
+							}
+						}
+					}
+				}
+			}
+		}
+		return "", nil, false
+	}
+	for _, raw := range candidates {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if modID, data, ok := findDirect(id); ok {
+			return modID, data, nil
+		}
+		// Check if id names a step containing matching block(s).
+		for _, m := range doc.Modules {
+			if m.Kind == "step" && m.ID == id {
+				var matches []struct {
+					id   string
+					data map[string]any
+				}
+				if blocks, ok := m.Data["blocks"].([]any); ok {
+					for _, rawBlk := range blocks {
+						if bm, ok := rawBlk.(map[string]any); ok {
+							if bk, _ := bm["kind"].(string); bk == wantKind {
+								bid, _ := bm["id"].(string)
+								matches = append(matches, struct {
+									id   string
+									data map[string]any
+								}{id: bid, data: bm})
+							}
+						}
+					}
+				}
+				if len(matches) == 1 {
+					return matches[0].id, matches[0].data, nil
+				}
+				if len(matches) > 1 {
+					ids := make([]string, len(matches))
+					for i, mt := range matches {
+						ids[i] = mt.id
+					}
+					return "", nil, fmt.Errorf("[AMBIGUOUS] step %q contains %d %s modules (%s) | hint: specify module_id explicitly", id, len(matches), wantKind, strings.Join(ids, ", "))
+				}
+			}
+		}
+	}
+	for _, c := range candidates {
+		if t := strings.TrimSpace(c); t != "" {
+			return t, nil, nil
+		}
+	}
+	return "", nil, nil
+}
+
+func (r *runAdapter) resolveChecklistByItemID(itemID string) (string, map[string]any, error) {
+	doc, _, _ := r.loadActiveDoc()
+	if doc == nil || strings.TrimSpace(itemID) == "" {
+		return "", nil, nil
+	}
+	type hit struct {
+		id   string
+		data map[string]any
+	}
+	var hits []hit
+	checkMod := func(id string, data map[string]any) {
+		if items, ok := data["items"].([]any); ok {
+			for _, raw := range items {
+				if im, ok := raw.(map[string]any); ok && strings.TrimSpace(fmt.Sprint(im["id"])) == itemID {
+					hits = append(hits, hit{id: id, data: data})
+					return
+				}
+			}
+		}
+	}
+	for _, m := range doc.Modules {
+		if m.Kind == "checklist" {
+			checkMod(m.ID, m.Data)
+		} else if m.Kind == "step" {
+			if blocks, ok := m.Data["blocks"].([]any); ok {
+				for _, rawBlk := range blocks {
+					if bm, ok := rawBlk.(map[string]any); ok {
+						if bk, _ := bm["kind"].(string); bk == "checklist" {
+							bid, _ := bm["id"].(string)
+							checkMod(bid, bm)
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(hits) == 1 {
+		return hits[0].id, hits[0].data, nil
+	}
+	if len(hits) > 1 {
+		ids := make([]string, len(hits))
+		for i, h := range hits {
+			ids[i] = h.id
+		}
+		return "", nil, fmt.Errorf("[AMBIGUOUS] checklist item %q appears in multiple checklists (%s) | hint: specify module_id explicitly", itemID, strings.Join(ids, ", "))
+	}
+	return "", nil, nil
 }
 
 func (r *runAdapter) Prepare(_ context.Context, action string, u host.ParsedURI, params map[string]any) (*host.WorkspaceEditPrepared, error) {
 	payload := cloneMap(params)
-	if u.ID != "" && u.ID != "current" {
+	if u.ID != "" && u.ID != "current" && u.ID != "active" {
 		payload["_target_id"] = u.ID
 	}
 
 	switch action {
 	case "run.check":
-		target := firstNonEmptyStr(strField(params, "target_block_id", "item_id", "step_id"), strField(payload, "_target_id"))
-		if target == "" {
-			return nil, fmt.Errorf("[INVALID_ARGS] run.check requires step_id, item_id, or target_block_id")
+		modID, modData, err := r.resolveRunModuleID("checklist",
+			strField(params, "module_id"),
+			strField(params, "block_id"),
+			strField(params, "target_block_id"),
+			strField(params, "step_id"),
+			strField(payload, "_target_id"),
+		)
+		if err != nil {
+			return nil, err
 		}
-		checked, _ := boolField(params, "checked", "done")
-		payload["_target_block_id"] = target
-		payload["checked"] = checked
-		summary := fmt.Sprintf("Check %s (checked=%v)", target, checked)
+		itemID := strField(params, "item_id")
+		if modID == "" && itemID != "" {
+			modID, modData, err = r.resolveChecklistByItemID(itemID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if itemID == "" {
+			if idx, hasIdx := intField(params, "item_index", "index"); hasIdx && modData != nil {
+				if items, ok := modData["items"].([]any); ok {
+					if idx < 0 || idx >= len(items) {
+						return nil, fmt.Errorf("[NOT_FOUND] checklist %q item_index %d out of range (0..%d) | hint: call read(\"run://active\") to inspect checklist items", modID, idx, max(0, len(items)-1))
+					}
+					if im, ok := items[idx].(map[string]any); ok {
+						itemID = strings.TrimSpace(fmt.Sprint(im["id"]))
+					}
+				}
+			}
+		}
+		if modID == "" || itemID == "" {
+			return nil, fmt.Errorf("[INVALID_ARGS] run.check requires module_id (or step_id) and item_id (or item_index) | hint: call read(\"run://active\") to inspect checklist module_id and items")
+		}
+		done := true
+		if b, ok := boolField(params, "done", "checked"); ok {
+			done = b
+		}
+		payload["_target_block_id"] = modID
+		payload["module_id"] = modID
+		payload["item_id"] = itemID
+		payload["done"] = done
+		payload["checked"] = done
+		summary := fmt.Sprintf("Check %s/%s (done=%v)", modID, itemID, done)
 		return &host.WorkspaceEditPrepared{
 			Action:      action,
 			Target:      u.Raw,
@@ -526,12 +842,37 @@ func (r *runAdapter) Prepare(_ context.Context, action string, u host.ParsedURI,
 		}, nil
 
 	case "run.actual":
-		target := firstNonEmptyStr(strField(params, "target_block_id", "module_id", "step_id"), strField(payload, "_target_id"))
-		if target == "" {
-			return nil, fmt.Errorf("[INVALID_ARGS] run.actual requires module_id or target_block_id")
+		modID, _, err := r.resolveRunModuleID("param_table",
+			strField(params, "module_id"),
+			strField(params, "block_id"),
+			strField(params, "target_block_id"),
+			strField(params, "step_id"),
+			strField(payload, "_target_id"),
+		)
+		if err != nil {
+			return nil, err
 		}
-		payload["_target_block_id"] = target
-		summary := fmt.Sprintf("Record actual value on %s", target)
+		key := strField(params, "key", "param", "name")
+		var actual any
+		hasActual := false
+		for _, k := range []string{"actual", "actual_value", "value"} {
+			if v, ok := params[k]; ok && v != nil {
+				actual = v
+				hasActual = true
+				break
+			}
+		}
+		if modID == "" || key == "" || !hasActual {
+			return nil, fmt.Errorf("[INVALID_ARGS] run.actual requires module_id, key (or param), and actual (or actual_value) | hint: call read(\"run://active\") to inspect param_tables[].module_id and rows[].key")
+		}
+		payload["_target_block_id"] = modID
+		payload["module_id"] = modID
+		payload["key"] = key
+		payload["actual"] = actual
+		if unit := strField(params, "unit"); unit != "" {
+			payload["unit"] = unit
+		}
+		summary := fmt.Sprintf("Record actual %s=%v on %s", key, actual, modID)
 		return &host.WorkspaceEditPrepared{
 			Action:      action,
 			Target:      u.Raw,
@@ -541,12 +882,38 @@ func (r *runAdapter) Prepare(_ context.Context, action string, u host.ParsedURI,
 		}, nil
 
 	case "run.exclude_wells":
-		plateID := firstNonEmptyStr(strField(params, "plate_id", "target_block_id"), strField(payload, "_target_id"))
-		if plateID == "" {
-			return nil, fmt.Errorf("[INVALID_ARGS] run.exclude_wells requires plate_id")
+		plateID, _, err := r.resolveRunModuleID("plate",
+			strField(params, "plate_id"),
+			strField(params, "module_id"),
+			strField(params, "block_id"),
+			strField(params, "target_block_id"),
+			strField(payload, "_target_id"),
+		)
+		if err != nil {
+			return nil, err
+		}
+		wells := stringSliceField(params, "wells", "well")
+		if plateID == "" || len(wells) == 0 {
+			return nil, fmt.Errorf("[INVALID_ARGS] run.exclude_wells requires plate_id (or module_id) and non-empty wells | hint: call read(\"run://active\") to inspect plates[].plate_id")
+		}
+		excluded := true
+		if b, ok := boolField(params, "excluded"); ok {
+			excluded = b
 		}
 		payload["_target_block_id"] = plateID
-		summary := fmt.Sprintf("Exclude wells %v on plate %s (reason: %s)", params["wells"], plateID, strField(params, "reason"))
+		payload["plate_id"] = plateID
+		payload["module_id"] = plateID
+		payload["wells"] = wells
+		payload["excluded"] = excluded
+		reason := strField(params, "reason", "note")
+		if reason != "" {
+			payload["reason"] = reason
+		}
+		verb := "Exclude"
+		if !excluded {
+			verb = "Restore"
+		}
+		summary := fmt.Sprintf("%s wells %v on plate %s (reason: %s)", verb, wells, plateID, reason)
 		return &host.WorkspaceEditPrepared{
 			Action:      action,
 			Target:      u.Raw,
@@ -556,14 +923,20 @@ func (r *runAdapter) Prepare(_ context.Context, action string, u host.ParsedURI,
 		}, nil
 
 	case "run.unblind":
-		reason := firstNonEmptyStr(strField(params, "reason"), "post-lock unblinding")
-		operator := firstNonEmptyStr(strField(params, "operator"), "researcher")
-		summary := fmt.Sprintf("IRREVERSIBLE: Unblind active experiment run (operator=%s, reason=%s)", operator, reason)
+		reason := firstNonEmptyStr(strField(params, "reason"), "实验锁定后复盘揭盲")
+		operator := firstNonEmptyStr(strField(params, "operator"), "当前实验员")
+		docName := filepath.Base(r.a.p.path())
+		if docName == "" || docName == "." {
+			docName = "当前实验记录"
+		}
+		summary := fmt.Sprintf("解除实验「%s」盲法（操作人：%s）", docName, operator)
+		preview := fmt.Sprintf("将永久解除实验「%s」的盲法保护并写入不可擦除的揭盲审计记录（此操作不可撤销）\n操作人：%s\n揭盲原因：%s",
+			docName, operator, reason)
 		return &host.WorkspaceEditPrepared{
 			Action:          action,
 			Target:          u.Raw,
 			Summary:         summary,
-			DiffPreview:     tx.UnifiedDiff("", summary+"\n", r.a.p.path()),
+			DiffPreview:     preview,
 			AutoApprove:     false,
 			RequireApproval: true,
 			Payload:         payload,
@@ -581,54 +954,106 @@ func (r *runAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 
 	switch prepared.Action {
 	case "run.check":
-		ops := []tx.EditOp{{CommandID: "lab.check", TargetBlockID: target, Args: params}}
+		modID := firstNonEmptyStr(strField(params, "module_id"), target)
+		itemID := strField(params, "item_id")
+		done := true
+		if b, ok := boolField(params, "done", "checked"); ok {
+			done = b
+		}
+		cmdArgs := map[string]any{
+			"module_id": modID,
+			"item_id":   itemID,
+			"done":      done,
+		}
+		if note := strField(params, "note"); note != "" {
+			cmdArgs["note"] = note
+		}
+		ops := []tx.EditOp{{CommandID: "lab.check", TargetBlockID: modID, Args: cmdArgs}}
 		res, err := r.a.CommitEdit(r.a.DiskHash(), fmt.Sprintf("run-check-%d", time.Now().UnixNano()), ops)
 		if err != nil {
 			return nil, err
 		}
-		r.a.notifyWorkspaceMutated("run", target)
+		r.a.notifyWorkspaceMutated("run", modID)
 		return &host.WorkspaceEditResult{
 			OK:          true,
 			Action:      prepared.Action,
 			Target:      prepared.Target,
 			Summary:     prepared.Summary,
-			AffectedIDs: []string{target},
-			Data:        map[string]any{"commit": res},
+			AffectedIDs: []string{modID},
+			Data:        map[string]any{"commit": res, "module_id": modID, "item_id": itemID, "done": done},
 		}, nil
 
 	case "run.actual":
-		ops := []tx.EditOp{{CommandID: "lab.param_actual", TargetBlockID: target, Args: params}}
+		modID := firstNonEmptyStr(strField(params, "module_id"), target)
+		key := strField(params, "key", "param", "name")
+		var actual any
+		for _, k := range []string{"actual", "actual_value", "value"} {
+			if v, ok := params[k]; ok && v != nil {
+				actual = v
+				break
+			}
+		}
+		cmdArgs := map[string]any{
+			"module_id": modID,
+			"key":       key,
+			"actual":    actual,
+		}
+		if unit := strField(params, "unit"); unit != "" {
+			cmdArgs["unit"] = unit
+		}
+		if note := strField(params, "note"); note != "" {
+			cmdArgs["note"] = note
+		}
+		ops := []tx.EditOp{{CommandID: "lab.param_actual", TargetBlockID: modID, Args: cmdArgs}}
 		res, err := r.a.CommitEdit(r.a.DiskHash(), fmt.Sprintf("run-actual-%d", time.Now().UnixNano()), ops)
 		if err != nil {
 			return nil, err
 		}
-		r.a.notifyWorkspaceMutated("run", target)
+		r.a.notifyWorkspaceMutated("run", modID)
 		return &host.WorkspaceEditResult{
 			OK:          true,
 			Action:      prepared.Action,
 			Target:      prepared.Target,
 			Summary:     prepared.Summary,
-			AffectedIDs: []string{target},
-			Data:        map[string]any{"commit": res},
+			AffectedIDs: []string{modID},
+			Data:        map[string]any{"commit": res, "module_id": modID, "key": key, "actual": actual},
 		}, nil
 
 	case "run.exclude_wells":
-		ops := []tx.EditOp{{CommandID: "lab.plate_exclude", TargetBlockID: target, Args: params}}
+		plateID := firstNonEmptyStr(strField(params, "plate_id", "module_id"), target)
+		wells := stringSliceField(params, "wells", "well")
+		excluded := true
+		if b, ok := boolField(params, "excluded"); ok {
+			excluded = b
+		}
+		cmdArgs := map[string]any{
+			"plate_id":  plateID,
+			"module_id": plateID,
+			"wells":     wells,
+			"excluded":  excluded,
+		}
+		if reason := strField(params, "reason", "note"); reason != "" {
+			cmdArgs["reason"] = reason
+		}
+		ops := []tx.EditOp{{CommandID: "lab.plate_exclude", TargetBlockID: plateID, Args: cmdArgs}}
 		res, err := r.a.CommitEdit(r.a.DiskHash(), fmt.Sprintf("run-exclude-%d", time.Now().UnixNano()), ops)
 		if err != nil {
 			return nil, err
 		}
-		r.a.notifyWorkspaceMutated("run", target)
+		r.a.notifyWorkspaceMutated("run", plateID)
 		return &host.WorkspaceEditResult{
 			OK:          true,
 			Action:      prepared.Action,
 			Target:      prepared.Target,
 			Summary:     prepared.Summary,
-			AffectedIDs: []string{target},
-			Data:        map[string]any{"commit": res},
+			AffectedIDs: []string{plateID},
+			Data:        map[string]any{"commit": res, "plate_id": plateID, "wells": wells, "excluded": excluded},
 		}, nil
 
 	case "run.unblind":
+		if r.a.hasUnsavedDraft() {
+			return nil, fmt.Errorf("%w: save editor buffer before unblinding", tx.ErrUnsavedDraft)
+		}
 		note := fmt.Sprintf("UNBLINDED at %s by %s: %s",
 			time.Now().UTC().Format(time.RFC3339),
 			firstNonEmptyStr(strField(params, "operator"), "researcher"),
@@ -636,14 +1061,30 @@ func (r *runAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 		)
 		docPath := r.a.p.path()
 		if docPath != "" {
-			if raw, err := os.ReadFile(docPath); err == nil {
-				next := strings.TrimRight(string(raw), "\n") + "\n\n> [AUDIT] " + note + "\n"
-				if err := os.WriteFile(docPath, []byte(next), 0o644); err != nil {
+			raw, err := os.ReadFile(docPath)
+			if err != nil {
+				return nil, fmt.Errorf("[NOT_FOUND] read active document %q: %w", docPath, err)
+			}
+			next := strings.TrimRight(string(raw), "\n") + "\n\n> [AUDIT] " + note + "\n"
+			if ld := r.a.p.liveDoc(); ld != nil {
+				if err := ld.ApplyEdit(next); err != nil {
 					return nil, err
 				}
-				if r.a.p.OnCommitted != nil {
-					r.a.p.OnCommitted(next)
+				if err := ld.Flush(); err != nil {
+					return nil, err
 				}
+			} else {
+				tmp := docPath + ".unblind.tmp"
+				if err := os.WriteFile(tmp, []byte(next), 0o644); err != nil {
+					return nil, err
+				}
+				if err := os.Rename(tmp, docPath); err != nil {
+					_ = os.Remove(tmp)
+					return nil, err
+				}
+			}
+			if r.a.p.OnCommitted != nil {
+				r.a.p.OnCommitted(next)
 			}
 		}
 		r.a.notifyWorkspaceMutated("run", "unblind")
@@ -764,16 +1205,28 @@ func (v *vaultAdapter) Prepare(_ context.Context, action string, u host.ParsedUR
 
 	rel := strField(payload, "_rel_path")
 	summary := fmt.Sprintf("%s %s", action, rel)
+	diff := tx.UnifiedDiff("", summary+"\n", firstNonEmptyStr(rel, "vault"))
 	requireApproval := false
-	if action == "vault.seal" {
+	switch action {
+	case "vault.seal":
 		requireApproval = true
-		summary = fmt.Sprintf("IRREVERSIBLE: Cryptographically seal %s", rel)
+		docName := firstNonEmptyStr(filepath.Base(rel), rel)
+		signer := firstNonEmptyStr(strField(params, "signer"), "当前实验员")
+		stmt := firstNonEmptyStr(strField(params, "statement"), "实验记录完整性封存")
+		summary = fmt.Sprintf("防篡改封存实验记录「%s」", docName)
+		diff = fmt.Sprintf("将对实验记录「%s」执行加密防篡改封存，封存后无法再修改内容（此操作不可撤销）\n路径：%s\n签署人：%s\n说明：%s",
+			docName, rel, signer, stmt)
+	case "vault.delete":
+		requireApproval = true
+		docName := firstNonEmptyStr(filepath.Base(rel), rel)
+		summary = fmt.Sprintf("删除实验记录「%s」至回收站", docName)
+		diff = fmt.Sprintf("将把实验记录「%s」移入实验库回收站（后续可在回收站中恢复）\n路径：%s", docName, rel)
 	}
 	return &host.WorkspaceEditPrepared{
 		Action:          action,
 		Target:          u.Raw,
 		Summary:         summary,
-		DiffPreview:     tx.UnifiedDiff("", summary+"\n", firstNonEmptyStr(rel, "vault")),
+		DiffPreview:     diff,
 		RequireApproval: requireApproval,
 		Payload:         payload,
 	}, nil
@@ -1053,6 +1506,7 @@ func (u *uiAdapter) Read(_ context.Context, _ host.ParsedURI) (any, error) {
 		vivSel = u.a.headlessSelectedVivariumIDs()
 		pantrySel = u.a.headlessSelectedPantryIDs()
 	}
+	galSel := u.a.headlessSelectedGalleryIDs()
 	selText := ""
 	if u.a.p.ActiveSelection != nil {
 		selText = u.a.p.ActiveSelection()
@@ -1065,6 +1519,7 @@ func (u *uiAdapter) Read(_ context.Context, _ host.ParsedURI) (any, error) {
 		"active_selection":      selText,
 		"selected_vivarium_ids": vivSel,
 		"selected_pantry_ids":   pantrySel,
+		"selected_gallery_ids":  galSel,
 	}, nil
 }
 
@@ -1165,7 +1620,13 @@ func (u *uiAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepar
 		}, nil
 
 	case "ui.set_mode":
-		mode := strings.ToLower(firstNonEmptyStr(strField(params, "mode"), "design"))
+		mode := strings.ToLower(strField(params, "mode"))
+		if mode == "" && strings.HasPrefix(strings.ToLower(targetURI), "ui://mode/") {
+			mode = strings.ToLower(strings.Trim(strings.TrimPrefix(strings.ToLower(targetURI), "ui://mode/"), "/"))
+		}
+		if mode == "" {
+			mode = "design"
+		}
 		if u.a.p.OnAppAction != nil {
 			if err := u.a.p.OnAppAction("mode", mode, params); err != nil {
 				return nil, err
@@ -1297,7 +1758,7 @@ func (c *cfgAdapter) Prepare(_ context.Context, action string, u host.ParsedURI,
 		return nil, fmt.Errorf("[INVALID_ARGS] cfg.set requires value")
 	}
 	if !isAllowedCfgKey(key) {
-		return nil, fmt.Errorf("[INVALID_ARGS] unsupported config key %q", key)
+		return nil, fmt.Errorf("[INVALID_ARGS] unsupported config key %q | hint: valid keys are %s", key, allowedCfgKeysHint)
 	}
 	payload := map[string]any{"key": key, "value": val}
 	cur := readCanonicalConfigMap(c.a.p.vaultRoot())
@@ -1311,6 +1772,8 @@ func (c *cfgAdapter) Prepare(_ context.Context, action string, u host.ParsedURI,
 		Payload:     payload,
 	}, nil
 }
+
+const allowedCfgKeysHint = "default_project_dir, hide_assets_in_tree, assets_collapsed, theme_source, theme_preset, liquid_glass, text_scale, density, reduce_motion, default_open_mode, default_plate_format, default_excess_pct, auto_archive_assets, template_folder, mobile_pull_action, mobile_auto_hide_dock, mobile_edit_toolbar"
 
 func isAllowedCfgKey(k string) bool {
 	switch k {

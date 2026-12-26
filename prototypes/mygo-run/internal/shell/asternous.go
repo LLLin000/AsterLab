@@ -87,16 +87,30 @@ type nousZoomSVGState struct {
 	lightbox kit.DarkroomLightboxState
 }
 
+type nousMediaLightboxState struct {
+	open        bool
+	filePath    string
+	title       string
+	formatBadge string
+	isSVG       bool
+	svgSource   string
+	img         ui.ImageSource
+	loadErr     string
+	lightbox    kit.DarkroomLightboxState
+}
+
 var (
-	nousLiveDocProviders         weakShellMap[func() *vault.LiveDocument]
-	nousReagentLookupProviders   weakShellMap[func() *source.ReagentLookupService]
-	nousWorkspaceURIHandlers     weakShellMap[func(uri string) error]
-	nousZoomSVGHandlers          weakShellMap[func(svgSource string)]
-	nousWorkspaceMutatedHandlers weakShellMap[func(scheme, id string)]
-	nousWorkspaceBridges         weakShellMap[nousadapter.WorkspaceBridge]
-	nousZoomSVGStates            weakShellMap[*nousZoomSVGState]
-	nousPendingSelection         weakShellMap[nousSelectionBinding]
-	nousStoreGenSigs             weakShellMap[*ui.Signal[int]]
+	nousLiveDocProviders          weakShellMap[func() *vault.LiveDocument]
+	nousReagentLookupProviders    weakShellMap[func() *source.ReagentLookupService]
+	nousWorkspaceURIHandlers      weakShellMap[func(uri string) error]
+	nousOpenMediaArtifactHandlers weakShellMap[func(path string) error]
+	nousZoomSVGHandlers           weakShellMap[func(svgSource string)]
+	nousWorkspaceMutatedHandlers  weakShellMap[func(scheme, id string)]
+	nousWorkspaceBridges          weakShellMap[nousadapter.WorkspaceBridge]
+	nousZoomSVGStates             weakShellMap[*nousZoomSVGState]
+	nousMediaLightboxStates       weakShellMap[*nousMediaLightboxState]
+	nousPendingSelection          weakShellMap[nousSelectionBinding]
+	nousStoreGenSigs              weakShellMap[*ui.Signal[int]]
 
 	nousSecretsMu       sync.Mutex
 	nousSecretsFallback = map[string]string{}
@@ -316,6 +330,136 @@ func (s *Shell) CloseNousZoomSVG() {
 		st.source = ""
 		s.Invalidate()
 	}
+}
+
+// SyncNousContext immediately pushes the active tab's file path and ModeLab
+// state to the live AsterNous controller so tab switches and Design↔Run toggles
+// never leave ModeLab or activeDocURI stale.
+func (s *Shell) SyncNousContext() {
+	if s == nil {
+		return
+	}
+	if s.nousStore != nil {
+		s.nousStore.VaultRoot = strings.TrimSpace(s.VaultPathInput)
+	}
+	if s.nousCtrl == nil {
+		return
+	}
+	s.nousCtrl.SyncContext()
+}
+
+// IsMediaArtifactPath classifies a path/URI by file extension into raster/SVG
+// image media vs external document/table media (never opened as .asterml).
+func IsMediaArtifactPath(raw string) (ext string, isImage bool, isMedia bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false, false
+	}
+	if idx := strings.IndexAny(trimmed, "?#"); idx >= 0 {
+		trimmed = trimmed[:idx]
+	}
+	ext = strings.ToLower(filepath.Ext(trimmed))
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg":
+		return ext, true, true
+	case ".pdf", ".html", ".htm", ".csv", ".tsv":
+		return ext, false, true
+	default:
+		return ext, false, false
+	}
+}
+
+// SetNousOpenMediaArtifactHandler registers the host handler invoked when users
+// click eval chart/media artifacts inside AsterNous chat strips.
+func (s *Shell) SetNousOpenMediaArtifactHandler(fn func(path string) error) {
+	nousOpenMediaArtifactHandlers.set(s, fn)
+}
+
+func (s *Shell) ensureNousMediaLightboxState() *nousMediaLightboxState {
+	if st, ok := nousMediaLightboxStates.get(s); ok && st != nil {
+		return st
+	}
+	st := &nousMediaLightboxState{
+		lightbox: kit.DarkroomLightboxState{Zoom: 1.0},
+	}
+	nousMediaLightboxStates.set(s, st)
+	return st
+}
+
+// OpenNousMediaLightbox opens a local image artifact (.png/.jpg/.jpeg/.webp/.gif/.svg)
+// inside AsterLab's native DarkroomLightbox overlay without ever opening it in the .asterml editor.
+func (s *Shell) OpenNousMediaLightbox(absPath string) error {
+	if s == nil {
+		return nil
+	}
+	p := strings.TrimSpace(absPath)
+	if p == "" {
+		return fmt.Errorf("媒体文件路径为空")
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return fmt.Errorf("无法读取媒体文件 %s：%w", filepath.Base(p), err)
+	}
+	ext := strings.ToLower(filepath.Ext(p))
+	st := s.ensureNousMediaLightboxState()
+	st.filePath = p
+	st.title = filepath.Base(p)
+	st.formatBadge = strings.ToUpper(strings.TrimPrefix(ext, "."))
+	st.lightbox = kit.DarkroomLightboxState{Zoom: 1.0}
+	st.loadErr = ""
+	st.img = nil
+	st.svgSource = ""
+	if ext == ".svg" {
+		st.isSVG = true
+		st.svgSource = string(raw)
+	} else {
+		st.isSVG = false
+		img, dErr := ui.DecodeImage(raw)
+		if dErr != nil {
+			st.loadErr = dErr.Error()
+		} else {
+			st.img = img
+		}
+	}
+	st.open = true
+	s.Invalidate()
+	return nil
+}
+
+// CloseNousMediaLightbox closes the built-in media artifact lightbox.
+func (s *Shell) CloseNousMediaLightbox() {
+	if s == nil {
+		return
+	}
+	if st, ok := nousMediaLightboxStates.get(s); ok && st != nil {
+		st.open = false
+		st.filePath = ""
+		st.svgSource = ""
+		st.img = nil
+		st.loadErr = ""
+		s.Invalidate()
+	}
+}
+
+// IsNousMediaLightboxOpen reports whether the native media artifact lightbox is currently open.
+func (s *Shell) IsNousMediaLightboxOpen() bool {
+	if s == nil {
+		return false
+	}
+	st, ok := nousMediaLightboxStates.get(s)
+	return ok && st != nil && st.open
+}
+
+// NousMediaLightboxPath returns the file path currently shown in the native media lightbox.
+func (s *Shell) NousMediaLightboxPath() string {
+	if s == nil {
+		return ""
+	}
+	st, ok := nousMediaLightboxStates.get(s)
+	if !ok || st == nil || !st.open {
+		return ""
+	}
+	return st.filePath
 }
 
 // SetNousWorkspaceMutatedHandler registers the host callback invoked after
@@ -729,6 +873,7 @@ func (s *Shell) applyBenchTimerPlanAction(action, id string, seconds int, title 
 	} else if bt.Title == "" && trimmedTitle != "" {
 		bt.Title = trimmedTitle
 	}
+	act := strings.ToLower(strings.TrimSpace(action))
 	if len(steps) > 0 {
 		converted := make([]BenchTimerStep, len(steps))
 		for i, st := range steps {
@@ -744,8 +889,11 @@ func (s *Shell) applyBenchTimerPlanAction(action, id string, seconds int, title 
 		if seconds <= 0 && converted[0].DurationSec > 0 {
 			seconds = converted[0].DurationSec
 		}
+	} else if act == "start" || (act == "reset" && seconds > 0) {
+		bt.Steps = nil
+		bt.ActiveStepIdx = 0
 	}
-	switch strings.ToLower(strings.TrimSpace(action)) {
+	switch act {
 	case "start":
 		if seconds > 0 {
 			bt.TotalSec = seconds
@@ -1079,15 +1227,31 @@ func (s *Shell) applyNousAppAction(act, rawTarget, lowerTarget string, props map
 		}
 	case "mode":
 		if tab := s.ActiveTab(); tab != nil {
-			switch lowerTarget {
+			modeTarget := lowerTarget
+			if strings.HasPrefix(modeTarget, "ui://mode/") {
+				modeTarget = strings.Trim(strings.TrimPrefix(modeTarget, "ui://mode/"), "/")
+			}
+			var nextMode ViewMode
+			matched := true
+			switch modeTarget {
 			case "run", "lab":
-				tab.Mode = ModeLab
+				nextMode = ModeLab
 			case "design", "edit":
-				tab.Mode = ModeEdit
+				nextMode = ModeEdit
 			case "review":
-				tab.Mode = ModeReview
+				nextMode = ModeReview
 			case "source":
-				tab.Mode = ModeSource
+				nextMode = ModeSource
+			default:
+				matched = false
+			}
+			if matched {
+				if tab.Kind == TabFile {
+					s.SetActiveTabMode(nextMode)
+				} else {
+					tab.Mode = nextMode
+					s.SyncNousContext()
+				}
 			}
 		}
 	case "prefill_new":
@@ -1210,6 +1374,7 @@ func (s *Shell) ensureNousStoreRef() *nousui.ChatStore {
 	}
 	s.nousStore.RootOverlayMounted = true
 	s.nousStore.OnRequestCloseHostSettings = s.CloseSettings
+	s.nousStore.VaultRoot = strings.TrimSpace(s.VaultPathInput)
 	return s.nousStore
 }
 
@@ -1358,6 +1523,82 @@ func (s *Shell) onNousZoomSVG(svgSource string) {
 	s.OpenNousZoomSVG(svgSource)
 }
 
+func (s *Shell) resolveLocalMediaPath(rawPath string) string {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(trimmed), "file://") {
+		if u, err := url.Parse(trimmed); err == nil {
+			p := u.Path
+			if dec, dErr := url.PathUnescape(p); dErr == nil {
+				p = dec
+			}
+			// On Windows file:///C:/... leaves a leading slash before drive letter.
+			if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+				p = p[1:]
+			}
+			trimmed = filepath.FromSlash(p)
+		}
+	} else if strings.HasPrefix(strings.ToLower(trimmed), "vault://") {
+		rel := strings.TrimPrefix(trimmed, "vault://")
+		rel = strings.TrimLeft(rel, "/")
+		if idx := strings.IndexAny(rel, "?#"); idx >= 0 {
+			rel = rel[:idx]
+		}
+		if dec, dErr := url.PathUnescape(rel); dErr == nil {
+			rel = dec
+		}
+		if vp := strings.TrimSpace(s.VaultPathInput); vp != "" {
+			trimmed = filepath.Join(vp, filepath.FromSlash(filepath.Clean(rel)))
+		} else {
+			trimmed = filepath.FromSlash(filepath.Clean(rel))
+		}
+	} else if !filepath.IsAbs(trimmed) {
+		if vp := strings.TrimSpace(s.VaultPathInput); vp != "" {
+			trimmed = filepath.Join(vp, filepath.FromSlash(trimmed))
+		}
+	}
+	return filepath.Clean(trimmed)
+}
+
+// OpenMediaArtifact opens a media artifact (.png/.jpg/.webp/.gif/.svg in native
+// DarkroomLightbox, or .pdf/.html/.csv/.tsv via OS opener), NEVER in the .asterml editor.
+func (s *Shell) OpenMediaArtifact(rawPath string) error {
+	if s == nil {
+		return nil
+	}
+	p := strings.TrimSpace(rawPath)
+	if p == "" {
+		return fmt.Errorf("媒体文件路径为空")
+	}
+	if fn, ok := nousOpenMediaArtifactHandlers.get(s); ok && fn != nil {
+		return fn(p)
+	}
+	absPath := s.resolveLocalMediaPath(p)
+	_, isImg, isMedia := IsMediaArtifactPath(absPath)
+	if isImg {
+		return s.OpenNousMediaLightbox(absPath)
+	}
+	if isMedia {
+		if _, err := os.Stat(absPath); err != nil {
+			return fmt.Errorf("未找到媒体文件：%s", filepath.Base(absPath))
+		}
+		return mygo.Shell.OpenPath(absPath)
+	}
+	return s.HandleWorkspaceURI(p)
+}
+
+func (s *Shell) onNousOpenMediaArtifact(rawPath string) {
+	if s == nil || strings.TrimSpace(rawPath) == "" {
+		return
+	}
+	if err := s.OpenMediaArtifact(rawPath); err != nil {
+		s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+		s.Invalidate()
+	}
+}
+
 func (s *Shell) nousActionHost() host.WorkspaceActionHost {
 	if s == nil {
 		return nil
@@ -1476,10 +1717,11 @@ func (s *Shell) nousChatCallbacks(ctrl *nousadapter.LiveController) nousui.ChatC
 			ctrl.Send(prompt)
 			s.clearNousPendingSelection()
 		},
-		OnSteer:        ctrl.Steer,
-		OnStop:         ctrl.Cancel,
-		OnApprove:      ctrl.Approve,
-		OnOpenCitation: s.onNousOpenCitation,
+		OnSteer:             ctrl.Steer,
+		OnStop:              ctrl.Cancel,
+		OnApprove:           ctrl.Approve,
+		OnOpenCitation:      s.onNousOpenCitation,
+		OnOpenMediaArtifact: s.onNousOpenMediaArtifact,
 		OnSelectModel: func(modelID string) {
 			st := nousui.ApplyModelPreset(s.ensureNousStore().Settings.Peek(), modelID)
 			_ = ctrl.SaveSettings(st)
@@ -1492,6 +1734,13 @@ func (s *Shell) nousChatCallbacks(ctrl *nousadapter.LiveController) nousui.ChatC
 			if err := ctrl.InsertAsterML(aml); err != nil {
 				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
 			}
+		},
+		OnInsertAsterMLChecked: func(aml string) bool {
+			if err := ctrl.InsertAsterML(aml); err != nil {
+				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
+				return false
+			}
+			return true
 		},
 		OnZoomSVG: s.onNousZoomSVG,
 		OnAct:     s.onNousAct,
@@ -1625,7 +1874,8 @@ func (s *Shell) nousRootChatCallbacks() nousui.ChatCallbacks {
 				s.nousCtrl.Approve(id, ok)
 			}
 		},
-		OnOpenCitation: s.onNousOpenCitation,
+		OnOpenCitation:      s.onNousOpenCitation,
+		OnOpenMediaArtifact: s.onNousOpenMediaArtifact,
 		OnSelectModel: func(modelID string) {
 			ctrl := s.ensureNous()
 			st := nousui.ApplyModelPreset(s.ensureNousStore().Settings.Peek(), modelID)
@@ -1642,10 +1892,133 @@ func (s *Shell) nousRootChatCallbacks() nousui.ChatCallbacks {
 				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
 			}
 		},
+		OnInsertAsterMLChecked: func(aml string) bool {
+			if err := s.ensureNous().InsertAsterML(aml); err != nil {
+				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
+				return false
+			}
+			return true
+		},
 		OnZoomSVG: s.onNousZoomSVG,
 		OnAct:     s.onNousAct,
 		StaticOrb: s.nousStaticOrb,
 	}
+}
+
+func (s *Shell) renderNousMediaLightbox() {
+	st, ok := nousMediaLightboxStates.get(s)
+	if !ok || st == nil || !st.open || strings.TrimSpace(st.filePath) == "" {
+		return
+	}
+	c := ui.Current()
+	if c == nil {
+		return
+	}
+	tok := ui.Untrack(func() theme.Tokens { return theme.GetTokens(c.Theme()) })
+	filePath := st.filePath
+	kit.DarkroomLightbox(tok, &st.open, &st.lightbox, kit.DarkroomLightboxProps{
+		Key:         "nous-chat-media-lightbox",
+		Title:       firstNonEmptyStr(st.title, filepath.Base(filePath), "实验图表预览"),
+		FormatBadge: firstNonEmptyStr(st.formatBadge, "IMG"),
+		Actions: []kit.DarkroomLightboxAction{
+			{
+				Label: "系统打开",
+				Icon:  lucide.ExternalLink(),
+				OnClick: func() {
+					if err := mygo.Shell.OpenPath(filePath); err != nil {
+						s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "无法使用系统应用打开：" + err.Error()})
+						s.Invalidate()
+					}
+				},
+			},
+		},
+		RenderImage: func(zoom float32) {
+			if zoom <= 0 {
+				zoom = 1.0
+			}
+			sz := c.Size().Peek()
+			baseW := float32(640)
+			baseH := float32(420)
+			if sz.Width > 0 {
+				baseW = min(float32(900), max(float32(320), sz.Width*0.76))
+			}
+			if sz.Height > 0 {
+				baseH = min(float32(580), max(float32(240), sz.Height*0.66))
+			}
+			if st.isSVG {
+				parsed, err := ui.ParseSVG([]byte(st.svgSource))
+				if err != nil {
+					ui.Row().Style(
+						style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(tok.DarkroomSurface),
+						style.BorderWidth(1),
+						style.BorderColor(tok.Danger),
+					).Children(func() {
+						ui.Text("矢量图预览失败：" + err.Error()).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(tok.DangerText),
+						)
+					})
+					return
+				}
+				ui.Row().Style(
+					style.Justify(style.Center),
+					style.Align(style.Center),
+					style.Padding(float32(tok.Spacing16)),
+					style.Radius(float32(tok.PanelRadius)),
+					style.Background(tok.DarkroomSurface),
+					style.BorderWidth(1),
+					style.BorderColor(tok.DarkroomBorder),
+					style.Overflow(style.Clip),
+				).Children(func() {
+					ui.Image(parsed).Fit(ui.Contain).Style(
+						style.Width(baseW * zoom),
+						style.Height(baseH * zoom),
+					)
+				})
+				return
+			}
+			if st.loadErr != "" || st.img == nil {
+				msg := st.loadErr
+				if msg == "" {
+					msg = "图片解码失败"
+				}
+				ui.Row().Style(
+					style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(tok.DarkroomSurface),
+					style.BorderWidth(1),
+					style.BorderColor(tok.Danger),
+				).Children(func() {
+					ui.Text("图像预览失败：" + msg).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.DangerText),
+					)
+				})
+				return
+			}
+			img := st.img
+			ui.Row().Style(
+				style.Justify(style.Center),
+				style.Align(style.Center),
+				style.Padding(float32(tok.Spacing12)),
+				style.Radius(float32(tok.PanelRadius)),
+				style.Background(tok.DarkroomSurface),
+				style.BorderWidth(1),
+				style.BorderColor(tok.DarkroomBorder),
+				style.Overflow(style.Clip),
+			).Children(func() {
+				ui.Image(func() ui.ImageSource { return img }).Fit(ui.Contain).Style(
+					style.Width(baseW * zoom),
+					style.Height(baseH * zoom),
+				)
+			})
+		},
+		OnClose: func() {
+			s.CloseNousMediaLightbox()
+		},
+	})
 }
 
 func (s *Shell) renderNousZoomSVGLightbox() {
@@ -1742,6 +2115,7 @@ func (s *Shell) renderNousRootOverlays() {
 		nousui.RenderRootOverlays(store, s.nousRootChatCallbacks())
 	})
 	s.renderNousZoomSVGLightbox()
+	s.renderNousMediaLightbox()
 }
 
 func (s *Shell) renderFloatingAsterNous() {

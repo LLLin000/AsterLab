@@ -965,6 +965,13 @@ func (a *app) openVaultIntentInActivePane(intent shell.OpenExperimentIntent) {
 	if a.shell == nil || relPath == "" {
 		return
 	}
+	if _, _, isMedia := shell.IsMediaArtifactPath(relPath); isMedia {
+		if err := a.handleOpenMediaArtifact(relPath); err != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+			a.invalidateUI()
+		}
+		return
+	}
 	a.shell.EnsureTabs()
 	paneID := a.shell.ActivePaneID
 	title := intent.Title
@@ -2666,6 +2673,7 @@ func (a *app) wireHomeAndWorkbenchCallbacks() {
 		a.openWorkbench(toolID, subTarget)
 	}
 	a.shell.SetNousWorkspaceURIHandler(a.handleWorkspaceURI)
+	a.shell.SetNousOpenMediaArtifactHandler(a.handleOpenMediaArtifact)
 	a.shell.SetNousWorkspaceMutatedHandler(func(scheme, _ string) {
 		a.notifyDomainMutated(scheme)
 	})
@@ -4544,47 +4552,138 @@ func (a *app) handleNousCommitted(newSource string) {
 	if a == nil || a.shell == nil || a.docStore == nil {
 		return
 	}
+	a.postUI(func() {
+		a.applyNousCommittedOnUI(newSource)
+	})
+}
+
+func (a *app) applyNousCommittedOnUI(newSource string) {
+	if a == nil || a.shell == nil || a.docStore == nil {
+		return
+	}
 	rel := a.activeDocRelPath()
-	if rel == "" {
-		return
-	}
-	modeLab, sealed := a.isPathInModeLabOrLocked(rel)
-	if sealed || modeLab {
-		return
-	}
-	ld, err := a.docStore.Open(rel)
-	if err != nil {
-		return
-	}
-	reloaded, _ := ld.ReloadIfExternalChanged()
-	if !reloaded && ld.Source != newSource {
-		if a.vault != nil {
-			_ = a.vault.RecordSnapshot(rel, ld.Source, false)
+	if rel != "" {
+		_, sealed := a.isPathInModeLabOrLocked(rel)
+		if !sealed {
+			if ld, err := a.docStore.Open(rel); err == nil && ld != nil {
+				reloaded, _ := ld.ReloadIfExternalChanged()
+				if !reloaded && newSource != "" && ld.Source != newSource {
+					if a.vault != nil {
+						_ = a.vault.RecordSnapshot(rel, ld.Source, false)
+					}
+					if err := ld.ApplyEdit(newSource); err != nil {
+						a.syncErr = fmt.Sprintf("AI 编辑同步失败：%v", err)
+						return
+					}
+					_ = ld.Flush()
+				}
+				if a.vault != nil {
+					ld.NotifySaved(a.vault, false)
+				}
+				if a.vaultIndex != nil {
+					a.vaultIndex.UpsertSource(rel, ld.Source)
+				}
+				a.resetLiveDraftCachesForFile(rel)
+				for key, v := range a.liveViews {
+					if strings.HasSuffix(key, "|"+rel) && v != nil {
+						v.Doc = ld.Parsed
+						v.SyncDocEngineSource(ld.Source)
+						v.Invalidate()
+					}
+				}
+				a.lastCompanionKey = ""
+				a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
+			}
 		}
-		if err := ld.ApplyEdit(newSource); err != nil {
-			a.syncErr = fmt.Sprintf("AI 编辑同步失败：%v", err)
+	}
+	// Also refresh any non-active open split-pane liveViews whose underlying file
+	// was updated on disk by an AI edit/run commit.
+	a.refreshOtherOpenLiveViews(rel)
+	a.refreshVaultTreeAndCalendar()
+	a.invalidateUI()
+}
+
+// refreshLiveDocViewsAfterExternalMutation reloads open LiveDocuments and
+// liveViews (including ModeLab / Run views and split panes) on the UI thread.
+func (a *app) refreshLiveDocViewsAfterExternalMutation(relHint string) {
+	if a == nil || a.docStore == nil {
+		return
+	}
+	activeRel := a.activeDocRelPath()
+	seen := map[string]bool{}
+	refreshOne := func(rel string) {
+		rel = strings.TrimSpace(rel)
+		if rel == "" || seen[rel] {
 			return
 		}
-		_ = ld.Flush()
-	}
-	if a.vault != nil {
-		ld.NotifySaved(a.vault, false)
-	}
-	if a.vaultIndex != nil {
-		a.vaultIndex.UpsertSource(rel, ld.Source)
-	}
-	a.resetLiveDraftCachesForFile(rel)
-	for key, v := range a.liveViews {
-		if strings.HasSuffix(key, "|"+rel) && v != nil {
-			v.Doc = ld.Parsed
-			v.SyncDocEngineSource(ld.Source)
-			v.Invalidate()
+		seen[rel] = true
+		_, sealed := a.isPathInModeLabOrLocked(rel)
+		if sealed {
+			return
+		}
+		ld, err := a.docStore.Open(rel)
+		if err != nil || ld == nil {
+			return
+		}
+		_, _ = ld.ReloadIfExternalChanged()
+		if a.vaultIndex != nil {
+			a.vaultIndex.UpsertSource(rel, ld.Source)
+		}
+		a.resetLiveDraftCachesForFile(rel)
+		for key, v := range a.liveViews {
+			if strings.HasSuffix(key, "|"+rel) && v != nil {
+				v.Doc = ld.Parsed
+				v.SyncDocEngineSource(ld.Source)
+				v.Invalidate()
+			}
+		}
+		if rel == activeRel {
+			a.lastCompanionKey = ""
+			a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
 		}
 	}
-	a.lastCompanionKey = ""
-	a.refreshVaultTreeAndCalendar()
-	a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
-	a.invalidateUI()
+	refreshOne(relHint)
+	refreshOne(activeRel)
+	for key := range a.liveViews {
+		if idx := strings.IndexByte(key, '|'); idx >= 0 && idx+1 < len(key) {
+			refreshOne(key[idx+1:])
+		}
+	}
+}
+
+func (a *app) refreshOtherOpenLiveViews(skipRel string) {
+	if a == nil || a.docStore == nil {
+		return
+	}
+	seen := map[string]bool{skipRel: true}
+	for key := range a.liveViews {
+		idx := strings.IndexByte(key, '|')
+		if idx < 0 || idx+1 >= len(key) {
+			continue
+		}
+		otherRel := key[idx+1:]
+		if otherRel == "" || seen[otherRel] {
+			continue
+		}
+		seen[otherRel] = true
+		ld, err := a.docStore.Open(otherRel)
+		if err != nil || ld == nil {
+			continue
+		}
+		if reloaded, _ := ld.ReloadIfExternalChanged(); reloaded {
+			if a.vaultIndex != nil {
+				a.vaultIndex.UpsertSource(otherRel, ld.Source)
+			}
+			a.resetLiveDraftCachesForFile(otherRel)
+			for k2, v := range a.liveViews {
+				if strings.HasSuffix(k2, "|"+otherRel) && v != nil {
+					v.Doc = ld.Parsed
+					v.SyncDocEngineSource(ld.Source)
+					v.Invalidate()
+				}
+			}
+		}
+	}
 }
 
 func (a *app) renderNousInsertApprovalDialog() {

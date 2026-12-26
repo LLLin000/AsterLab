@@ -213,6 +213,43 @@ func isASCIIString(s string) bool {
 	return true
 }
 
+const (
+	supportedPantryItemFilters = "status, location, zone, catalog_no, lot_no, item_type, type, sample_kind, box_id, expires_on, remaining_qty, qty, exhausted"
+	supportedPantryBoxFilters  = "zone_key, zone, kind"
+	supportedPantrySortFields  = "id, name, status, expires_on, remaining_qty, qty"
+)
+
+func validatePantryItemFilters(u host.ParsedURI) error {
+	for k := range u.Filters {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "status", "location", "zone", "catalog_no", "catalog_number", "catalog",
+			"lot_no", "lot_number", "lot", "item_type", "type", "sample_kind",
+			"box_id", "expires_on", "remaining_qty", "qty", "exhausted":
+		default:
+			return fmt.Errorf("[INVALID_FILTER] unsupported pantry filter %q | hint: supported filters are %s", k, supportedPantryItemFilters)
+		}
+	}
+	for _, sp := range u.Sort {
+		switch strings.ToLower(strings.TrimSpace(sp.Field)) {
+		case "", "id", "name", "status", "expires_on", "remaining_qty", "qty":
+		default:
+			return fmt.Errorf("[INVALID_FILTER] unsupported pantry sort field %q | hint: supported sort fields are %s", sp.Field, supportedPantrySortFields)
+		}
+	}
+	return nil
+}
+
+func validatePantryBoxFilters(u host.ParsedURI) error {
+	for k := range u.Filters {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "zone_key", "zone", "kind":
+		default:
+			return fmt.Errorf("[INVALID_FILTER] unsupported pantry box filter %q | hint: supported filters are %s", k, supportedPantryBoxFilters)
+		}
+	}
+	return nil
+}
+
 func matchPantryItemFilters(it runs.PantryItem, meta tools.PantryItemMeta, u host.ParsedURI, qLower string, qASCII bool, qHasSpace bool) bool {
 	status := ""
 	statusComputed := false
@@ -270,6 +307,8 @@ func matchPantryItemFilters(it runs.PantryItem, meta tools.PantryItemMeta, u hos
 			if !host.MatchFilter(it.Exhausted, expr) {
 				return false
 			}
+		default:
+			return false
 		}
 	}
 
@@ -369,12 +408,18 @@ func (p *pantryAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 			}
 			return nil, fmt.Errorf("[NOT_FOUND] pantry box %q not found", u.ID)
 		default:
+			if err := validatePantryBoxFilters(u); err != nil {
+				return nil, err
+			}
 			filtered := make([]tools.PantryBox, 0, len(boxes))
 			for _, bx := range boxes {
 				if u.Query != "" && !strings.Contains(strings.ToLower(bx.ID+" "+bx.Name+" "+bx.ZoneKey+" "+bx.ShelfPos), strings.ToLower(u.Query)) {
 					continue
 				}
 				if expr, ok := u.Filters["zone_key"]; ok && !host.MatchStringFilter(bx.ZoneKey, expr) {
+					continue
+				}
+				if expr, ok := u.Filters["zone"]; ok && !host.MatchStringFilter(bx.ZoneKey, expr) {
 					continue
 				}
 				if expr, ok := u.Filters["kind"]; ok && !host.MatchStringFilter(string(bx.Kind), expr) {
@@ -448,6 +493,9 @@ func (p *pantryAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 		return map[string]any{"engine": "asterlab-live", "total": len(matched), "items": matched}, nil
 
 	default:
+		if err := validatePantryItemFilters(u); err != nil {
+			return nil, err
+		}
 		qLower := strings.ToLower(strings.TrimSpace(u.Query))
 		qASCII := isASCIIString(qLower)
 		qHasSpace := strings.ContainsRune(qLower, ' ')
@@ -710,8 +758,38 @@ func (p *pantryAdapter) Prepare(_ context.Context, action string, u host.ParsedU
 		if len(ids) == 0 {
 			return nil, fmt.Errorf("[INVALID_ARGS] pantry.delete requires target item id(s)")
 		}
-		summary = fmt.Sprintf("Delete %d pantry item(s)", len(ids))
-		oldStr = strings.Join(ids, "\n") + "\n"
+		items, metaMap, _, _ := p.loadAll()
+		var names []string
+		var lines []string
+		for _, id := range ids {
+			if _, cur, ok := findPantryItemIdx(items, id); ok {
+				label := firstNonEmptyStr(cur.Name, cur.LabelCode, id)
+				names = append(names, label)
+				m := metaMap[cur.ID]
+				detail := label
+				if cur.Location != "" {
+					detail += "（位置：" + cur.Location + "）"
+				}
+				if m.RemainingQty > 0 {
+					detail += fmt.Sprintf(" · 余量 %g %s", m.RemainingQty, firstNonEmptyStr(m.QtyUnit, "mL"))
+				}
+				lines = append(lines, "• "+detail)
+			} else {
+				names = append(names, id)
+				lines = append(lines, "• "+id)
+			}
+		}
+		summary = fmt.Sprintf("永久删除 %d 项试剂库存：%s", len(ids), strings.Join(names, "、"))
+		preview := fmt.Sprintf("将永久删除以下 %d 项试剂库存记录（删除后无法恢复）：\n%s", len(ids), strings.Join(lines, "\n"))
+		return &host.WorkspaceEditPrepared{
+			Action:          action,
+			Target:          u.Raw,
+			Summary:         summary,
+			DiffPreview:     preview,
+			AutoApprove:     false,
+			RequireApproval: true,
+			Payload:         payload,
+		}, nil
 
 	case "pantry.dispense":
 		if len(ids) == 0 {
@@ -728,7 +806,11 @@ func (p *pantryAdapter) Prepare(_ context.Context, action string, u host.ParsedU
 		if len(ids) == 0 {
 			return nil, fmt.Errorf("[INVALID_ARGS] pantry.discard requires target item id(s)")
 		}
-		summary = fmt.Sprintf("Discard %d pantry item(s)", len(ids))
+		if q, hasQ := floatField(params, "qty", "amount"); hasQ && q > 0 {
+			summary = fmt.Sprintf("报废 %d 项试剂库存（各 %g %s）", len(ids), q, strField(params, "unit"))
+		} else {
+			summary = fmt.Sprintf("报废清理 %d 项试剂库存", len(ids))
+		}
 		newStr = summary + "\n"
 
 	case "pantry.relocate":
@@ -812,8 +894,31 @@ func (p *pantryAdapter) Prepare(_ context.Context, action string, u host.ParsedU
 		if boxID == "" {
 			return nil, fmt.Errorf("[INVALID_ARGS] pantry.box_delete requires box_id")
 		}
-		summary = fmt.Sprintf("Delete pantry box %s", boxID)
-		oldStr = boxID + "\n"
+		boxLabel := boxID
+		zoneLabel := ""
+		if _, _, boxes, err := p.loadAll(); err == nil {
+			for _, cur := range boxes {
+				if cur.ID == boxID || strings.EqualFold(cur.Name, boxID) {
+					boxLabel = firstNonEmptyStr(cur.Name, cur.ID)
+					zoneLabel = cur.ZoneKey
+					break
+				}
+			}
+		}
+		summary = fmt.Sprintf("删除冻存盒「%s」", boxLabel)
+		preview := fmt.Sprintf("将永久删除冻存盒「%s」（删除后盒内槽位绑定将解除，不可恢复）", boxLabel)
+		if zoneLabel != "" {
+			preview += fmt.Sprintf("\n温区位置：%s", zoneLabel)
+		}
+		return &host.WorkspaceEditPrepared{
+			Action:          action,
+			Target:          u.Raw,
+			Summary:         summary,
+			DiffPreview:     preview,
+			AutoApprove:     false,
+			RequireApproval: true,
+			Payload:         payload,
+		}, nil
 
 	case "pantry.place_slots":
 		boxID := firstNonEmptyStr(strField(payload, "_box_id"), strField(params, "box_id"))
@@ -1043,9 +1148,20 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 		qty, _ := floatField(params, "qty", "delta", "amount")
 		unit := strField(params, "unit")
 		op := strField(params, "operator")
+		resolvedID := ids[0]
+		var remQty float64
+		var remUnit string
 		if p.a.p.Bridge != nil {
 			if err := p.a.p.Bridge.DispensePantryItem(ids[0], qty, unit, op); err != nil {
 				return nil, err
+			}
+			if items, metaMap, _, lErr := p.loadAll(); lErr == nil {
+				if _, cur, ok := findPantryItemIdx(items, ids[0]); ok {
+					resolvedID = cur.ID
+					m := metaMap[cur.ID]
+					remQty = m.RemainingQty
+					remUnit = firstNonEmptyStr(m.QtyUnit, unit, "mL")
+				}
 			}
 		} else {
 			cur, curMeta, ok, err := lookupCanonicalPantryItemAndMeta(p.a.p.vaultRoot(), ids[0])
@@ -1055,13 +1171,15 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 			if !ok {
 				return nil, fmt.Errorf("[NOT_FOUND] pantry item %q not found", ids[0])
 			}
+			resolvedID = cur.ID
 			m := clonePantryItemMeta(curMeta)
 			targetUnit := firstNonEmptyStr(m.QtyUnit, unit, "mL")
 			srcUnit := firstNonEmptyStr(unit, targetUnit)
-			deduct := qty
-			if conv, cErr := tools.ConvertQuantityUnit(qty, srcUnit, targetUnit); cErr == nil {
-				deduct = conv
+			conv, cErr := tools.ConvertQuantityUnit(qty, srcUnit, targetUnit)
+			if cErr != nil {
+				return nil, fmt.Errorf("[UNIT_MISMATCH] cannot dispense %g %s from stock in %s (%v) | hint: use a unit dimensionally compatible with %s", qty, srcUnit, targetUnit, cErr, targetUnit)
 			}
+			deduct := conv
 			m.QtyUnit = targetUnit
 			delta := -deduct
 			clamped := false
@@ -1097,22 +1215,84 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 			}); err != nil {
 				return nil, err
 			}
+			remQty = m.RemainingQty
+			remUnit = m.QtyUnit
 		}
-		p.a.notifyWorkspaceMutated("pantry", ids[0])
+		p.a.notifyWorkspaceMutated("pantry", resolvedID)
 		return &host.WorkspaceEditResult{
 			OK:          true,
 			Action:      prepared.Action,
 			Target:      prepared.Target,
-			Summary:     fmt.Sprintf("Dispensed %g %s from %s", qty, unit, ids[0]),
-			AffectedIDs: []string{ids[0]},
+			Summary:     fmt.Sprintf("Dispensed %g %s from %s (remaining %g %s)", qty, firstNonEmptyStr(unit, remUnit), resolvedID, remQty, remUnit),
+			AffectedIDs: []string{resolvedID},
+			Data: map[string]any{
+				"item_id":       resolvedID,
+				"remaining_qty": remQty,
+				"qty_unit":      remUnit,
+			},
 		}, nil
 
 	case "pantry.discard":
 		op := strField(params, "operator")
+		reason := firstNonEmptyStr(strField(params, "reason"), "报废清理")
+		partQty, hasPartQty := floatField(params, "qty", "amount")
+		if hasPartQty && partQty <= 0 {
+			return nil, fmt.Errorf("[INVALID_ARGS] pantry.discard qty must be positive | hint: omit qty to discard all remaining stock")
+		}
+		discUnit := strField(params, "unit")
 		if p.a.p.Bridge != nil {
-			for _, id := range ids {
-				if err := p.a.p.Bridge.DiscardPantryItem(id, op); err != nil {
+			if !hasPartQty {
+				for _, id := range ids {
+					if err := p.a.p.Bridge.DiscardPantryItem(id, op); err != nil {
+						return nil, err
+					}
+				}
+			} else {
+				items, metaMap, _, err := p.loadAll()
+				if err != nil {
 					return nil, err
+				}
+				for _, id := range ids {
+					_, cur, ok := findPantryItemIdx(items, id)
+					if !ok {
+						return nil, fmt.Errorf("[NOT_FOUND] pantry item %q not found", id)
+					}
+					m := clonePantryItemMeta(metaMap[cur.ID])
+					targetUnit := firstNonEmptyStr(m.QtyUnit, discUnit, "mL")
+					srcUnit := firstNonEmptyStr(discUnit, targetUnit)
+					deduct, cErr := tools.ConvertQuantityUnit(partQty, srcUnit, targetUnit)
+					if cErr != nil {
+						return nil, fmt.Errorf("[UNIT_MISMATCH] cannot discard %g %s from stock in %s (%v) | hint: use a unit dimensionally compatible with %s", partQty, srcUnit, targetUnit, cErr, targetUnit)
+					}
+					if deduct > m.RemainingQty {
+						deduct = m.RemainingQty
+					}
+					note := fmt.Sprintf("%s（部分报废 %g %s）", reason, partQty, srcUnit)
+					if op != "" {
+						note += " · 操作人:" + op
+					}
+					m.QtyUnit = targetUnit
+					reagent.ApplyTransaction(&m.RemainingQty, &m.StockLedger, reagent.StockTx{
+						Kind:  reagent.TxDiscard,
+						Delta: -deduct,
+						Unit:  targetUnit,
+						Note:  note,
+					})
+					exhausted := m.RemainingQty <= 0
+					rev := cur.Revision
+					if _, _, uErr := p.a.p.Bridge.UpsertPantryItem(runs.PantryUpsert{
+						ID:                  cur.ID,
+						Name:                cur.Name,
+						Location:            cur.Location,
+						PurchasedOn:         cur.PurchasedOn,
+						OpenedOn:            cur.OpenedOn,
+						ShelfLifeDays:       cur.ShelfLifeDays,
+						OpenedShelfLifeDays: cur.OpenedShelfLifeDays,
+						Exhausted:           exhausted,
+						ExpectedRevision:    &rev,
+					}, &m); uErr != nil {
+						return nil, uErr
+					}
 				}
 			}
 		} else {
@@ -1128,15 +1308,36 @@ func (p *pantryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPr
 					return nil, fmt.Errorf("[NOT_FOUND] pantry item %q not found", id)
 				}
 				m := clonePantryItemMeta(st.Meta[cur.ID])
+				targetUnit := firstNonEmptyStr(m.QtyUnit, discUnit, "mL")
+				deduct := m.RemainingQty
+				note := reason
+				if hasPartQty {
+					srcUnit := firstNonEmptyStr(discUnit, targetUnit)
+					conv, cErr := tools.ConvertQuantityUnit(partQty, srcUnit, targetUnit)
+					if cErr != nil {
+						return nil, fmt.Errorf("[UNIT_MISMATCH] cannot discard %g %s from stock in %s (%v) | hint: use a unit dimensionally compatible with %s", partQty, srcUnit, targetUnit, cErr, targetUnit)
+					}
+					deduct = conv
+					if deduct > m.RemainingQty {
+						deduct = m.RemainingQty
+					}
+					note = fmt.Sprintf("%s（部分报废 %g %s）", reason, partQty, srcUnit)
+				}
+				if op != "" {
+					note += " · 操作人:" + op
+				}
+				m.QtyUnit = targetUnit
 				reagent.ApplyTransaction(&m.RemainingQty, &m.StockLedger, reagent.StockTx{
 					Kind:  reagent.TxDiscard,
-					Delta: -m.RemainingQty,
-					Unit:  firstNonEmptyStr(m.QtyUnit, "mL"),
-					Note:  firstNonEmptyStr(strField(params, "reason"), "报废清理"),
+					Delta: -deduct,
+					Unit:  targetUnit,
+					Note:  note,
 				})
 				it := clonePantryItem(cur)
-				it.Exhausted = true
-				it.Status = "exhausted"
+				if m.RemainingQty <= 0 {
+					it.Exhausted = true
+					it.Status = "exhausted"
+				}
 				updItems = append(updItems, it)
 				updMeta[cur.ID] = m
 			}

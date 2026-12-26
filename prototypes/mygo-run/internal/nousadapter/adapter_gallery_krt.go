@@ -233,13 +233,22 @@ func (g *galleryAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) 
 		return map[string]any{"engine": "asterlab-live", "total": len(matched), "photos": matched}, nil
 
 	default:
+		const supportedGalleryFilters = "bucket, experiment_id, experiment, sample_key, group, pick_status, frame_role, role, channel, rating"
+		for k := range u.Filters {
+			switch strings.ToLower(strings.TrimSpace(k)) {
+			case "bucket", "experiment_id", "experiment", "sample_key", "group", "pick_status", "frame_role", "role", "channel", "rating":
+			default:
+				return nil, fmt.Errorf("[INVALID_FILTER] unsupported gallery filter %q | hint: supported filters are %s", k, supportedGalleryFilters)
+			}
+		}
 		var filtered []scicamera.GalleryItem
 		for _, it := range items {
 			if q := strings.ToLower(strings.TrimSpace(u.Query)); q != "" {
 				hay := strings.ToLower(strings.Join([]string{
 					it.LabPhotoID, it.PreviewRel, it.Meta.Experiment.ExperimentID,
 					it.Meta.Experiment.SampleKey, it.Meta.Experiment.SlotLabel,
-					it.Meta.Experiment.PickStatus, strings.Join(it.Meta.Experiment.RefDocs, " "),
+					it.Meta.Experiment.PickStatus, it.Meta.Experiment.Channel,
+					it.Meta.Experiment.ScaleBar, strings.Join(it.Meta.Experiment.RefDocs, " "),
 					strings.Join(it.Meta.Experiment.NonDestructiveOps, " "),
 				}, " "))
 				if !strings.Contains(hay, q) {
@@ -269,6 +278,16 @@ func (g *galleryAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) 
 					if !host.MatchStringFilter(it.Meta.Experiment.FrameRole, expr) {
 						ok = false
 					}
+				case "channel":
+					if !host.MatchStringFilter(it.Meta.Experiment.Channel, expr) {
+						ok = false
+					}
+				case "rating":
+					if !host.MatchFloatFilter(float64(it.Meta.Experiment.Rating), expr) {
+						ok = false
+					}
+				default:
+					ok = false
 				}
 				if !ok {
 					break
@@ -354,6 +373,21 @@ func applyGalleryMetaParams(meta *scicamera.PhotoMetadata, params map[string]any
 	}
 	if s := strField(params, "pick_status"); s != "" {
 		meta.Experiment.PickStatus = s
+	}
+	if s := strField(params, "channel"); s != "" {
+		meta.Experiment.Channel = s
+	}
+	if s := strField(params, "scale_bar", "scaleBar"); s != "" {
+		meta.Experiment.ScaleBar = s
+	}
+	if r, ok := intField(params, "rating"); ok {
+		if r < 0 {
+			r = 0
+		}
+		if r > 5 {
+			r = 5
+		}
+		meta.Experiment.Rating = r
 	}
 	if s := strField(params, "ref_doc", "doc_uri"); s != "" {
 		scicamera.AddRefDoc(meta, strings.TrimPrefix(s, "vault://"))
@@ -833,6 +867,15 @@ func (k *krtAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 		return nil, fmt.Errorf("[NOT_FOUND] KRT row %q not found", u.ID)
 	}
 
+	const supportedKRTFilters = "category, vendor, source, rrid, scope"
+	for fk := range u.Filters {
+		switch strings.ToLower(strings.TrimSpace(fk)) {
+		case "category", "vendor", "source", "rrid", "scope":
+		default:
+			return nil, fmt.Errorf("[INVALID_FILTER] unsupported krt filter %q | hint: supported filters are %s", fk, supportedKRTFilters)
+		}
+	}
+
 	var filtered []labio.KRTRow
 	for _, r := range res.Rows {
 		if q := strings.ToLower(strings.TrimSpace(u.Query)); q != "" {
@@ -856,6 +899,10 @@ func (k *krtAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 				if !host.MatchStringFilter(r.RRID, expr) {
 					ok = false
 				}
+			case "scope":
+				// Handled via u.RawQuery["scope"] above.
+			default:
+				ok = false
 			}
 			if !ok {
 				break
@@ -982,8 +1029,24 @@ func (k *krtAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 
 	case "krt.delete_row":
 		id := strField(params, "_row_id", "row_id", "pantry_id", "id")
+		pantryTargetID := id
+		if res, eErr := k.extractAll("all", "", ""); eErr == nil {
+			for _, r := range res.Rows {
+				if r.ID == id || r.PantryID == id {
+					if r.PantryID == "" {
+						docs := strings.Join(r.SourceDocs, ", ")
+						if docs == "" {
+							docs = "experiment document"
+						}
+						return nil, fmt.Errorf("[DOC_BACKED_ROW] KRT row %q (%s) is derived from %s with no pantry backing record | hint: edit the reagent/resource entry inside %s instead", id, r.Name, docs, docs)
+					}
+					pantryTargetID = r.PantryID
+					break
+				}
+			}
+		}
 		if k.a.p.Bridge != nil {
-			if err := k.a.p.Bridge.DeletePantryItem(id, nil); err != nil {
+			if err := k.a.p.Bridge.DeletePantryItem(pantryTargetID, nil); err != nil {
 				return nil, err
 			}
 		} else {
@@ -991,9 +1054,9 @@ func (k *krtAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 			if err != nil {
 				return nil, err
 			}
-			idx, cur, ok := findPantryItemIdx(st.Items, id)
+			idx, cur, ok := findPantryItemIdx(st.Items, pantryTargetID)
 			if !ok {
-				return nil, fmt.Errorf("[NOT_FOUND] KRT backing record %q not found", id)
+				return nil, fmt.Errorf("[NOT_FOUND] KRT backing record %q not found | hint: read(\"krt://rows\") to inspect valid row IDs", id)
 			}
 			st.Items = append(st.Items[:idx], st.Items[idx+1:]...)
 			delete(st.Meta, cur.ID)
@@ -1001,13 +1064,13 @@ func (k *krtAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 				return nil, err
 			}
 		}
-		k.a.notifyWorkspaceMutated("krt", id)
+		k.a.notifyWorkspaceMutated("krt", pantryTargetID)
 		return &host.WorkspaceEditResult{
 			OK:          true,
 			Action:      prepared.Action,
 			Target:      prepared.Target,
-			Summary:     fmt.Sprintf("Deleted KRT backing record %s", id),
-			AffectedIDs: []string{id},
+			Summary:     fmt.Sprintf("Deleted KRT backing record %s", pantryTargetID),
+			AffectedIDs: []string{pantryTargetID},
 		}, nil
 
 	case "krt.sync_pantry":
@@ -1015,19 +1078,33 @@ func (k *krtAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 		if err != nil {
 			return nil, err
 		}
+		rows := res.Rows
+		if filterIDs := stringSliceField(params, "row_ids", "ids"); len(filterIDs) > 0 {
+			want := make(map[string]bool, len(filterIDs))
+			for _, fid := range filterIDs {
+				want[strings.TrimSpace(fid)] = true
+			}
+			filtered := make([]labio.KRTRow, 0, len(filterIDs))
+			for _, r := range rows {
+				if want[r.ID] || (r.PantryID != "" && want[r.PantryID]) {
+					filtered = append(filtered, r)
+				}
+			}
+			rows = filtered
+		}
 		dryRun, _ := boolField(params, "dry_run")
 		if dryRun {
 			return &host.WorkspaceEditResult{
 				OK:      true,
 				Action:  prepared.Action,
 				Target:  prepared.Target,
-				Summary: fmt.Sprintf("Dry-run KRT sync: %d rows scanned", len(res.Rows)),
-				Data:    map[string]any{"rows": len(res.Rows), "dry_run": true},
+				Summary: fmt.Sprintf("Dry-run KRT sync: %d rows scanned", len(rows)),
+				Data:    map[string]any{"rows": len(rows), "dry_run": true},
 			}, nil
 		}
 		updated := 0
 		if k.a.p.Bridge != nil {
-			updated, err = k.a.p.Bridge.SyncKRTToPantry(res.Rows)
+			updated, err = k.a.p.Bridge.SyncKRTToPantry(rows)
 			if err != nil {
 				return nil, err
 			}
@@ -1036,7 +1113,7 @@ func (k *krtAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 			if lErr != nil {
 				return nil, lErr
 			}
-			for _, r := range res.Rows {
+			for _, r := range rows {
 				if r.PantryID == "" {
 					continue
 				}
@@ -1074,7 +1151,7 @@ func (k *krtAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 			Action:  prepared.Action,
 			Target:  prepared.Target,
 			Summary: fmt.Sprintf("Synced %d KRT record(s) back to pantry.jsonl", updated),
-			Data:    map[string]any{"updated": updated},
+			Data:    map[string]any{"updated": updated, "scanned": len(rows)},
 		}, nil
 
 	case "krt.export":

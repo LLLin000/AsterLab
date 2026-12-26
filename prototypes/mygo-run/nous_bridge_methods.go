@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/labsticker"
 	"asterlab-mygo-prototype/internal/vivarium"
 	"asterlab-mygo-prototype/modules/runs"
+	"github.com/egoist/mygo"
 )
 
 // ensureToolsForBridge lazily initializes and hydrates a.tools so real-store
@@ -56,7 +58,7 @@ func (a *app) notifyDomainMutated(schemes ...string) {
 		return
 	}
 	refreshAll := len(schemes) == 0
-	var refreshPantry, refreshVivarium, refreshVaultTree, refreshCalendarProj, refreshGallery, refreshConfig bool
+	var refreshPantry, refreshVivarium, refreshVaultTree, refreshCalendarProj, refreshGallery, refreshConfig, refreshRun bool
 	var updateVaultSig, updatePantrySig bool
 	for _, raw := range schemes {
 		switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -74,6 +76,10 @@ func (a *app) notifyDomainMutated(schemes ...string) {
 			refreshCalendarProj = true
 		case "vault", "doc", "docs", "experiment":
 			refreshVaultTree = true
+			refreshRun = true
+			updateVaultSig = true
+		case "run":
+			refreshRun = true
 			updateVaultSig = true
 		case "gallery", "photo", "photos", "camera":
 			refreshGallery = true
@@ -90,6 +96,7 @@ func (a *app) notifyDomainMutated(schemes ...string) {
 		refreshCalendarProj = true
 		refreshGallery = true
 		refreshConfig = true
+		refreshRun = true
 		updateVaultSig = true
 		updatePantrySig = true
 	}
@@ -115,6 +122,9 @@ func (a *app) notifyDomainMutated(schemes ...string) {
 				}
 			}
 			a.syncPaletteCagesToShell()
+		}
+		if refreshRun {
+			a.refreshLiveDocViewsAfterExternalMutation("")
 		}
 		if refreshVaultTree {
 			if a.vault != nil && a.shell != nil {
@@ -196,6 +206,104 @@ func (a *app) handleNousZoomSVG(svgSource string) {
 	})
 }
 
+// resolveMediaArtifactAbsPath normalizes vault://, file://, relative, or absolute
+// paths to a clean local filesystem path.
+func (a *app) resolveMediaArtifactAbsPath(rawPath string) string {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "file://") {
+		if u, err := url.Parse(trimmed); err == nil {
+			p := u.Path
+			if dec, dErr := url.PathUnescape(p); dErr == nil {
+				p = dec
+			}
+			if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+				p = p[1:]
+			}
+			trimmed = filepath.FromSlash(p)
+		}
+	} else if strings.HasPrefix(lower, "vault://") {
+		rel := strings.TrimPrefix(trimmed, "vault://")
+		rel = strings.TrimLeft(rel, "/")
+		if idx := strings.IndexAny(rel, "?#"); idx >= 0 {
+			rel = rel[:idx]
+		}
+		if dec, dErr := url.PathUnescape(rel); dErr == nil {
+			rel = dec
+		}
+		rel = filepath.Clean(rel)
+		if a != nil && a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
+			trimmed = filepath.Join(a.vault.Root, filepath.FromSlash(rel))
+		} else if a != nil && a.shell != nil && strings.TrimSpace(a.shell.VaultPathInput) != "" {
+			trimmed = filepath.Join(a.shell.VaultPathInput, filepath.FromSlash(rel))
+		} else {
+			trimmed = filepath.FromSlash(rel)
+		}
+	} else if !filepath.IsAbs(trimmed) {
+		if idx := strings.IndexAny(trimmed, "?#"); idx >= 0 {
+			trimmed = trimmed[:idx]
+		}
+		if a != nil && a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
+			trimmed = filepath.Join(a.vault.Root, filepath.FromSlash(trimmed))
+		} else if a != nil && a.shell != nil && strings.TrimSpace(a.shell.VaultPathInput) != "" {
+			trimmed = filepath.Join(a.shell.VaultPathInput, filepath.FromSlash(trimmed))
+		}
+	}
+	return filepath.Clean(trimmed)
+}
+
+// handleOpenMediaArtifact opens eval/chat media artifacts (.png/.jpg/.jpeg/.webp/.gif/.svg)
+// in AsterLab's native DarkroomLightbox and non-image artifacts (.pdf/.html/.csv/.tsv) via
+// the OS file opener — NEVER calling docStore.Open as an .asterml document.
+func (a *app) handleOpenMediaArtifact(rawPath string) error {
+	if a == nil {
+		return errors.New("workspace host unavailable")
+	}
+	absPath := a.resolveMediaArtifactAbsPath(rawPath)
+	if absPath == "" {
+		return errors.New("媒体文件路径为空")
+	}
+	_, isImg, isMedia := shell.IsMediaArtifactPath(absPath)
+	if isImg {
+		if _, err := os.Stat(absPath); err != nil {
+			return fmt.Errorf("未找到图像文件：%s", filepath.Base(absPath))
+		}
+		if a.shell != nil {
+			a.postUI(func() {
+				if err := a.shell.OpenNousMediaLightbox(absPath); err != nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+				}
+				a.invalidateUI()
+			})
+			return nil
+		}
+		return mygo.Shell.OpenPath(absPath)
+	}
+	if isMedia {
+		if _, err := os.Stat(absPath); err != nil {
+			return fmt.Errorf("未找到附件文件：%s", filepath.Base(absPath))
+		}
+		return mygo.Shell.OpenPath(absPath)
+	}
+	if strings.EqualFold(filepath.Ext(absPath), ".asterml") && a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
+		if rel, err := filepath.Rel(a.vault.Root, absPath); err == nil && !strings.HasPrefix(rel, "..") {
+			relSlash := filepath.ToSlash(rel)
+			a.postUI(func() {
+				a.openVaultIntentInActivePane(shell.OpenExperimentIntent{FilePath: relSlash})
+				a.invalidateUI()
+			})
+			return nil
+		}
+	}
+	if _, err := os.Stat(absPath); err != nil {
+		return fmt.Errorf("未找到文件：%s", filepath.Base(absPath))
+	}
+	return mygo.Shell.OpenPath(absPath)
+}
+
 // ---------------------------------------------------------------------------
 // 2. Workspace Deep-Link / URI Action Router
 // ---------------------------------------------------------------------------
@@ -205,9 +313,11 @@ var (
 	nousYMDRe      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 )
 
-// handleWorkspaceURI routes clicked citations and deep links across all
-// AsterLab domains (vivarium://, pantry://, calendar://, krt://, gallery://,
-// vault://, doi://, pmid://, http(s)://) safely on the UI thread.
+// handleWorkspaceURI routes clicked citations and deep links across all 16
+// AsterLab scientific URI schemes (vivarium://, pantry://, calendar://, krt://,
+// gallery://, vault://, run://, timer://, ui://, cfg://, doi://, pmid://,
+// pmc://, reagent://, rrid://, source://, plus http(s):// and file://) safely
+// on the UI thread.
 func (a *app) handleWorkspaceURI(rawURI string) error {
 	if a == nil {
 		return errors.New("workspace host unavailable")
@@ -226,6 +336,8 @@ func (a *app) handleWorkspaceURI(rawURI string) error {
 	switch scheme {
 	case "http", "https":
 		return a.openPantryExternalURL(u.String())
+	case "file":
+		return a.handleOpenMediaArtifact(raw)
 	case "doi":
 		doi := strings.TrimPrefix(strings.TrimSpace(u.Host+u.Path), "/")
 		if doi == "" {
@@ -246,10 +358,38 @@ func (a *app) handleWorkspaceURI(rawURI string) error {
 			return errors.New("缺少 PubMed PMID")
 		}
 		return a.openPantryExternalURL("https://pubmed.ncbi.nlm.nih.gov/" + url.PathEscape(pmid) + "/")
+	case "pmc":
+		pmc := strings.TrimPrefix(strings.TrimSpace(u.Host+u.Path), "/")
+		if pmc == "" {
+			pmc = strings.TrimSpace(u.Opaque)
+		}
+		pmc = strings.TrimSpace(pmc)
+		if pmc == "" {
+			return errors.New("缺少 PMC 编号")
+		}
+		if !strings.HasPrefix(strings.ToUpper(pmc), "PMC") {
+			pmc = "PMC" + pmc
+		}
+		return a.openPantryExternalURL("https://pmc.ncbi.nlm.nih.gov/articles/" + url.PathEscape(strings.ToUpper(pmc)) + "/")
+	case "rrid":
+		rrid := strings.TrimPrefix(strings.TrimSpace(u.Host+u.Path), "/")
+		if rrid == "" {
+			rrid = strings.TrimSpace(u.Opaque)
+		}
+		rrid = strings.TrimSpace(rrid)
+		if rrid == "" {
+			return errors.New("缺少 RRID 标识")
+		}
+		if !strings.HasPrefix(strings.ToUpper(rrid), "RRID:") {
+			rrid = "RRID:" + rrid
+		}
+		return a.openPantryExternalURL("https://scicrunch.org/resolver/" + url.PathEscape(rrid))
 	case "vivarium":
 		return a.handleVivariumURI(u)
 	case "pantry":
 		return a.handlePantryURI(u)
+	case "reagent":
+		return a.handleReagentURI(u)
 	case "calendar":
 		return a.handleCalendarURI(u)
 	case "krt":
@@ -258,6 +398,16 @@ func (a *app) handleWorkspaceURI(rawURI string) error {
 		return a.handleGalleryURI(u)
 	case "vault":
 		return a.handleVaultURI(u)
+	case "run":
+		return a.handleRunURI(u)
+	case "timer":
+		return a.handleTimerURI(u)
+	case "ui", "app":
+		return a.handleUIURI(u)
+	case "cfg":
+		return a.handleCfgURI(u)
+	case "source":
+		return a.handleSourceURI(u)
 	default:
 		return fmt.Errorf("不支持的工作区链接协议：%s", raw)
 	}
@@ -518,6 +668,10 @@ func (a *app) handleGalleryURI(u *url.URL) error {
 		strings.EqualFold(strings.TrimSpace(u.Query().Get("lightbox")), "true")
 
 	switch kind {
+	case "file":
+		if len(segs) > 0 {
+			return a.handleOpenMediaArtifact(strings.Join(segs, "/"))
+		}
 	case "photo", "photos", "item":
 		if len(segs) > 0 {
 			photoID = segs[0]
@@ -587,6 +741,20 @@ func (a *app) handleVaultURI(u *url.URL) error {
 	if rel == "" || rel == "." || strings.HasPrefix(rel, "../") || rel == ".." || filepath.IsAbs(rel) {
 		return fmt.Errorf("无效的实验库文件路径：%q", u.String())
 	}
+	if strings.HasPrefix(rel, "file/") {
+		candidate := strings.TrimPrefix(rel, "file/")
+		if candidate != "" && a.vault != nil {
+			if _, err := os.Stat(filepath.Join(a.vault.Root, filepath.FromSlash(rel))); err != nil {
+				rel = candidate
+			}
+		}
+	}
+
+	// Never open non-.asterml media/chart artifacts (.png/.svg/.pdf/.html/.csv/etc.)
+	// inside the .asterml document editor — route them to the native image lightbox / OS viewer.
+	if _, _, isMedia := shell.IsMediaArtifactPath(rel); isMedia {
+		return a.handleOpenMediaArtifact(rel)
+	}
 
 	mode := shell.OpenModeDefault
 	switch strings.ToLower(strings.TrimSpace(u.Query().Get("mode"))) {
@@ -622,6 +790,233 @@ func (a *app) handleVaultURI(u *url.URL) error {
 			Query:    query,
 			Mode:     mode,
 		})
+		a.invalidateUI()
+	})
+	return nil
+}
+
+func (a *app) handleRunURI(u *url.URL) error {
+	host, segs := uriHostAndSegments(u)
+	kind := strings.ToLower(host)
+	var stepID string
+	var targetRel string
+	switch kind {
+	case "step", "steps":
+		if len(segs) > 0 {
+			stepID = segs[0]
+		}
+	case "active", "current", "checklist", "actuals", "plates", "":
+		if len(segs) >= 2 && strings.EqualFold(segs[0], "step") {
+			stepID = segs[1]
+		}
+	default:
+		if strings.HasSuffix(strings.ToLower(host), ".asterml") {
+			targetRel = host
+			if len(segs) > 0 {
+				targetRel = host + "/" + strings.Join(segs, "/")
+			}
+		} else if stepID == "" {
+			stepID = host
+		}
+	}
+	if s := strings.TrimSpace(u.Query().Get("step")); s != "" {
+		stepID = s
+	}
+	if frag := strings.TrimSpace(u.Fragment); frag != "" && stepID == "" {
+		stepID = frag
+	}
+
+	a.postUI(func() {
+		rel := targetRel
+		if rel == "" {
+			rel = a.activeDocRelPath()
+		}
+		if rel != "" {
+			a.openVaultIntentInActivePane(shell.OpenExperimentIntent{
+				FilePath: rel,
+				StepID:   stepID,
+				Mode:     shell.OpenModeLab,
+			})
+		} else if a.shell != nil {
+			a.shell.SetActiveTabMode(shell.ModeLab)
+		}
+		a.invalidateUI()
+	})
+	return nil
+}
+
+func (a *app) handleTimerURI(_ *url.URL) error {
+	a.postUI(func() {
+		if a.shell != nil {
+			a.shell.RightOpen = true
+			a.shell.RightTab = 1
+			a.shell.Invalidate()
+		}
+		a.invalidateUI()
+	})
+	return nil
+}
+
+func (a *app) handleUIURI(u *url.URL) error {
+	host, segs := uriHostAndSegments(u)
+	target := strings.ToLower(host)
+	if (target == "" || target == "open" || target == "tab" || target == "state") && len(segs) > 0 {
+		target = strings.ToLower(segs[0])
+	}
+
+	a.postUI(func() {
+		if a.shell != nil {
+			switch target {
+			case "home", "dashboard":
+				a.shell.OpenHomeTab()
+			case "calendar", "schedule":
+				a.shell.OpenCalendarTab()
+			case "pantry", "shelf", "reagents":
+				a.shell.OpenPantryTab()
+			case "vivarium", "cages", "animal":
+				a.shell.OpenWorkbench(string(tools.ToolPantry), tools.SubTargetVivarium)
+			case "gallery", "photos", "camera":
+				a.shell.OpenGalleryTab()
+			case "krt":
+				if a.shell.OnOpenKRTModal != nil {
+					a.shell.OnOpenKRTModal()
+				}
+			case "timer", "calc":
+				a.shell.RightOpen = true
+				a.shell.RightTab = 1
+			case "settings", "config", "prefs":
+				a.shell.VaultSettingsOpen = true
+			case "design", "edit":
+				a.shell.SetActiveTabMode(shell.ModeEdit)
+			case "run", "lab":
+				a.shell.SetActiveTabMode(shell.ModeLab)
+			case "nous", "chat", "assistant":
+				a.shell.RightOpen = true
+				a.shell.RightTab = 3
+			default:
+				// Focus active workspace cleanly without raising a warning toast.
+				a.shell.EnsureTabs()
+			}
+			a.shell.Invalidate()
+		}
+		a.invalidateUI()
+	})
+	return nil
+}
+
+func (a *app) handleCfgURI(_ *url.URL) error {
+	a.postUI(func() {
+		if a.shell != nil {
+			a.shell.VaultSettingsOpen = true
+			a.shell.Invalidate()
+		}
+		a.invalidateUI()
+	})
+	return nil
+}
+
+func (a *app) handleReagentURI(u *url.URL) error {
+	host, segs := uriHostAndSegments(u)
+	query := strings.TrimSpace(u.Query().Get("q"))
+	parts := make([]string, 0, 1+len(segs))
+	if host != "" && !strings.EqualFold(host, "lookup") && !strings.EqualFold(host, "search") && !strings.EqualFold(host, "item") {
+		parts = append(parts, host)
+	}
+	parts = append(parts, segs...)
+	target := strings.TrimSpace(strings.Join(parts, " "))
+	if query == "" {
+		query = target
+	}
+
+	a.postUI(func() {
+		w := a.ensureToolsForBridge()
+		subTarget := tools.SubTargetShelf
+		if w != nil && query != "" {
+			if resolved := a.resolvePantryItemID(w, query); resolved != "" && resolved != query {
+				subTarget = "item:" + resolved
+			} else {
+				// Match by catalog number or partial name if exact ID/code didn't match.
+				qLow := strings.ToLower(query)
+				for _, it := range w.Pantry.Items {
+					meta := w.MetaForPantryItem(it)
+					if strings.EqualFold(it.ID, query) ||
+						strings.EqualFold(it.LabelCode, query) ||
+						strings.Contains(strings.ToLower(it.Name), qLow) ||
+						strings.Contains(strings.ToLower(meta.CatalogNo), qLow) {
+						subTarget = "item:" + it.ID
+						break
+					}
+				}
+				if subTarget == tools.SubTargetShelf {
+					w.SetPantrySearch(query)
+				}
+			}
+		}
+		if a.shell != nil {
+			a.shell.OpenWorkbench(string(tools.ToolPantry), subTarget)
+		} else if w != nil {
+			w.OpenTarget(tools.ToolPantry, subTarget)
+		}
+		a.invalidateUI()
+	})
+	return nil
+}
+
+func (a *app) handleSourceURI(u *url.URL) error {
+	rel := strings.TrimSpace(u.Host)
+	p := strings.TrimLeft(strings.TrimSpace(u.Path), "/")
+	if rel != "" && p != "" {
+		rel = rel + "/" + p
+	} else if rel == "" {
+		rel = p
+	}
+	if rel == "" && strings.TrimSpace(u.Opaque) != "" {
+		rel = strings.TrimLeft(strings.TrimSpace(u.Opaque), "/")
+	}
+	if dec, err := url.PathUnescape(rel); err == nil {
+		rel = dec
+	}
+	rel = strings.TrimSpace(rel)
+	// Support nested external references like source://https://... or source://doi/...
+	low := strings.ToLower(rel)
+	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
+		return a.openPantryExternalURL(rel)
+	}
+	if strings.HasPrefix(low, "doi/") {
+		return a.openPantryExternalURL("https://doi.org/" + strings.TrimPrefix(rel, rel[:4]))
+	}
+	if strings.HasPrefix(low, "pmid/") {
+		return a.openPantryExternalURL("https://pubmed.ncbi.nlm.nih.gov/" + url.PathEscape(strings.TrimPrefix(rel, rel[:5])) + "/")
+	}
+	if _, _, isMedia := shell.IsMediaArtifactPath(rel); isMedia {
+		return a.handleOpenMediaArtifact(rel)
+	}
+
+	frag := strings.TrimSpace(u.Fragment)
+	query := strings.TrimSpace(u.Query().Get("q"))
+	a.postUI(func() {
+		target := rel
+		if target == "" || strings.EqualFold(target, "current") || strings.EqualFold(target, "active") {
+			target = a.activeDocRelPath()
+		}
+		if target != "" {
+			cleanRel := filepath.ToSlash(filepath.Clean(target))
+			q := query
+			if frag != "" {
+				if m := nousLineFragRe.FindStringSubmatch(frag); len(m) >= 2 {
+					if lineNo, convErr := strconv.Atoi(m[1]); convErr == nil && lineNo > 0 && q == "" {
+						q = a.vaultLineSnippet(cleanRel, lineNo)
+					}
+				}
+			}
+			a.openVaultIntentInActivePane(shell.OpenExperimentIntent{
+				FilePath: cleanRel,
+				Query:    q,
+				Mode:     shell.OpenModeSource,
+			})
+		} else if a.shell != nil {
+			a.shell.SetActiveTabMode(shell.ModeSource)
+		}
 		a.invalidateUI()
 	})
 	return nil

@@ -218,12 +218,12 @@ func AddRefDoc(meta *PhotoMetadata, docRef string) bool {
 	if meta == nil {
 		return false
 	}
-	norm := strings.TrimSpace(filepath.ToSlash(docRef))
+	norm := strings.TrimSpace(filepath.ToSlash(strings.ReplaceAll(docRef, "\\", "/")))
 	if norm == "" {
 		return false
 	}
 	for _, existing := range meta.Experiment.RefDocs {
-		if strings.EqualFold(strings.TrimSpace(filepath.ToSlash(existing)), norm) {
+		if strings.EqualFold(strings.TrimSpace(filepath.ToSlash(strings.ReplaceAll(existing, "\\", "/"))), norm) {
 			return false
 		}
 	}

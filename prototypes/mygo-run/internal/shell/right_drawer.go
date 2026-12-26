@@ -1316,6 +1316,79 @@ func formatBenchCountdown(sec int) string {
 	return fmt.Sprintf("%02d:%02d", m, ss)
 }
 
+func formatBenchStepDur(sec int) string {
+	if sec < 60 {
+		return fmt.Sprintf("%d秒", max(1, sec))
+	}
+	if sec%3600 == 0 {
+		return fmt.Sprintf("%d时", sec/3600)
+	}
+	if sec%60 == 0 {
+		return fmt.Sprintf("%d分", sec/60)
+	}
+	return fmt.Sprintf("%d分%d秒", sec/60, sec%60)
+}
+
+func benchStepModeMeta(mode string, tok theme.Tokens) (string, style.Color, style.Color) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "incubation", "wait", "incubate", "passive", "rest":
+		return "孵育", tok.InfoText, tok.InfoBg
+	default:
+		return "操作", tok.Accent, tok.AccentSoftBg
+	}
+}
+
+// SelectBenchTimerStep activates a single BenchTimer.Steps segment without
+// blending hands-on and incubation durations (Iron Law #3).
+func (s *Shell) SelectBenchTimerStep(idx int) {
+	if s == nil {
+		return
+	}
+	bt := &s.BenchTimer
+	if idx < 0 || idx >= len(bt.Steps) {
+		return
+	}
+	st := bt.Steps[idx]
+	dur := st.DurationSec
+	if dur <= 0 {
+		dur = 60
+	}
+	bt.ActiveStepIdx = idx
+	bt.TotalSec = dur
+	bt.RemainingSec = dur
+	bt.BaseRemSec = dur
+	bt.Running = false
+	bt.StartedAt = time.Time{}
+	s.saveBenchTimerState()
+	s.Invalidate()
+}
+
+// AdvanceBenchTimerStep completes the active BenchTimer segment and prepares the
+// next segment (paused/ready so hands-on and incubation phases never auto-blend).
+// Returns true when advanced to a subsequent segment, false when all segments finished.
+func (s *Shell) AdvanceBenchTimerStep() bool {
+	if s == nil {
+		return false
+	}
+	bt := &s.BenchTimer
+	if len(bt.Steps) == 0 {
+		return false
+	}
+	nextIdx := bt.ActiveStepIdx + 1
+	if nextIdx < len(bt.Steps) {
+		s.SelectBenchTimerStep(nextIdx)
+		return true
+	}
+	bt.Running = false
+	bt.StartedAt = time.Time{}
+	bt.RemainingSec = 0
+	bt.BaseRemSec = 0
+	s.saveBenchTimerState()
+	s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已完成全部阶段计时"})
+	s.Invalidate()
+	return false
+}
+
 func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 	bt := &s.BenchTimer
 	if bt.Running {
@@ -1357,6 +1430,8 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 		bt.BaseRemSec = secs
 		bt.Running = false
 		bt.StartedAt = time.Time{}
+		bt.Steps = nil
+		bt.ActiveStepIdx = 0
 		s.saveBenchTimerState()
 		s.Invalidate()
 	}
@@ -1368,21 +1443,175 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 	timerCard := ui.Column().Key("rd-bench-timer").Style(style.Width(style.Fill), style.NoShrink(true), style.Padding(float32(tok.Spacing12), 0), style.Gap(float32(tok.Spacing8)), theme.NudgePose(timerNudge))
 	timerCard.Children(func() {
+		headerTitle := "快捷倒计时"
+		if len(bt.Steps) > 0 && strings.TrimSpace(bt.Title) != "" && bt.Title != "Bench Countdown" {
+			headerTitle = strings.TrimSpace(bt.Title)
+		}
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-			ui.Icon(lucide.Timer()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent))
-			ui.Text("快捷倒计时").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true))
-			ui.Spacer()
+			ui.Icon(lucide.Timer()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent), style.NoShrink(true))
+			ui.Text(headerTitle).Style(
+				style.FontSize(float32(tok.TextData)),
+				style.FontWeight(style.Semibold),
+				style.TextColor(tok.Text),
+				style.SingleLine(true),
+				style.Ellipsis("…"),
+				style.MinWidth(0),
+				style.Grow(1),
+			).TooltipTruncated()
 			statusLbl := "就绪"
 			statusColor := tok.TextMuted
 			if bt.Running {
 				statusLbl = "计时中"
 				statusColor = tok.Accent
 			} else if bt.TotalSec > 0 && bt.RemainingSec == 0 {
-				statusLbl = "时间到"
+				if len(bt.Steps) > 0 && bt.ActiveStepIdx+1 < len(bt.Steps) {
+					statusLbl = "本段完成"
+				} else {
+					statusLbl = "时间到"
+				}
 				statusColor = tok.Warning
 			}
-			ui.Text(statusLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(statusColor), style.SingleLine(true))
+			ui.Text(statusLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(statusColor), style.SingleLine(true), style.NoShrink(true))
 		})
+
+		// Segmented BenchTimer.Steps (strictly separating hands_on vs incubation phases).
+		if len(bt.Steps) > 0 {
+			activeIdx := bt.ActiveStepIdx
+			if activeIdx < 0 {
+				activeIdx = 0
+			}
+			if activeIdx >= len(bt.Steps) {
+				activeIdx = len(bt.Steps) - 1
+			}
+			// Segmented geometric progress strip
+			ui.Row().Key("rd-bt-steps-bar").Style(
+				style.Width(style.Fill),
+				style.Gap(float32(tok.Spacing4)),
+				style.Align(style.Center),
+			).Children(func() {
+				for i, st := range bt.Steps {
+					_, fg, bg := benchStepModeMeta(st.Mode, tok)
+					segColor := tok.Fill2
+					if i < activeIdx {
+						segColor = tok.Success
+					} else if i == activeIdx {
+						segColor = fg
+					} else {
+						segColor = bg
+					}
+					ui.Box().Key(fmt.Sprintf("rd-bt-seg-%d", i)).Style(
+						style.Grow(1),
+						style.Height(float32(tok.Spacing4)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(segColor),
+					)
+				}
+			})
+
+			// Step pills list
+			ui.Column().Key("rd-bt-steps-list").Style(
+				style.Width(style.Fill),
+				style.Gap(float32(tok.Spacing4)),
+			).Children(func() {
+				for i, st := range bt.Steps {
+					stepIdx := i
+					st := st
+					modeLbl, modeFg, modeBg := benchStepModeMeta(st.Mode, tok)
+					isActive := stepIdx == activeIdx
+					isDone := stepIdx < activeIdx || (isActive && bt.TotalSec > 0 && bt.RemainingSec == 0 && !bt.Running)
+
+					rowBg := tok.Surface
+					borderCol := tok.HairlineDivider
+					if isActive {
+						rowBg = modeBg
+						borderCol = modeFg
+					}
+					btn := ui.ButtonBase().
+						Key(fmt.Sprintf("rd-bt-step-pill-%d", stepIdx)).
+						Label(fmt.Sprintf("%s %s %s", st.Title, modeLbl, formatBenchStepDur(st.DurationSec))).
+						BaseStyle(
+							style.Width(style.Fill),
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(rowBg),
+							style.BorderWidth(1),
+							style.BorderColor(borderCol),
+							style.Direction(style.Horizontal),
+							style.Align(style.Center),
+							style.Gap(float32(tok.Spacing8)),
+							style.Cursor(style.CursorPointer),
+							style.Hover(style.Background(tok.GhostHover)),
+						)
+					theme.ApplyTactilePress(btn)
+					btn.OnClick(func() {
+						s.SelectBenchTimerStep(stepIdx)
+					})
+					btn.Children(func() {
+						if isDone {
+							ui.Icon(lucide.Check()).Style(
+								style.Width(float32(tok.IconSm)),
+								style.Height(float32(tok.IconSm)),
+								style.TextColor(tok.Success),
+								style.NoShrink(true),
+							)
+						} else {
+							dotColor := tok.TextMuted
+							if isActive {
+								dotColor = modeFg
+							}
+							ui.Text(fmt.Sprintf("%d", stepIdx+1)).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.FontWeight(style.Semibold),
+								style.FontFeatures("tnum"),
+								style.TextColor(dotColor),
+								style.NoShrink(true),
+							)
+						}
+						titleColor := tok.TextMuted
+						titleWeight := style.Medium
+						if isActive {
+							titleColor = tok.Text
+							titleWeight = style.Semibold
+						}
+						ui.Text(st.Title).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.FontWeight(titleWeight),
+							style.TextColor(titleColor),
+							style.SingleLine(true),
+							style.Ellipsis("…"),
+							style.MinWidth(0),
+							style.Grow(1),
+						).TooltipTruncated()
+
+						badgeText := modeLbl
+						if strings.TrimSpace(st.Temp) != "" {
+							badgeText = modeLbl + "·" + strings.TrimSpace(st.Temp)
+						}
+						ui.Box().Style(
+							style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+							style.Radius(float32(tok.PillRadius)),
+							style.Background(modeBg),
+							style.NoShrink(true),
+						).Children(func() {
+							ui.Text(badgeText).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.FontWeight(style.Medium),
+								style.TextColor(modeFg),
+								style.SingleLine(true),
+							)
+						})
+
+						ui.Text(formatBenchStepDur(st.DurationSec)).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.FontFeatures("tnum"),
+							style.TextColor(titleColor),
+							style.SingleLine(true),
+							style.NoShrink(true),
+						)
+					})
+				}
+			})
+		}
 
 		// Presets row: 4-column equal grid so all 4 presets are 100% readable with zero ellipsis
 		presetSig := s.intSignal("rd-bt-preset-pill", bt.PresetMin, nil)
@@ -1570,6 +1799,18 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 					s.Invalidate()
 				})
 			})
+			if len(bt.Steps) > 0 {
+				nextLbl := "完成本段"
+				if bt.ActiveStepIdx+1 < len(bt.Steps) {
+					nextLbl = fmt.Sprintf("下一段（%d/%d）", bt.ActiveStepIdx+2, len(bt.Steps))
+				}
+				components.Button(nextLbl, components.ButtonSecondary).
+					Key("rd-bt-next-step").
+					Style(style.Width(style.Fill), style.MinWidth(0)).
+					OnClick(func() {
+						s.AdvanceBenchTimerStep()
+					})
+			}
 		})
 	})
 }

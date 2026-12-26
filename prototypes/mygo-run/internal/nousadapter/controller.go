@@ -116,6 +116,9 @@ func NewLiveControllerWithOptions(p DocProvider, store *nousui.ChatStore, postFn
 	store.OnInsertAsterML = func(aml string) {
 		_ = ctrl.InsertAsterML(aml)
 	}
+	store.OnInsertAsterMLChecked = func(aml string) bool {
+		return ctrl.InsertAsterML(aml) == nil
+	}
 	return ctrl
 }
 
@@ -230,6 +233,7 @@ func (c *LiveController) Approve(interruptID string, approved bool) {
 	if c == nil || c.inner == nil {
 		return
 	}
+	c.SyncContext()
 	c.inner.RespondApproval(interruptID, approved)
 }
 

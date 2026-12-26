@@ -128,15 +128,136 @@ func vivariumCageEngineInput(c tools.VivariumCage) vivarium.CageInput {
 	}
 }
 
+const (
+	supportedVivariumFilters    = "strain, species, status, grade, facility_grade, sex, age_wk, age_weeks, room, rack_pos, genotype, iacuc_no, experiment_ref, cage_code, weight_g, count, male_count, female_count, alert"
+	supportedVivariumSortFields = "id, cage_code, code, strain, weight_g, weight, count, total_animals, room, status, age_wk, age_weeks, grade, facility_grade"
+)
+
+type vivariumCageView struct {
+	tools.VivariumCage
+	AgeWk *float64 `json:"age_wk,omitempty"`
+}
+
+func cageAgeWeeks(c tools.VivariumCage, now time.Time) (float64, bool) {
+	rawDOB := strings.TrimSpace(c.DOB)
+	if rawDOB == "" {
+		return 0, false
+	}
+	dob, err := vivarium.ParseYMD(rawDOB)
+	if err != nil {
+		return 0, false
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, dob.Location())
+	days := today.Sub(dob).Hours() / 24.0
+	if days < 0 {
+		days = 0
+	}
+	return math.Round((days/7.0)*10) / 10, true
+}
+
+func toVivariumCageView(c tools.VivariumCage, now time.Time) vivariumCageView {
+	view := vivariumCageView{VivariumCage: c}
+	if wk, ok := cageAgeWeeks(c, now); ok {
+		view.AgeWk = &wk
+	}
+	return view
+}
+
+func toVivariumCageViews(cages []tools.VivariumCage, now time.Time) []vivariumCageView {
+	out := make([]vivariumCageView, len(cages))
+	for i, cg := range cages {
+		out[i] = toVivariumCageView(cg, now)
+	}
+	return out
+}
+
 func cageHasAlert(c tools.VivariumCage) bool {
 	rep := tools.VivariumWelfareReport(c)
 	return rep.DensityWarning != "" || rep.WeightAlert != "" || rep.HumaneEndpoint
 }
 
-func matchCageFilters(c tools.VivariumCage, u host.ParsedURI) bool {
+func validateVivariumFiltersAndSort(u host.ParsedURI) error {
+	for k := range u.Filters {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "strain", "species", "status", "grade", "facility_grade", "sex",
+			"age_wk", "age_weeks", "age", "room", "rack_pos", "rack", "genotype",
+			"iacuc_no", "iacuc", "experiment_ref", "experiment", "cage_code", "code",
+			"weight_g", "weight", "count", "total_animals", "total",
+			"male_count", "males", "female_count", "females", "alert", "alerts":
+		default:
+			return fmt.Errorf("[INVALID_FILTER] unsupported vivarium filter %q | hint: supported filters are %s", k, supportedVivariumFilters)
+		}
+	}
+	for _, sp := range u.Sort {
+		switch strings.ToLower(strings.TrimSpace(sp.Field)) {
+		case "", "id", "cage_code", "code", "strain", "weight_g", "weight",
+			"count", "total_animals", "room", "status", "age_wk", "age_weeks", "age",
+			"grade", "facility_grade":
+		default:
+			return fmt.Errorf("[INVALID_FILTER] unsupported vivarium sort field %q | hint: supported sort fields are %s", sp.Field, supportedVivariumSortFields)
+		}
+	}
+	return nil
+}
+
+func cageMatchesSexToken(c tools.VivariumCage, tok string) bool {
+	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "m", "male", "males", "雄", "♂":
+		return c.MaleCount > 0
+	case "f", "female", "females", "雌", "♀":
+		return c.FemaleCount > 0
+	case "mixed", "both", "m+f", "mf":
+		return c.MaleCount > 0 && c.FemaleCount > 0
+	default:
+		return false
+	}
+}
+
+func matchSexGroup(c tools.VivariumCage, terms []host.FilterTerm) bool {
+	if len(terms) == 0 {
+		return true
+	}
+	hasPos := false
+	posMatched := false
+	for _, t := range terms {
+		neg := t.Negated || t.Op == host.FilterOpNotEq
+		hit := cageMatchesSexToken(c, t.Value)
+		if neg {
+			if hit {
+				return false
+			}
+		} else {
+			hasPos = true
+			if hit {
+				posMatched = true
+			}
+		}
+	}
+	return !hasPos || posMatched
+}
+
+func matchSexFilter(c tools.VivariumCage, expr host.FilterExpr) bool {
+	if expr.IsEmpty() {
+		if strings.TrimSpace(expr.Raw) == "" {
+			return true
+		}
+		return cageMatchesSexToken(c, expr.Raw)
+	}
+	if len(expr.Groups) > 0 {
+		for _, g := range expr.Groups {
+			if !matchSexGroup(c, g.Terms) {
+				return false
+			}
+		}
+		return true
+	}
+	return matchSexGroup(c, expr.Terms)
+}
+
+func matchCageFilters(c tools.VivariumCage, u host.ParsedURI, now time.Time) bool {
 	if q := strings.ToLower(strings.TrimSpace(u.Query)); q != "" {
 		hay := strings.ToLower(strings.Join([]string{
-			c.ID, c.CageCode, string(c.Species), c.Strain, c.Genotype,
+			c.ID, c.CageCode, string(c.Species), c.Strain, c.Genotype, c.FacilityGrade,
 			c.Room, c.RackPos, c.IACUCNo, c.ExperimentRef, c.Status, c.HealthNotes,
 		}, " "))
 		if !strings.Contains(hay, q) {
@@ -155,6 +276,19 @@ func matchCageFilters(c tools.VivariumCage, u host.ParsedURI) bool {
 			}
 		case "status":
 			if !matchStringFilterFast(c.Status, expr) {
+				return false
+			}
+		case "grade", "facility_grade":
+			if !matchStringFilterFast(c.FacilityGrade, expr) {
+				return false
+			}
+		case "sex":
+			if !matchSexFilter(c, expr) {
+				return false
+			}
+		case "age_wk", "age_weeks", "age":
+			wk, ok := cageAgeWeeks(c, now)
+			if !ok || !host.MatchFloatFilter(wk, expr) {
 				return false
 			}
 		case "room":
@@ -201,6 +335,8 @@ func matchCageFilters(c tools.VivariumCage, u host.ParsedURI) bool {
 			if !host.MatchFilter(cageHasAlert(c), expr) {
 				return false
 			}
+		default:
+			return false
 		}
 	}
 	return true
@@ -211,6 +347,7 @@ func (v *vivariumAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	now := time.Now()
 
 	switch u.Selector {
 	case host.SelectorSelection:
@@ -230,7 +367,7 @@ func (v *vivariumAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 			"selector":     "selection",
 			"selected_ids": selIDs,
 			"total":        len(matched),
-			"cages":        matched,
+			"cages":        toVivariumCageViews(matched, now),
 		}, nil
 
 	case host.SelectorSingle:
@@ -240,7 +377,7 @@ func (v *vivariumAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 		}
 		return map[string]any{
 			"engine":  "asterlab-live",
-			"cage":    cg,
+			"cage":    toVivariumCageView(cg, now),
 			"welfare": tools.VivariumWelfareReport(cg),
 		}, nil
 
@@ -309,17 +446,20 @@ func (v *vivariumAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 		return map[string]any{
 			"engine": "asterlab-live",
 			"total":  len(matched),
-			"cages":  matched,
+			"cages":  toVivariumCageViews(matched, now),
 		}, nil
 
 	default:
+		if err := validateVivariumFiltersAndSort(u); err != nil {
+			return nil, err
+		}
 		initCap := len(cages)
 		if (len(u.Filters) > 0 || strings.TrimSpace(u.Query) != "") && initCap > 64 {
 			initCap = 64
 		}
 		filtered := make([]tools.VivariumCage, 0, initCap)
 		for _, cg := range cages {
-			if matchCageFilters(cg, u) {
+			if matchCageFilters(cg, u, now) {
 				filtered = append(filtered, cg)
 			}
 		}
@@ -337,6 +477,21 @@ func (v *vivariumAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 				return strings.Compare(a.Room, b.Room)
 			case "status":
 				return strings.Compare(a.Status, b.Status)
+			case "grade", "facility_grade":
+				return strings.Compare(a.FacilityGrade, b.FacilityGrade)
+			case "age_wk", "age_weeks", "age":
+				aw, aok := cageAgeWeeks(a, now)
+				bw, bok := cageAgeWeeks(b, now)
+				if !aok && !bok {
+					return strings.Compare(a.ID, b.ID)
+				}
+				if !aok {
+					return 1
+				}
+				if !bok {
+					return -1
+				}
+				return cmpFloat(aw, bw)
 			default:
 				return strings.Compare(a.ID, b.ID)
 			}
@@ -348,10 +503,11 @@ func (v *vivariumAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 			}
 			return res, nil
 		}
+		paged := paginateSlice(filtered, u.Offset, u.Limit)
 		out := map[string]any{
 			"engine": "asterlab-live",
 			"total":  len(filtered),
-			"cages":  paginateSlice(filtered, u.Offset, u.Limit),
+			"cages":  toVivariumCageViews(paged, now),
 		}
 		if u.GroupBy != "" {
 			out["groups"] = groupCounts(filtered, func(c tools.VivariumCage) string { return vivariumGroupKey(c, u.GroupBy) })
@@ -416,7 +572,7 @@ func applyVivariumParams(cg *tools.VivariumCage, params map[string]any) {
 	if n, ok := intField(params, "female_count", "femaleCount", "females"); ok {
 		cg.FemaleCount = n
 	}
-	if s := strField(params, "facility_grade", "facilityGrade"); s != "" {
+	if s := strField(params, "facility_grade", "facilityGrade", "grade"); s != "" {
 		cg.FacilityGrade = s
 	}
 	if s := strField(params, "room", "location"); s != "" {
@@ -427,6 +583,8 @@ func applyVivariumParams(cg *tools.VivariumCage, params map[string]any) {
 	}
 	if s := strField(params, "dob"); s != "" {
 		cg.DOB = s
+	} else if wk, ok := floatField(params, "age_wk", "age_weeks"); ok && wk >= 0 && strings.TrimSpace(cg.DOB) == "" {
+		cg.DOB = time.Now().AddDate(0, 0, -int(math.Round(wk*7))).Format("2006-01-02")
 	}
 	if s := strField(params, "arrived_on", "arrivedOn"); s != "" {
 		cg.ArrivedOn = s
@@ -463,6 +621,25 @@ func applyVivariumParams(cg *tools.VivariumCage, params map[string]any) {
 	}
 	if s := strField(params, "health_notes", "healthNotes", "notes"); s != "" {
 		cg.HealthNotes = s
+	}
+}
+
+func attritionCauseLabelCN(cause string) string {
+	switch strings.ToLower(strings.TrimSpace(cause)) {
+	case "euthanasia", "humane_endpoint", "humane":
+		return "人道终点安乐死"
+	case "natural", "natural_death", "found_dead":
+		return "自然死亡"
+	case "sacrifice", "terminal", "harvest":
+		return "实验取材处死"
+	case "escape", "missing":
+		return "逃逸/遗失"
+	case "transfer":
+		return "转出"
+	case "":
+		return "减员登记"
+	default:
+		return strings.TrimSpace(cause)
 	}
 }
 
@@ -538,9 +715,23 @@ func (v *vivariumAdapter) Prepare(_ context.Context, action string, u host.Parse
 		if !ok {
 			return nil, fmt.Errorf("[NOT_FOUND] vivarium cage %q not found", ids[0])
 		}
-		ob, _ := json.MarshalIndent(cur, "", "  ")
-		oldStr = string(ob) + "\n"
-		summary = fmt.Sprintf("Delete vivarium cage %s", firstNonEmptyStr(cur.CageCode, cur.ID))
+		cageLabel := firstNonEmptyStr(cur.CageCode, cur.ID)
+		summary = fmt.Sprintf("删除动物笼位「%s」（%s，共 %d 只）", cageLabel, firstNonEmptyStr(cur.Strain, "未命名品系"), cur.TotalAnimals())
+		loc := strings.TrimSpace(strings.Join([]string{cur.Room, cur.RackPos}, " "))
+		if loc == "" {
+			loc = "未指定位置"
+		}
+		preview := fmt.Sprintf("将永久删除动物笼位「%s」（删除后无法恢复）\n品系：%s · 在笼：%d 雄 / %d 雌（共 %d 只）\n位置：%s",
+			cageLabel, firstNonEmptyStr(cur.Strain, "未指定"), cur.MaleCount, cur.FemaleCount, cur.TotalAnimals(), loc)
+		return &host.WorkspaceEditPrepared{
+			Action:          action,
+			Target:          u.Raw,
+			Summary:         summary,
+			DiffPreview:     preview,
+			AutoApprove:     false,
+			RequireApproval: true,
+			Payload:         payload,
+		}, nil
 
 	case "vivarium.split":
 		if len(ids) == 0 {
@@ -628,15 +819,46 @@ func (v *vivariumAdapter) Prepare(_ context.Context, action string, u host.Parse
 		if !ok {
 			return nil, fmt.Errorf("[NOT_FOUND] vivarium cage %q not found", ids[0])
 		}
-		summary = fmt.Sprintf("Record attrition on cage %s (%s)", firstNonEmptyStr(cur.CageCode, cur.ID), firstNonEmptyStr(strField(params, "reason", "cause"), "attrition"))
-		nb, _ := json.MarshalIndent(params, "", "  ")
-		newStr = string(nb) + "\n"
+		animalIDs := stringSliceField(params, "animal_ids", "animal_id")
+		effCount := 1
+		if c, hasC := intField(params, "count"); hasC && c > 0 {
+			effCount = c
+		} else if len(animalIDs) > 0 {
+			effCount = len(animalIDs)
+		}
+		cageLabel := firstNonEmptyStr(cur.CageCode, cur.ID)
+		reasonCN := attritionCauseLabelCN(firstNonEmptyStr(strField(params, "cause", "reason"), string(vivarium.AttritionNatural)))
+		summary = fmt.Sprintf("登记笼位「%s」动物减员 %d 只（%s）", cageLabel, effCount, reasonCN)
+		lines := []string{
+			fmt.Sprintf("将在动物笼位「%s」（%s）登记减员记录，并扣减在笼动物数（当前 %d 只 → 剩余 %d 只）",
+				cageLabel, firstNonEmptyStr(cur.Strain, "未指定"), cur.TotalAnimals(), max(0, cur.TotalAnimals()-effCount)),
+			fmt.Sprintf("减员数量：%d 只 · 原因：%s", effCount, reasonCN),
+		}
+		if len(animalIDs) > 0 {
+			lines = append(lines, "个体编号："+strings.Join(animalIDs, "、"))
+		}
+		if note := strField(params, "notes", "note"); note != "" {
+			lines = append(lines, "备注："+note)
+		}
+		return &host.WorkspaceEditPrepared{
+			Action:          action,
+			Target:          u.Raw,
+			Summary:         summary,
+			DiffPreview:     strings.Join(lines, "\n"),
+			AutoApprove:     false,
+			RequireApproval: true,
+			Payload:         payload,
+		}, nil
 
 	case "vivarium.apply_template":
 		if len(ids) == 0 {
 			return nil, fmt.Errorf("[INVALID_ARGS] vivarium.apply_template requires target cage id(s)")
 		}
-		summary = fmt.Sprintf("Apply schedule template %q to %d cage(s)", strField(params, "template", "name"), len(ids))
+		tpl, tErr := resolveVivariumTemplate(strField(params, "template", "name"))
+		if tErr != nil {
+			return nil, tErr
+		}
+		summary = fmt.Sprintf("Apply schedule template %q to %d cage(s)", tpl.Name, len(ids))
 		newStr = summary + "\n"
 
 	case "vivarium.shift_milestones":
@@ -1064,20 +1286,47 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			return nil, fmt.Errorf("[INVALID_ARGS] missing cage id")
 		}
 		cause := vivarium.AttritionCause(firstNonEmptyStr(strField(params, "cause", "reason"), string(vivarium.AttritionNatural)))
-		rec := vivarium.AttritionRecord{
-			ID:       fmt.Sprintf("att-%d", time.Now().UnixNano()),
-			DateYMD:  firstNonEmptyStr(strField(params, "date", "date_ymd"), time.Now().Format("2006-01-02")),
-			Cause:    cause,
-			Sex:      strings.ToUpper(strField(params, "sex")),
-			AnimalID: strField(params, "animal_id", "animal_ids"),
-			Note:     strField(params, "notes", "note"),
+		dateYMD := firstNonEmptyStr(strField(params, "date", "date_ymd"), time.Now().Format("2006-01-02"))
+		sex := strings.ToUpper(strField(params, "sex"))
+		note := strField(params, "notes", "note")
+		animalIDs := stringSliceField(params, "animal_ids", "animal_id")
+		effCount := 1
+		if c, hasC := intField(params, "count"); hasC {
+			if c <= 0 {
+				return nil, fmt.Errorf("[INVALID_ARGS] vivarium.attrition count must be positive")
+			}
+			effCount = c
+		} else if len(animalIDs) > 0 {
+			effCount = len(animalIDs)
+		}
+		records := make([]vivarium.AttritionRecord, effCount)
+		baseNano := time.Now().UnixNano()
+		nowStamp := time.Now().Format("2006-01-02 15:04")
+		for i := 0; i < effCount; i++ {
+			aid := ""
+			if i < len(animalIDs) {
+				aid = animalIDs[i]
+			} else if len(animalIDs) == 1 && effCount == 1 {
+				aid = animalIDs[0]
+			}
+			records[i] = vivarium.AttritionRecord{
+				ID:        fmt.Sprintf("att-%d-%d", baseNano, i),
+				DateYMD:   dateYMD,
+				Cause:     cause,
+				Sex:       sex,
+				AnimalID:  aid,
+				Note:      note,
+				CreatedAt: nowStamp,
+			}
 		}
 		var updated tools.VivariumCage
 		if v.a.p.Bridge != nil {
-			var err error
-			updated, err = v.a.p.Bridge.RecordVivariumAttrition(ids[0], rec)
-			if err != nil {
-				return nil, err
+			for _, rec := range records {
+				var err error
+				updated, err = v.a.p.Bridge.RecordVivariumAttrition(ids[0], rec)
+				if err != nil {
+					return nil, err
+				}
 			}
 		} else {
 			cages, err := v.listCagesReadOnly()
@@ -1089,22 +1338,25 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 				return nil, fmt.Errorf("[NOT_FOUND] vivarium cage %q not found", ids[0])
 			}
 			cg := cloneVivariumCage(cgOrig)
-			if cg.TotalAnimals() <= 0 {
-				return nil, fmt.Errorf("[INVALID_STATE] cage %s has 0 animals", cg.CageCode)
+			if cg.TotalAnimals() < effCount {
+				return nil, fmt.Errorf("[INVALID_STATE] cage %s only has %d animal(s), cannot record attrition of %d", cg.CageCode, cg.TotalAnimals(), effCount)
 			}
-			rec.CreatedAt = time.Now().Format("2006-01-02 15:04")
-			cg.Attritions = append(cg.Attritions, rec)
-			if rec.Sex == "F" && cg.FemaleCount > 0 {
-				cg.FemaleCount--
-			} else if cg.MaleCount > 0 {
-				cg.MaleCount--
-			} else if cg.FemaleCount > 0 {
-				cg.FemaleCount--
+			for _, rec := range records {
+				cg.Attritions = append(cg.Attritions, rec)
+				if rec.Sex == "F" && cg.FemaleCount > 0 {
+					cg.FemaleCount--
+				} else if rec.Sex == "M" && cg.MaleCount > 0 {
+					cg.MaleCount--
+				} else if cg.MaleCount > 0 {
+					cg.MaleCount--
+				} else if cg.FemaleCount > 0 {
+					cg.FemaleCount--
+				}
 			}
 			if cg.TotalAnimals() == 0 {
 				cg.Status = "archived"
 			}
-			cg.UpdatedAt = rec.CreatedAt
+			cg.UpdatedAt = nowStamp
 			if err := appendCanonicalPantryDelta(v.a.p.vaultRoot(), canonicalPantryDelta{
 				UpsertCages: []tools.VivariumCage{cg},
 			}); err != nil {
@@ -1117,13 +1369,16 @@ func (v *vivariumAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			OK:          true,
 			Action:      prepared.Action,
 			Target:      prepared.Target,
-			Summary:     fmt.Sprintf("Recorded attrition on %s (remaining %d)", updated.CageCode, updated.TotalAnimals()),
+			Summary:     fmt.Sprintf("Recorded attrition of %d on %s (remaining %d)", effCount, updated.CageCode, updated.TotalAnimals()),
 			AffectedIDs: []string{updated.ID},
-			Data:        map[string]any{"cage": updated},
+			Data:        map[string]any{"cage": updated, "attrition_count": effCount},
 		}, nil
 
 	case "vivarium.apply_template":
-		tpl := resolveVivariumTemplate(strField(params, "template", "name"))
+		tpl, tErr := resolveVivariumTemplate(strField(params, "template", "name"))
+		if tErr != nil {
+			return nil, tErr
+		}
 		startDate := firstNonEmptyStr(strField(params, "start_date", "date"), time.Now().Format("2006-01-02"))
 		var count int
 		if v.a.p.Bridge != nil {
@@ -1512,17 +1767,39 @@ func (v *vivariumAdapter) headlessHarvestToCryoBox(cageIDs []string, animalMap m
 	return allRefs, nil
 }
 
-func resolveVivariumTemplate(name string) vivarium.ScheduleTemplate {
+func resolveVivariumTemplate(name string) (vivarium.ScheduleTemplate, error) {
 	tpls := vivarium.BuiltinScheduleTemplates()
 	want := strings.ToLower(strings.TrimSpace(name))
 	if want != "" {
+		// 1. Exact ID or exact Name match first.
 		for _, t := range tpls {
-			if strings.EqualFold(t.ID, want) || strings.Contains(strings.ToLower(t.Name), want) {
-				return t
+			if strings.EqualFold(t.ID, want) || strings.EqualFold(t.Name, want) {
+				return t, nil
 			}
 		}
+		// 2. Unambiguous single substring match on ID or Name (e.g. "tumor" -> "14d-tumor").
+		var matches []vivarium.ScheduleTemplate
+		for _, t := range tpls {
+			if strings.Contains(strings.ToLower(t.ID), want) || strings.Contains(strings.ToLower(t.Name), want) {
+				matches = append(matches, t)
+			}
+		}
+		if len(matches) == 1 {
+			return matches[0], nil
+		}
+		if len(matches) > 1 {
+			mNames := make([]string, len(matches))
+			for i, t := range matches {
+				mNames[i] = fmt.Sprintf("%s (%s)", t.ID, t.Name)
+			}
+			return vivarium.ScheduleTemplate{}, fmt.Errorf("[AMBIGUOUS] vivarium schedule template %q matched multiple templates (%s) | hint: specify exact template ID", name, strings.Join(mNames, ", "))
+		}
 	}
-	return tpls[0]
+	avail := make([]string, 0, len(tpls))
+	for _, t := range tpls {
+		avail = append(avail, fmt.Sprintf("%s (%s)", t.ID, t.Name))
+	}
+	return vivarium.ScheduleTemplate{}, fmt.Errorf("[NOT_FOUND] vivarium schedule template %q not found | hint: available templates are %s", name, strings.Join(avail, ", "))
 }
 
 func firstNonEmptyStr(vals ...string) string {

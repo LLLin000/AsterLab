@@ -129,6 +129,29 @@ func (c *calendarAdapter) listAllEvents() []CalendarEntry {
 	return out
 }
 
+const (
+	supportedCalendarFilters    = "window, date, date_ymd, domain, kind, severity, done, from, to, days"
+	supportedCalendarSortFields = "date, date_ymd, title, domain"
+)
+
+func validateCalendarFiltersAndSort(u host.ParsedURI) error {
+	for k := range u.Filters {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "window", "date", "date_ymd", "domain", "kind", "severity", "done", "from", "to", "days":
+		default:
+			return fmt.Errorf("[INVALID_FILTER] unsupported calendar filter %q | hint: supported filters are %s", k, supportedCalendarFilters)
+		}
+	}
+	for _, sp := range u.Sort {
+		switch strings.ToLower(strings.TrimSpace(sp.Field)) {
+		case "", "date", "date_ymd", "title", "domain":
+		default:
+			return fmt.Errorf("[INVALID_FILTER] unsupported calendar sort field %q | hint: supported sort fields are %s", sp.Field, supportedCalendarSortFields)
+		}
+	}
+	return nil
+}
+
 func (c *calendarAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 	all := c.listAllEvents()
 	today := time.Now().Format("2006-01-02")
@@ -140,6 +163,9 @@ func (c *calendarAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 			}
 		}
 		return nil, fmt.Errorf("[NOT_FOUND] calendar event %q not found", u.ID)
+	}
+	if err := validateCalendarFiltersAndSort(u); err != nil {
+		return nil, err
 	}
 
 	var filtered []CalendarEntry
@@ -192,6 +218,10 @@ func (c *calendarAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 				if !host.MatchFilter(ev.Done, expr) {
 					matched = false
 				}
+			case "from", "to", "days":
+				// Handled via u.RawQuery range bounds below.
+			default:
+				matched = false
 			}
 			if !matched {
 				break
@@ -234,13 +264,55 @@ func (c *calendarAdapter) Read(_ context.Context, u host.ParsedURI) (any, error)
 
 func (c *calendarAdapter) resolveRelPath(u host.ParsedURI, params map[string]any) string {
 	if p := strField(params, "rel_path", "file_path", "experiment_ref", "path"); p != "" {
-		return filepath.ToSlash(strings.TrimLeft(p, "/"))
+		clean := filepath.ToSlash(strings.TrimLeft(strings.TrimPrefix(p, "vault://"), "/"))
+		if strings.HasSuffix(strings.ToLower(clean), ".asterml") {
+			return clean
+		}
+		if resolved := c.resolveEventIDToRelPath(clean); resolved != "" {
+			return resolved
+		}
+		return clean
 	}
 	if u.Scheme == "vault" {
 		return filepath.ToSlash(strings.TrimLeft(firstNonEmptyStr(u.Path, u.ID), "/"))
 	}
-	if u.ID != "" && strings.HasSuffix(strings.ToLower(u.ID), ".asterml") {
-		return filepath.ToSlash(strings.TrimLeft(u.ID, "/"))
+	candID := firstNonEmptyStr(u.ID, strField(params, "event_id", "id"))
+	if candID != "" {
+		if strings.HasSuffix(strings.ToLower(candID), ".asterml") {
+			return filepath.ToSlash(strings.TrimLeft(candID, "/"))
+		}
+		if resolved := c.resolveEventIDToRelPath(candID); resolved != "" {
+			return resolved
+		}
+	}
+	return ""
+}
+
+func (c *calendarAdapter) resolveEventIDToRelPath(id string) string {
+	want := strings.TrimSpace(id)
+	if want == "" {
+		return ""
+	}
+	for _, ev := range c.listAllEvents() {
+		if ev.ID == want || ev.SourceID == want || strings.EqualFold(ev.ID, want) {
+			if src := strings.TrimSpace(ev.SourceID); src != "" && (ev.SourceType == "vault" || strings.HasSuffix(strings.ToLower(src), ".asterml")) {
+				return filepath.ToSlash(strings.TrimLeft(strings.TrimPrefix(src, "vault://"), "/"))
+			}
+		}
+	}
+	root := c.a.p.vaultRoot()
+	if v, err := vault.Open(root); err == nil {
+		if _, files, err := v.ScanTree(); err == nil {
+			for _, f := range files {
+				if f.IsTemplate || f.IsAsset {
+					continue
+				}
+				stem := strings.TrimSuffix(filepath.Base(f.RelPath), filepath.Ext(f.RelPath))
+				if strings.EqualFold(f.RelPath, want) || strings.EqualFold(f.Name, want) || strings.EqualFold(stem, want) || strings.EqualFold(f.Title, want) {
+					return filepath.ToSlash(strings.TrimLeft(f.RelPath, "/"))
+				}
+			}
+		}
 	}
 	return ""
 }
@@ -276,7 +348,7 @@ func (c *calendarAdapter) Prepare(_ context.Context, action string, u host.Parse
 
 	case "calendar.reschedule":
 		if rel == "" {
-			return nil, fmt.Errorf("[INVALID_ARGS] calendar.reschedule requires vault://<relpath> target or experiment_ref")
+			return nil, fmt.Errorf("[INVALID_ARGS] calendar.reschedule requires calendar://event/<id>, vault://<relpath>, or experiment_ref | hint: read(\"calendar://events\") to find event IDs or rel_paths")
 		}
 		newDate := strField(payload, "new_date", "date", "date_ymd")
 		delta, hasDelta := intField(payload, "delta_days", "days")
@@ -291,7 +363,7 @@ func (c *calendarAdapter) Prepare(_ context.Context, action string, u host.Parse
 
 	case "calendar.cascade_shift":
 		if rel == "" {
-			return nil, fmt.Errorf("[INVALID_ARGS] calendar.cascade_shift requires vault://<relpath> target or experiment_ref")
+			return nil, fmt.Errorf("[INVALID_ARGS] calendar.cascade_shift requires calendar://event/<id>, vault://<relpath>, or experiment_ref | hint: read(\"calendar://events\") to find event IDs or rel_paths")
 		}
 		delta, hasDelta := intField(payload, "delta_days", "days")
 		newDate := strField(payload, "new_date", "date")
@@ -340,6 +412,28 @@ func (c *calendarAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 		dateYMD := firstNonEmptyStr(strField(params, "date", "date_ymd"), time.Now().Format("2006-01-02"))
 		startTime := strField(params, "start_time", "time")
 		folder := strField(params, "folder")
+		domain := firstNonEmptyStr(strField(params, "domain"), "experiment")
+		kind := firstNonEmptyStr(strField(params, "kind"), "experiment")
+		expRef := strField(params, "experiment_ref")
+		notes := strField(params, "notes", "note")
+
+		var extraLines []string
+		if domain != "" && domain != "experiment" {
+			extraLines = append(extraLines, fmt.Sprintf("- 领域：%s", domain))
+		}
+		if kind != "" && kind != "experiment" {
+			extraLines = append(extraLines, fmt.Sprintf("- 类型：%s", kind))
+		}
+		if expRef != "" {
+			extraLines = append(extraLines, fmt.Sprintf("- 关联实验：%s", expRef))
+		}
+		if notes != "" {
+			extraLines = append(extraLines, "\n"+notes)
+		}
+		extraSection := ""
+		if len(extraLines) > 0 {
+			extraSection = "\n" + strings.Join(extraLines, "\n") + "\n"
+		}
 
 		var relPath string
 		if c.a.p.Bridge != nil {
@@ -348,10 +442,13 @@ func (c *calendarAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			if err != nil {
 				return nil, err
 			}
-			// Stamp requested title into the newly created canonical `.asterml` file.
+			// Stamp requested title and optional notes into the newly created canonical `.asterml` file.
 			abs := filepath.Join(root, filepath.FromSlash(relPath))
 			if raw, rErr := os.ReadFile(abs); rErr == nil {
 				next := asterdoc.SetFrontmatterMetadata(string(raw), title, dateYMD, "")
+				if extraSection != "" {
+					next = strings.TrimRight(next, "\n") + "\n" + extraSection
+				}
 				_ = os.WriteFile(abs, []byte(next), 0o644)
 			}
 		} else {
@@ -364,7 +461,7 @@ func (c *calendarAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 				return nil, err
 			}
-			body := fmt.Sprintf("---\nasterml: \"2.1\"\ntitle: %s\ndate: %s\nstage: planned\n---\n\n# %s\n", title, dateYMD, title)
+			body := fmt.Sprintf("---\nasterml: \"2.1\"\ntitle: %s\ndate: %s\nstage: planned\n---\n\n# %s\n%s", title, dateYMD, title, extraSection)
 			if startTime != "" {
 				body = asterdoc.SetFrontmatterStartTime(body, startTime)
 			}
@@ -373,13 +470,28 @@ func (c *calendarAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			}
 		}
 		c.a.notifyWorkspaceMutated("calendar", relPath)
+		data := map[string]any{
+			"rel_path":   relPath,
+			"date":       dateYMD,
+			"title":      title,
+			"domain":     domain,
+			"kind":       kind,
+			"start_time": startTime,
+			"folder":     folder,
+		}
+		if expRef != "" {
+			data["experiment_ref"] = expRef
+		}
+		if notes != "" {
+			data["notes"] = notes
+		}
 		return &host.WorkspaceEditResult{
 			OK:          true,
 			Action:      prepared.Action,
 			Target:      prepared.Target,
 			Summary:     fmt.Sprintf("Scheduled %q on %s (%s)", title, dateYMD, relPath),
 			AffectedIDs: []string{relPath},
-			Data:        map[string]any{"rel_path": relPath, "date": dateYMD, "title": title},
+			Data:        data,
 		}, nil
 
 	case "calendar.reschedule", "calendar.cascade_shift":
