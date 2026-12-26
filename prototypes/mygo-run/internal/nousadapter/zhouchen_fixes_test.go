@@ -488,3 +488,96 @@ stage: in_progress
 		t.Fatalf("expected calendar://today to return only today's 1 event, got %+v", todayResp)
 	}
 }
+
+func TestVaultImportAssetAndReadCSV(t *testing.T) {
+	ctx := context.Background()
+	vaultDir := t.TempDir()
+	extDir := t.TempDir()
+
+	expRel := "2026-08-01_wound_closure.asterml"
+	if err := os.WriteFile(filepath.Join(vaultDir, expRel), []byte("# Wound Closure Study\n\nInitial notes.\n"), 0o644); err != nil {
+		t.Fatalf("write exp: %v", err)
+	}
+	csvPath := filepath.Join(extDir, "in_vivo_wound_closure_202608.csv")
+	csvBody := "mouse_id,group,day14_closure_pct,cd31_per_hpf\nC101-M1,PBS,45.2,6.1\nC104-M1,GPV,95.4,19.8\n"
+	if err := os.WriteFile(csvPath, []byte(csvBody), 0o644); err != nil {
+		t.Fatalf("write csv: %v", err)
+	}
+
+	_, bus := NewHostWithBus(DocProvider{VaultRoot: func() string { return vaultDir }})
+
+	prep, err := bus.PrepareWorkspaceAction(ctx, host.ActionRequest{
+		Action: "vault.import_asset",
+		Target: "vault://assets",
+		Params: map[string]any{
+			"path":    csvPath,
+			"link_to": expRel,
+			"note":    "体内创面闭合与 CD31 原始数据",
+		},
+	})
+	if err != nil {
+		t.Fatalf("PrepareWorkspaceAction vault.import_asset: %v", err)
+	}
+	if prep.RequireApproval {
+		t.Fatalf("expected vault.import_asset to be auto-approved")
+	}
+	res, err := bus.CommitWorkspaceAction(ctx, prep)
+	if err != nil {
+		t.Fatalf("CommitWorkspaceAction vault.import_asset: %v", err)
+	}
+	if !res.OK {
+		t.Fatalf("expected OK=true, got %+v", res)
+	}
+	dataMap := res.Data
+	relPath, _ := dataMap["rel_path"].(string)
+	if !strings.HasPrefix(relPath, "assets/") || !strings.HasSuffix(relPath, ".csv") {
+		t.Fatalf("unexpected imported rel_path: %q (data=%+v)", relPath, dataMap)
+	}
+	if rows, _ := dataMap["data_rows"].(int); rows != 2 {
+		t.Fatalf("expected 2 CSV data rows, got %+v", dataMap["data_rows"])
+	}
+
+	// Verify link_to appended cleanly to the .asterml doc.
+	docAfter, err := os.ReadFile(filepath.Join(vaultDir, expRel))
+	if err != nil {
+		t.Fatalf("read linked doc: %v", err)
+	}
+	if !strings.Contains(string(docAfter), "./"+relPath) {
+		t.Fatalf("expected doc to contain markdown link to ./%s, got:\n%s", relPath, string(docAfter))
+	}
+
+	// Verify vault://assets?ext=csv lists the imported CSV.
+	assetsRaw, err := bus.ReadURI(ctx, "vault://assets?ext=csv", "", 0, 0)
+	if err != nil {
+		t.Fatalf("ReadURI vault://assets?ext=csv: %v", err)
+	}
+	if !strings.Contains(assetsRaw, relPath) {
+		t.Fatalf("expected vault://assets to include %q, got: %s", relPath, assetsRaw)
+	}
+
+	// Verify vault://files exposes assets_count >= 1.
+	filesRaw, err := bus.ReadURI(ctx, "vault://files", "", 0, 0)
+	if err != nil {
+		t.Fatalf("ReadURI vault://files: %v", err)
+	}
+	if !strings.Contains(filesRaw, `"assets_count": 1`) {
+		t.Fatalf("expected assets_count: 1 in vault://files, got: %s", filesRaw)
+	}
+
+	// Verify nested vault://file/assets/<name> and vault://assets/<name> read cleanly with line slicing.
+	csvReadRaw, err := bus.ReadURI(ctx, "vault://file/"+relPath+"?offset=0&limit=2", "", 0, 0)
+	if err != nil {
+		t.Fatalf("ReadURI vault://file/%s: %v", relPath, err)
+	}
+	if !strings.Contains(csvReadRaw, "C101-M1") || strings.Contains(csvReadRaw, "C104-M1") {
+		t.Fatalf("expected line-sliced CSV read to contain row 1 only, got: %s", csvReadRaw)
+	}
+	aliasRaw, err := bus.ReadURI(ctx, "vault://"+relPath, "", 0, 0)
+	if err != nil {
+		t.Fatalf("ReadURI vault://%s: %v", relPath, err)
+	}
+	if !strings.Contains(aliasRaw, "C104-M1") {
+		t.Fatalf("expected vault://assets/<name> read to contain full CSV, got: %s", aliasRaw)
+	}
+}
+

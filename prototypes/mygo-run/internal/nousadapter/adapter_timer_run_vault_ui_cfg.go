@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/sha256"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -1100,7 +1101,7 @@ func (r *runAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepa
 }
 
 // ---------------------------------------------------------------------------
-// 3. Vault DomainAdapter (10 actions; `vault.seal` ALWAYS sets RequireApproval=true)
+// 3. Vault DomainAdapter (11 actions; `vault.seal` ALWAYS sets RequireApproval=true)
 // ---------------------------------------------------------------------------
 
 type vaultAdapter struct {
@@ -1119,6 +1120,7 @@ func (v *vaultAdapter) Actions() []string {
 		"vault.delete",
 		"vault.restore_trash",
 		"vault.save_template",
+		"vault.import_asset",
 		"vault.backup_zip",
 		"vault.seal",
 	}
@@ -1135,8 +1137,78 @@ func sanitizeVaultRel(raw string) (string, error) {
 	return clean, nil
 }
 
+type vaultAssetEntry struct {
+	RelPath    string `json:"rel_path"`
+	Name       string `json:"name"`
+	Ext        string `json:"ext"`
+	SizeBytes  int64  `json:"size_bytes"`
+	ModifiedAt string `json:"modified_at"`
+	URI        string `json:"uri"`
+}
+
+func listVaultAssets(vaultRoot string) []vaultAssetEntry {
+	if strings.TrimSpace(vaultRoot) == "" {
+		return nil
+	}
+	assetsDir := filepath.Join(vaultRoot, vault.AssetsDirName)
+	var out []vaultAssetEntry
+	_ = filepath.WalkDir(assetsDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		low := strings.ToLower(name)
+		if strings.HasPrefix(name, ".") || strings.HasSuffix(low, ".asterphoto.json") {
+			return nil
+		}
+		rel, rErr := filepath.Rel(vaultRoot, p)
+		if rErr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		var size int64
+		var mod string
+		if info, iErr := d.Info(); iErr == nil {
+			size = info.Size()
+			mod = info.ModTime().UTC().Format(time.RFC3339)
+		}
+		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
+		out = append(out, vaultAssetEntry{
+			RelPath:    rel,
+			Name:       name,
+			Ext:        ext,
+			SizeBytes:  size,
+			ModifiedAt: mod,
+			URI:        "vault://file/" + rel,
+		})
+		return nil
+	})
+	sort.Slice(out, func(i, j int) bool { return out[i].RelPath < out[j].RelPath })
+	return out
+}
+
+func sliceTextLines(content string, offset, limit int) (sliced string, totalLines int, truncated bool) {
+	lines := strings.Split(content, "\n")
+	totalLines = len(lines)
+	if offset <= 0 && limit <= 0 {
+		return content, totalLines, false
+	}
+	start := offset
+	if start < 0 {
+		start = 0
+	}
+	if start > totalLines {
+		start = totalLines
+	}
+	end := totalLines
+	if limit > 0 && start+limit < end {
+		end = start + limit
+	}
+	return strings.Join(lines[start:end], "\n"), totalLines, start > 0 || end < totalLines
+}
+
 func (v *vaultAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
-	// Single `.asterml` file read: delegate to inner astercore host for full content/line slicing.
+	// Single file or asset read (supports optional offset/limit line slicing).
 	if u.Selector == host.SelectorSingle && u.ID != "" && u.LegacyAlias == "" {
 		rel, err := sanitizeVaultRel(firstNonEmptyStr(u.Path, u.ID))
 		if err != nil {
@@ -1147,10 +1219,51 @@ func (v *vaultAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("[NOT_FOUND] vault file %q: %w", rel, err)
 		}
+		content := string(raw)
+		lineOffset := u.Offset
+		lineLimit := 0
+		if u.LimitExplicit && u.Limit > 0 {
+			lineLimit = u.Limit
+		}
+		sliced, totalLines, slicedFlag := sliceTextLines(content, lineOffset, lineLimit)
+		resp := map[string]any{
+			"engine":      "asterlab-live",
+			"rel_path":    rel,
+			"total_lines": totalLines,
+			"size_bytes":  len(raw),
+			"content":     sliced,
+		}
+		if slicedFlag {
+			resp["offset"] = lineOffset
+			resp["limit"] = lineLimit
+			resp["truncated"] = true
+		}
+		return resp, nil
+	}
+
+	// Vault assets listing: vault://assets[?ext=csv&q=wound&limit=30&offset=0]
+	if u.Collection == "assets" {
+		allAssets := listVaultAssets(v.a.p.vaultRoot())
+		var filtered []vaultAssetEntry
+		for _, a := range allAssets {
+			if q := strings.ToLower(strings.TrimSpace(u.Query)); q != "" {
+				hay := strings.ToLower(a.RelPath + " " + a.Name + " " + a.Ext)
+				if !strings.Contains(hay, q) {
+					continue
+				}
+			}
+			if expr, ok := u.Filters["ext"]; ok && !host.MatchStringFilter(a.Ext, expr) {
+				continue
+			}
+			filtered = append(filtered, a)
+		}
+		if u.CountOnly {
+			return map[string]any{"engine": "asterlab-live", "total": len(filtered)}, nil
+		}
 		return map[string]any{
-			"engine":   "asterlab-live",
-			"rel_path": rel,
-			"content":  string(raw),
+			"engine": "asterlab-live",
+			"total":  len(filtered),
+			"assets": paginateSlice(filtered, u.Offset, u.Limit),
 		}, nil
 	}
 
@@ -1182,19 +1295,50 @@ func (v *vaultAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 		}
 		filtered = append(filtered, f)
 	}
+	assets := listVaultAssets(v.a.p.vaultRoot())
 	if u.CountOnly {
-		return map[string]any{"engine": "asterlab-live", "total": len(filtered)}, nil
+		return map[string]any{
+			"engine":       "asterlab-live",
+			"total":        len(filtered),
+			"assets_count": len(assets),
+		}, nil
 	}
-	return map[string]any{
-		"engine": "asterlab-live",
-		"total":  len(filtered),
-		"files":  paginateSlice(filtered, u.Offset, u.Limit),
-	}, nil
+	out := map[string]any{
+		"engine":       "asterlab-live",
+		"total":        len(filtered),
+		"files":        paginateSlice(filtered, u.Offset, u.Limit),
+		"assets_count": len(assets),
+	}
+	if expr, ok := u.Filters["include_assets"]; ok && host.MatchStringFilter("true", expr) {
+		out["assets"] = assets
+	}
+	return out, nil
 }
 
 func (v *vaultAdapter) Prepare(_ context.Context, action string, u host.ParsedURI, params map[string]any) (*host.WorkspaceEditPrepared, error) {
 	payload := cloneMap(params)
 	rawRel := firstNonEmptyStr(u.Path, u.ID, strField(params, "rel_path", "path"))
+	if action == "vault.import_asset" {
+		srcPath := strings.TrimSpace(firstNonEmptyStr(strField(params, "path", "source_path", "file"), u.Path))
+		if srcPath == "" {
+			return nil, fmt.Errorf("[INVALID_ARGS] vault.import_asset requires params.path")
+		}
+		payload["_src_path"] = srcPath
+		targetName := strings.TrimSpace(firstNonEmptyStr(strField(params, "name", "filename"), filepath.Base(srcPath)))
+		summary := fmt.Sprintf("导入数据/附件「%s」至实验库 assets/", targetName)
+		diff := fmt.Sprintf("将复制「%s」至实验库 assets/（按 SHA-256 去重归档）", srcPath)
+		if linkTo := strings.TrimSpace(strField(params, "link_to", "experiment_rel")); linkTo != "" {
+			diff += fmt.Sprintf("\n并在「%s」末尾附加 Markdown 附件链接", linkTo)
+		}
+		return &host.WorkspaceEditPrepared{
+			Action:          action,
+			Target:          firstNonEmptyStr(u.Raw, "vault://assets"),
+			Summary:         summary,
+			DiffPreview:     diff,
+			RequireApproval: false,
+			Payload:         payload,
+		}, nil
+	}
 	if action != "vault.backup_zip" {
 		rel, err := sanitizeVaultRel(rawRel)
 		if err != nil {
@@ -1386,6 +1530,99 @@ func (v *vaultAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPre
 		}
 		v.a.notifyWorkspaceMutated("vault", tplRel)
 		return &host.WorkspaceEditResult{OK: true, Action: prepared.Action, Target: prepared.Target, Summary: "Saved template " + tplRel, AffectedIDs: []string{tplRel}}, nil
+
+	case "vault.import_asset":
+		srcPath := strings.TrimSpace(firstNonEmptyStr(strField(params, "_src_path"), strField(params, "path", "source_path", "file")))
+		if srcPath == "" {
+			return nil, fmt.Errorf("[INVALID_ARGS] vault.import_asset requires path")
+		}
+		absSrc := srcPath
+		if strings.HasPrefix(strings.ToLower(srcPath), "vault://") {
+			relSrc, rErr := sanitizeVaultRel(strings.TrimPrefix(strings.TrimPrefix(srcPath, "vault://file/"), "vault://"))
+			if rErr != nil {
+				return nil, rErr
+			}
+			absSrc = filepath.Join(root, filepath.FromSlash(relSrc))
+		} else if !filepath.IsAbs(srcPath) {
+			candVault := filepath.Join(root, filepath.FromSlash(srcPath))
+			if _, statErr := os.Stat(candVault); statErr == nil {
+				absSrc = candVault
+			} else {
+				absSrc, _ = filepath.Abs(srcPath)
+			}
+		}
+		raw, err := os.ReadFile(absSrc)
+		if err != nil {
+			return nil, fmt.Errorf("[NOT_FOUND] read source asset %q: %w", srcPath, err)
+		}
+		vl, err := vault.Open(root)
+		if err != nil {
+			return nil, fmt.Errorf("[INTERNAL] open vault %q: %w", root, err)
+		}
+		targetName := strings.TrimSpace(firstNonEmptyStr(strField(params, "name", "filename"), filepath.Base(absSrc)))
+		assetRef, err := vl.ImportAssetBytes(raw, targetName)
+		if err != nil {
+			return nil, fmt.Errorf("[INTERNAL] import asset %q: %w", targetName, err)
+		}
+		assetRel := strings.TrimPrefix(filepath.ToSlash(assetRef), "./")
+		sum := sha256.Sum256(raw)
+		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(assetRel)), ".")
+		data := map[string]any{
+			"rel_path":   assetRel,
+			"asset_ref":  assetRef,
+			"uri":        "vault://file/" + assetRel,
+			"name":       filepath.Base(assetRel),
+			"ext":        ext,
+			"size_bytes": len(raw),
+			"sha256":     hex.EncodeToString(sum[:]),
+		}
+		if ext == "csv" || ext == "tsv" {
+			cr := csv.NewReader(strings.NewReader(string(raw)))
+			if ext == "tsv" {
+				cr.Comma = '\t'
+			}
+			cr.FieldsPerRecord = -1
+			if recs, cErr := cr.ReadAll(); cErr == nil && len(recs) > 0 {
+				data["columns"] = recs[0]
+				data["data_rows"] = len(recs) - 1
+			}
+		}
+		affected := []string{assetRel}
+		if linkTo := strings.TrimSpace(strField(params, "link_to", "experiment_rel")); linkTo != "" {
+			linkRel, lErr := sanitizeVaultRel(linkTo)
+			if lErr != nil {
+				return nil, lErr
+			}
+			linkAbs := filepath.Join(root, filepath.FromSlash(linkRel))
+			docRaw, rErr := os.ReadFile(linkAbs)
+			if rErr != nil {
+				return nil, fmt.Errorf("[NOT_FOUND] link_to document %q: %w", linkRel, rErr)
+			}
+			docText := string(docRaw)
+			if !strings.Contains(docText, assetRef) && !strings.Contains(docText, assetRel) {
+				linkLine := fmt.Sprintf("- 数据附件：[%s](%s)", filepath.Base(assetRel), assetRef)
+				if note := strings.TrimSpace(strField(params, "note")); note != "" {
+					linkLine += " — " + note
+				}
+				next := strings.TrimRight(docText, "\n") + "\n\n" + linkLine + "\n"
+				if wErr := asterdoc.WriteFileAtomic(linkAbs, []byte(next)); wErr != nil {
+					return nil, wErr
+				}
+				data["linked_to"] = linkRel
+				affected = append(affected, linkRel)
+			} else {
+				data["linked_to"] = linkRel
+			}
+		}
+		v.a.notifyWorkspaceMutated("vault", assetRel)
+		return &host.WorkspaceEditResult{
+			OK:          true,
+			Action:      prepared.Action,
+			Target:      "vault://file/" + assetRel,
+			Summary:     fmt.Sprintf("已导入附件至 %s", assetRef),
+			AffectedIDs: affected,
+			Data:        data,
+		}, nil
 
 	case "vault.backup_zip":
 		outRel := firstNonEmptyStr(strField(params, "output_path"), fmt.Sprintf("exports/vault_backup_%s.zip", time.Now().Format("20060102_150405")))
