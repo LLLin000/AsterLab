@@ -18,16 +18,16 @@ func TestScientificNotebookV2_VaultCreateOverwriteGuardAndMdParity(t *testing.T)
 	ctx := context.Background()
 	root := t.TempDir()
 
-	// Seed an externally created `.md` note and `.asterml` note on disk (simulating Lin Xiao gui_02->gui_03).
+	// Seed two externally created `.md` notes on disk (simulating Lin Xiao gui_02->gui_03).
 	existingMD := filepath.Join(root, "开题笔记.md")
 	origMD := "---\ntitle: \"ExoGel-DM 开题笔记\"\ndate: 2026-04-01\n---\n\n# ExoGel-DM 开题笔记\n\n珍贵的原始开题内容 1.6 KB。\n"
 	if err := os.WriteFile(existingMD, []byte(origMD), 0o644); err != nil {
 		t.Fatalf("seed existing md: %v", err)
 	}
-	existingAsterML := filepath.Join(root, "legacy_note.asterml")
-	origAML := "---\nasterml: \"2.1\"\ntitle: \"旧版记录\"\ndate: 2026-04-02\n---\n\n# 旧版记录\n\n原版内容不可覆盖。\n"
-	if err := os.WriteFile(existingAsterML, []byte(origAML), 0o644); err != nil {
-		t.Fatalf("seed existing asterml: %v", err)
+	existingExpMD := filepath.Join(root, "实验记录.md")
+	origExp := "---\ntitle: \"实验记录\"\ndate: 2026-04-02\n---\n\n# 实验记录\n\n原版内容不可覆盖。\n"
+	if err := os.WriteFile(existingExpMD, []byte(origExp), 0o644); err != nil {
+		t.Fatalf("seed existing exp md: %v", err)
 	}
 
 	// Provide a stale host VaultFiles callback (empty!) to prove vault://files STILL merges disk notes.
@@ -36,27 +36,27 @@ func TestScientificNotebookV2_VaultCreateOverwriteGuardAndMdParity(t *testing.T)
 		VaultFiles: func() []VaultFileEntry { return nil },
 	})
 
-	// 1. vault://files MUST list BOTH `.md` and `.asterml` notes on disk.
+	// 1. vault://files MUST list `.md` notes on disk.
 	filesRaw, err := bus.ReadURI(ctx, "vault://files", "", 0, 0)
 	if err != nil {
 		t.Fatalf("read vault://files: %v", err)
 	}
-	if !strings.Contains(filesRaw, "开题笔记.md") || !strings.Contains(filesRaw, "legacy_note.asterml") {
-		t.Fatalf("expected vault://files to list both .md and .asterml on disk, got:\n%s", filesRaw)
+	if !strings.Contains(filesRaw, "开题笔记.md") || !strings.Contains(filesRaw, "实验记录.md") {
+		t.Fatalf("expected vault://files to list .md notes on disk, got:\n%s", filesRaw)
 	}
 
-	// 2. vault://file/<path> MUST read both `.md` and `.asterml`.
+	// 2. vault://file/<path> MUST read `.md` notes cleanly.
 	mdRaw, err := bus.ReadURI(ctx, "vault://file/开题笔记.md", "", 0, 0)
 	if err != nil || !strings.Contains(mdRaw, "珍贵的原始开题内容") {
 		t.Fatalf("read vault://file/开题笔记.md failed: err=%v raw=%s", err, mdRaw)
 	}
-	amlRaw, err := bus.ReadURI(ctx, "vault://file/legacy_note.asterml", "", 0, 0)
-	if err != nil || !strings.Contains(amlRaw, "原版内容不可覆盖") {
-		t.Fatalf("read vault://file/legacy_note.asterml failed: err=%v raw=%s", err, amlRaw)
+	expRaw, err := bus.ReadURI(ctx, "vault://file/实验记录.md", "", 0, 0)
+	if err != nil || !strings.Contains(expRaw, "原版内容不可覆盖") {
+		t.Fatalf("read vault://file/实验记录.md failed: err=%v raw=%s", err, expRaw)
 	}
 
-	// 3. P0 Overwrite Guard: vault.create MUST refuse to clobber existing `.md` or `.asterml` without overwrite:true.
-	for _, target := range []string{"vault://file/开题笔记.md", "vault://file/开题笔记", "vault://file/legacy_note.asterml"} {
+	// 3. P0 Overwrite Guard: vault.create MUST refuse to clobber existing `.md` notes without overwrite:true.
+	for _, target := range []string{"vault://file/开题笔记.md", "vault://file/开题笔记", "vault://file/实验记录.md"} {
 		_, prepErr := bus.PrepareWorkspaceAction(ctx, host.ActionRequest{
 			Action: "vault.create",
 			Target: target,
@@ -71,9 +71,9 @@ func TestScientificNotebookV2_VaultCreateOverwriteGuardAndMdParity(t *testing.T)
 	if string(afterMD) != origMD {
 		t.Fatalf("existing .md file was mutated!\ngot:\n%s", string(afterMD))
 	}
-	afterAML, _ := os.ReadFile(existingAsterML)
-	if string(afterAML) != origAML {
-		t.Fatalf("existing .asterml file was mutated!\ngot:\n%s", string(afterAML))
+	afterExp, _ := os.ReadFile(existingExpMD)
+	if string(afterExp) != origExp {
+		t.Fatalf("existing .md file was mutated!\ngot:\n%s", string(afterExp))
 	}
 
 	// 4. Explicit overwrite:true succeeds cleanly.
@@ -93,7 +93,7 @@ func TestScientificNotebookV2_VaultCreateOverwriteGuardAndMdParity(t *testing.T)
 		t.Fatalf("expected overwritten content, got %q", string(overBytes))
 	}
 
-	// 5. Default extension for extensionless new file is `.md`, while explicit `.asterml` is preserved.
+	// 5. Default extension for extensionless new file is `.md`.
 	prepNewMD, err := bus.PrepareWorkspaceAction(ctx, host.ActionRequest{
 		Action: "vault.create",
 		Target: "vault://file/细胞毒性实验",
@@ -111,22 +111,6 @@ func TestScientificNotebookV2_VaultCreateOverwriteGuardAndMdParity(t *testing.T)
 	}
 	if _, err := os.Stat(filepath.Join(root, "细胞毒性实验.md")); err != nil {
 		t.Fatalf("expected 细胞毒性实验.md on disk: %v", err)
-	}
-
-	prepNewAML, err := bus.PrepareWorkspaceAction(ctx, host.ActionRequest{
-		Action: "vault.create",
-		Target: "vault://file/显式兼容.asterml",
-		Params: map[string]any{"title": "显式兼容"},
-	})
-	if err != nil {
-		t.Fatalf("PrepareAction .asterml failed: %v", err)
-	}
-	resNewAML, err := bus.CommitWorkspaceAction(ctx, prepNewAML)
-	if err != nil {
-		t.Fatalf("CommitAction .asterml failed: %v", err)
-	}
-	if resNewAML.Data["rel_path"] != "显式兼容.asterml" {
-		t.Fatalf("expected explicit .asterml preserved, got %+v", resNewAML.Data)
 	}
 }
 
@@ -194,7 +178,7 @@ func TestScientificNotebookV2_CalendarCreateEventAppendsStepAndZeroSpam(t *testi
 		if strings.Contains(de.Name(), "未命名实验") {
 			t.Fatalf("stray 未命名实验 file created: %s", de.Name())
 		}
-		if strings.HasSuffix(de.Name(), ".md") || strings.HasSuffix(de.Name(), ".asterml") {
+		if strings.HasSuffix(de.Name(), ".md") {
 			noteCount++
 		}
 	}

@@ -400,7 +400,7 @@ func TestPlateGridLayoutKeepsCanvasAndScalesWells(t *testing.T) {
 }
 
 func TestHUVECTubeExperimentParses(t *testing.T) {
-	raw, err := os.ReadFile("testdata/huvec-tube.asterml")
+	raw, err := os.ReadFile("testdata/huvec-tube.md")
 	if err != nil {
 		t.Fatal(err)
 	}

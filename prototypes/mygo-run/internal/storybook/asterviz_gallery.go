@@ -847,7 +847,7 @@ func renderAsterVizDiffViewShowcase(tok theme.Tokens, mobile bool) {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 				ui.Text("V0.4 · MyGo 1.0 原生 ui/editor.DiffView（协议版本对比）").
 					Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-				ui.Text("词级 DiffInlineWordAlt 高亮与 DiffBars 变更条，供 AsterML / Protocol 修订审阅复用").
+				ui.Text("词级 DiffInlineWordAlt 高亮与 DiffBars 变更条，供实验笔记 / Protocol 修订审阅复用").
 					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 			})
 			ui.Box().Style(
@@ -951,13 +951,13 @@ func renderAsterVizMarkdownStreamShowcase(tok theme.Tokens, _ bool) {
 	})
 }
 
-// --- V0.6: Production manuscript.View(st) Showcase on Real .asterml (SEH-07 / R08) ---
+// --- V0.6: Production manuscript.View(st) Showcase on Real .md (SEH-07 / R08) ---
 
 const storybookManuscriptFixture = `---
 id: sb-huvec-manuscript
 project: huvec
 title: HUVEC 水凝胶体外成管测定
-subtitle: 真实 .asterml 生产态 Manuscript 渲染（SEH-07）
+subtitle: 真实 .md 生产态 Manuscript 渲染（SEH-07）
 ---
 
 # HUVEC 水凝胶体外成管测定
@@ -1000,8 +1000,11 @@ groups:
   g7: [C1, C2, C3, C4]
 ` + "```" + `
 
-#@ 1. VEGF 因子稀释与铺胶混液 {#prep}
+<step day="0" duration="30m" mode="hands_on">
+### 1. VEGF 因子稀释与铺胶混液
+
 - [ ] 配制 50 ng/mL VEGF 工作液并按每孔 500 µL 铺胶
+</step>
 
 ` + "```asterlab" + `
 kind: calculator
@@ -1041,7 +1044,7 @@ func renderAsterVizManuscriptProductionShowcase(tok theme.Tokens, _ bool, st *ma
 			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 				ui.Text("V0.6 · 生产态 manuscript.View(st) 实测画廊（SEH-07 / R08）").
 					Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.Text))
-				ui.Text("直接消费真实 .asterml 解析结果与 asterdoc.BuildCalcProjectionData，零独立 Demo 模型").
+				ui.Text("直接消费真实 .md 解析结果与 asterdoc.BuildCalcProjectionData，零独立 Demo 模型").
 					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 			})
 			ui.Box().Style(

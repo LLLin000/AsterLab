@@ -103,7 +103,7 @@ func TestRunLifecycle_PreCountStart_DualIndependentRuns_AndDesignIsolation(t *te
 	t0 := time.Date(2026, 12, 14, 14, 0, 0, 0, time.UTC)
 
 	// 1. Pre-count Run #1 starts cleanly; seeding op is blocked (NOT the whole Run), ratio op is ready.
-	run1, err := StartScientificRun("cell-assay.asterml", designSrc, 1, t0)
+	run1, err := StartScientificRun("cell-assay.md", designSrc, 1, t0)
 	if err != nil {
 		t.Fatalf("StartScientificRun #1 pre-count failed: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestRunLifecycle_PreCountStart_DualIndependentRuns_AndDesignIsolation(t *te
 	}
 
 	// 5. Start independent Run #2 from the SAME Design -> record 0.80e6 cells/mL -> 123.75 uL stock!
-	run2, err := StartScientificRun("cell-assay.asterml", designSrc, 2, t0.Add(time.Hour))
+	run2, err := StartScientificRun("cell-assay.md", designSrc, 2, t0.Add(time.Hour))
 	if err != nil {
 		t.Fatalf("StartScientificRun #2 failed: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestRunLifecycle_PreCountStart_DualIndependentRuns_AndDesignIsolation(t *te
 func TestRunLifecycle_StrictCompleteSkipTerminateAmendAndReviewLayers(t *testing.T) {
 	designSrc := sampleWave1DesignSource()
 	t0 := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("cell-assay.asterml", designSrc, 1, t0)
+	run, err := StartScientificRun("cell-assay.md", designSrc, 1, t0)
 	if err != nil {
 		t.Fatalf("StartScientificRun failed: %v", err)
 	}
@@ -312,7 +312,7 @@ func TestRunLifecycle_StrictCompleteSkipTerminateAmendAndReviewLayers(t *testing
 	if rev2.Operations[1].ActualSummary != "已跳过（reagent expired）" || rev2.Operations[1].SkipReason != "reagent expired" {
 		t.Fatalf("unexpected skipped review row, got %+v", rev2.Operations[1])
 	}
-	run2, err := StartScientificRun("cell-assay.asterml", designSrc, 2, t0)
+	run2, err := StartScientificRun("cell-assay.md", designSrc, 2, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +333,7 @@ func TestRunLifecycle_StrictCompleteSkipTerminateAmendAndReviewLayers(t *testing
 func TestRunLifecycle_InsufficientStockFromDesignBlocks(t *testing.T) {
 	src := strings.Replace(sampleWave1DesignSource(), "overage_pct: 10", "overage_pct: 10\n  available_stock_volume_ul: 100", 1)
 	t0 := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("stock.asterml", src, 1, t0)
+	run, err := StartScientificRun("stock.md", src, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestRunLifecycle_InsufficientStockFromDesignBlocks(t *testing.T) {
 
 func TestRunLifecycle_WellStatusDecoupling(t *testing.T) {
 	t0 := time.Date(2026, 12, 14, 17, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("cell-assay.asterml", sampleWave1DesignSource(), 1, t0)
+	run, err := StartScientificRun("cell-assay.md", sampleWave1DesignSource(), 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +404,7 @@ func TestRunLifecycle_MixedWorkflowExtraction(t *testing.T) {
 		"```asterlab\nkind: calculator\nid: calc-ratio-1\nschema: 1\ntitle: 工作液\nmode: ratio_dilution\ninputs:\n  source_mode: manual\n  target_well_count: 21\n  ratio_denom: 50\n  volume_per_target_ul: 100\n  overage_pct: 10\n```\n\n" +
 		"#@ 收尾步骤\n- [ ] 记录结果\n"
 	t0 := time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("mixed.asterml", src, 1, t0)
+	run, err := StartScientificRun("mixed.md", src, 1, t0)
 	if err != nil {
 		t.Fatalf("StartScientificRun mixed failed: %v", err)
 	}
@@ -457,7 +457,7 @@ func wave1CCK8CSV() []byte {
 
 func TestWave1Closure_AvailableStockPersistenceRecomputeAndStructuredAmendments(t *testing.T) {
 	t0 := time.Date(2026, 12, 14, 19, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("cell-assay.asterml", sampleWave1DesignSource(), 1, t0)
+	run, err := StartScientificRun("cell-assay.md", sampleWave1DesignSource(), 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestWave1Closure_AvailableStockPersistenceRecomputeAndStructuredAmendments(
 
 func TestWave1Closure_ReadoutImportExportAmendAndStructuredAmendments(t *testing.T) {
 	t0 := time.Date(2026, 12, 14, 20, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("readout.asterml", wave1ReadoutDesignSource(), 3, t0)
+	run, err := StartScientificRun("readout.md", wave1ReadoutDesignSource(), 3, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -623,7 +623,7 @@ func TestWave1Closure_ReadoutImportExportAmendAndStructuredAmendments(t *testing
 func TestWave1Closure_TimerAmendAndPostCompletionRejection(t *testing.T) {
 	t0 := time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC)
 	src := "---\ntitle: Timer Test\n---\n\n#@ 步骤一\n- [ ] 准备\n\n```asterlab\nkind: timer\nid: tm-1\nschema: 1\ntitle: 孵育\nmode: countdown\nstatus: idle\nduration:\n  value: 10\n  unit: min\n```\n"
-	run, err := StartScientificRun("timer.asterml", src, 1, t0)
+	run, err := StartScientificRun("timer.md", src, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -666,7 +666,7 @@ func TestWave1Closure_TimerAmendAndPostCompletionRejection(t *testing.T) {
 func TestWave1Closure_RequiredChecklistBlocksAndDeviation(t *testing.T) {
 	t0 := time.Date(2026, 12, 14, 22, 0, 0, 0, time.UTC)
 	src := "---\ntitle: Required Test\n---\n\n#@ 步骤一\n- [ ] [!] 洗手并佩戴手套\n- [ ] 更换耗材 (必需)\n\n```asterlab\nkind: timer\nid: tm-1\nschema: 1\ntitle: 孵育\nmode: countdown\nstatus: idle\nduration:\n  value: 5\n  unit: min\n```\n"
-	run, err := StartScientificRun("req.asterml", src, 1, t0)
+	run, err := StartScientificRun("req.md", src, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -731,7 +731,7 @@ inputs:
   ratio_denom: 20
 ` + "```" + `
 `
-	run, err := StartScientificRun("broken.asterml", src, 1, time.Now())
+	run, err := StartScientificRun("broken.md", src, 1, time.Now())
 	if err != nil {
 		t.Fatalf("StartScientificRun should succeed even when individual op has 0 wells, got %v", err)
 	}

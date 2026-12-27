@@ -13,10 +13,10 @@
   "fileAssociations": [
     {
       "ext": [
-        "asterml"
+        "md"
       ],
-      "name": "AsterLab Experiment Document",
-      "mimeType": "application/x-asterml",
+      "name": "AsterLab Scientific Note",
+      "mimeType": "text/markdown",
       "role": "Editor"
     }
   ],

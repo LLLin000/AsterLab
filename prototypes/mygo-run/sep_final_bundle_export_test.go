@@ -321,7 +321,7 @@ func sepDeliverableSpecs() []sepBundleSpec {
 	return []sepBundleSpec{
 		{
 			DirName:      "01_pbs_linear_sop",
-			RelPath:      "01-pbs-linear-sop.asterml",
+			RelPath:      "01-pbs-linear-sop.md",
 			OperateClick: "调参",
 			AdjustClick:  "2× 倍增",
 			RawAsterML: func(_ map[string]string) string {
@@ -398,7 +398,7 @@ rows:
 		},
 		{
 			DirName:      "02_bca_protein_assay",
-			RelPath:      "02-bca-protein-assay.asterml",
+			RelPath:      "02-bca-protein-assay.md",
 			OperateClick: "调参",
 			AdjustClick:  "2× 倍增",
 			RawAsterML: func(_ map[string]string) string {
@@ -536,7 +536,7 @@ rows:
 		},
 		{
 			DirName:      "03_cck8_timecourse",
-			RelPath:      "03-cck8-timecourse.asterml",
+			RelPath:      "03-cck8-timecourse.md",
 			OperateClick: "编辑孔板",
 			RawAsterML: func(assets map[string]string) string {
 				return fmt.Sprintf(`---
@@ -638,7 +638,7 @@ L929 细胞在 24 h → 48 h → 72 h 呈稳定对数增殖（OD450 由 0.435 �
 		},
 		{
 			DirName:      "04_western_blot",
-			RelPath:      "04-western-blot.asterml",
+			RelPath:      "04-western-blot.md",
 			OperateClick: "调参",
 			AdjustClick:  "2× 倍增",
 			RawAsterML: func(assets map[string]string) string {
@@ -746,7 +746,7 @@ LPS 显著上调 p-AKT/GAPDH（0.240 → 0.940）；InhB 抑制效应强于 InhA
 		},
 		{
 			DirName:      "05_biofilm_dual_branch",
-			RelPath:      "05-biofilm-dual-branch.asterml",
+			RelPath:      "05-biofilm-dual-branch.md",
 			OperateClick: "调参",
 			AdjustClick:  "2× 倍增",
 			RawAsterML: func(assets map[string]string) string {
@@ -950,8 +950,8 @@ func TestExportSEPFinalDeliverableBundles(t *testing.T) {
 			if err := asterdoc.WriteFileAtomic(filepath.Join(vaultRoot, spec.RelPath), []byte(src)); err != nil {
 				t.Fatalf("WriteFileAtomic: %v", err)
 			}
-			if err := asterdoc.WriteFileAtomic(filepath.Join(bundleDir, "protocol.asterml"), []byte(src)); err != nil {
-				t.Fatalf("write protocol.asterml: %v", err)
+			if err := asterdoc.WriteFileAtomic(filepath.Join(bundleDir, "protocol.md"), []byte(src)); err != nil {
+				t.Fatalf("write protocol.md: %v", err)
 			}
 
 			sh := &shell.Shell{TodayDate: "2026-12-08", SelectedDate: "2026-12-08"}
@@ -1102,10 +1102,10 @@ func TestExportSEPFinalDeliverableBundles(t *testing.T) {
 			}
 			savePNG(t, filepath.Join(bundleDir, "run_mode_desktop_1360x900.png"), tt.Image())
 
-			// Persist updated disk snapshot cleanly after Run observation too if mutated, keeping protocol.asterml as initial baseline
+			// Persist updated disk snapshot cleanly after Run observation too if mutated, keeping protocol.md as initial baseline
 			diskAfter, _ := os.ReadFile(v.AbsPath(spec.RelPath))
 			if strings.TrimSpace(string(diskAfter)) == "" {
-				t.Fatalf("%s disk .asterml became empty", spec.DirName)
+				t.Fatalf("%s disk .md became empty", spec.DirName)
 			}
 
 			// 5. Mobile viewport (`402x874`) in Manuscript mode via real production renderVaultTabContent

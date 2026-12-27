@@ -10,7 +10,7 @@ import (
 
 func TestWriteFileAtomicConcurrent(t *testing.T) {
 	dir := t.TempDir()
-	target := filepath.Join(dir, "concurrent.asterml")
+	target := filepath.Join(dir, "concurrent.md")
 	var wg sync.WaitGroup
 	errs := make(chan error, 8)
 	for i := 0; i < 8; i++ {

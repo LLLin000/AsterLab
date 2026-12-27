@@ -10,7 +10,7 @@ import (
 
 func TestSanitizeTextAndBundlePrivacy(t *testing.T) {
 	home, _ := os.UserHomeDir()
-	raw := "failed reading " + home + `\secret-vault\exp.asterml with token ghp_1234567890abcdef123456 and C:\Users\Alice\vault`
+	raw := "failed reading " + home + `\secret-vault\exp.md with token ghp_1234567890abcdef123456 and C:\Users\Alice\vault`
 	clean := SanitizeText(raw)
 	if home != "" && strings.Contains(clean, home) {
 		t.Fatalf("home dir leaked in sanitized text: %q", clean)
@@ -26,14 +26,14 @@ func TestSanitizeTextAndBundlePrivacy(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data")
 	_ = os.MkdirAll(dataDir, 0o755)
 	_ = os.WriteFile(filepath.Join(dataDir, "update-prefs.json"), []byte(`{"autoCheck":true}`), 0o644)
-	_ = os.WriteFile(filepath.Join(dataDir, "secret.asterml"), []byte("CONFIDENTIAL SCIENCE DATA"), 0o644)
+	_ = os.WriteFile(filepath.Join(dataDir, "secret.md"), []byte("CONFIDENTIAL SCIENCE DATA"), 0o644)
 
 	if err := Init(logDir); err != nil {
 		t.Fatalf("diag.Init: %v", err)
 	}
 	defer Close()
 
-	crashPath := RecordPanic("test-worker", "nil pointer dereference at C:\\Users\\Alice\\exp.asterml", []byte("goroutine 1"))
+	crashPath := RecordPanic("test-worker", "nil pointer dereference at C:\\Users\\Alice\\exp.md", []byte("goroutine 1"))
 	if crashPath == "" {
 		t.Fatal("expected crash log file written")
 	}
@@ -57,8 +57,8 @@ func TestSanitizeTextAndBundlePrivacy(t *testing.T) {
 
 	hasEnv, hasCrash := false, false
 	for _, f := range zr.File {
-		if strings.HasSuffix(f.Name, ".asterml") {
-			t.Fatalf("diagnostic bundle must never include .asterml file %q", f.Name)
+		if strings.HasSuffix(f.Name, ".md") {
+			t.Fatalf("diagnostic bundle must never include .md file %q", f.Name)
 		}
 		if f.Name == "environment.json" {
 			hasEnv = true

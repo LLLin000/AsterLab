@@ -25,6 +25,7 @@ import (
 	"asterlab-mygo-prototype/internal/runworkspace"
 	"asterlab-mygo-prototype/internal/state"
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/modules/runs"
 	mygo "github.com/egoist/mygo"
 	mygostyle "github.com/egoist/mygo/style"
@@ -238,7 +239,7 @@ func notebookPage(a *app) {
 				}
 				if a.noteMode == 1 {
 					modMenuBtn := components.Button("＋ 插入模块", components.ButtonOutline)
-					modMenuBtn.PopoverMenuButton(func(m *ui.Menu) {
+					kit.PopoverMenuButton(modMenuBtn, func(m *ui.Menu) {
 						items := []struct{ kind, label string }{
 							{"prose", "文本 / 注意事项"},
 							{"param_table", "实验参数表"},

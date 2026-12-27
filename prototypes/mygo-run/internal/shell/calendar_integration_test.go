@@ -16,7 +16,7 @@ func TestCalendarTodayAgendaStripAndIntentDispatch(t *testing.T) {
 		TodayAgenda: vault.TodayAgendaProjection{
 			TodayActions: []vault.AgendaEntry{
 				{
-					RelPath:      "exp/today.asterml",
+					RelPath:      "exp/today.md",
 					DocTitle:     "今日配液",
 					StepID:       "step-1",
 					StepTitle:    "量取定容",
@@ -29,7 +29,7 @@ func TestCalendarTodayAgendaStripAndIntentDispatch(t *testing.T) {
 			},
 			OverdueIncomplete: []vault.AgendaEntry{
 				{
-					RelPath:      "exp/overdue.asterml",
+					RelPath:      "exp/overdue.md",
 					DocTitle:     "昨日未完实验",
 					StepID:       "step-2",
 					StepTitle:    "仪器检测",
@@ -41,7 +41,7 @@ func TestCalendarTodayAgendaStripAndIntentDispatch(t *testing.T) {
 			},
 			Waiting: []vault.AgendaEntry{
 				{
-					RelPath:      "exp/wait.asterml",
+					RelPath:      "exp/wait.md",
 					DocTitle:     "材料平衡中",
 					StepID:       "step-wait",
 					StepTitle:    "24 h 平衡",
@@ -50,7 +50,7 @@ func TestCalendarTodayAgendaStripAndIntentDispatch(t *testing.T) {
 				},
 			},
 			Unscheduled: []vault.DocRef{
-				{RelPath: "exp/free.asterml", Title: "自由草稿"},
+				{RelPath: "exp/free.md", Title: "自由草稿"},
 			},
 		},
 		OnOpenIntent: func(intent OpenExperimentIntent) {
@@ -84,7 +84,7 @@ func TestCalendarTodayAgendaStripAndIntentDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(gotIntents) == 0 || gotIntents[0].Mode != OpenModeLab || gotIntents[0].FilePath != "exp/overdue.asterml" || gotIntents[0].StepID != "step-2" {
+	if len(gotIntents) == 0 || gotIntents[0].Mode != OpenModeLab || gotIntents[0].FilePath != "exp/overdue.md" || gotIntents[0].StepID != "step-2" {
 		t.Fatalf("expected OpenModeLab intent for overdue step-2, got %+v", gotIntents)
 	}
 }
@@ -99,7 +99,7 @@ func TestRightDrawerVaultTimersDispatchOpenIntent(t *testing.T) {
 		RightTab:       1, // Calc/Timers tab
 		VaultTimers: []vault.VaultTimerEntry{
 			{
-				RelPath:    "exp/biofilm.asterml",
+				RelPath:    "exp/biofilm.md",
 				DocTitle:   "生物膜评价",
 				StepID:     "step-treat",
 				TimerID:    "tm1",
@@ -129,7 +129,7 @@ func TestRightDrawerVaultTimersDispatchOpenIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(gotIntents) != 1 || gotIntents[0].FilePath != "exp/biofilm.asterml" || gotIntents[0].StepID != "step-treat" || gotIntents[0].Mode != OpenModeLab {
+	if len(gotIntents) != 1 || gotIntents[0].FilePath != "exp/biofilm.md" || gotIntents[0].StepID != "step-treat" || gotIntents[0].Mode != OpenModeLab {
 		t.Fatalf("expected timer open to dispatch ModeLab intent with step-treat, got %+v", gotIntents)
 	}
 }

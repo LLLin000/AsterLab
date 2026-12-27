@@ -67,10 +67,10 @@ type AsterBundleImportResult struct {
 
 var (
 	reBundleAssetRef    = regexp.MustCompile(`(?:\./)?(assets/[A-Za-z0-9_.\-/]+)`)
-	reBundleSnapshotRef = regexp.MustCompile(`(?:\./)?(\.asterlab/plan-snapshots/[A-Za-z0-9_.\-/]+\.asterml)`)
+	reBundleSnapshotRef = regexp.MustCompile(`(?:\./)?(\.asterlab/plan-snapshots/[A-Za-z0-9_.\-/]+\.md)`)
 )
 
-// ExportAsterBundle packages an `.asterml` experiment along with its referenced `./assets/`
+// ExportAsterBundle packages a `.md` experiment along with its referenced `./assets/`
 // and `.asterlab/plan-snapshots/` into a self-contained `.asterbundle` ZIP with SHA-256 `manifest.json`.
 func ExportAsterBundle(vaultRoot, expRelPath string, opts ...AsterBundleOptions) ([]byte, error) {
 	if strings.TrimSpace(vaultRoot) == "" || strings.TrimSpace(expRelPath) == "" {
@@ -429,7 +429,7 @@ func ImportAsterBundle(bundleZip []byte, destVaultRoot string, opts ...AsterBund
 
 // ELNArtifact represents a file included in an RO-Crate v1.1 `.eln` package.
 type ELNArtifact struct {
-	CratePath   string `json:"cratePath"`   // relative path inside crate, e.g. "archive/plan-snapshot.asterml" or "assets/plate.csv"
+	CratePath   string `json:"cratePath"`   // relative path inside crate, e.g. "archive/plan-snapshot.md" or "assets/plate.csv"
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	MediaType   string `json:"mediaType,omitempty"`
@@ -444,14 +444,14 @@ type ELNExportInput struct {
 	AuthorORCID    string        `json:"authorOrcid,omitempty"`
 	LicenseURL     string        `json:"licenseUrl,omitempty"`
 	DatePublished  string        `json:"datePublished,omitempty"`
-	ExperimentName string        `json:"experimentName,omitempty"` // defaults to "experiment.asterml"
+	ExperimentName string        `json:"experimentName,omitempty"` // defaults to "experiment.md"
 	AsterML        []byte        `json:"-"`
 	ArchiveFiles   []ELNArtifact `json:"archiveFiles,omitempty"` // e.g. plan snapshots, run JSONs, XLSX/CSV exports
 	RawAssets      []ELNArtifact `json:"rawAssets,omitempty"`    // raw instrument/image assets
 }
 
 // ExportELN creates an ELN Consortium / RO-Crate v1.1 compliant `.eln` ZIP archive
-// containing `ro-crate-metadata.json`, the experiment `.asterml`, `archive/` files,
+// containing `ro-crate-metadata.json`, the experiment `.md`, `archive/` files,
 // and raw `assets/`.
 func ExportELN(in ELNExportInput) ([]byte, error) {
 	if len(in.AsterML) == 0 && len(in.ArchiveFiles) == 0 && len(in.RawAssets) == 0 {
@@ -516,11 +516,11 @@ func ExportELN(in ELNExportInput) ([]byte, error) {
 	}
 
 	if len(in.AsterML) > 0 {
-		expName := firstNonEmptyStr(in.ExperimentName, "experiment.asterml")
+		expName := firstNonEmptyStr(in.ExperimentName, "experiment.md")
 		if err := addCrateFile("", ELNArtifact{
 			CratePath:   filepath.Base(expName),
 			Name:        filepath.Base(expName),
-			Description: "Canonical AsterML v2 scientific experiment source",
+			Description: "Canonical scientific Markdown experiment source",
 			MediaType:   "text/markdown",
 			Data:        in.AsterML,
 		}); err != nil {
@@ -629,7 +629,7 @@ func ExportELN(in ELNExportInput) ([]byte, error) {
 func inferCrateMediaType(path string) string {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
-	case ".asterml", ".md":
+	case ".md":
 		return "text/markdown"
 	case ".json":
 		return "application/json"

@@ -179,7 +179,7 @@ func TestWave5_ComplexLongitudinal_LLMOffE2E(t *testing.T) {
 	}
 	if dumpDir != "" {
 		_ = os.MkdirAll(dumpDir, 0o755)
-		_ = os.WriteFile(filepath.Join(dumpDir, "w5_complex_design.asterml"), []byte(ld.Source), 0o644)
+		_ = os.WriteFile(filepath.Join(dumpDir, "w5_complex_design.md"), []byte(ld.Source), 0o644)
 	}
 
 	t0 := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)

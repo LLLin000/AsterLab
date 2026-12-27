@@ -111,7 +111,7 @@ func KRTCategoryFromLabel(label string) KRTCategory {
 	}
 }
 
-// KRTDocInput represents one `.asterml` document snapshot passed into KRT extraction.
+// KRTDocInput represents one `.md` document snapshot passed into KRT extraction.
 type KRTDocInput struct {
 	Name    string `json:"name"`
 	RelPath string `json:"relPath,omitempty"`

@@ -60,7 +60,7 @@ type WorkspaceTab struct {
 	ID        string          `json:"id"`
 	Kind      TabKind         `json:"kind"`
 	Title     string          `json:"title"`
-	FilePath  string          `json:"filePath,omitempty"` // vault-relative `.asterml` path
+	FilePath  string          `json:"filePath,omitempty"` // vault-relative `.md` path
 	SessionID string          `json:"sessionId,omitempty"`
 	DesignID  string          `json:"designId,omitempty"`
 	RunID     string          `json:"runId,omitempty"`
@@ -337,7 +337,7 @@ func (s *Shell) shouldForceMobileLabMode() bool {
 	return s.PeekMobileLayout() || runtime.GOOS == "ios" || runtime.GOOS == "android"
 }
 
-// DefaultFileOpenMode returns the user's configured default mode for newly opened `.asterml` tabs.
+// DefaultFileOpenMode returns the user's configured default mode for newly opened `.md` tabs.
 // On mobile viewports/OSes without an explicit override, documents default to ModeLab
 // (anti-accidental-touch browsing & execution mode).
 func (s *Shell) DefaultFileOpenMode() ViewMode {
@@ -619,13 +619,88 @@ func (s *Shell) isTabFileDirty(relPath string) bool {
 	return false
 }
 
-// PruneMissingFileTabs removes any non-dirty TabFile (both .md/.asterml notes and previewed
+func remapTabRelPathOrPrefix(path, oldRel, newRel string) (string, bool) {
+	normPath := normalizeTabRelPath(path)
+	normOld := normalizeTabRelPath(oldRel)
+	normNew := normalizeTabRelPath(newRel)
+	if normPath == "" || normOld == "" {
+		return path, false
+	}
+	if normPath == normOld {
+		return normNew, true
+	}
+	prefix := normOld + "/"
+	if strings.HasPrefix(normPath, prefix) {
+		if normNew == "" {
+			return strings.TrimPrefix(normPath, prefix), true
+		}
+		return normNew + "/" + strings.TrimPrefix(normPath, prefix), true
+	}
+	return path, false
+}
+
+func tabRelPathMatchesOrUnder(path, target string) bool {
+	normPath := normalizeTabRelPath(path)
+	normTarget := normalizeTabRelPath(target)
+	if normPath == "" || normTarget == "" {
+		return false
+	}
+	return normPath == normTarget || strings.HasPrefix(normPath, normTarget+"/")
+}
+
+func (s *Shell) pruneHistoryForPredicate(drop func(filePath string) bool) bool {
+	if s == nil || len(s.History) == 0 || drop == nil {
+		return false
+	}
+	kept := make([]NavEntry, 0, len(s.History))
+	newIdx := s.HistoryIdx
+	removed := false
+	for i, h := range s.History {
+		if h.FilePath != "" && drop(h.FilePath) {
+			removed = true
+			if i <= s.HistoryIdx {
+				newIdx--
+			}
+			continue
+		}
+		kept = append(kept, h)
+	}
+	if !removed {
+		return false
+	}
+	s.History = kept
+	if len(s.History) == 0 {
+		s.HistoryIdx = -1
+	} else {
+		if newIdx < 0 {
+			newIdx = 0
+		}
+		if newIdx >= len(s.History) {
+			newIdx = len(s.History) - 1
+		}
+		s.HistoryIdx = newIdx
+	}
+	return true
+}
+
+// PruneMissingFileTabs removes any non-dirty TabFile (both .md notes and previewed
 // .csv/.tsv/.pdf/asset files) referencing a file that no longer exists in the active Vault,
 // collapsing empty split panes, cleaning stale navigation history, and guaranteeing a valid active tab.
-// Returns true if any stale tab was pruned.
+// Returns true if any stale tab, navigation history entry, or active doc pointer was pruned.
 func (s *Shell) PruneMissingFileTabs(exists func(relPath string) bool) bool {
 	if s == nil || s.RootPane == nil || exists == nil {
 		return false
+	}
+	isMissing := func(raw string) (string, bool) {
+		norm := normalizeTabRelPath(raw)
+		if norm == "" {
+			return "", false
+		}
+		found := exists(norm)
+		if !found && norm != raw {
+			found = exists(raw)
+		}
+		return norm, !found && !s.isTabFileDirty(norm)
 	}
 	type stale struct{ paneID, tabID, normPath string }
 	var toDrop []stale
@@ -644,11 +719,7 @@ func (s *Shell) PruneMissingFileTabs(exists func(relPath string) bool) bool {
 					toDrop = append(toDrop, stale{paneID: n.ID, tabID: t.ID})
 					continue
 				}
-				found := exists(norm)
-				if !found && norm != t.FilePath {
-					found = exists(t.FilePath)
-				}
-				if !found && !s.isTabFileDirty(norm) {
+				if _, missing := isMissing(t.FilePath); missing {
 					toDrop = append(toDrop, stale{paneID: n.ID, tabID: t.ID, normPath: norm})
 				}
 			}
@@ -658,9 +729,8 @@ func (s *Shell) PruneMissingFileTabs(exists func(relPath string) bool) bool {
 		visit(n.Second)
 	}
 	visit(s.RootPane)
-	if len(toDrop) == 0 {
-		return false
-	}
+
+	pruned := len(toDrop) > 0
 	droppedPaths := make(map[string]bool, len(toDrop))
 	for _, st := range toDrop {
 		if st.normPath != "" {
@@ -678,33 +748,29 @@ func (s *Shell) PruneMissingFileTabs(exists func(relPath string) bool) bool {
 		}
 		s.CloseTabInPane(st.paneID, st.tabID)
 	}
-	if len(droppedPaths) > 0 && len(s.History) > 0 {
-		kept := make([]NavEntry, 0, len(s.History))
-		newIdx := s.HistoryIdx
-		for i, h := range s.History {
-			if hn := normalizeTabRelPath(h.FilePath); hn != "" && droppedPaths[hn] {
-				if i <= s.HistoryIdx {
-					newIdx--
-				}
-				continue
-			}
-			kept = append(kept, h)
+	if s.pruneHistoryForPredicate(func(fp string) bool {
+		hn := normalizeTabRelPath(fp)
+		if hn == "" {
+			return false
 		}
-		s.History = kept
-		if len(s.History) == 0 {
-			s.HistoryIdx = -1
-		} else {
-			if newIdx < 0 {
-				newIdx = 0
-			}
-			if newIdx >= len(s.History) {
-				newIdx = len(s.History) - 1
-			}
-			s.HistoryIdx = newIdx
+		if droppedPaths[hn] {
+			return true
+		}
+		_, missing := isMissing(fp)
+		return missing
+	}) {
+		pruned = true
+	}
+	if s.CurrentDocRelPath != "" {
+		curNorm := normalizeTabRelPath(s.CurrentDocRelPath)
+		_, missing := isMissing(s.CurrentDocRelPath)
+		if droppedPaths[curNorm] || missing {
+			s.CurrentDocRelPath = ""
+			pruned = true
 		}
 	}
-	if s.CurrentDocRelPath != "" && droppedPaths[normalizeTabRelPath(s.CurrentDocRelPath)] {
-		s.CurrentDocRelPath = ""
+	if !pruned {
+		return false
 	}
 	s.EnsureTabs()
 	return true
@@ -1102,6 +1168,7 @@ func (s *Shell) OpenWorkbench(toolID, subTarget string) {
 // OpenPantryTab opens or focuses the Storage Pantry tab (compatible singleton with TabWorkbench).
 func (s *Shell) OpenPantryTab() {
 	s.EnsureTabs()
+	s.ActiveWorkbenchSubTarget = ""
 	if pane := findPaneWithTab(s.RootPane, pantryTabID); pane != nil {
 		s.SwitchTabInPane(pane.ID, pantryTabID, true)
 		return
@@ -1196,7 +1263,7 @@ func (s *Shell) OpenChatTab(sessionID string) {
 	s.SwitchTabInPane(pane.ID, tid, true)
 }
 
-// OpenFileInPane opens a vault `.asterml` file inside paneID (focusing an existing tab for that
+// OpenFileInPane opens a vault `.md` file inside paneID (focusing an existing tab for that
 // file in the same pane unless forceNewTab is true). Two different panes CAN open the same file!
 func (s *Shell) OpenFileInPane(paneID, filePath, title string, mode ViewMode, forceNewTab bool) {
 	s.EnsureTabs()
@@ -1658,9 +1725,15 @@ func (s *Shell) ToggleSplit() {
 	}
 }
 
-// SyncFileRename updates all open tabs referencing oldRel to newRel and updates titles.
+// SyncFileRename updates all open tabs, navigation history, active document pointer,
+// and tree selection referencing oldRel (or any descendant under folder oldRel+"/") to newRel.
 func (s *Shell) SyncFileRename(oldRel, newRel, newTitle string) {
-	if s == nil || s.RootPane == nil {
+	if s == nil {
+		return
+	}
+	oldNorm := normalizeTabRelPath(oldRel)
+	newNorm := normalizeTabRelPath(newRel)
+	if oldNorm == "" || newNorm == "" {
 		return
 	}
 	var visit func(n *PaneNode)
@@ -1670,9 +1743,13 @@ func (s *Shell) SyncFileRename(oldRel, newRel, newTitle string) {
 		}
 		if n.isLeaf() {
 			for i := range n.Tabs {
-				if n.Tabs[i].Kind == TabFile && n.Tabs[i].FilePath == oldRel {
-					n.Tabs[i].FilePath = newRel
-					if newTitle != "" {
+				if n.Tabs[i].Kind != TabFile {
+					continue
+				}
+				origNorm := normalizeTabRelPath(n.Tabs[i].FilePath)
+				if nk, ok := remapTabRelPathOrPrefix(n.Tabs[i].FilePath, oldNorm, newNorm); ok {
+					n.Tabs[i].FilePath = nk
+					if origNorm == oldNorm && newTitle != "" {
 						n.Tabs[i].Title = newTitle
 					}
 				}
@@ -1682,13 +1759,32 @@ func (s *Shell) SyncFileRename(oldRel, newRel, newTitle string) {
 		visit(n.First)
 		visit(n.Second)
 	}
-	visit(s.RootPane)
+	if s.RootPane != nil {
+		visit(s.RootPane)
+	}
+	for i := range s.History {
+		if nk, ok := remapTabRelPathOrPrefix(s.History[i].FilePath, oldNorm, newNorm); ok {
+			s.History[i].FilePath = nk
+		}
+	}
+	if nk, ok := remapTabRelPathOrPrefix(s.CurrentDocRelPath, oldNorm, newNorm); ok {
+		s.CurrentDocRelPath = nk
+	}
+	if nk, ok := remapTabRelPathOrPrefix(s.SelectedTreePath, oldNorm, newNorm); ok {
+		s.SelectedTreePath = nk
+	}
 	s.syncLegacyMirror()
+	s.SyncNousContext()
 }
 
-// CloseTabsForFile closes any open tabs pointing to deleted filePath.
+// CloseTabsForFile closes any open tabs pointing to deleted filePath (or descendants when
+// filePath is a folder) and prunes History, CurrentDocRelPath, and SelectedTreePath.
 func (s *Shell) CloseTabsForFile(filePath string) {
-	if s == nil || s.RootPane == nil {
+	if s == nil {
+		return
+	}
+	targetNorm := normalizeTabRelPath(filePath)
+	if targetNorm == "" {
 		return
 	}
 	type target struct{ paneID, tabID string }
@@ -1699,9 +1795,10 @@ func (s *Shell) CloseTabsForFile(filePath string) {
 			return
 		}
 		if n.isLeaf() {
-			for _, t := range n.Tabs {
-				if t.Kind == TabFile && t.FilePath == filePath {
-					toClose = append(toClose, target{n.ID, t.ID})
+			for i := range n.Tabs {
+				if n.Tabs[i].Kind == TabFile && tabRelPathMatchesOrUnder(n.Tabs[i].FilePath, targetNorm) {
+					n.Tabs[i].Pinned = false
+					toClose = append(toClose, target{n.ID, n.Tabs[i].ID})
 				}
 			}
 			return
@@ -1709,10 +1806,25 @@ func (s *Shell) CloseTabsForFile(filePath string) {
 		visit(n.First)
 		visit(n.Second)
 	}
-	visit(s.RootPane)
+	if s.RootPane != nil {
+		visit(s.RootPane)
+	}
 	for _, tc := range toClose {
 		s.CloseTabInPane(tc.paneID, tc.tabID)
 	}
+	s.pruneHistoryForPredicate(func(fp string) bool {
+		return tabRelPathMatchesOrUnder(fp, targetNorm)
+	})
+	if tabRelPathMatchesOrUnder(s.CurrentDocRelPath, targetNorm) {
+		s.CurrentDocRelPath = ""
+		if cur := s.ActiveTab(); cur != nil && cur.Kind == TabFile && !tabRelPathMatchesOrUnder(cur.FilePath, targetNorm) {
+			s.CurrentDocRelPath = cur.FilePath
+		}
+	}
+	if tabRelPathMatchesOrUnder(s.SelectedTreePath, targetNorm) {
+		s.SelectedTreePath = ""
+	}
+	s.EnsureTabs()
 }
 
 // CanBack reports whether navigating backwards in history is available.
@@ -1899,9 +2011,6 @@ func fileStem(relPath string) string {
 		base = relPath[idx+1:]
 	}
 	low := strings.ToLower(base)
-	if strings.HasSuffix(low, ".asterml") {
-		return base[:len(base)-len(".asterml")]
-	}
 	if strings.HasSuffix(low, ".md") {
 		return base[:len(base)-len(".md")]
 	}

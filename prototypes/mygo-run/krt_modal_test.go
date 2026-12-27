@@ -65,8 +65,8 @@ func setupKRTTestApp(t *testing.T) (*app, string, string) {
 	}
 
 	// Seed two experiment documents.
-	exp1Rel := "ProjectA/Exp1_WB.asterml"
-	exp2Rel := "ProjectA/Exp2_IHC.asterml"
+	exp1Rel := "ProjectA/Exp1_WB.md"
+	exp2Rel := "ProjectA/Exp2_IHC.md"
 	if err := os.MkdirAll(filepath.Dir(a.vault.AbsPath(exp1Rel)), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}

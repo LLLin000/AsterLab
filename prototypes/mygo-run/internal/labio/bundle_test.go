@@ -14,10 +14,10 @@ import (
 
 func TestExportAndImportAsterBundleRoundTripAndTamperAndZipSlip(t *testing.T) {
 	srcVault := t.TempDir()
-	expRel := "projects/cck8_screen.asterml"
+	expRel := "projects/cck8_screen.md"
 	assetRel := "assets/plate_readout_1234.csv"
 	snapHex := strings.Repeat("a", 64)
-	snapRel := ".asterlab/plan-snapshots/" + snapHex + ".asterml"
+	snapRel := ".asterlab/plan-snapshots/" + snapHex + ".md"
 
 	for _, dir := range []string{
 		filepath.Join(srcVault, "projects"),
@@ -99,7 +99,7 @@ func TestExportELNROCrate11(t *testing.T) {
 		AuthorORCID: "https://orcid.org/0000-0000-0000-0001",
 		AsterML:     exp,
 		ArchiveFiles: []ELNArtifact{
-			{CratePath: "archive/plan-snapshot.asterml", Name: "plan-snapshot.asterml", Data: snap},
+			{CratePath: "archive/plan-snapshot.md", Name: "plan-snapshot.md", Data: snap},
 		},
 		RawAssets: []ELNArtifact{
 			{CratePath: "assets/readout.csv", Name: "readout.csv", Data: rawCSV},
@@ -163,7 +163,7 @@ func TestExportELNROCrate11(t *testing.T) {
 	if !bytes.Equal(parts["assets/readout.csv"], rawCSV) {
 		t.Fatal("raw asset bytes mismatch in ELN")
 	}
-	if !bytes.Equal(parts["archive/plan-snapshot.asterml"], snap) {
+	if !bytes.Equal(parts["archive/plan-snapshot.md"], snap) {
 		t.Fatal("archive file bytes mismatch in ELN")
 	}
 }

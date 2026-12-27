@@ -18,7 +18,7 @@ const testDocSource = "---\nasterml: \"2.1\"\nkind: experiment\nid: exp-test\nti
 func setupProvider(t *testing.T) (DocProvider, string, *string) {
 	t.Helper()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "exp.asterml")
+	path := filepath.Join(dir, "exp.md")
 	if err := os.WriteFile(path, []byte(testDocSource), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestAdapterWorkspaceReadsAndInProcessAsterCmd(t *testing.T) {
 		return []TimerEntry{{Source: "bench", ID: "t1", Title: "Incubation", Status: "running", RemainingSec: 300}}
 	}
 	p.VaultFiles = func() []VaultFileEntry {
-		return []VaultFileEntry{{RelPath: "exp.asterml", Title: "Test", Date: today}}
+		return []VaultFileEntry{{RelPath: "exp.md", Title: "Test", Date: today}}
 	}
 
 	h := NewHost(p)
@@ -160,7 +160,7 @@ func TestAdapterWorkspaceReadsAndInProcessAsterCmd(t *testing.T) {
 		"pantry://expired":            "Anti-CD31",
 		"pantry://matched":            "Anti-CD31",
 		"timer://active":              "Incubation",
-		"vault://index":               "exp.asterml",
+		"vault://index":               "exp.md",
 		"cmd://list":                  "group.create",
 		"cmd://describe/group.create": "name",
 	} {
@@ -211,12 +211,12 @@ func TestAdapterLiveDocDiskHashUndoAndModeLabInsertShield(t *testing.T) {
 	if err != nil {
 		t.Fatalf("vault.Open: %v", err)
 	}
-	path := filepath.Join(dir, "exp.asterml")
+	path := filepath.Join(dir, "exp.md")
 	if err := os.WriteFile(path, []byte(testDocSource), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ds := vault.NewDocStore(v)
-	ld, err := ds.Open("exp.asterml")
+	ld, err := ds.Open("exp.md")
 	if err != nil {
 		t.Fatalf("DocStore.Open: %v", err)
 	}

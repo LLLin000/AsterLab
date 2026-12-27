@@ -56,6 +56,7 @@ type ShelfRenderOptions struct {
 	SelectedID     string
 	CompactCubby   bool
 	OnSelect       func(ShelfItem)
+	OnContextMenu  func(el ui.Element, item ShelfItem)
 	OnAddInTier    func(ShelfTier)
 	OnAddBoxInTier func(ShelfTier)
 }
@@ -317,6 +318,9 @@ func RenderShelfTierWithOptions(tier ShelfTier, opts ShelfRenderOptions) {
 						if tip != "" {
 							components.Tooltip(slotBtn, tip)
 						}
+						if opts.OnContextMenu != nil {
+							opts.OnContextMenu(slotBtn, s.item)
+						}
 					}
 				})
 
@@ -411,6 +415,9 @@ func RenderShelfTierWithOptions(tier ShelfTier, opts ShelfRenderOptions) {
 								})
 							})
 						})
+						if opts.OnContextMenu != nil {
+							opts.OnContextMenu(card, s.item)
+						}
 					}
 				})
 			})

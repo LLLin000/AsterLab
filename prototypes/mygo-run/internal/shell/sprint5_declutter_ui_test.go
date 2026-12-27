@@ -118,16 +118,16 @@ func TestSprint5HomeNoDuplicateTodayLabelNoOverdueTodayAndDesktopVivarium(t *tes
 		TodayDate: "2026-12-24",
 		HomeDate:  "2026-12-24",
 		Experiments: []ExperimentItem{
-			{ID: "e-today-run", FilePath: "exp/today.asterml", Title: "今日进行中实验", Date: "2026-12-24", Stage: StageInProgress},
-			{ID: "e-old-run", FilePath: "exp/old.asterml", Title: "昨日逾期实验", Date: "2026-12-23", Stage: StageInProgress},
+			{ID: "e-today-run", FilePath: "exp/today.md", Title: "今日进行中实验", Date: "2026-12-24", Stage: StageInProgress},
+			{ID: "e-old-run", FilePath: "exp/old.md", Title: "昨日逾期实验", Date: "2026-12-23", Stage: StageInProgress},
 		},
 		TodayAgenda: vault.TodayAgendaProjection{
 			OverdueIncomplete: []vault.AgendaEntry{
-				{RelPath: "exp/today.asterml", DocTitle: "今日进行中实验", DocDate: "2026-12-24", Stage: string(StageInProgress)},
+				{RelPath: "exp/today.md", DocTitle: "今日进行中实验", DocDate: "2026-12-24", Stage: string(StageInProgress)},
 			},
 			TodayActions: []vault.AgendaEntry{
-				{RelPath: "exp/planned.asterml", DocTitle: "未开始批1", DocDate: "2026-12-24", Stage: string(StageDraft)},
-				{RelPath: "exp/today.asterml", DocTitle: "今日进行中实验", DocDate: "2026-12-24", Stage: string(StageInProgress)},
+				{RelPath: "exp/planned.md", DocTitle: "未开始批1", DocDate: "2026-12-24", Stage: string(StageDraft)},
+				{RelPath: "exp/today.md", DocTitle: "今日进行中实验", DocDate: "2026-12-24", Stage: string(StageInProgress)},
 			},
 		},
 	}
@@ -145,8 +145,8 @@ func TestSprint5HomeNoDuplicateTodayLabelNoOverdueTodayAndDesktopVivarium(t *tes
 	todayOnlyAg := vault.DayAgendaProjection{
 		TargetDate: "2026-12-24",
 		DateActions: []vault.AgendaEntry{
-			{RelPath: "exp/planned.asterml", DocTitle: "未开始批1", DocDate: "2026-12-24", Stage: string(StageDraft)},
-			{RelPath: "exp/today.asterml", DocTitle: "今日进行中实验", DocDate: "2026-12-24", Stage: string(StageInProgress)},
+			{RelPath: "exp/planned.md", DocTitle: "未开始批1", DocDate: "2026-12-24", Stage: string(StageDraft)},
+			{RelPath: "exp/today.md", DocTitle: "今日进行中实验", DocDate: "2026-12-24", Stage: string(StageInProgress)},
 		},
 	}
 	cand := selectHomeResumeCandidate(todayOnlyAg, todayOnlyAg, nil)
@@ -264,8 +264,8 @@ func TestSprint5CalendarFiltersRoutineUndatedReagentsAndTruncatesResumePill(t *t
 		ForceMobilePreview: true,
 		TodayAgenda: vault.TodayAgendaProjection{
 			TodayActions: []vault.AgendaEntry{
-				{RelPath: "exp/unstarted.asterml", DocTitle: "批1", Stage: string(StageDraft)},
-				{RelPath: "exp/long.asterml", DocTitle: "超长名称正在进行的细胞毒性筛选与流式检测实验记录", Stage: string(StageInProgress)},
+				{RelPath: "exp/unstarted.md", DocTitle: "批1", Stage: string(StageDraft)},
+				{RelPath: "exp/long.md", DocTitle: "超长名称正在进行的细胞毒性筛选与流式检测实验记录", Stage: string(StageInProgress)},
 			},
 		},
 	}

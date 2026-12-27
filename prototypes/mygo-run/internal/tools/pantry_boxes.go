@@ -15,7 +15,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"asterlab-mygo-prototype/internal/search"
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/uikit/labsticker"
 	"asterlab-mygo-prototype/modules/runs"
 )
@@ -1148,23 +1150,24 @@ func (w *Workspace) OpenNewPantryDialogInBox(box PantryBox, slot string) {
 
 func boxSlotSearchMatches(query string, box PantryBox, slotMap map[string]runs.PantryItem, w *Workspace) map[string]bool {
 	out := map[string]bool{}
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
+	pq := search.ParseSearchQuery(query)
+	if len(pq.Terms) == 0 {
 		return out
 	}
 	for coord, it := range slotMap {
 		meta := w.MetaForPantryItem(it)
-		hay := strings.ToLower(strings.Join([]string{
+		hay := strings.Join([]string{
 			coord,
 			it.Name,
 			pantryItemStatus(it),
+			meta.Vendor,
 			meta.CatalogNo,
 			meta.LotNo,
 			meta.VolumeNote,
 			meta.Notes,
 			box.Name,
-		}, " "))
-		if strings.Contains(hay, q) {
+		}, " ")
+		if _, ok := search.FuzzyMatchPrepared(search.GetPreparedFuzzyText(hay), pq); ok {
 			out[coord] = true
 		}
 	}
@@ -1836,6 +1839,7 @@ func renderBoxSlotGrid(
 						}
 						components.Tooltip(cellBtn, tip)
 					}
+					attachBoxSlotContextMenu(cellBtn, tok, w, box, coord, item, occupied)
 				}
 			})
 		}
@@ -1866,6 +1870,86 @@ func renderBoxSlotGrid(
 				geo.StatusGlyph(tok.Tokens, geo.StatusPlanned, geo.WithStatusSize(float32(tok.Spacing12)), geo.WithStatusLabel("空位"))
 				ui.Text("空位").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 			})
+		})
+	})
+}
+
+func formatBoxSlotCoordCopy(box PantryBox, coord string, item runs.PantryItem) string {
+	boxTitle := firstNonEmptyStr(strings.TrimSpace(box.Name), box.ID)
+	name := strings.TrimSpace(item.Name)
+	if name == "" {
+		return fmt.Sprintf("%s · %s", boxTitle, coord)
+	}
+	return fmt.Sprintf("%s · %s (%s)", boxTitle, coord, name)
+}
+
+func attachBoxSlotContextMenu(
+	el ui.Element,
+	tok theme.Tokens,
+	w *Workspace,
+	box PantryBox,
+	coord string,
+	item runs.PantryItem,
+	occupied bool,
+) {
+	if w == nil || !el.Valid() {
+		return
+	}
+	c := ui.Current()
+	boxID := box.ID
+	itemID := item.ID
+	kit.ContextMenu(el, tok, func(m *kit.Menu) {
+		curBox := box
+		if latestBox, ok := w.FindPantryBox(boxID); ok {
+			curBox = latestBox
+		}
+		if !occupied {
+			m.Item("存入试剂到此孔位").Icon(lucide.PackagePlus()).OnClick(func() {
+				w.boxMoveItemID = ""
+				w.boxMoveFromSlot = ""
+				w.selectedBoxSlot = coord
+				w.OpenNewPantryDialogInBox(curBox, coord)
+				w.Invalidate()
+			})
+			return
+		}
+		curItem := item
+		if latest, ok := findPantryItemByID(w.Pantry.Items, itemID); ok {
+			curItem = latest
+		}
+		m.Item("查看 / 编辑").Icon(lucide.Pencil()).OnClick(func() {
+			w.selectedBoxSlot = coord
+			w.OpenPantryDetail(curItem)
+			w.Invalidate()
+		})
+		m.Item("领用 1 管").Icon(lucide.CircleMinus()).OnClick(func() {
+			w.selectedBoxSlot = coord
+			meta := w.MetaForPantryItem(curItem)
+			unit := firstNonEmptyStr(meta.QtyUnit, "管")
+			if err := w.QuickDispensePantryItem(curItem.ID, 1, unit, meta.Operator); err != nil {
+				w.Error = err.Error()
+				w.emitToolsToast(kit.ToastWarning, err.Error())
+			}
+			w.Invalidate()
+		})
+		m.Item("复制盒位坐标").Icon(lucide.Copy()).OnClick(func() {
+			writeToolsClipboard(c, formatBoxSlotCoordCopy(curBox, coord, curItem))
+			w.emitToolsToast(kit.ToastSuccess, "已复制盒位坐标")
+			w.Invalidate()
+		})
+		m.Separator()
+		m.Item("从此孔位取出").Icon(lucide.LogOut()).Danger().OnClick(func() {
+			if err := w.RemoveSlotFromReagent(curItem.ID, coord); err != nil {
+				w.Error = err.Error()
+				w.emitToolsToast(kit.ToastWarning, err.Error())
+			} else {
+				if w.boxMoveItemID == curItem.ID && w.boxMoveFromSlot == coord {
+					w.boxMoveItemID = ""
+					w.boxMoveFromSlot = ""
+				}
+				w.emitToolsToast(kit.ToastInfo, firstNonEmptyStr(w.Status, "已从孔位 "+coord+" 取出"))
+			}
+			w.Invalidate()
 		})
 	})
 }
@@ -2187,16 +2271,16 @@ func renderBoxInspectorPanel(
 				ui.SearchField(looseQuery).Key("box-loose-search-"+box.ID).Label("搜索货架待放入试剂").Placeholder("搜索试剂、货号或位置…").
 					Style(style.Width(style.Fill), style.MinHeight(float32(tok.InputHeight)), style.Radius(float32(tok.ControlRadius)), style.FontSize(float32(tok.TextData)), style.Background(tok.Surface), style.BorderColor(tok.Border), style.TextColor(tok.Text))
 				ui.DynamicOn(looseQuery.Get, func(q string) {
-					ql := strings.ToLower(strings.TrimSpace(q))
+					pq := search.ParseSearchQuery(q)
 					var matches []runs.PantryItem
 					for _, cand := range loose {
-						if ql == "" {
+						if len(pq.Terms) == 0 {
 							matches = append(matches, cand)
 							continue
 						}
 						meta := w.MetaForPantryItem(cand)
-						hay := strings.ToLower(cand.Name + " " + cand.Location + " " + meta.CatalogNo + " " + meta.LotNo)
-						if strings.Contains(hay, ql) {
+						hay := strings.Join([]string{cand.Name, cand.Location, meta.Vendor, meta.CatalogNo, meta.LotNo, meta.Notes}, " ")
+						if _, ok := search.FuzzyMatchPrepared(search.GetPreparedFuzzyText(hay), pq); ok {
 							matches = append(matches, cand)
 						}
 					}

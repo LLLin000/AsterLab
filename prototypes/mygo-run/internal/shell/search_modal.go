@@ -355,9 +355,16 @@ func (s *Shell) renderGlobalSearchModal() {
 			return
 		}
 		n := len(hits)
-		next := (s.GlobalSearchCursor + delta) % n
-		if next < 0 {
-			next += n
+		var next int
+		if delta > 1 {
+			next = min(n-1, s.GlobalSearchCursor+delta)
+		} else if delta < -1 {
+			next = max(0, s.GlobalSearchCursor+delta)
+		} else {
+			next = (s.GlobalSearchCursor + delta) % n
+			if next < 0 {
+				next += n
+			}
 		}
 		s.GlobalSearchCursor = next
 		syncCursor(shownRowsMemo.Get(), true)
@@ -386,6 +393,8 @@ func (s *Shell) renderGlobalSearchModal() {
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
 			panel.OnShortcut(0, ui.KeyDown, func() { stepCursor(1) })
 			panel.OnShortcut(0, ui.KeyUp, func() { stepCursor(-1) })
+			panel.OnShortcut(0, ui.KeyPageDown, func() { stepCursor(8) })
+			panel.OnShortcut(0, ui.KeyPageUp, func() { stepCursor(-8) })
 			panel.OnShortcut(0, ui.KeyEnter, func() {
 				hits := s.GlobalSearchHits
 				if len(hits) == 0 {
@@ -405,22 +414,22 @@ func (s *Shell) renderGlobalSearchModal() {
 				openSig.Set(false)
 				s.Invalidate()
 			})
-			panel.OnShortcut(ui.Cmd, ui.KeyK, func() {
+			switchToPalette := func(mode string) {
 				s.GlobalSearchOpen = false
 				openSig.Set(false)
-				s.PaletteMode = "commands"
-				s.PaletteOpen = true
+				s.PaletteMode = mode
+				s.PaletteQuery = ""
 				s.PaletteCursor = 0
-				s.Invalidate()
-			})
-			panel.OnShortcut(ui.Cmd, ui.KeyO, func() {
-				s.GlobalSearchOpen = false
-				openSig.Set(false)
-				s.PaletteMode = ""
 				s.PaletteOpen = true
-				s.PaletteCursor = 0
+				s.resetExternalLookupState()
+				s.signalPool().String("palette-mode", &s.PaletteMode).Set(mode)
+				s.signalPool().String("palette-query", &s.PaletteQuery).Set("")
+				s.signalPool().Bool("palette-open", &s.PaletteOpen).Set(true)
 				s.Invalidate()
-			})
+			}
+			panel.OnShortcut(ui.Cmd, ui.KeyK, func() { switchToPalette("commands") })
+			panel.OnShortcut(ui.Cmd, ui.KeyP, func() { switchToPalette("commands") })
+			panel.OnShortcut(ui.Cmd, ui.KeyO, func() { switchToPalette("") })
 
 			var inp *ui.TextInputElement
 			panel.Children(func() {
@@ -454,6 +463,12 @@ func (s *Shell) renderGlobalSearchModal() {
 							return true
 						case ui.KeyUp:
 							stepCursor(-1)
+							return true
+						case ui.KeyPageDown:
+							stepCursor(8)
+							return true
+						case ui.KeyPageUp:
+							stepCursor(-8)
 							return true
 						case ui.KeyEnter:
 							idx := s.GlobalSearchCursor

@@ -204,7 +204,7 @@ func TestObsidianVaultPantryAnd27InchVisualAudit(t *testing.T) {
 	})
 
 	if tab := sh.ActiveTab(); tab != nil {
-		sh.OpenFileInPane(sh.ActivePaneID, "CCK-8 试剂测试.asterml", "CCK-8 试剂测试", shell.ModeEdit, true)
+		sh.OpenFileInPane(sh.ActivePaneID, "CCK-8 试剂测试.md", "CCK-8 试剂测试", shell.ModeEdit, true)
 	}
 	sh.SetRightDrawer(true, 1)
 	renderVisualPNGSteps(t, outDir, "desktop_27inch_edit_light.png", 2560, 1440, false, func() {
@@ -318,7 +318,7 @@ func TestVaultIsolatedPantryLastVaultMemoryAndNoGlobalPollution(t *testing.T) {
 	if err := os.MkdirAll(legacyExpDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(legacyExpDir, "experiment.asterml"), []byte("---\ntitle: 旧全局实验\n---\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(legacyExpDir, "experiment.md"), []byte("---\ntitle: 旧全局实验\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -395,23 +395,23 @@ func TestVaultLiveDiskWatcherAndAgentGuideDiscovery(t *testing.T) {
 		}
 	}
 
-	// 2. External Agent writes a new `.asterml` file directly to disk inside a new subfolder.
+	// 2. External Agent writes a new `.md` file directly to disk inside a new subfolder.
 	extDir := filepath.Join(root, "Fig3.5-抗菌实验")
 	if err := os.MkdirAll(extDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	extFile := filepath.Join(extDir, "外部Agent新实验.asterml")
+	extFile := filepath.Join(extDir, "外部Agent新实验.md")
 	v1 := "---\ntitle: 外部 Agent 计划 v1\nscheduled_date: 2026-11-24\nstage: planned\n---\n\n#@ 01 准备菌液\n"
 	if err := os.WriteFile(extFile, []byte(v1), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	if !a.syncVaultDiskChangesNow() {
-		t.Fatal("expected syncVaultDiskChangesNow to detect externally added .asterml file")
+		t.Fatal("expected syncVaultDiskChangesNow to detect externally added .md file")
 	}
 	found := false
 	for _, exp := range a.shell.Experiments {
-		if exp.FilePath == "Fig3.5-抗菌实验/外部Agent新实验.asterml" && exp.Title == "外部 Agent 计划 v1" {
+		if exp.FilePath == "Fig3.5-抗菌实验/外部Agent新实验.md" && exp.Title == "外部 Agent 计划 v1" {
 			found = true
 			break
 		}
@@ -421,7 +421,7 @@ func TestVaultLiveDiskWatcherAndAgentGuideDiscovery(t *testing.T) {
 	}
 
 	// 3. Open the document, then externally edit it on disk -> watcher must reload LiveDocument automatically.
-	ld, err := a.docStore.Open("Fig3.5-抗菌实验/外部Agent新实验.asterml")
+	ld, err := a.docStore.Open("Fig3.5-抗菌实验/外部Agent新实验.md")
 	if err != nil {
 		t.Fatalf("docStore.Open: %v", err)
 	}
@@ -433,7 +433,7 @@ func TestVaultLiveDiskWatcherAndAgentGuideDiscovery(t *testing.T) {
 	_ = os.Chtimes(extFile, future, future)
 
 	if !a.syncVaultDiskChangesNow() {
-		t.Fatal("expected syncVaultDiskChangesNow to detect external edit to open .asterml")
+		t.Fatal("expected syncVaultDiskChangesNow to detect external edit to open .md")
 	}
 	if !strings.Contains(ld.Source, "外部 Agent 计划 v2") {
 		t.Fatalf("expected open LiveDocument to auto-reload external disk changes, got: %q", ld.Source)
@@ -551,7 +551,7 @@ func TestVivariumJSONLPersistenceRoundTrip(t *testing.T) {
 			Vendor:         "维通利华",
 			CertNo:         "SCXK-2026-0011",
 			Status:         "in_study",
-			ExperimentRef:  "2026-11-24_HUVEC.asterml",
+			ExperimentRef:  "2026-11-24_HUVEC.md",
 			HealthNotes:    "体重稳步增长，进食饮水正常",
 			Milestones: []vivarium.Milestone{
 				{ID: "ms-1", Kind: vivarium.MilestoneHarvest, DateYMD: "2026-11-28", Title: "收样取材"},

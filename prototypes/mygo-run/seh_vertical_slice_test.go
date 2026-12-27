@@ -113,7 +113,7 @@ func toAbstractCalcViewData(proj asterdoc.CalcProjectionData, dec asterviz.Proje
 	}
 }
 
-// 1. SEH-08 Vertical Slice: PBS Preparation from real blank.asterml
+// 1. SEH-08 Vertical Slice: PBS Preparation from real blank.md
 func TestSEHVerticalSlice_PBSPreparation(t *testing.T) {
 	vRoot := t.TempDir()
 	v, err := vault.Open(vRoot)
@@ -124,7 +124,7 @@ func TestSEHVerticalSlice_PBSPreparation(t *testing.T) {
 
 	entry, err := v.CreateExperiment("SEH", "PBS-Buffer-Prep", "2026-12-08", blankAsterDoc)
 	if err != nil {
-		t.Fatalf("CreateExperiment from blank.asterml: %v", err)
+		t.Fatalf("CreateExperiment from blank.md: %v", err)
 	}
 	ld, err := ds.Open(entry.RelPath)
 	if err != nil {
@@ -957,9 +957,9 @@ func TestSEHVerticalSlice_HumanAgentRoundTripAndFailureResilience(t *testing.T) 
 	if err := os.WriteFile(roDir, []byte("not-a-dir"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	failPath := filepath.Join(roDir, "doc.asterml")
+	failPath := filepath.Join(roDir, "doc.md")
 	draftLD := &vault.LiveDocument{
-		RelPath: "doc.asterml",
+		RelPath: "doc.md",
 		AbsPath: failPath,
 		Source:  reloaded.Source,
 	}
@@ -969,7 +969,7 @@ func TestSEHVerticalSlice_HumanAgentRoundTripAndFailureResilience(t *testing.T) 
 		t.Fatalf("expected ApplySourceDraft to preserve in-memory draft on save failure: dirty=%v", draftLD.Dirty)
 	}
 	failLD := &vault.LiveDocument{
-		RelPath: "doc.asterml",
+		RelPath: "doc.md",
 		AbsPath: failPath,
 		Source:  reloaded.Source,
 	}

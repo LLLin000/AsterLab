@@ -11,7 +11,7 @@ import (
 
 func TestCLIAgentCommandFullLoop(t *testing.T) {
 	vaultDir := t.TempDir()
-	expPath := filepath.Join(vaultDir, "huvec.asterml")
+	expPath := filepath.Join(vaultDir, "huvec.md")
 	initial := "---\ntitle: HUVEC 成管\n---\n\n自由记录：准备测试 VEGF 促成管效果。\n"
 	if err := os.WriteFile(expPath, []byte(initial), 0o644); err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestCLIAgentCommandFullLoop(t *testing.T) {
 	}
 
 	// 2. Read initial objects & docHash
-	code, objRes := run("", "asterdoc.objects", "huvec.asterml")
+	code, objRes := run("", "asterdoc.objects", "huvec.md")
 	if code != exitOK {
 		t.Fatalf("asterdoc.objects failed: %v", objRes)
 	}
@@ -55,7 +55,7 @@ func TestCLIAgentCommandFullLoop(t *testing.T) {
 			{"command_id": "asset.embed", "args": {"asset": "./assets/a1_6h.png", "targets": ["@p12:A1"], "timepoint": "6h", "fov": 1, "role": "obs"}}
 		]
 	}`
-	code, prevRes := run(batch, "asterdoc.preview", "huvec.asterml")
+	code, prevRes := run(batch, "asterdoc.preview", "huvec.md")
 	if code != exitOK || prevRes["ok"] != true || prevRes["preview_only"] != true {
 		t.Fatalf("asterdoc.preview failed: code=%d res=%v", code, prevRes)
 	}
@@ -65,19 +65,19 @@ func TestCLIAgentCommandFullLoop(t *testing.T) {
 	}
 
 	// 4. Execute batch atomically
-	code, execRes := run(batch, "asterdoc.exec", "huvec.asterml")
+	code, execRes := run(batch, "asterdoc.exec", "huvec.md")
 	if code != exitOK || execRes["ok"] != true {
 		t.Fatalf("asterdoc.exec failed: code=%d res=%v", code, execRes)
 	}
 
 	// 5. Retry with same idempotency_key -> replayed without duplicating objects
-	code, retryRes := run(batch, "asterdoc.exec", "huvec.asterml")
+	code, retryRes := run(batch, "asterdoc.exec", "huvec.md")
 	if code != exitOK || retryRes["replayed"] != true {
 		t.Fatalf("expected idempotent replay, got code=%d res=%v", code, retryRes)
 	}
 
 	// 6. Query resolved relations (must resolve plate + group context cleanly)
-	code, relRes := run("", "asterdoc.relations", "huvec.asterml")
+	code, relRes := run("", "asterdoc.relations", "huvec.md")
 	if code != exitOK || relRes["ok"] != true {
 		t.Fatalf("asterdoc.relations failed: code=%d res=%v", code, relRes)
 	}
@@ -86,7 +86,7 @@ func TestCLIAgentCommandFullLoop(t *testing.T) {
 	}
 
 	// 7. Validate document
-	code, valRes := run("", "asterdoc.validate", "huvec.asterml")
+	code, valRes := run("", "asterdoc.validate", "huvec.md")
 	if code != exitOK || valRes["ok"] != true {
 		t.Fatalf("asterdoc.validate failed: code=%d res=%v", code, valRes)
 	}
@@ -94,7 +94,7 @@ func TestCLIAgentCommandFullLoop(t *testing.T) {
 
 func TestCLIAsterdocSuggestFileAndTextMode(t *testing.T) {
 	vaultDir := t.TempDir()
-	expPath := filepath.Join(vaultDir, "cfu.asterml")
+	expPath := filepath.Join(vaultDir, "cfu.md")
 	docSrc := strings.Join([]string{
 		"---",
 		"title: CFU 计划",
@@ -124,12 +124,12 @@ func TestCLIAsterdocSuggestFileAndTextMode(t *testing.T) {
 	}
 
 	// 1. File mode
-	code, res := run("asterdoc.suggest", "cfu.asterml")
+	code, res := run("asterdoc.suggest", "cfu.md")
 	if code != exitOK || res["ok"] != true {
 		t.Fatalf("asterdoc.suggest file mode failed: code=%d res=%v", code, res)
 	}
 	if int(res["count"].(float64)) < 2 {
-		t.Fatalf("expected >= 2 suggestions for cfu.asterml, got %v", res)
+		t.Fatalf("expected >= 2 suggestions for cfu.md, got %v", res)
 	}
 
 	// 2. Single-sentence --text mode
@@ -144,7 +144,7 @@ func TestCLIAsterdocSuggestFileAndTextMode(t *testing.T) {
 	// 3. UTF-8 BOM piped via PowerShell stdin into asterdoc.preview must parse cleanly
 	var bomOut, bomErr bytes.Buffer
 	bomPayload := "\xef\xbb\xbf" + `{"operations":[{"command_id":"doc.append_note","args":{"text":"BOM-OK"}}]}`
-	bomCode := runCLIWithStdin([]string{"--vault", vaultDir, "asterdoc.preview", "cfu.asterml"}, strings.NewReader(bomPayload), &bomOut, &bomErr)
+	bomCode := runCLIWithStdin([]string{"--vault", vaultDir, "asterdoc.preview", "cfu.md"}, strings.NewReader(bomPayload), &bomOut, &bomErr)
 	if bomCode != exitOK {
 		t.Fatalf("asterdoc.preview with UTF-8 BOM failed (code=%d): %s %s", bomCode, bomOut.String(), bomErr.String())
 	}

@@ -1019,7 +1019,7 @@ func (a *app) fetchAssetOriginalOnDemand(ctx context.Context, relPath string) er
 // resolveSyncConflict resolves a `.sync-conflict-...` file created during concurrent edits:
 //   - "local" / "keep_local": keep the current local file and discard the conflict copy.
 //   - "remote" / "keep_remote": snapshot the current local file, promote the conflict copy over it, and remove the conflict copy.
-//   - "both" / "keep_both": rename the conflict copy to a regular non-conflict `.asterml` file so both are kept.
+//   - "both" / "keep_both": rename the conflict copy to a regular non-conflict `.md` file so both are kept.
 func (a *app) resolveSyncConflict(relPath, conflictCopyPath, keepSide string) error {
 	if a == nil || a.vault == nil || strings.TrimSpace(a.vault.Root) == "" {
 		return errors.New("sync: no active vault")

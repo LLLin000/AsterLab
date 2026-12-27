@@ -1209,7 +1209,7 @@ func sliceTextLines(content string, offset, limit int) (sliced string, totalLine
 
 func isVaultNoteRelPath(rel string) bool {
 	low := strings.ToLower(strings.TrimSpace(rel))
-	return strings.HasSuffix(low, ".md") || strings.HasSuffix(low, ".asterml")
+	return strings.HasSuffix(low, ".md")
 }
 
 func normalizeVaultNoteRel(rel string) string {
@@ -1278,7 +1278,7 @@ func scanVaultNotesOnDisk(vaultRoot string) []VaultFileEntry {
 }
 
 func (v *vaultAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
-	// Single file or asset read (supports optional offset/limit line slicing and .md/.asterml notes).
+	// Single file or asset read (supports optional offset/limit line slicing and .md notes).
 	if u.Selector == host.SelectorSingle && u.ID != "" && u.LegacyAlias == "" {
 		rel, err := sanitizeVaultRel(firstNonEmptyStr(u.Path, u.ID))
 		if err != nil {
@@ -1287,15 +1287,12 @@ func (v *vaultAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 		abs := filepath.Join(v.a.p.vaultRoot(), filepath.FromSlash(rel))
 		raw, err := os.ReadFile(abs)
 		if err != nil && filepath.Ext(rel) == "" {
-			for _, ext := range []string{".md", ".asterml"} {
-				candRel := rel + ext
-				candAbs := filepath.Join(v.a.p.vaultRoot(), filepath.FromSlash(candRel))
-				if b, rErr := os.ReadFile(candAbs); rErr == nil {
-					rel = candRel
-					raw = b
-					err = nil
-					break
-				}
+			candRel := rel + ".md"
+			candAbs := filepath.Join(v.a.p.vaultRoot(), filepath.FromSlash(candRel))
+			if b, rErr := os.ReadFile(candAbs); rErr == nil {
+				rel = candRel
+				raw = b
+				err = nil
 			}
 		}
 		if err != nil {
@@ -1378,7 +1375,7 @@ func (v *vaultAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {
 			}
 		}
 	}
-	// Always merge real `.md` and `.asterml` files currently on disk so external files are never missed.
+	// Always merge real `.md` files currently on disk so external files are never missed.
 	for _, df := range scanVaultNotesOnDisk(v.a.p.vaultRoot()) {
 		addFile(df)
 	}
@@ -1505,11 +1502,7 @@ func (v *vaultAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPre
 			stem := strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel))
 			title := firstNonEmptyStr(strField(params, "title"), stem)
 			date := firstNonEmptyStr(strField(params, "date"), time.Now().Format("2006-01-02"))
-			if strings.HasSuffix(strings.ToLower(rel), ".asterml") {
-				content = fmt.Sprintf("---\nasterml: \"2.1\"\nid: %s\ntitle: %q\ndate: %s\nstage: planned\n---\n\n# %s\n", vault.NewExperimentDocID(), title, date, title)
-			} else {
-				content = fmt.Sprintf("---\ntitle: %q\ndate: %s\nstage: planned\n---\n\n# %s\n", title, date, title)
-			}
+			content = fmt.Sprintf("---\nid: %s\ntitle: %q\ndate: %s\nstage: planned\n---\n\n# %s\n", vault.NewExperimentDocID(), title, date, title)
 		}
 		if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
 			return nil, err
@@ -1636,8 +1629,8 @@ func (v *vaultAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPre
 			return nil, err
 		}
 		tplName := firstNonEmptyStr(strField(params, "template_name"), filepath.Base(rel))
-		if !strings.HasSuffix(strings.ToLower(tplName), ".asterml") {
-			tplName += ".asterml"
+		if !strings.HasSuffix(strings.ToLower(tplName), ".md") {
+			tplName += ".md"
 		}
 		tplRel := filepath.ToSlash(filepath.Join(vault.TemplatesDirName, filepath.Base(tplName)))
 		tplAbs := filepath.Join(root, filepath.FromSlash(tplRel))
@@ -1967,7 +1960,17 @@ func (u *uiAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditPrepar
 				u.a.setHeadlessSelectedPantryIDs(ids, mode == "add")
 			}
 		case "gallery":
-			u.a.setHeadlessSelectedGalleryIDs(ids, mode == "add")
+			if u.a.p.Bridge != nil {
+				if gs, ok := u.a.p.Bridge.(GallerySelectionBridge); ok {
+					if err := gs.SelectGalleryIDs(ids, mode == "add"); err != nil {
+						return nil, err
+					}
+				} else {
+					u.a.setHeadlessSelectedGalleryIDs(ids, mode == "add")
+				}
+			} else {
+				u.a.setHeadlessSelectedGalleryIDs(ids, mode == "add")
+			}
 		}
 		return &host.WorkspaceEditResult{
 			OK:          true,
@@ -2227,10 +2230,14 @@ func applyHeadlessVaultConfig(vl *vault.Vault, key string, val any) error {
 		vl.Config.ThemeSource = v
 	case "theme_preset":
 		v := strings.ToLower(strings.TrimSpace(fmt.Sprint(val)))
-		if v != "aurora" && v != "zinc" && v != "warm" {
-			return fmt.Errorf("[INVALID_ARGS] theme_preset must be aurora|zinc|warm")
+		switch v {
+		case "paper", "warm", "amber", "zinc", "darkroom":
+			vl.Config.ThemePreset = v
+		case "aurora", "obsidian":
+			vl.Config.ThemePreset = "paper"
+		default:
+			return fmt.Errorf("[INVALID_ARGS] theme_preset must be paper|warm|amber|zinc|darkroom")
 		}
-		vl.Config.ThemePreset = v
 	case "liquid_glass":
 		if b, ok := val.(bool); ok {
 			vl.Config.LiquidGlass = &b
@@ -2241,8 +2248,8 @@ func applyHeadlessVaultConfig(vl *vault.Vault, key string, val any) error {
 		}
 	case "density":
 		v := strings.ToLower(strings.TrimSpace(fmt.Sprint(val)))
-		if v != "comfortable" && v != "compact" {
-			return fmt.Errorf("[INVALID_ARGS] density must be comfortable|compact")
+		if v != "compact" && v != "default" && v != "comfortable" {
+			return fmt.Errorf("[INVALID_ARGS] density must be compact|default|comfortable")
 		}
 		vl.Config.Density = v
 	case "reduce_motion":

@@ -3,11 +3,11 @@ package state
 import "testing"
 
 func TestParseAsterLabURI(t *testing.T) {
-	openIntent, err := ParseAsterLabURI("asterlab://open?file=2026%2FCCK8.asterml&step=step-2")
+	openIntent, err := ParseAsterLabURI("asterlab://open?file=2026%2FCCK8.md&step=step-2")
 	if err != nil {
 		t.Fatalf("ParseAsterLabURI open: %v", err)
 	}
-	if openIntent.Kind != "open" || openIntent.FilePath != "2026/CCK8.asterml" || openIntent.StepID != "step-2" {
+	if openIntent.Kind != "open" || openIntent.FilePath != "2026/CCK8.md" || openIntent.StepID != "step-2" {
 		t.Fatalf("unexpected open intent: %+v", openIntent)
 	}
 

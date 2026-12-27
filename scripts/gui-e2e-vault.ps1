@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Pure-Go Vault real Windows GUI E2E runner using MyGo's official `mygo-automation` plugin.
 .DESCRIPTION
@@ -195,14 +195,14 @@ try {
   $snap2 = Get-Snap
   $snap2 | Set-Content -Encoding UTF8 (Join-Path $OutDir '02-huvec-edit.snap.txt')
   $shot2 = Capture-Shot '02-huvec-doc-edit.png'
-  $huvecFiles = @(Get-ChildItem -Path $vaultDir -Recurse -Filter '*.asterml' | Where-Object { $_.FullName -notmatch '\\templates\\' })
+  $huvecFiles = @(Get-ChildItem -Path $vaultDir -Recurse -Filter '*.md' | Where-Object { $_.FullName -notmatch '\\templates\\' })
   if ($huvecFiles.Count -lt 1) {
     throw "First experiment file was not created in isolated Vault"
   }
   $huvecFile = $huvecFiles[0]
-  # Also seed a modern #@ CFU experiment on disk to verify real multi-doc opening & switching
-  $cfuTemplatePath = Join-Path $goDir 'templates\sop-cfu.asterml'
-  $cfuDest = Join-Path $vaultDir 'CFU-涂板菌落计数.asterml'
+  # Also seed a CFU experiment on disk to verify real multi-doc opening & switching
+  $cfuTemplatePath = Join-Path $goDir 'templates\sop-cfu.md'
+  $cfuDest = Join-Path $vaultDir 'CFU-涂板菌落计数.md'
   Copy-Item -LiteralPath $cfuTemplatePath -Destination $cfuDest -Force
   Add-Check '02 Create First Experiment (Real GUI Input)' 'PASS' "Created $($huvecFile.Name) cleanly via GUI dialog" $shot2
 

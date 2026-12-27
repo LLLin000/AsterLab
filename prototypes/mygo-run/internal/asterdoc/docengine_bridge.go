@@ -161,7 +161,7 @@ func (v *View) syncSourceFromDocEngine(nextSrc string, nextDoc *Document) {
 }
 
 // ApplySemanticTx applies typed semantic commands through the live docengine.Engine,
-// syncs the materialized .asterml source back into *View, and emits a single OnChange
+// syncs the materialized .md source back into *View, and emits a single OnChange
 // commit so host Undo history stays clean and single-step.
 func (v *View) ApplySemanticTx(req docengine.TxRequest) (*docengine.TxResult, error) {
 	eng := v.DocEngine()

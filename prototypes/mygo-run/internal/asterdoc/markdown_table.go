@@ -474,6 +474,43 @@ func (v *View) ensureGFMTableScroll(tableKey string) *ui.ScrollState {
 	return st
 }
 
+// formatGFMTableAsTSV serializes a parsed GFM pipe table into clean tab-separated
+// values suitable for direct paste into Excel, GraphPad Prism, or Origin.
+func formatGFMTableAsTSV(tbl *gfmTableBlock) string {
+	if tbl == nil || len(tbl.Headers) == 0 {
+		return ""
+	}
+	cleanCell := func(raw string) string {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			return ""
+		}
+		s = formatGFMCellText(s)
+		s = strings.ReplaceAll(s, "\t", " ")
+		s = strings.ReplaceAll(s, "\r\n", " ")
+		s = strings.ReplaceAll(s, "\n", " ")
+		s = strings.ReplaceAll(s, "\r", " ")
+		return strings.TrimSpace(s)
+	}
+	cols := len(tbl.Headers)
+	lines := make([]string, 0, 1+len(tbl.Rows))
+	hdrs := make([]string, cols)
+	for i, h := range tbl.Headers {
+		hdrs[i] = cleanCell(h)
+	}
+	lines = append(lines, strings.Join(hdrs, "\t"))
+	for _, row := range tbl.Rows {
+		cells := make([]string, cols)
+		for i := 0; i < cols; i++ {
+			if i < len(row) {
+				cells[i] = cleanCell(row[i])
+			}
+		}
+		lines = append(lines, strings.Join(cells, "\t"))
+	}
+	return strings.Join(lines, "\n")
+}
+
 // renderGFMPipeTableWidget draws a calm, wrap-first / scroll-second styled Markdown table
 // matching AsterLab's pure-paper design system (header tint, 1px hairlines, alternating
 // soft stripes, proportional wrapping cells, horizontal ScrollView + thin visible scrollbar
@@ -482,6 +519,7 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 	if tbl == nil || len(tbl.Headers) == 0 {
 		return
 	}
+	c := ui.Current()
 	metrics := computeGFMTableColMetrics(tok, tbl)
 	scrollState := v.ensureGFMTableScroll(tableKey)
 	padX := float32(tok.Spacing12)
@@ -509,6 +547,25 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 		style.Background(tok.Surface),
 		style.Overflow(style.Clip),
 	).Group()
+	asterContextMenu(outer, func(m *asterMenu) {
+		m.Item("复制为 TSV（贴 Excel / Prism）").OnClick(func() {
+			tsv := formatGFMTableAsTSV(tbl)
+			if tsv == "" || c == nil {
+				return
+			}
+			c.WriteClipboard(tsv)
+			c.AddToast(ui.Toast{Title: "已复制为 TSV", Type: "success"})
+		})
+		m.Item("复制 Markdown").OnClick(func() {
+			rawMD := strings.TrimSpace(tbl.Raw)
+			if rawMD == "" || c == nil {
+				return
+			}
+			c.WriteClipboard(rawMD)
+			c.AddToast(ui.Toast{Title: "已复制 Markdown 表格", Type: "success"})
+		})
+	})
+	outer.Selectable()
 	outerSize := outer.Size()
 
 	type resolvedTableState struct {
@@ -534,9 +591,9 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 				TrackWidth: 8,
 				ThumbWidth: 4,
 				MinLength:  28,
-				Thumb:      tok.TextMuted.Alpha(0.28),
-				Hover:      tok.TextMuted.Alpha(0.50),
-				Active:     tok.TextMuted.Alpha(0.70),
+				Thumb:      tok.Text.Alpha(0.30),
+				Hover:      tok.Text.Alpha(0.48),
+				Active:     tok.Text.Alpha(0.66),
 			}).
 			Style(
 				style.Direction(style.Horizontal),
@@ -562,7 +619,7 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 						ui.Row().Role(ui.RoleRow).Style(
 							style.Width(style.Fill),
 							style.Align(style.Stretch),
-							style.Background(tok.Fill1.Alpha(0.75)),
+							style.Background(tok.Fill2),
 						).Children(func() {
 							for cIdx, h := range tbl.Headers {
 								cIdx := cIdx
@@ -583,7 +640,7 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 										style.Justify(style.Center),
 									)
 								})).Children(func() {
-									ui.Text(formatGFMCellText(h)).Selectable().Style(
+									ui.Text(formatGFMCellText(h)).Style(
 										style.FontSize(float32(tok.TextMeta)),
 										style.FontWeight(style.Semibold),
 										style.TextColor(tok.Text),
@@ -628,7 +685,7 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 											style.Justify(style.Start),
 										)
 									})).Children(func() {
-										ui.Text(formatGFMCellText(val)).Selectable().Style(
+										ui.Text(formatGFMCellText(val)).Style(
 											style.FontSize(float32(tok.TextData)),
 											style.TextColor(tok.Text),
 											style.FontFeatures("tnum"),

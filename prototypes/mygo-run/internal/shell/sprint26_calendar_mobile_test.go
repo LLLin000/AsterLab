@@ -68,12 +68,12 @@ func TestSprint26MobileDrawerEnforcesModeLabOverDesktopDefault(t *testing.T) {
 		ID:       s.nextTabID("file"),
 		Kind:     TabFile,
 		Title:    "桌面编辑实验",
-		FilePath: "proj/desk_created.asterml",
+		FilePath: "proj/desk_created.md",
 		Mode:     ModeEdit,
 	})
 
 	// Opening from mobile drawer/calendar/home must land in ModeLab.
-	s.openFileFromMobileSurface("proj/desk_created.asterml", "桌面编辑实验")
+	s.openFileFromMobileSurface("proj/desk_created.md", "桌面编辑实验")
 	if got := s.ActiveTab(); got == nil || got.Mode != ModeLab {
 		t.Fatalf("openFileFromMobileSurface(existing ModeEdit tab) got %+v, want ModeLab", got)
 	}
@@ -81,7 +81,7 @@ func TestSprint26MobileDrawerEnforcesModeLabOverDesktopDefault(t *testing.T) {
 	// Opening a brand new file via OpenExperimentTab on Mobile must also land in ModeLab.
 	s.OpenExperimentTab(ExperimentItem{
 		ID:       "exp-2",
-		FilePath: "proj/new_from_cal.asterml",
+		FilePath: "proj/new_from_cal.md",
 		Title:    "日程打开实验",
 	}, Design)
 	if got := s.ActiveTab(); got == nil || got.Mode != ModeLab {
@@ -89,8 +89,8 @@ func TestSprint26MobileDrawerEnforcesModeLabOverDesktopDefault(t *testing.T) {
 	}
 
 	// Explicit user toggle to ModeEdit in this session persists when re-opening that same file.
-	s.markMobileExplicitEditMode("proj/desk_created.asterml", true)
-	s.openFileFromMobileSurface("proj/desk_created.asterml", "桌面编辑实验")
+	s.markMobileExplicitEditMode("proj/desk_created.md", true)
+	s.openFileFromMobileSurface("proj/desk_created.md", "桌面编辑实验")
 	if got := s.ActiveTab(); got == nil || got.Mode != ModeEdit {
 		t.Fatalf("after explicit mobile edit toggle, expected ModeEdit, got %+v", got)
 	}

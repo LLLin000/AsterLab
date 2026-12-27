@@ -310,7 +310,7 @@ func (c *LiveController) PatchDraftWidget(draftID string, patch map[string]any) 
 }
 
 // ConfirmDraftWidget explicitly commits a Chat trial widget to the formal
-// .asterml document via HarnessGate.
+// .md document via HarnessGate.
 func (c *LiveController) ConfirmDraftWidget(ctx context.Context, draftID string) (asternous.ACIResponse, error) {
 	if c == nil || c.inner == nil {
 		return asternous.ACIResponse{}, fmt.Errorf("nousadapter: nil controller")
@@ -357,7 +357,7 @@ func (c *LiveController) InsertAsterML(aml string) error {
 		return nil
 	}
 	if c.p.modeLab() {
-		return fmt.Errorf("%w: 实验模式下禁止直接插入结构化 AsterML", tx.ErrModeLabShield)
+		return fmt.Errorf("%w: 实验模式下禁止直接插入结构化实验笔记内容", tx.ErrModeLabShield)
 	}
 	if c.p.OnInsertAsterML != nil {
 		return c.p.OnInsertAsterML(aml)

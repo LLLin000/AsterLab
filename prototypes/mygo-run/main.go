@@ -2107,22 +2107,22 @@ func (a *app) renderFrozenAsterDoc(mode asterdoc.Mode) {
 	view.RenderDocumentSheet()
 }
 
-//go:embed starter.asterml
+//go:embed starter.md
 var starterAsterDoc string
 
-//go:embed blank.asterml
+//go:embed blank.md
 var blankAsterDoc string
 
-//go:embed templates/sop-inhibition-zone.asterml
+//go:embed templates/sop-inhibition-zone.md
 var inhibitionZoneAsterDoc string
 
-//go:embed templates/sop-cfu.asterml
+//go:embed templates/sop-cfu.md
 var cfuAsterDoc string
 
-//go:embed templates/sop-huvec-tube.asterml
+//go:embed templates/sop-huvec-tube.md
 var huvecAsterDoc string
 
-//go:embed templates/sop-rt-qpcr.asterml
+//go:embed templates/sop-rt-qpcr.md
 var rtQpcrAsterDoc string
 
 func (a *app) ensureDefaultProjectID() (string, error) {
@@ -2177,7 +2177,7 @@ func (a *app) designDiskPath(designID string) string {
 	if dir == "" {
 		return ""
 	}
-	return filepath.Join(dir, "experiments", id, "experiment.asterml")
+	return filepath.Join(dir, "experiments", id, "experiment.md")
 }
 
 func (a *app) designBaseDir() string {
@@ -3477,7 +3477,7 @@ func (a *app) currentDesignID() string {
 // thread, so the fetch runs on its own goroutine and the result is applied on
 // the main thread.
 func (a *app) preload() {
-	// Per ADR-0002, when a local `.asterml` Vault is active, it is the sole
+	// Per ADR-0002, when a local `.md` Vault is active, it is the sole
 	// source of truth for experiments, calendar, and pantry. Do not overwrite
 	// Shell experiments or surface legacy SQLite "设计服务不可用" errors.
 	if a.vault != nil {
@@ -4680,8 +4680,7 @@ func (a *app) savePantryBoxes(boxes []tools.PantryBox) error {
 			}); err != nil {
 				return err
 			}
-			a.syncShellOutlineAndPantry()
-			a.syncHomePinsToShell()
+			a.syncPantryAndVivariumToShell()
 			return nil
 		}
 	}
@@ -4690,8 +4689,7 @@ func (a *app) savePantryBoxes(boxes []tools.PantryBox) error {
 	if err := savePantryStore(dir, next); err != nil {
 		return err
 	}
-	a.syncShellOutlineAndPantry()
-	a.syncHomePinsToShell()
+	a.syncPantryAndVivariumToShell()
 	return nil
 }
 
@@ -4769,8 +4767,7 @@ func (a *app) saveVivarium(cages []tools.VivariumCage) error {
 			}); err != nil {
 				return err
 			}
-			a.syncShellOutlineAndPantry()
-			a.syncHomePinsToShell()
+			a.syncPantryAndVivariumToShell()
 			return nil
 		}
 	}
@@ -4779,8 +4776,7 @@ func (a *app) saveVivarium(cages []tools.VivariumCage) error {
 	if err := savePantryStore(dir, next); err != nil {
 		return err
 	}
-	a.syncShellOutlineAndPantry()
-	a.syncHomePinsToShell()
+	a.syncPantryAndVivariumToShell()
 	return nil
 }
 
@@ -4848,7 +4844,7 @@ func (a *app) savePantryMeta(meta map[string]tools.PantryItemMeta) error {
 				Meta: m,
 			})
 		}
-		return appendPantryDeltas(dir, recs, func(e *pantryCacheEntry) {
+		if err := appendPantryDeltas(dir, recs, func(e *pantryCacheEntry) {
 			nextMeta := make(map[string]tools.PantryItemMeta, len(e.store.Meta)+len(changedIDs))
 			for k, v := range e.store.Meta {
 				nextMeta[k] = v
@@ -4861,11 +4857,19 @@ func (a *app) savePantryMeta(meta map[string]tools.PantryItemMeta) error {
 				}
 			}
 			e.store.Meta = nextMeta
-		})
+		}); err != nil {
+			return err
+		}
+		a.lastCompanionKey = ""
+		return nil
 	}
 	next := clonePantryStore(store)
 	next.Meta = clean
-	return savePantryStore(dir, next)
+	if err := savePantryStore(dir, next); err != nil {
+		return err
+	}
+	a.lastCompanionKey = ""
+	return nil
 }
 
 func sanitizePantryToken(s string) string {
@@ -5078,7 +5082,7 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 				if a.vault != nil && a.vault.Root != "" {
 					_, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
 				}
-				a.syncPantrySnapshotToShell()
+				a.syncPantryAndVivariumToShell()
 			}
 			return item, err
 		},
@@ -5092,7 +5096,7 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 				if a.vault != nil && a.vault.Root != "" {
 					_, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
 				}
-				a.syncPantrySnapshotToShell()
+				a.syncPantryAndVivariumToShell()
 			}
 			return err
 		},
@@ -5111,7 +5115,7 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 				if a.vault != nil && a.vault.Root != "" {
 					_, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
 				}
-				a.syncShellOutlineAndPantry()
+				a.syncPantryAndVivariumToShell()
 			}
 			return err
 		},
@@ -5129,7 +5133,11 @@ func (a *app) newToolsWorkspace() *tools.Workspace {
 			return a.loadVivarium()
 		},
 		SaveVivarium: func(cages []tools.VivariumCage) error {
-			return a.saveVivarium(cages)
+			err := a.saveVivarium(cages)
+			if err == nil && a.vault != nil && a.vault.Root != "" {
+				_, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
+			}
+			return err
 		},
 		PickManualFiles: func() ([]string, error) {
 			return a.pickPantryManualFiles()
@@ -5749,7 +5757,7 @@ func main() {
 			a.recordCrashGuardPanic("main", r)
 		}
 	}()
-	// Per ADR-0002, `.asterml` local Vault is the single source of truth and runs
+	// Per ADR-0002, `.md` local Vault is the single source of truth and runs
 	// natively in pure Go without requiring the optional legacy Runs.dll native bridge.
 	if legacyNativeFFI {
 		if designErr != nil || runErr != nil || designSvc == nil {
@@ -5816,22 +5824,7 @@ func main() {
 			}
 		},
 		OnVaultRename: func(relPath, newName string) {
-			if a.vault == nil {
-				return
-			}
-			newRel, err := a.vault.Rename(relPath, newName)
-			if err != nil {
-				a.syncErr = fmt.Sprintf("重命名失败：%v", err)
-				return
-			}
-			if a.docStore != nil {
-				a.docStore.RenameKey(relPath, newRel)
-			}
-			if a.shell != nil {
-				a.shell.SyncFileRename(relPath, newRel, newName)
-			}
-			a.refreshVaultTreeAndCalendar()
-			a.saveVaultWorkspace()
+			a.renameVaultPath(relPath, newName)
 		},
 		OnVaultMove: func(srcRel, destFolderRel string) {
 			a.moveVaultFile(srcRel, destFolderRel)
@@ -5841,7 +5834,11 @@ func main() {
 				return
 			}
 			if dup, err := a.vault.DuplicateFile(relPath, targetDate); err != nil {
-				a.syncErr = fmt.Sprintf("创建副本失败：%v", err)
+				msg := fmt.Sprintf("创建副本失败：%v", err)
+				a.syncErr = msg
+				if a.shell != nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: msg})
+				}
 			} else {
 				a.refreshVaultTreeAndCalendar()
 				a.openVaultFileInActivePane(dup.RelPath, dup.Title)
@@ -5853,7 +5850,11 @@ func main() {
 			}
 			stem := strings.TrimSuffix(filepath.Base(relPath), filepath.Ext(relPath))
 			if _, err := a.vault.SaveAsTemplate(relPath, stem); err != nil {
-				a.syncErr = fmt.Sprintf("保存为模板失败：%v", err)
+				msg := fmt.Sprintf("保存为模板失败：%v", err)
+				a.syncErr = msg
+				if a.shell != nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: msg})
+				}
 			} else {
 				a.refreshVaultTreeAndCalendar()
 			}
@@ -5869,6 +5870,9 @@ func main() {
 				return nil
 			}
 			return a.vaultIndex.HybridSearch(query, 50)
+		},
+		IsDocumentSealed: func(relPath string) bool {
+			return a.isDocumentSealed(relPath)
 		},
 		NousDocSource: func() string {
 			if a.shell == nil || a.docStore == nil || a.shell.CurrentDocRelPath == "" {
@@ -6032,6 +6036,22 @@ func main() {
 				a.shell.OpenPantryTab()
 			}
 		},
+		OnDeductPantryItem: func(itemID string) {
+			if a.tools == nil {
+				a.tools = a.newToolsWorkspace()
+			}
+			if err := a.tools.QuickDispensePantryItem(itemID, 1, "", ""); err != nil {
+				if a.shell != nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
+				}
+				return
+			}
+			a.syncPantryAndVivariumToShell()
+			if a.shell != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已领用 1 份"})
+				a.shell.Invalidate()
+			}
+		},
 		ExternalLookupOffline: a.externalLookupOffline,
 		OnClassifyReagentQuery: func(query string) bool {
 			return source.ClassifyReagentInput(query).Lookupable
@@ -6090,6 +6110,10 @@ func main() {
 			}
 			if a.shell != nil {
 				a.shell.OpenPantryTab()
+				if ev.Domain == schedule.DomainVivarium {
+					a.shell.ActiveWorkbenchSubTarget = tools.SubTargetVivarium
+					a.shell.SyncNousContext()
+				}
 			}
 		},
 		OnToggleScheduleEventDone: func(ev schedule.Event) {
@@ -6123,6 +6147,8 @@ func main() {
 			a.tools.Active = tools.ToolPantry
 			if a.shell != nil {
 				a.shell.OpenPantryTab()
+				a.shell.ActiveWorkbenchSubTarget = tools.SubTargetVivarium
+				a.shell.SyncNousContext()
 			}
 			a.tools.OpenNewVivariumDialogOnDate(dateYMD)
 		},
@@ -6255,7 +6281,7 @@ func main() {
 					}
 					tab := a.shell.ActiveTab()
 					if tab == nil || tab.Kind != shell.TabFile || tab.FilePath == "" {
-						a.syncErr = "请先打开一份 .asterml 实验文档，再导出 PDF"
+						a.syncErr = "请先打开一份实验笔记，再导出 PDF"
 						return
 					}
 					if ld, err := a.docStore.Open(tab.FilePath); err == nil && ld.Parsed != nil {
@@ -6730,7 +6756,7 @@ func main() {
 	})
 	if !testing.Testing() {
 		_ = mygo.App.RegisterURLScheme("asterlab")
-		mygo.App.SetOpenFileExtensions(".md", ".asterml")
+		mygo.App.SetOpenFileExtensions(".md")
 	}
 	mygo.App.OnOpenURL(func(rawURL string) {
 		rawURL = strings.TrimSpace(rawURL)
@@ -7732,23 +7758,23 @@ func (a *app) renderImportDialog() {
 	titleSig := a.pool().String("import-dlg-title", &a.importTitle)
 	ui.Box().Key("vault-import-dlg").Children(func() {
 		components.Dialog(openSig, func(panel ui.Element) {
-			panel.Label("导入 AsterML").Style(style.Width(560), style.Gap(float32(tok.Spacing12)))
+			panel.Label("导入实验笔记").Style(style.Width(560), style.Gap(float32(tok.Spacing12)))
 			panel.Children(func() {
-				ui.Text("导入 AsterML 实验文档").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-				ui.Text("选择本地 .asterml 或 .md 实验方案文件，导入当前实验库后即可在工作台实时编辑。").
+				ui.Text("导入实验笔记").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+				ui.Text("选择本地 Markdown (.md) 或兼容实验笔记文件，导入当前实验库后即可在工作台实时编辑。").
 					Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
 				ui.Text("文件路径").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
 					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						components.TextBox(pathSig, components.TextBoxOptions{Placeholder: "D:\\...\\experiment.asterml"})
+						components.TextBox(pathSig, components.TextBoxOptions{Placeholder: "D:\\...\\experiment.md"})
 					})
 					components.Button("浏览文件…", components.ButtonSecondary).OnClick(func() {
 						home, _ := os.UserHomeDir()
 						paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 							Parent:      mygo.FocusedWindow(),
-							Title:       "选择要导入的实验文件",
+							Title:       "选择要导入的实验笔记",
 							DefaultPath: home,
-							Filters:     []mygo.FileFilter{{Name: "AsterML / Markdown", Extensions: []string{"asterml", "md"}}},
+							Filters:     []mygo.FileFilter{{Name: "实验笔记 (Markdown)", Extensions: []string{"md"}}},
 						})
 						if err == nil && len(paths) > 0 {
 							a.importPath = paths[0]

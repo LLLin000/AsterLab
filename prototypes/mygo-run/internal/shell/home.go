@@ -32,10 +32,11 @@ type homeResumeCandidate struct {
 }
 
 type homeRecentItem struct {
-	RelPath string
-	Title   string
-	Folder  string
-	Date    string
+	RelPath  string
+	Title    string
+	Folder   string
+	Date     string
+	HasSteps bool
 }
 
 func (s *Shell) triggerCreateBlankExperiment() {
@@ -594,8 +595,17 @@ func selectHomeResumeCandidateAt(selectedAg, todayAg vault.DayAgendaProjection, 
 			})
 			top := sorted[0]
 			tm := homeAgendaEntryTiming(top, experiments, loc)
+			todayYMD := now.In(loc).Format("2006-01-02")
 			meta := "已逾期"
-			if tm.DateYMD != "" {
+			if tm.DateYMD == todayYMD {
+				if tm.HasEndAt && !tm.EndAt.IsZero() {
+					meta = "今日已过 " + tm.EndAt.Format("15:04")
+				} else if tm.IsTimed && !tm.StartAt.IsZero() {
+					meta = "今日已过 " + tm.StartAt.Format("15:04")
+				} else {
+					meta = "已过计划时间"
+				}
+			} else if tm.DateYMD != "" {
 				meta = "已逾期 · " + tm.DateYMD
 			} else if top.DocDate != "" {
 				meta = "已逾期 · " + top.DocDate
@@ -723,11 +733,21 @@ func (s *Shell) homeRecentExperiments(limit int) []homeRecentItem {
 		}
 		out := make([]homeRecentItem, 0, len(files))
 		for _, f := range files {
+			hasSteps := f.HasSteps
+			if !hasSteps {
+				for _, exp := range s.Experiments {
+					if !exp.IsDerivedStep && exp.FilePath == f.RelPath && len(exp.DaySteps) > 0 {
+						hasSteps = true
+						break
+					}
+				}
+			}
 			out = append(out, homeRecentItem{
-				RelPath: f.RelPath,
-				Title:   firstNonEmptyStr(f.Title, f.Name, "未命名实验"),
-				Folder:  f.Folder,
-				Date:    f.Date,
+				RelPath:  f.RelPath,
+				Title:    firstNonEmptyStr(f.Title, f.Name, "未命名笔记"),
+				Folder:   f.Folder,
+				Date:     f.Date,
+				HasSteps: hasSteps,
 			})
 		}
 		return out
@@ -745,10 +765,11 @@ func (s *Shell) homeRecentExperiments(limit int) []homeRecentItem {
 		}
 		seen[rel] = true
 		out = append(out, homeRecentItem{
-			RelPath: rel,
-			Title:   firstNonEmptyStr(exp.Title, "未命名实验"),
-			Folder:  exp.Folder,
-			Date:    exp.Date,
+			RelPath:  rel,
+			Title:    firstNonEmptyStr(exp.Title, "未命名笔记"),
+			Folder:   exp.Folder,
+			Date:     exp.Date,
+			HasSteps: s.isStepExperiment(exp),
 		})
 		if len(out) >= limit {
 			break
@@ -936,7 +957,7 @@ func (s *Shell) renderHomeHeader(tok theme.Tokens, today time.Time, isMobile boo
 			})
 		}
 		ui.Box().Key("home-new-exp-cta-wrap").Style(style.NoShrink(true)).Children(func() {
-			cta := components.Button("+ 新建实验", components.ButtonPrimary).Label("+ 新建实验")
+			cta := components.Button("+ 新建笔记", components.ButtonPrimary).Label("+ 新建笔记")
 			if isMobile {
 				cta.Style(style.MinHeight(mobileTouchMin(ui.Current())))
 			}
@@ -1474,6 +1495,50 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 						row.Style(style.MinHeight(float32(tok.Spacing48)))
 					}
 					components.Tooltip(row, firstNonEmptyStr(it.DocTitle+" · "+it.StepTitle, it.DocTitle))
+					if it.RelPath != "" {
+						stepID := firstNonEmptyStr(it.StepID, it.ResumeStepID)
+						baseYMD := firstNonEmptyStr(s.primaryExperimentDate(it.RelPath, ""), tm.DateYMD, it.DocDate, s.HomeDate, s.resolvedToday().Format("2006-01-02"))
+						kit.ContextMenu(row, tok, func(m *kit.Menu) {
+							m.Item("打开笔记").OnClick(func() {
+								s.dispatchOpenIntent(OpenExperimentIntent{
+									FilePath: it.RelPath,
+									Title:    it.DocTitle,
+									StepID:   stepID,
+									Mode:     OpenModeDefault,
+								})
+								s.Invalidate()
+							})
+							m.Item("进入执行").OnClick(func() {
+								if s.OnOpenIntent != nil {
+									s.dispatchOpenIntent(OpenExperimentIntent{
+										FilePath: it.RelPath,
+										Title:    it.DocTitle,
+										StepID:   stepID,
+										Mode:     OpenModeLab,
+									})
+								} else {
+									s.OpenFileInPane(s.ActivePaneID, it.RelPath, firstNonEmptyStr(it.DocTitle, it.RelPath), ModeLab, false)
+								}
+								s.Invalidate()
+							})
+							if s.OnRescheduleExperiment != nil {
+								m.Item("顺延到明天").OnClick(func() {
+									dayStr := strings.TrimSpace(baseYMD)
+									if len(dayStr) >= 10 {
+										dayStr = dayStr[:10]
+									}
+									baseT, err := time.ParseInLocation("2006-01-02", dayStr, time.Local)
+									if err != nil {
+										baseT = s.resolvedToday()
+									}
+									nextYMD := baseT.AddDate(0, 0, 1).Format("2006-01-02")
+									s.OnRescheduleExperiment(it.RelPath, nextYMD, "")
+									s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已顺延至明天"})
+									s.Invalidate()
+								})
+							}
+						})
+					}
 				}
 			})
 		})
@@ -1712,6 +1777,48 @@ func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
 	s.renderHomeRecentSection(tok, isMobile)
 }
 
+func (s *Shell) folderNoteCount(folderRel string) int {
+	norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(folderRel), "\\", "/"), "/")
+	if norm == "" {
+		return 0
+	}
+	prefix := norm + "/"
+	if len(s.VaultFiles) > 0 {
+		cnt := 0
+		for _, f := range s.VaultFiles {
+			if f.IsTemplate || f.IsAsset {
+				continue
+			}
+			fDir := strings.Trim(strings.ReplaceAll(strings.TrimSpace(f.Folder), "\\", "/"), "/")
+			if fDir == "" {
+				fDir = parentVaultFolder(f.RelPath)
+			}
+			if fDir == norm || strings.HasPrefix(fDir, prefix) {
+				cnt++
+			}
+		}
+		return cnt
+	}
+	seen := map[string]bool{}
+	for _, exp := range s.Experiments {
+		if exp.IsDerivedStep {
+			continue
+		}
+		rel := strings.Trim(strings.ReplaceAll(strings.TrimSpace(firstNonEmptyStr(exp.FilePath, exp.DesignID, exp.ID)), "\\", "/"), "/")
+		if rel == "" || seen[rel] {
+			continue
+		}
+		fDir := strings.Trim(strings.ReplaceAll(strings.TrimSpace(exp.Folder), "\\", "/"), "/")
+		if fDir == "" {
+			fDir = parentVaultFolder(rel)
+		}
+		if fDir == norm || strings.HasPrefix(fDir, prefix) {
+			seen[rel] = true
+		}
+	}
+	return len(seen)
+}
+
 func (s *Shell) renderHomePinsSection(tok theme.Tokens, isMobile bool) {
 	if len(s.HomePins) == 0 {
 		return
@@ -1729,7 +1836,10 @@ func (s *Shell) renderHomePinsSection(tok theme.Tokens, isMobile bool) {
 				if idx > 0 {
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 				}
-				icon := lucide.FlaskConical()
+				icon := lucide.FileText()
+				if pin.Kind == "file" && pin.Target != "" {
+					icon = s.iconForFilePath(pin.Target)
+				}
 				icoCol := tok.TextMuted
 				switch pin.Kind {
 				case "folder":
@@ -1755,6 +1865,10 @@ func (s *Shell) renderHomePinsSection(tok theme.Tokens, isMobile bool) {
 					statusText = "已移入回收站"
 				case "missing":
 					statusText = "已失效"
+				}
+				folderNoteCnt := 0
+				if !broken && pin.Kind == "folder" && pin.Target != "" {
+					folderNoteCnt = s.folderNoteCount(pin.Target)
 				}
 
 				actionHandled := false
@@ -1794,6 +1908,15 @@ func (s *Shell) renderHomePinsSection(tok theme.Tokens, isMobile bool) {
 								s.OnRemoveHomePin(pin.ID)
 								s.Invalidate()
 							})
+							return
+						}
+						if !broken && pin.Kind == "folder" && folderNoteCnt > 0 {
+							ui.Textf("%d 份笔记", folderNoteCnt).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.TextColor(tok.TextMuted),
+								style.FontFeatures("tnum"),
+								style.SingleLine(true),
+							)
 						}
 					},
 					HoverEndSlot: hoverEnd,
@@ -1809,6 +1932,50 @@ func (s *Shell) renderHomePinsSection(tok theme.Tokens, isMobile bool) {
 					row.Style(style.MinHeight(float32(tok.Spacing48)))
 				}
 				components.Tooltip(row, tip)
+				kit.ContextMenu(row, tok, func(m *kit.Menu) {
+					switch pin.Kind {
+					case "folder":
+						if !broken && pin.Target != "" {
+							m.Item("在此课题新建笔记").OnClick(func() {
+								s.triggerVaultNewFile(pin.Target)
+								s.Invalidate()
+							})
+							m.Item("在文件树中定位").OnClick(func() {
+								s.SelectAndExpandFolder(pin.Target)
+								s.Invalidate()
+							})
+						}
+					case "file":
+						if !broken && pin.Target != "" {
+							m.Item("打开").OnClick(func() {
+								s.openHomePin(pin)
+								s.Invalidate()
+							})
+							m.Item("在新标签页打开").OnClick(func() {
+								openMode := s.DefaultFileOpenMode()
+								if s.PeekMobileLayout() {
+									openMode = s.mobileDefaultOpenModeForPath(pin.Target)
+								}
+								s.OpenFileInPane(s.ActivePaneID, pin.Target, label, openMode, true)
+								s.Invalidate()
+							})
+						}
+					default:
+						m.Item("打开").OnClick(func() {
+							s.openHomePin(pin)
+							s.Invalidate()
+						})
+					}
+					if s.OnRemoveHomePin != nil {
+						if !broken {
+							m.Separator()
+						}
+						m.Item("取消固定主页").OnClick(func() {
+							s.OnRemoveHomePin(pin.ID)
+							s.Invalidate()
+						})
+					}
+				})
 			}
 		})
 	})
@@ -1865,21 +2032,23 @@ func (s *Shell) renderHomeRecentSection(tok theme.Tokens, isMobile bool) {
 				if idx > 0 {
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 				}
-				rightMeta := firstNonEmptyStr(r.Date, r.Folder)
-				subFolder := ""
-				if r.Date != "" && r.Folder != "" {
-					subFolder = r.Folder
+				rightMeta := firstNonEmptyStr(r.Folder, r.Date)
+				if r.Folder != "" && r.Date != "" {
+					rightMeta = r.Folder + " · " + r.Date
+				}
+				noteIcon := lucide.FileText()
+				if r.HasSteps {
+					noteIcon = lucide.FlaskConical()
 				}
 				row := kit.InsetListItem(fmt.Sprintf("home-recent-%d", idx), tok, kit.ListItemOptions{
-					Label:    r.Title,
-					Title:    kit.MiddleTruncate(r.Title, 32),
-					Subtitle: subFolder,
+					Label: r.Title,
+					Title: kit.MiddleTruncate(r.Title, 32),
 					StartSlot: func() {
-						kit.IconBox(tok, lucide.FlaskConical(), tok.TextMuted)
+						kit.IconBox(tok, noteIcon, tok.TextMuted)
 					},
 					EndSlot: func() {
 						if rightMeta != "" {
-							ui.Text(rightMeta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+							ui.Text(rightMeta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
 						}
 					},
 					HoverEndSlot: func() {

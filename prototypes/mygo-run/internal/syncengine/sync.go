@@ -16,7 +16,7 @@ import (
 	"asterlab-mygo-prototype/internal/asterdoc"
 )
 
-// ConflictEntry describes a concurrent `.asterml` (or non-mergeable file) edit
+// ConflictEntry describes a concurrent `.md` (or non-mergeable file) edit
 // preserved without data loss by writing a `.sync-conflict-...` copy.
 type ConflictEntry struct {
 	RelPath          string `json:"relPath"`
@@ -95,7 +95,7 @@ func NewEngine(vaultRoot string, client RemoteStore, policy DownloadPolicy, devi
 //  2. Fetches `.asterlab/sync-manifest.json` in 1 GET (no recursive PROPFIND!).
 //  3. Reconciles changed files using SHA-256 + logical revisions, enforcing
 //     lossless original upload + preview sidecar generation, mobile threshold
-//     preview-only downloads, `.asterml` conflict copy preservation, and
+//     preview-only downloads, `.md` conflict copy preservation, and
 //     conflict-free `pantry.jsonl` append-only merge.
 //  4. Uploads `.asterlab/sync-manifest.json` once only if changes occurred.
 func (e *Engine) Sync(ctx context.Context) (SyncReport, error) {
@@ -312,7 +312,7 @@ func (e *Engine) Sync(ctx context.Context) (SyncReport, error) {
 					dirtyStateOps++
 					continue
 				}
-				// Non-mergeable concurrent edit (e.g. .asterml): preserve local + write conflict copy.
+				// Non-mergeable concurrent edit (e.g. .md): preserve local + write conflict copy.
 				if err := e.handleConcurrentConflict(ctx, relPath, localInfo, remoteEntry, state, &report); err != nil {
 					checkpointState()
 					return report, err
@@ -1062,7 +1062,7 @@ func buildConflictCopyPath(relPath, device, timestamp string) string {
 	ext := path.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
 	if ext == "" {
-		ext = ".asterml"
+		ext = ".md"
 	}
 	name := fmt.Sprintf("%s.sync-conflict-%s-%s%s", stem, device, timestamp, ext)
 	if dir == "." || dir == "" {
@@ -1090,7 +1090,7 @@ func sanitizeDeviceTag(raw string) string {
 func hasUserExperimentFiles(files map[string]localFileInfo) bool {
 	for rel := range files {
 		low := strings.ToLower(rel)
-		if !strings.HasPrefix(low, ".asterlab/") && strings.HasSuffix(low, ".asterml") {
+		if !strings.HasPrefix(low, ".asterlab/") && strings.HasSuffix(low, ".md") {
 			return true
 		}
 	}

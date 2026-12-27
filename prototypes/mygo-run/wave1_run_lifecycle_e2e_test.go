@@ -444,7 +444,7 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	}
 	ldExp, _ := a.docStore.Open(relPath)
 	if !strings.Contains(ldExp.Source, "explicit_wells:") || !strings.Contains(ldExp.Source, "B4") {
-		t.Fatalf("expected explicit_wells persisted in .asterml:\n%s", ldExp.Source)
+		t.Fatalf("expected explicit_wells persisted in .md:\n%s", ldExp.Source)
 	}
 	clickUI("STEP 1")
 	tm.keyPress(tt, ui.Cmd, ui.KeyZ, "undo-explicit-wells")
@@ -597,7 +597,7 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(ldAfterRuns.Source, "square_counts: []") || strings.Contains(ldAfterRuns.Source, "excluded_wells:") || strings.Contains(ldAfterRuns.Source, "气泡污染") {
-		t.Fatalf("Run execution must NOT mutate source Design .asterml:\n%s", ldAfterRuns.Source)
+		t.Fatalf("Run execution must NOT mutate source Design .md:\n%s", ldAfterRuns.Source)
 	}
 	allRuns, err := a.vault.ListRunsForDesign(relPath)
 	if err != nil || len(allRuns) != 2 {
@@ -724,7 +724,7 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	if dumpDir := strings.TrimSpace(os.Getenv("ASTERLAB_DUMP_W1_STEP3_DIR")); dumpDir != "" {
 		_ = os.MkdirAll(dumpDir, 0o755)
 		if ldFinal, err := aFresh.docStore.Open(relPath); err == nil {
-			_ = os.WriteFile(filepath.Join(dumpDir, "w1_step3_design.asterml"), []byte(ldFinal.Source), 0o644)
+			_ = os.WriteFile(filepath.Join(dumpDir, "w1_step3_design.md"), []byte(ldFinal.Source), 0o644)
 		}
 		if b1, err := json.MarshalIndent(run1, "", "  "); err == nil {
 			_ = os.WriteFile(filepath.Join(dumpDir, "w1_step3_run1.json"), b1, 0o644)
@@ -748,7 +748,7 @@ func TestWave1_Hardening_MixedExperimentUnifiedRunIntegration(t *testing.T) {
 	a, sh := newWiredFSMTestApp(t, vaultRoot)
 	_ = sh
 
-	const mixedRel = "混合细胞药物处理与酶标仪检测.asterml"
+	const mixedRel = "混合细胞药物处理与酶标仪检测.md"
 	const mixedSource = `---
 id: exp-w1-hardening-mixed-001
 title: 混合细胞药物处理与酶标仪检测
@@ -1066,7 +1066,7 @@ rows: []
 	}
 
 	// Rename + Move Design -> loadRunsForDesign MUST still resolve Run #1 via DesignDocID & rewritten path
-	renamedRel, err := a.vault.Rename(mixedRel, "混合细胞实验_已重命名.asterml")
+	renamedRel, err := a.vault.Rename(mixedRel, "混合细胞实验_已重命名.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1112,7 +1112,7 @@ rows: []
 	// Dump mixed experiment artifacts if requested
 	if dumpDir := strings.TrimSpace(os.Getenv("ASTERLAB_DUMP_W1_STEP3_DIR")); dumpDir != "" {
 		_ = os.MkdirAll(dumpDir, 0o755)
-		_ = os.WriteFile(filepath.Join(dumpDir, "w1_hardening_mixed_design.asterml"), []byte(mixedSource), 0o644)
+		_ = os.WriteFile(filepath.Join(dumpDir, "w1_hardening_mixed_design.md"), []byte(mixedSource), 0o644)
 		if b, err := json.MarshalIndent(loadedRuns[0], "", "  "); err == nil {
 			_ = os.WriteFile(filepath.Join(dumpDir, "w1_hardening_mixed_run.json"), b, 0o644)
 		}

@@ -4,6 +4,7 @@ import (
 	"asterlab-mygo-prototype/internal/assays"
 	"asterlab-mygo-prototype/internal/blocks"
 	"asterlab-mygo-prototype/internal/blockui"
+	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	plateui "asterlab-mygo-prototype/internal/uikit/plate"
 	"asterlab-mygo-prototype/internal/workflow"
@@ -914,6 +915,7 @@ func inspectorColumn(d *Designer) {
 func inspectorPanel(d *Designer) {
 	c := ui.Current()
 	t := c.Theme()
+	tok := theme.GetTokens(t)
 	sz := c.Size().Peek()
 	winW, winH := sz.Width, sz.Height
 	header := kit.SidebarHeaderHeight()
@@ -934,7 +936,7 @@ func inspectorPanel(d *Designer) {
 			s.Position(s.Absolute), s.Left(left), s.Top(top), s.Width(width), s.Height(height),
 			s.Overflow(s.Clip), s.Radius(t.Radius*2), s.BorderWidth(1), s.BorderColor(t.Background.Mix(t.Text, .25)),
 			s.Background(s.Palette.Background.Alpha(.97)),
-			s.Shadow(s.BoxShadow{X: 0, Y: t.Space(2), Blur: t.Space(6), Spread: 0, Color: s.RGBA(0, 0, 0, .14)}),
+			s.Shadow(s.BoxShadow{X: 0, Y: t.Space(2), Blur: t.Space(6), Spread: 0, Color: tok.ShadowColor}),
 			s.X(func() float32 { return dragSig.Get().X }),
 			s.Y(func() float32 { return dragSig.Get().Y }),
 		).

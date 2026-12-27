@@ -14,7 +14,7 @@ import (
 func TestHumanAIEquivalenceGuardrailsViaNousAdapter(t *testing.T) {
 	ctx := context.Background()
 	vault := t.TempDir()
-	docPath := filepath.Join(vault, "equiv.asterml")
+	docPath := filepath.Join(vault, "equiv.md")
 	src := `---
 asterml: "2.1"
 kind: experiment
@@ -87,7 +87,7 @@ rows:
 		t.Fatalf("expected LOCKED_RECORDED_DATA via nousadapter, got %+v", lockResp)
 	}
 
-	// 2. Chat draft seeding via nousadapter does NOT write formal .asterml.
+	// 2. Chat draft seeding via nousadapter does NOT write formal .md.
 	seedResp := svc.CalculateSeeding(ctx, aci.CalculateSeedingReq{
 		Title:              "Equiv Seeding",
 		PlateID:            "plate-1",
@@ -122,7 +122,7 @@ rows:
 func TestWave1CreatePlateEquivalenceAndEdgePBSIsolation(t *testing.T) {
 	ctx := context.Background()
 	vault := t.TempDir()
-	docPath := filepath.Join(vault, "wave1-plate.asterml")
+	docPath := filepath.Join(vault, "wave1-plate.md")
 	curSrc := "---\nasterml: \"2.1\"\nkind: experiment\nid: exp-w1-eq\ntitle: Wave 1 Plate Equivalence\n---\n\n#@ 1. Setup {#s1}\n\nReady.\n"
 	if err := os.WriteFile(docPath, []byte(curSrc), 0o644); err != nil {
 		t.Fatal(err)

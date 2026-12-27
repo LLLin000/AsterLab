@@ -30,7 +30,7 @@ type watchedEntrySig struct {
 }
 
 // VaultWatcher monitors a Vault root directory for external file creates, deletes,
-// and modifications across all supported polyglot files (`.md`, `.asterml`, `.csv`,
+// and modifications across all supported polyglot files (`.md`, `.csv`,
 // `.tsv`, `.xlsx`, images, `.pdf`, `.txt`) and user folders without external dependencies or CGO.
 // It is safe for concurrent use, debounces rapid write bursts, and guarantees zero
 // callbacks after Stop() returns.

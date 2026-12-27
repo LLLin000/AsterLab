@@ -31,12 +31,14 @@ type DarkroomLightboxAction struct {
 	OnClick  func()
 }
 
-// DarkroomLightboxState tracks interactive zoom, HUD chrome visibility, and swipe-to-dismiss state.
+// DarkroomLightboxState tracks interactive zoom, pan, HUD chrome visibility, and swipe-to-dismiss state.
 type DarkroomLightboxState struct {
 	Zoom         float32
+	PanOffset    ui.Point
 	ChromeHidden bool
 	DragOffset   ui.Point
 	draggingPrev bool
+	lastImageKey any
 }
 
 // DarkroomLightboxProps configures the darkroom specimen/image viewer.
@@ -81,9 +83,38 @@ func computeLightboxDismissMetrics(dragY, winH float32) (dismissThreshold, scrim
 	return dismissThreshold, scrimAlpha, dragScale
 }
 
+func computeLightboxPanBounds(zoom, vw, vh float32) (maxPanX, maxPanY float32) {
+	if zoom <= 1.01 {
+		return 0, 0
+	}
+	baseW := float32(840)
+	baseH := float32(560)
+	if vw > 0 {
+		baseW = vw
+	}
+	if vh > 0 {
+		baseH = vh * 0.78
+	}
+	maxPanX = max(float32(120), baseW*(zoom-1.0)*0.5)
+	maxPanY = max(float32(120), baseH*(zoom-1.0)*0.5)
+	return maxPanX, maxPanY
+}
+
+func clampLightboxPan(pt ui.Point, zoom, vw, vh float32) ui.Point {
+	if zoom <= 1.01 {
+		return ui.Point{}
+	}
+	mx, my := computeLightboxPanBounds(zoom, vw, vh)
+	return ui.Point{
+		X: min(mx, max(-mx, pt.X)),
+		Y: min(my, max(-my, pt.Y)),
+	}
+}
+
 // DarkroomLightbox renders an immersive darkroom photo/specimen viewer inside ui.Overlay
-// with vertical swipe-to-dismiss at 1.0x zoom, single-tap HUD chrome toggle, double-click
-// 1.0x <-> 2.0x zoom, and a tabular (tnum) scientific footer strip.
+// with vertical swipe-to-dismiss at 1.0x zoom, smooth 2D pan at >1.0x zoom, single-tap HUD
+// chrome toggle, double-click 1.0x <-> 2.0x zoom, +/=/-/0 shortcuts, and a tabular (tnum)
+// scientific footer strip.
 func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, props DarkroomLightboxProps) {
 	c := ui.Current()
 	if c == nil || open == nil {
@@ -92,9 +123,11 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 	if !*open {
 		if st != nil {
 			st.DragOffset = ui.Point{}
+			st.PanOffset = ui.Point{}
 			st.draggingPrev = false
 			st.ChromeHidden = false
 			st.Zoom = lightboxMinZoom
+			st.lastImageKey = nil
 		}
 		return
 	}
@@ -114,34 +147,17 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 		} else if st.Zoom > lightboxMaxZoom {
 			st.Zoom = lightboxMaxZoom
 		}
-
-		zoomSig := ui.NewSignal(st.Zoom)
-		chromeHiddenSig := ui.NewSignal(st.ChromeHidden)
-		dragSig := ui.NewSignal(st.DragOffset)
-
-		closeLightbox := func() {
-			*open = false
+		imgKey := props.HeroMatchKey
+		if imgKey == nil {
+			imgKey = props.Title
+		}
+		if imgKey != nil && st.lastImageKey != nil && st.lastImageKey != imgKey {
+			st.PanOffset = ui.Point{}
 			st.DragOffset = ui.Point{}
-			dragSig.Set(ui.Point{})
-			st.draggingPrev = false
-			st.ChromeHidden = false
-			chromeHiddenSig.Set(false)
-			st.Zoom = lightboxMinZoom
-			zoomSig.Set(lightboxMinZoom)
-			if props.OnClose != nil {
-				props.OnClose()
-			}
 		}
-
-		ui.Shortcut(0, ui.KeyEscape, closeLightbox)
-		if props.OnPrev != nil {
-			ui.Shortcut(0, ui.KeyLeft, props.OnPrev)
-		}
-		if props.OnNext != nil {
-			ui.Shortcut(0, ui.KeyRight, props.OnNext)
-		}
-		if props.OnSpace != nil {
-			ui.Shortcut(0, ui.KeySpace, props.OnSpace)
+		st.lastImageKey = imgKey
+		if st.Zoom <= 1.01 {
+			st.PanOffset = ui.Point{}
 		}
 
 		sz := c.Size().Peek()
@@ -149,39 +165,135 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 		compact := vw > 0 && vw < 680
 		ins := c.SafeArea().Peek()
 		topSafe, rightSafe, bottomSafe, leftSafe := ins.Top, ins.Right, ins.Bottom, ins.Left
-		dismissThreshold, scrimAlpha, dragScale := computeLightboxDismissMetrics(st.DragOffset.Y, vh)
+		dismissThreshold, _, _ := computeLightboxDismissMetrics(0, vh)
+
+		zoomSig := ui.NewSignal(st.Zoom)
+		panSig := ui.NewSignal(clampLightboxPan(st.PanOffset, st.Zoom, vw, vh))
+		chromeHiddenSig := ui.NewSignal(st.ChromeHidden)
+		dragSig := ui.NewSignal(st.DragOffset)
+		dragShownSig := ui.NewSignal(st.DragOffset)
+
+		ui.Watch(dragSig.Get, func(cur, _ ui.Point) {
+			st.DragOffset = cur
+		})
+		ui.Watch(panSig.Get, func(cur, _ ui.Point) {
+			st.PanOffset = cur
+		})
+
+		setZoom := func(next float32, resetPan bool) {
+			if next < lightboxMinZoom {
+				next = lightboxMinZoom
+			} else if next > lightboxMaxZoom {
+				next = lightboxMaxZoom
+			}
+			st.Zoom = next
+			zoomSig.Set(next)
+			if resetPan || next <= 1.01 {
+				st.PanOffset = ui.Point{}
+				st.DragOffset = ui.Point{}
+				panSig.Set(ui.Point{})
+				dragSig.Set(ui.Point{})
+				dragShownSig.Set(ui.Point{})
+			} else {
+				clamped := clampLightboxPan(panSig.Peek(), next, vw, vh)
+				st.PanOffset = clamped
+				st.DragOffset = clamped
+				panSig.Set(clamped)
+				dragSig.Set(clamped)
+				dragShownSig.Set(clamped)
+			}
+		}
+
+		zoomIn := func() { setZoom(zoomSig.Peek()+0.5, false) }
+		zoomOut := func() { setZoom(zoomSig.Peek()-0.5, false) }
+		zoomReset := func() { setZoom(lightboxMinZoom, true) }
+
+		closeLightbox := func() {
+			*open = false
+			st.DragOffset = ui.Point{}
+			dragSig.Set(ui.Point{})
+			dragShownSig.Set(ui.Point{})
+			st.PanOffset = ui.Point{}
+			panSig.Set(ui.Point{})
+			st.draggingPrev = false
+			st.ChromeHidden = false
+			chromeHiddenSig.Set(false)
+			st.Zoom = lightboxMinZoom
+			zoomSig.Set(lightboxMinZoom)
+			st.lastImageKey = nil
+			if props.OnClose != nil {
+				props.OnClose()
+			}
+		}
+
+		ui.Shortcut(0, ui.KeyEscape, closeLightbox)
+		ui.Shortcut(0, ui.KeyEqual, zoomIn)
+		ui.Shortcut(ui.Shift, ui.KeyEqual, zoomIn)
+		ui.Shortcut(0, ui.KeyMinus, zoomOut)
+		ui.Shortcut(0, ui.Key0, zoomReset)
+		if props.OnPrev != nil {
+			ui.Shortcut(0, ui.KeyLeft, func() {
+				st.PanOffset = ui.Point{}
+				panSig.Set(ui.Point{})
+				props.OnPrev()
+			})
+		}
+		if props.OnNext != nil {
+			ui.Shortcut(0, ui.KeyRight, func() {
+				st.PanOffset = ui.Point{}
+				panSig.Set(ui.Point{})
+				props.OnNext()
+			})
+		}
+		if props.OnSpace != nil {
+			ui.Shortcut(0, ui.KeySpace, props.OnSpace)
+		}
+
+		var lastTapAt time.Time
+		var suppressNextClick bool
 
 		root.Children(func() {
 			ui.Box().Key("lb-scrim").Style(
 				s.Position(s.Absolute),
 				s.Width(s.Fill),
 				s.Height(s.Fill),
-				s.Background(tok.DarkroomCanvas.Alpha(scrimAlpha)),
+				s.Background(func() s.Color {
+					if zoomSig.Get() > 1.01 {
+						return tok.DarkroomCanvas
+					}
+					_, scrimAlpha, _ := computeLightboxDismissMetrics(dragShownSig.Get().Y, vh)
+					return tok.DarkroomCanvas.Alpha(scrimAlpha)
+				}),
 				theme.MobileOverlayFadeTransition(),
 			)
 
-			stage := ui.ButtonBase().Key("lb-stage").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).
-				Label("暗房画布")
-			if st.Zoom <= 1.01 {
-				stage.Draggable(dragSig, ui.DraggableOptions{
-					Axis: s.Vertical,
-					Bounds: &ui.Rect{
-						Y: -float32(tok.Spacing48),
-						H: max(float32(tok.Spacing48)*10, vh),
-					},
-					Snap: func(projected ui.Point) ui.Point {
+			stage := ui.ButtonBase().Key("lb-stage").Style(
+				s.Position(s.Absolute),
+				s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
+				s.Width(s.Fill),
+				s.Height(s.Fill),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+			).Label("暗房画布")
+			stage.Draggable(dragSig, ui.DraggableOptions{
+				Shown: dragShownSig,
+				Snap: func(projected ui.Point) ui.Point {
+					curZoom := zoomSig.Peek()
+					if curZoom <= 1.01 {
 						if projected.Y >= dismissThreshold {
 							closeLightbox()
 							return ui.Point{Y: dismissThreshold + float32(tok.Spacing48)*3}
 						}
 						return ui.Point{}
-					},
-					Animation: theme.MotionLightbox,
-				})
-			}
+					}
+					clamped := clampLightboxPan(projected, curZoom, vw, vh)
+					st.PanOffset = clamped
+					panSig.Set(clamped)
+					return clamped
+				},
+				Animation: theme.MotionLightbox,
+			})
 
-			var lastTapAt time.Time
-			var suppressNextClick bool
 			stage.OnPointer(func(ev ui.PointerEvent) {
 				if ev.Kind == ui.PointerPress && ev.Button == 0 {
 					now := ui.Current().Now()
@@ -192,11 +304,10 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 						st.ChromeHidden = false
 						chromeHiddenSig.Set(false)
 						if zoomSig.Peek() > 1.05 {
-							st.Zoom = lightboxMinZoom
+							setZoom(lightboxMinZoom, true)
 						} else {
-							st.Zoom = lightboxDoubleZoom
+							setZoom(lightboxDoubleZoom, false)
 						}
-						zoomSig.Set(st.Zoom)
 						return
 					}
 					lastTapAt = now
@@ -217,35 +328,46 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 				if props.HeroMatchKey != nil {
 					tr = theme.HeroFlyTransition(props.HeroMatchKey)
 				}
-				hero := ui.Column().Key("lb-hero").Style(s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip), tr)
-				if dragScale < 1.0 {
-					hero.Style(s.Scale(dragScale))
-				}
+				hero := ui.Column().Key("lb-hero").Style(
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Overflow(s.Clip),
+					tr,
+					s.Scale(func() float32 {
+						if zoomSig.Get() > 1.01 {
+							return 1.0
+						}
+						_, _, dragScale := computeLightboxDismissMetrics(dragShownSig.Get().Y, vh)
+						return dragScale
+					}),
+				)
 				hero.Children(func() {
 					if props.RenderImage != nil {
-						props.RenderImage(st.Zoom)
-					} else if props.Image != nil {
-						maxW := float32(840)
-						maxH := float32(560)
-						if vw > 0 {
-							maxW = vw - float32(tok.Spacing32)
-						}
-						if vh > 0 {
-							maxH = vh * 0.72
-						}
-						imgSrc := props.Image
-						ui.Image(func() ui.ImageSource { return imgSrc }).
-							Fit(ui.Contain).Style(
-							s.Width(func() s.Length { return s.Px(maxW * zoomSig.Get()) }),
-							s.Height(func() s.Length { return s.Px(maxH * zoomSig.Get()) }),
-							s.Radius(float32(tok.ControlRadius)),
-						)
-					} else {
-						ui.Column().Style(s.Width(float32(tok.Spacing48)*6), s.Height(float32(tok.Spacing48)*4), s.Align(s.Center), s.Justify(s.Center), s.Radius(float32(tok.PanelRadius)), s.Background(tok.DarkroomSurface), s.BorderWidth(1), s.BorderColor(tok.DarkroomBorder), s.Gap(float32(tok.Spacing8))).Children(func() {
-							ui.Icon(lucide.Image()).Style(s.Width(float32(tok.IconLg)), s.Height(float32(tok.IconLg)), s.TextColor(tok.DarkroomMuted))
-							ui.Text("暂无可预览图像").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DarkroomMuted))
+						ui.Dynamic(func() {
+							props.RenderImage(zoomSig.Get())
 						})
-					}
+					} else if props.Image != nil {
+								maxW := float32(840)
+								maxH := float32(560)
+								if vw > 0 {
+									maxW = vw - float32(tok.Spacing32)
+								}
+								if vh > 0 {
+									maxH = vh * 0.72
+								}
+								imgSrc := props.Image
+								ui.Image(func() ui.ImageSource { return imgSrc }).
+									Fit(ui.Contain).Style(
+									s.Width(func() s.Length { return s.Px(maxW * zoomSig.Get()) }),
+									s.Height(func() s.Length { return s.Px(maxH * zoomSig.Get()) }),
+									s.Radius(float32(tok.ControlRadius)),
+								)
+							} else {
+								ui.Column().Style(s.Width(float32(tok.Spacing48)*6), s.Height(float32(tok.Spacing48)*4), s.Align(s.Center), s.Justify(s.Center), s.Radius(float32(tok.PanelRadius)), s.Background(tok.DarkroomSurface), s.BorderWidth(1), s.BorderColor(tok.DarkroomBorder), s.Gap(float32(tok.Spacing8))).Children(func() {
+									ui.Icon(lucide.Image()).Style(s.Width(float32(tok.IconLg)), s.Height(float32(tok.IconLg)), s.TextColor(tok.DarkroomMuted))
+									ui.Text("暂无可预览图像").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DarkroomMuted))
+								})
+							}
 				})
 			})
 
@@ -259,7 +381,6 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 					s.Background(tok.DarkroomCanvas.Alpha(0.76)),
 				)
 				topBar.Children(func() {
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 						title := props.Title
 						if title == "" {
@@ -270,8 +391,6 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 							maxRunes = 28
 						}
 						title = MiddleTruncate(title, maxRunes)
-						// TODO(mygo 1.0): .FontSize(float32(tok.TextSection)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tok.DarkroomText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(title).Style(s.FontSize(float32(tok.TextSection)), s.FontWeight(s.Bold), s.TextColor(tok.DarkroomText), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 						if props.FormatBadge != "" {
 							renderDarkroomBadge(tok, props.FormatBadge, "")
@@ -279,18 +398,10 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 					})
 
 					// Subtle zoom control pills (- / 100% / +)
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.DarkroomSurface) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.DarkroomBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing4) * 0.5) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					zoomTrack := ui.Row().Style(s.Align(s.Center), s.Padding(float32(tok.Spacing4)*0.5), s.Radius(float32(tok.ControlRadius)), s.Background(tok.DarkroomSurface), s.BorderWidth(1), s.BorderColor(tok.DarkroomBorder), s.Gap(float32(tok.Spacing4)*0.5))
 					zoomBtnRad := tok.InnerControlRadius(tok.Spacing4 / 2)
 					zoomTrack.Children(func() {
-						renderDarkroomIconPill("lb-zoom-out", tok, lucide.ZoomOut(), "缩小", zoomBtnRad).OnClick(func() {
-							st.Zoom = max(lightboxMinZoom, zoomSig.Peek()-0.5)
-							zoomSig.Set(st.Zoom)
-						})
+						renderDarkroomIconPill("lb-zoom-out", tok, lucide.ZoomOut(), "缩小", zoomBtnRad).OnClick(zoomOut)
 						zoomBtn := ui.ButtonBase().Key("lb-zoom-reset").
 							Style(
 								s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
@@ -306,16 +417,12 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 						})
 						zoomBtn.OnClick(func() {
 							if zoomSig.Peek() > 1.05 {
-								st.Zoom = lightboxMinZoom
+								zoomReset()
 							} else {
-								st.Zoom = lightboxDoubleZoom
+								setZoom(lightboxDoubleZoom, false)
 							}
-							zoomSig.Set(st.Zoom)
 						})
-						renderDarkroomIconPill("lb-zoom-in", tok, lucide.ZoomIn(), "放大", zoomBtnRad).OnClick(func() {
-							st.Zoom = min(lightboxMaxZoom, zoomSig.Peek()+0.5)
-							zoomSig.Set(st.Zoom)
-						})
+						renderDarkroomIconPill("lb-zoom-in", tok, lucide.ZoomIn(), "放大", zoomBtnRad).OnClick(zoomIn)
 					})
 
 					renderDarkroomIconPill("lb-close", tok, lucide.X(), "关闭灯箱", float32(tok.ControlRadius)).OnClick(func() {
@@ -325,18 +432,11 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 				})
 
 				// Bottom tabular scientific footer strip
-				// TODO(mygo 1.0): .Padding(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Opacity(chromeAlpha) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				botWrap := ui.Column().Key("lb-botbar").Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Padding(float32(tok.Spacing8), rightSafe+float32(tok.Spacing16), bottomSafe+float32(tok.Spacing12), leftSafe+float32(tok.Spacing16)))
 				botWrap.Children(func() {
-					// TODO(mygo 1.0): .Padding(float32(tok.Spacing12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Radius(float32(tok.PanelRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Background(tok.DarkroomSurface.Alpha(0.94)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(tok.DarkroomBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Gap(float32(tok.Spacing8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					strip := ui.Column().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.DarkroomSurface.Alpha(0.94)), s.BorderWidth(1), s.BorderColor(tok.DarkroomBorder), s.Gap(float32(tok.Spacing8)))
-					if tok.SpecularRim.A > 0 {
-						rim := tok.SpecularRim
+					if tok.DarkroomBorder.A > 0 {
+						rim := tok.DarkroomBorder
 						rad := float32(tok.PanelRadius)
 						strip.DrawOver(func(p *ui.Painter, r ui.Rect) {
 							if r.W > 4 && r.H > 4 {
@@ -376,8 +476,8 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 								toolLimit = 3
 							}
 							actLimit := len(props.Actions)
-							if actLimit > 3 {
-								actLimit = 3
+							if actLimit > 4 {
+								actLimit = 4
 							}
 							ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 								for i := 0; i < toolLimit; i++ {

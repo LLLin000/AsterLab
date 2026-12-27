@@ -43,7 +43,7 @@ func TestExportAsterLabNousScreenshots(t *testing.T) {
 				nousStaticOrb:  true,
 				Tabs: []WorkspaceTab{{
 					ID: "tab-if", Title: "IF 实验", Kind: TabFile, Mode: ModeEdit,
-					FilePath: "exp-if.asterml",
+					FilePath: "exp-if.md",
 				}},
 				ActiveTabID: "tab-if",
 			}

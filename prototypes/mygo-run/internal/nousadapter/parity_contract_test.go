@@ -46,7 +46,7 @@ func TestWorkspaceBusParityContractAll67Actions(t *testing.T) {
 func TestUnifiedActAndReadRoundTripCanonicalStoresZeroShadowFiles(t *testing.T) {
 	ctx := context.Background()
 	vaultDir := t.TempDir()
-	docPath := filepath.Join(vaultDir, "wb_study.asterml")
+	docPath := filepath.Join(vaultDir, "wb_study.md")
 	initialDoc := `---
 asterml: "2.1"
 title: Western Blot Study
@@ -126,7 +126,7 @@ blocks:
 		"room":           "SPF-1",
 		"rack_pos":       "A1",
 		"weight_g":       24.5,
-		"experiment_ref": "wb_study.asterml",
+		"experiment_ref": "wb_study.md",
 	})
 	execAct("vivarium.apply_template", "vivarium://cage/cage-1", map[string]any{
 		"template":   "tumor",
@@ -195,20 +195,20 @@ blocks:
 		t.Fatalf("expected canonical camelCase schema in pantry.jsonl, got:\n%s", string(pantryRaw))
 	}
 
-	// 3. Calendar: cascade_shift shifts real .asterml date + linked vivarium milestones
-	execAct("calendar.cascade_shift", "vault://wb_study.asterml", map[string]any{
+	// 3. Calendar: cascade_shift shifts real .md date + linked vivarium milestones
+	execAct("calendar.cascade_shift", "vault://wb_study.md", map[string]any{
 		"delta_days": 3,
 	})
 	docAfterShift, _ := os.ReadFile(docPath)
 	if !strings.Contains(string(docAfterShift), "2026-12-28") {
-		t.Fatalf("expected wb_study.asterml frontmatter date shifted to 2026-12-28, got:\n%s", string(docAfterShift))
+		t.Fatalf("expected wb_study.md frontmatter date shifted to 2026-12-28, got:\n%s", string(docAfterShift))
 	}
 
 	// 4. Gallery: central `.asterlab/gallery_meta.json` (zero `.asterphoto.json` sidecars in user dirs)
 	execAct("gallery.update", "gallery://photo/20261225_WB_SMP_001", map[string]any{
 		"caption": "Actin 42kDa band",
 		"group":   "Lane1",
-		"ref_doc": "wb_study.asterml",
+		"ref_doc": "wb_study.md",
 	})
 	if _, err := os.Stat(filepath.Join(vaultDir, ".asterlab", "gallery_meta.json")); err != nil {
 		t.Fatalf("expected centralized .asterlab/gallery_meta.json: %v", err)
@@ -254,7 +254,7 @@ blocks:
 	if err != nil || !pwUnblind.ForceApproval {
 		t.Fatalf("expected run.unblind ForceApproval=true, got pw=%+v err=%v", pwUnblind, err)
 	}
-	pwSeal, err := tl["act"].PrepareWrite(ctx, "c-seal", `{"action":"vault.seal","target":"vault://wb_study.asterml","params":{"signer":"PI"}}`)
+	pwSeal, err := tl["act"].PrepareWrite(ctx, "c-seal", `{"action":"vault.seal","target":"vault://wb_study.md","params":{"signer":"PI"}}`)
 	if err != nil || !pwSeal.ForceApproval {
 		t.Fatalf("expected vault.seal ForceApproval=true, got pw=%+v err=%v", pwSeal, err)
 	}

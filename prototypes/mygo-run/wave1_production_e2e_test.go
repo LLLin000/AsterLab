@@ -352,7 +352,7 @@ func TestWave1_BlankNotebookProductionE2E(t *testing.T) {
 	}
 	for _, want := range []string{"#@ 1. 细胞计数与接种", "#@ 2. 工作液配制", "pinned_wells:", "square_counts:", "mode: seeding", "mode: ratio_dilution"} {
 		if !strings.Contains(ldReload.Source, want) {
-			t.Fatalf("reloaded .asterml missing %q:\n%s", want, ldReload.Source)
+			t.Fatalf("reloaded .md missing %q:\n%s", want, ldReload.Source)
 		}
 	}
 	for _, d := range asterdoc.DiagnoseDocument(ldReload.Parsed, nil) {

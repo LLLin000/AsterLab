@@ -127,13 +127,13 @@ func TestNousOnAppActionVivariumOpenFileAndFocus(t *testing.T) {
 		t.Fatalf("expected OpenWorkbench(pantry, vivarium), got %v", wbCalls)
 	}
 
-	if err := dp.OnAppAction("open_file", "proj/exp1.asterml", map[string]any{
+	if err := dp.OnAppAction("open_file", "proj/exp1.md", map[string]any{
 		"step_id": "step-2",
 		"mode":    "lab",
 	}); err != nil {
 		t.Fatalf("OnAppAction open_file: %v", err)
 	}
-	if len(openIntents) != 1 || openIntents[0].FilePath != "proj/exp1.asterml" || openIntents[0].StepID != "step-2" || openIntents[0].Mode != OpenModeLab {
+	if len(openIntents) != 1 || openIntents[0].FilePath != "proj/exp1.md" || openIntents[0].StepID != "step-2" || openIntents[0].Mode != OpenModeLab {
 		t.Fatalf("unexpected openIntents: %+v", openIntents)
 	}
 
@@ -238,7 +238,7 @@ func TestNousOnActTierAutoRoutingAndApprovalGuard(t *testing.T) {
 
 	// 5. Approval-required action (e.g. vault.seal) MUST NOT auto-commit on direct card click
 	prevToastCount := s.Toasts.Len()
-	cb.OnAct("vault.seal", "vault://exp.asterml", map[string]any{"signer": "PI"})
+	cb.OnAct("vault.seal", "vault://exp.md", map[string]any{"signer": "PI"})
 	if s.Toasts.Len() <= prevToastCount {
 		t.Fatal("expected guard info toast when non-TierAuto action is triggered via card click")
 	}

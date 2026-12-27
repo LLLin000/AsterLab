@@ -280,12 +280,12 @@ stage: "planned"
 	}
 	origSource := ld.Source
 
-	// Pin snapshot first so only disk write of the target .asterml fails
+	// Pin snapshot first so only disk write of the target .md fails
 	if _, err := a.ensureExecutionStartedAndPinned(entry.RelPath, ld.Source); err != nil {
 		t.Fatal(err)
 	}
 
-	// Replace target .asterml file with a directory to force atomic write failure on Windows & Unix
+	// Replace target .md file with a directory to force atomic write failure on Windows & Unix
 	absTarget := a.vault.AbsPath(entry.RelPath)
 	if err := os.Remove(absTarget); err != nil {
 		t.Fatal(err)

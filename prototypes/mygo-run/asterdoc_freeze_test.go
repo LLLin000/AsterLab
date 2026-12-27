@@ -42,7 +42,7 @@ func TestCreateRunFromAsterDocFreezesDocumentAndDesign(t *testing.T) {
 	if designID == "" {
 		t.Skip("fixture has no CCK-8 design with protocol 290a")
 	}
-	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.asterml")
+	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.md")
 	if err != nil {
 		t.Fatal(err)
 	}

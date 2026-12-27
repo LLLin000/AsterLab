@@ -22,12 +22,12 @@ func TestV2ShowcaseFixturesParseAndComputeBudget(t *testing.T) {
 		minWells       int
 		wantFormulaErr bool
 	}{
-		{"testdata/inhibition-zone.asterml", 4, 4, 0, false},
-		{"testdata/cfu.asterml", 3, 2, 6, false},
-		{"testdata/huvec-tube.asterml", 3, 3, 12, false},
-		{"testdata/rt-qpcr.asterml", 3, 4, 33, false},
-		{"../../blank.asterml", 1, 2, 6, false},
-		{"../../starter.asterml", 2, 2, 6, false},
+		{"testdata/inhibition-zone.md", 4, 4, 0, false},
+		{"testdata/cfu.md", 3, 2, 6, false},
+		{"testdata/huvec-tube.md", 3, 3, 12, false},
+		{"testdata/rt-qpcr.md", 3, 4, 33, false},
+		{"../../blank.md", 1, 2, 6, false},
+		{"../../starter.md", 2, 2, 6, false},
 	}
 	for _, tc := range cases {
 		t.Run(filepath.Base(tc.path), func(t *testing.T) {
@@ -48,7 +48,7 @@ func TestV2ShowcaseFixturesParseAndComputeBudget(t *testing.T) {
 }
 
 func TestFigureSVGMetricAndLabelExtraction(t *testing.T) {
-	raw, err := os.ReadFile("testdata/inhibition-zone.asterml")
+	raw, err := os.ReadFile("testdata/inhibition-zone.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestEvalFormulaAndCalculatorModes(t *testing.T) {
 }
 
 func TestStepBlockComposerRendersAndInsertsGenericModules(t *testing.T) {
-	raw, err := os.ReadFile("testdata/inhibition-zone.asterml")
+	raw, err := os.ReadFile("testdata/inhibition-zone.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestStepBlockComposerRendersAndInsertsGenericModules(t *testing.T) {
 }
 
 func TestMoveStepBlockToIndexAndCalculatorActualsAndPaste(t *testing.T) {
-	raw, err := os.ReadFile("testdata/inhibition-zone.asterml")
+	raw, err := os.ReadFile("testdata/inhibition-zone.md")
 	if err != nil {
 		t.Fatal(err)
 	}

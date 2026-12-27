@@ -16,6 +16,7 @@ import (
 	"asterlab-mygo-prototype/internal/designer"
 	"asterlab-mygo-prototype/internal/state"
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
 	"asterlab-mygo-prototype/modules/runs"
 
@@ -262,7 +263,7 @@ func (a *app) ensureAsterSrcEditor(source string, rev uint64) *editor.State {
 			Buffer:   buf,
 			SoftWrap: true,
 			DiffBase: editor.NewBuffer(source),
-			Label:    "AsterML 源码编辑器",
+			Label:    "实验笔记源码编辑器",
 		}
 		a.asterSrcLoadedRev = rev
 		a.asterSrcLoadedSrc = source
@@ -375,7 +376,7 @@ func (a *app) ensureDesignView(doc *asterdoc.Document, stepID string) *asterdoc.
 	return a.designView
 }
 
-// asterDesignPage renders the 3-Tab AsterML v2 Scientific Design Workbench.
+// asterDesignPage renders the 3-Tab Scientific Design Workbench.
 func asterDesignPage(a *app) {
 	a.ensureDesignHost().Render(func() {
 		asterDesignPageBody(a)
@@ -398,7 +399,7 @@ func asterDesignPageBody(a *app) {
 	if err != nil {
 		if a.designTab != 2 {
 			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing24)), mygostyle.Gap(float32(tok.Spacing12))).Children(func() {
-				renderDesignErrorBanner("AsterML 语法错误："+err.Error(), a.designDocRetryFunc())
+				renderDesignErrorBanner("实验笔记语法错误："+err.Error(), a.designDocRetryFunc())
 				components.Button("切换到源码修复", components.ButtonSecondary).OnClick(func() {
 					a.designTab = 2
 					a.invalidateUI()
@@ -794,7 +795,7 @@ func renderStepOutlineRail(a *app, doc *asterdoc.Document, wf *asterdoc.Module, 
 							}
 							moreBtn := components.IconButton(lucide.Ellipsis(), "步骤操作", components.ButtonGhost)
 							components.Tooltip(moreBtn, "调整顺序或删除步骤")
-							moreBtn.PopoverMenuButton(func(m *ui.Menu) {
+							kit.PopoverMenuButton(moreBtn, func(m *ui.Menu) {
 								m.Item("上移").Disabled(i == 0).OnClick(func() {
 									a.applyStepListCommand("move_up", wf, id, "", order)
 									a.invalidateUI()
@@ -864,7 +865,7 @@ func renderStepDetailCanvas(a *app, doc *asterdoc.Document, step *asterdoc.Modul
 			// Compact collapsible experiment overview & top-level group_table header card
 			renderDesignOverviewHeaderCard(a, doc, view)
 
-			// Editable Step Header & Metadata Card (real-time auto-saved to .asterml)
+			// Editable Step Header & Metadata Card (real-time auto-saved to .md)
 			titleSig := a.pool().String("design-step-title:"+step.ID, &a.canvasTitle)
 			tpSig := a.pool().String("design-step-tp:"+step.ID, &a.canvasTimepoints)
 			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(float32(tok.Spacing16)), mygostyle.Radius(float32(tok.PanelRadius)), mygostyle.Background(tok.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(tok.Border), mygostyle.Gap(float32(tok.Spacing12))).Children(func() {
@@ -887,7 +888,7 @@ func renderStepDetailCanvas(a *app, doc *asterdoc.Document, step *asterdoc.Modul
 							}
 						})
 					})
-					ui.Text("已实时写入 .asterml").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
+					ui.Text("已实时保存").Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
 				})
 
 				metaOpenPtr := a.ensureDesignMetaOpen(step.ID)
@@ -1184,7 +1185,7 @@ func renderAsterMLSourceTab(a *app, lastValidDoc *asterdoc.Document, srcEd *edit
 				if parseErr != nil {
 					components.Badge("待语法闭合后自动保存", components.BadgeWarning)
 				} else {
-					components.Badge("已实时同步 .asterml", components.BadgeSuccess)
+					components.Badge("已实时保存", components.BadgeSuccess)
 				}
 				ui.Spacer()
 				if dirty && parseErr != nil {
@@ -1215,7 +1216,7 @@ func renderAsterMLSourceTab(a *app, lastValidDoc *asterdoc.Document, srcEd *edit
 		}
 		if docToShow == nil {
 			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Padding(float32(tok.Spacing24))).Children(func() {
-				ui.Text("修正左侧 AsterML 语法后，此处将实时恢复组件预览。").
+				ui.Text("修正左侧实验笔记语法后，此处将实时恢复组件预览。").
 					Style(mygostyle.FontSize(float32(tok.TextMeta)), mygostyle.TextColor(tok.TextMuted))
 			})
 			return
@@ -1255,7 +1256,7 @@ func renderAsterMLSourceTab(a *app, lastValidDoc *asterdoc.Document, srcEd *edit
 	ui.SplitPercent(srcSplitSig, editorPane, previewPane).
 		Limits(ui.SplitLimits{FirstMin: 280, SecondMin: 280}).
 		Reset(52).
-		Label("AsterML 源码与实时预览分隔条").
+		Label("实验笔记源码与实时预览分隔条").
 		Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill))
 }
 

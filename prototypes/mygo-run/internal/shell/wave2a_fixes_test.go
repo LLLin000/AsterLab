@@ -49,8 +49,8 @@ func TestGlobalSearchFiltersWeakSemanticFallbacks(t *testing.T) {
 		GlobalSearchQuery: "HUVEC",
 		OnGlobalSearch: func(q string) []vault.SearchHit {
 			return []vault.SearchHit{
-				{RelPath: "a.asterml", Title: "实测空白实验", Snippet: "语义相近 · 根目录 · 未排期"},
-				{RelPath: "b.asterml", Title: "无关文档", Snippet: "语义相近 · 细胞培养"},
+				{RelPath: "a.md", Title: "实测空白实验", Snippet: "语义相近 · 根目录 · 未排期"},
+				{RelPath: "b.md", Title: "无关文档", Snippet: "语义相近 · 细胞培养"},
 			}
 		},
 	}
@@ -61,12 +61,12 @@ func TestGlobalSearchFiltersWeakSemanticFallbacks(t *testing.T) {
 
 	sh.OnGlobalSearch = func(q string) []vault.SearchHit {
 		return []vault.SearchHit{
-			{RelPath: "exact.asterml", Title: "HUVEC 管腔实验", Snippet: "接种 HUVEC 细胞"},
-			{RelPath: "sem.asterml", Title: "HUVEC 相关对照", Snippet: "语义相近 · 内皮细胞"},
+			{RelPath: "exact.md", Title: "HUVEC 管腔实验", Snippet: "接种 HUVEC 细胞"},
+			{RelPath: "sem.md", Title: "HUVEC 相关对照", Snippet: "语义相近 · 内皮细胞"},
 		}
 	}
 	sh.refreshGlobalSearch()
-	if len(sh.GlobalSearchHits) != 1 || sh.GlobalSearchHits[0].RelPath != "exact.asterml" {
+	if len(sh.GlobalSearchHits) != 1 || sh.GlobalSearchHits[0].RelPath != "exact.md" {
 		t.Fatalf("expected only exact hit when exact matches exist, got %+v", sh.GlobalSearchHits)
 	}
 }
@@ -116,7 +116,7 @@ func TestSettingsRendersRecoverySnapshotHook(t *testing.T) {
 	sh := &Shell{
 		VaultSettingsOpen: true,
 		SettingsView:      SettingsState{Category: "vault", Query: "历史版本快照"},
-		CurrentDocRelPath: "demo/test.asterml",
+		CurrentDocRelPath: "demo/test.md",
 		RenderRecoverySnapshots: func(relPath string) {
 			called = relPath
 			ui.Text("DIFF-VIEW-WIRED")
@@ -124,8 +124,8 @@ func TestSettingsRendersRecoverySnapshotHook(t *testing.T) {
 	}
 	tt := render(sh.RenderSplitView, 1280, 800)
 	tt.Frame()
-	if called != "demo/test.asterml" {
-		t.Fatalf("expected RenderRecoverySnapshots called with demo/test.asterml, got %q", called)
+	if called != "demo/test.md" {
+		t.Fatalf("expected RenderRecoverySnapshots called with demo/test.md, got %q", called)
 	}
 	if !tt.HasText("DIFF-VIEW-WIRED") {
 		t.Fatalf("expected rendered recovery hook content")
@@ -135,7 +135,7 @@ func TestSettingsRendersRecoverySnapshotHook(t *testing.T) {
 func TestNarrowWindowAutoCollapseAndRestore(t *testing.T) {
 	sh := &Shell{}
 	sh.EnsureTabs()
-	sh.OpenFileInPane(sh.ActivePaneID, "exp/a.asterml", "A", ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "exp/a.md", "A", ModeEdit, false)
 	if sh.leftCollapsed {
 		t.Fatal("expected left sidebar initially expanded")
 	}

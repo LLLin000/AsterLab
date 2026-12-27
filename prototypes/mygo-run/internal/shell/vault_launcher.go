@@ -28,7 +28,7 @@ type RecentVaultEntry struct {
 }
 
 // renderVaultSwitcherFooter renders the Obsidian-style bottom-left Vault switcher bar
-// at the foot of the file tree pane so users always know where their .asterml files
+// at the foot of the file tree pane so users always know where their .md files
 // and .asterlab/pantry.jsonl live and can switch or create Vaults in one click.
 func (s *Shell) renderVaultSwitcherFooter(tok theme.Tokens) {
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))

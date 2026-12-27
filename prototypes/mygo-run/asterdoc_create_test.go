@@ -20,7 +20,7 @@ func TestCreateAsterDocDesignCreatesAuthoritativeDocument(t *testing.T) {
 	if err != nil || len(projects) == 0 {
 		t.Fatalf("projects: %v %v", projects, err)
 	}
-	raw, err := os.ReadFile("starter.asterml")
+	raw, err := os.ReadFile("starter.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestProtocolBindingMakesStarterReadinessExecutable(t *testing.T) {
 	if err != nil || len(projects) == 0 {
 		t.Fatalf("projects: %v %v", projects, err)
 	}
-	raw, err := os.ReadFile("starter.asterml")
+	raw, err := os.ReadFile("starter.md")
 	if err != nil {
 		t.Fatal(err)
 	}

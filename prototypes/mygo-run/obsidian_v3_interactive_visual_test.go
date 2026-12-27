@@ -54,12 +54,12 @@ func TestObsidianVaultInteractiveExperienceAndVisualCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateExperiment rich: %v", err)
 	}
-	huvecB, _ := os.ReadFile("internal/asterdoc/testdata/huvec-tube.asterml")
+	huvecB, _ := os.ReadFile("internal/asterdoc/testdata/huvec-tube.md")
 	expHuvec, err := v.CreateExperiment(proj2, "HUVEC 水凝胶成管", "2026-11-18", string(huvecB))
 	if err != nil {
 		t.Fatalf("CreateExperiment huvec: %v", err)
 	}
-	cfuB, _ := os.ReadFile("internal/asterdoc/testdata/cfu.asterml")
+	cfuB, _ := os.ReadFile("internal/asterdoc/testdata/cfu.md")
 	_, _ = v.CreateExperiment(proj2, "E.coli CFU 涂板计数", "2026-11-16", string(cfuB))
 
 	sh := &shell.Shell{
@@ -135,7 +135,7 @@ func TestObsidianVaultInteractiveExperienceAndVisualCatalog(t *testing.T) {
 		})
 	}
 
-	// Interactive test: click Timer "启动计时" in Read mode -> verify `.asterml` updated to `status: running`!
+	// Interactive test: click Timer "启动计时" in Read mode -> verify `.md` updated to `status: running`!
 	readTab := shell.WorkspaceTab{
 		ID: "tab-read-int", Kind: shell.TabFile, Title: expRich.Title, FilePath: expRich.RelPath, Mode: shell.ModeRead,
 	}
@@ -261,9 +261,9 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateExperiment: %v", err)
 	}
-	huvecB, _ := os.ReadFile("internal/asterdoc/testdata/huvec-tube.asterml")
+	huvecB, _ := os.ReadFile("internal/asterdoc/testdata/huvec-tube.md")
 	_, _ = v.CreateExperiment(proj2, "HUVEC 水凝胶成管", "2026-11-18", string(huvecB))
-	followSrc := "---\ntitle: L929 药物梯度复现验证\nscheduled_date: 2026-11-21\nstage: planned\nrepeat_of: \"" + strings.TrimSuffix(expRich.RelPath, ".asterml") + "\"\n---\n\n```asterlab\nkind: step\nid: step-follow\nschema: 1\ntitle: 复核对照\nblocks:\n  - kind: prose\n    id: pf1\n    schema: 1\n    body: \"参照基线实验 [[L929 药物梯度测定]] 复测 IC50。\"\n```\n"
+	followSrc := "---\ntitle: L929 药物梯度复现验证\nscheduled_date: 2026-11-21\nstage: planned\nrepeat_of: \"" + strings.TrimSuffix(expRich.RelPath, ".md") + "\"\n---\n\n```asterlab\nkind: step\nid: step-follow\nschema: 1\ntitle: 复核对照\nblocks:\n  - kind: prose\n    id: pf1\n    schema: 1\n    body: \"参照基线实验 [[L929 药物梯度测定]] 复测 IC50。\"\n```\n"
 	_, _ = v.CreateExperiment(proj1, "L929 药物梯度复现验证", "2026-11-21", followSrc)
 	_ = v.RecordSnapshot(expRich.RelPath, richSrc, true)
 

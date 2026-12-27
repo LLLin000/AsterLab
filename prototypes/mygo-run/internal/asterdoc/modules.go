@@ -738,7 +738,7 @@ func resolveDomainLabel(data map[string]any, labelKey, codeKey string, fallback 
 }
 
 // FROZEN legacy fallback — do NOT add new discipline-specific terms here.
-// Authors and Agents should write human-readable `role_label` directly in .asterml.
+// Authors and Agents should write human-readable `role_label` directly in .md.
 func materialRoleLabel(role string) string {
 	switch strings.ToLower(strings.TrimSpace(role)) {
 	case "reagent":
@@ -811,7 +811,7 @@ func materialRoleLabel(role string) string {
 }
 
 // FROZEN legacy fallback — do NOT add new discipline-specific terms here.
-// Authors and Agents should write human-readable `endpoint_label` directly in .asterml.
+// Authors and Agents should write human-readable `endpoint_label` directly in .md.
 func assayEndpointLabel(endpoint string) string {
 	switch strings.ToLower(strings.TrimSpace(endpoint)) {
 	case "viable_count":
@@ -918,7 +918,7 @@ func assayEndpointLabel(endpoint string) string {
 }
 
 // FROZEN legacy fallback — do NOT add new discipline-specific terms here.
-// Authors and Agents should write human-readable `class_label` directly in .asterml.
+// Authors and Agents should write human-readable `class_label` directly in .md.
 func instrumentClassLabel(class string) string {
 	switch strings.ToLower(strings.TrimSpace(class)) {
 	case "instrument":

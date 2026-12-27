@@ -81,7 +81,7 @@ func TestBuildSampleStacksAutoRecommendAndManualPick(t *testing.T) {
 	items := []GalleryItem{
 		{
 			LabPhotoID:     "S1_BLUR",
-			ExperimentPath: "exp-a.asterml",
+			ExperimentPath: "exp-a.md",
 			Meta: PhotoMetadata{
 				Calibration: CalibrationInfo{BlurLaplacianScore: 45, HighlightClippedPct: 2.0},
 				Experiment:  ExperimentInfo{SampleKey: "well-A1", CapturedAt: "2026-12-24T10:00:01Z"},
@@ -89,7 +89,7 @@ func TestBuildSampleStacksAutoRecommendAndManualPick(t *testing.T) {
 		},
 		{
 			LabPhotoID:     "S1_SHARP",
-			ExperimentPath: "exp-a.asterml",
+			ExperimentPath: "exp-a.md",
 			Meta: PhotoMetadata{
 				Calibration: CalibrationInfo{BlurLaplacianScore: 280, HighlightClippedPct: 1.0},
 				Experiment:  ExperimentInfo{SampleKey: "well-A1", CapturedAt: "2026-12-24T10:00:02Z"},
@@ -97,7 +97,7 @@ func TestBuildSampleStacksAutoRecommendAndManualPick(t *testing.T) {
 		},
 		{
 			LabPhotoID:     "S1_CLIPPED",
-			ExperimentPath: "exp-a.asterml",
+			ExperimentPath: "exp-a.md",
 			Meta: PhotoMetadata{
 				Calibration: CalibrationInfo{BlurLaplacianScore: 290, HighlightClippedPct: 30.0},
 				Experiment:  ExperimentInfo{SampleKey: "well-A1", CapturedAt: "2026-12-24T10:00:03Z"},
@@ -105,7 +105,7 @@ func TestBuildSampleStacksAutoRecommendAndManualPick(t *testing.T) {
 		},
 		{
 			LabPhotoID:     "S2_OTHER_EXP",
-			ExperimentPath: "exp-b.asterml",
+			ExperimentPath: "exp-b.md",
 			Meta: PhotoMetadata{
 				Calibration: CalibrationInfo{BlurLaplacianScore: 100, HighlightClippedPct: 0.5},
 				Experiment:  ExperimentInfo{SampleKey: "well-A1", CapturedAt: "2026-12-24T10:00:04Z"},
@@ -113,14 +113,14 @@ func TestBuildSampleStacksAutoRecommendAndManualPick(t *testing.T) {
 		},
 		{
 			LabPhotoID:     "SINGLE_1",
-			ExperimentPath: "exp-a.asterml",
+			ExperimentPath: "exp-a.md",
 			Meta: PhotoMetadata{
 				Experiment: ExperimentInfo{SampleKey: "", CapturedAt: "2026-12-24T10:00:05Z"},
 			},
 		},
 		{
 			LabPhotoID:     "SINGLE_2",
-			ExperimentPath: "exp-a.asterml",
+			ExperimentPath: "exp-a.md",
 			Meta: PhotoMetadata{
 				Experiment: ExperimentInfo{SampleKey: "", CapturedAt: "2026-12-24T10:00:06Z"},
 			},
@@ -298,16 +298,16 @@ func TestDHashAndFindNearDuplicates(t *testing.T) {
 
 func TestAddRefDocDeduplicates(t *testing.T) {
 	var meta PhotoMetadata
-	if !AddRefDoc(&meta, "Exp-01.asterml") {
+	if !AddRefDoc(&meta, "Exp-01.md") {
 		t.Fatalf("expected first AddRefDoc to return true")
 	}
-	if AddRefDoc(&meta, "exp-01.asterml") {
+	if AddRefDoc(&meta, "exp-01.md") {
 		t.Fatalf("expected duplicate AddRefDoc (case-insensitive) to return false")
 	}
-	if !AddRefDoc(&meta, "subdir\\Exp-02.asterml") {
+	if !AddRefDoc(&meta, "subdir\\Exp-02.md") {
 		t.Fatalf("expected second distinct doc to return true")
 	}
-	if len(meta.Experiment.RefDocs) != 2 || meta.Experiment.RefDocs[1] != "subdir/Exp-02.asterml" {
+	if len(meta.Experiment.RefDocs) != 2 || meta.Experiment.RefDocs[1] != "subdir/Exp-02.md" {
 		t.Fatalf("unexpected RefDocs: %v", meta.Experiment.RefDocs)
 	}
 }

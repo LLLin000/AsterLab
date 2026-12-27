@@ -321,7 +321,16 @@ func ValidateWave5OpCompletion(op *RunOperationRecord) error {
 		}
 		for _, ev := range w5.Schedule.Events {
 			if ev.Status != "done" && ev.Status != "skipped" {
-				return fmt.Errorf("跨天日程尚未完成：事件 %s (%s, D%d) 当前状态为 %q", ev.ID, ev.Name, ev.DayOffset, firstNonEmpty(ev.Status, "planned"))
+				statusCN := "待执行"
+				switch strings.ToLower(strings.TrimSpace(ev.Status)) {
+				case "in_progress", "active":
+					statusCN = "进行中"
+				case "blocked":
+					statusCN = "已阻塞"
+				case "missed", "overdue":
+					statusCN = "已逾期"
+				}
+				return fmt.Errorf("跨天日程尚未完成：%s（D%d）当前状态为%s", firstNonEmpty(strings.TrimSpace(ev.Name), "未命名节点"), ev.DayOffset, statusCN)
 			}
 		}
 	case Wave5GroupCompare:

@@ -23,7 +23,7 @@ import (
 func TestMobileReleaseMemoryCachesDropsInactiveEntries(t *testing.T) {
 	s := &shell.Shell{}
 	s.EnsureTabs()
-	s.OpenFileInPane(s.ActivePaneID, "proj/active.asterml", "Active", shell.ModeLab, false)
+	s.OpenFileInPane(s.ActivePaneID, "proj/active.md", "Active", shell.ModeLab, false)
 
 	a := &app{
 		shell: s,
@@ -40,12 +40,12 @@ func TestMobileReleaseMemoryCachesDropsInactiveEntries(t *testing.T) {
 			"sec1": {},
 		},
 		liveViews: map[string]*asterdoc.View{
-			"proj/active.asterml":   {},
-			"proj/inactive.asterml": {},
+			"proj/active.md":   {},
+			"proj/inactive.md": {},
 		},
 		liveEditors: map[string]*editor.State{
-			"proj/active.asterml":   {},
-			"proj/inactive.asterml": {},
+			"proj/active.md":   {},
+			"proj/inactive.md": {},
 		},
 	}
 
@@ -63,16 +63,16 @@ func TestMobileReleaseMemoryCachesDropsInactiveEntries(t *testing.T) {
 	if len(a.secondaryViews) != 0 {
 		t.Fatalf("expected secondaryViews cleared, got %d", len(a.secondaryViews))
 	}
-	if _, ok := a.liveViews["proj/active.asterml"]; !ok {
+	if _, ok := a.liveViews["proj/active.md"]; !ok {
 		t.Fatal("expected active liveView to be retained")
 	}
-	if _, ok := a.liveViews["proj/inactive.asterml"]; ok {
+	if _, ok := a.liveViews["proj/inactive.md"]; ok {
 		t.Fatal("expected inactive liveView to be evicted")
 	}
-	if _, ok := a.liveEditors["proj/active.asterml"]; !ok {
+	if _, ok := a.liveEditors["proj/active.md"]; !ok {
 		t.Fatal("expected active liveEditor to be retained")
 	}
-	if _, ok := a.liveEditors["proj/inactive.asterml"]; ok {
+	if _, ok := a.liveEditors["proj/inactive.md"]; ok {
 		t.Fatal("expected inactive liveEditor to be evicted")
 	}
 }
@@ -82,11 +82,11 @@ func TestMobileLifecycleSyncAndRestoreRoundTrip(t *testing.T) {
 		Page:         shell.Design,
 		SelectedDate: "2026-11-26",
 		VaultFiles: []vault.FileEntry{
-			{RelPath: "proj/exp1.asterml", Title: "Exp 1"},
+			{RelPath: "proj/exp1.md", Title: "Exp 1"},
 		},
 	}
 	s.EnsureTabs()
-	s.OpenFileInPane(s.ActivePaneID, "proj/exp1.asterml", "Exp 1", shell.ModeLab, false)
+	s.OpenFileInPane(s.ActivePaneID, "proj/exp1.md", "Exp 1", shell.ModeLab, false)
 	t1 := ui.NewTester(func() {
 		ui.ScrollView().TrackScroll(s.MobileContentScrollState()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 			ui.Box().Style(style.Width(style.Fill), style.Height(1200))
@@ -111,7 +111,7 @@ func TestMobileLifecycleSyncAndRestoreRoundTrip(t *testing.T) {
 	// Simulate fresh restart with restored state before opening the file.
 	s2 := &shell.Shell{
 		VaultFiles: []vault.FileEntry{
-			{RelPath: "proj/exp1.asterml", Title: "Exp 1"},
+			{RelPath: "proj/exp1.md", Title: "Exp 1"},
 		},
 	}
 	s2.EnsureTabs()
@@ -135,8 +135,8 @@ func TestMobileLifecycleSyncAndRestoreRoundTrip(t *testing.T) {
 		t.Fatalf("SelectedDate = %q, want 2026-11-26", got)
 	}
 	tab := s2.ActiveTab()
-	if tab == nil || tab.FilePath != "proj/exp1.asterml" || tab.Mode != shell.ModeLab {
-		t.Fatalf("restored active tab = %+v, want proj/exp1.asterml ModeLab", tab)
+	if tab == nil || tab.FilePath != "proj/exp1.md" || tab.Mode != shell.ModeLab {
+		t.Fatalf("restored active tab = %+v, want proj/exp1.md ModeLab", tab)
 	}
 	if dst.scrollToStepID != "step-3" || dst.selectedTask != "task-2" {
 		t.Fatalf("restored step/task = (%q, %q)", dst.scrollToStepID, dst.selectedTask)

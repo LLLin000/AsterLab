@@ -88,7 +88,7 @@ func getKRTModalState(a *app) *krtModalState {
 }
 
 // openKRTModal opens the editable Key Resources Table (KRT) modal for the active
-// experiment / folder / vault and extracts deterministic resource rows from `.asterml`,
+// experiment / folder / vault and extracts deterministic resource rows from `.md`,
 // Pantry archives, and Vivarium cage cards.
 func (a *app) openKRTModal() {
 	if a == nil {
@@ -181,7 +181,7 @@ func (a *app) collectKRTDocs(scope, currentRel, currentDir string) (docs []labio
 	for _, e := range entries {
 		rel := filepath.ToSlash(strings.TrimSpace(e.RelPath))
 		lowRel := strings.ToLower(rel)
-		if !strings.HasSuffix(lowRel, ".asterml") && !strings.HasSuffix(lowRel, ".md") {
+		if !strings.HasSuffix(lowRel, ".md") {
 			continue
 		}
 		if strings.HasPrefix(lowRel, "templates/") || strings.HasPrefix(lowRel, ".asterlab/") {

@@ -67,7 +67,7 @@ files:
   - {slot_id: slot-1, condition: Control, channel: COL1, fov_index: 1, status: empty, scale_bar_um: 50, default_scale_bar_um: 50}
 ` + "```\n"
 
-	run, err := StartScientificRun("w3_wiring.asterml", src, 1, now)
+	run, err := StartScientificRun("w3_wiring.md", src, 1, now)
 	if err != nil {
 		t.Fatalf("StartScientificRun: %v", err)
 	}
@@ -162,7 +162,7 @@ columns:
   - {key: OD450, label: OD450, value_kind: number}
 rows: []
 ` + "```\n"
-	run2, err := StartScientificRun("large_guard.asterml", readoutSrc, 1, now)
+	run2, err := StartScientificRun("large_guard.md", readoutSrc, 1, now)
 	if err != nil {
 		t.Fatalf("StartScientificRun readout: %v", err)
 	}

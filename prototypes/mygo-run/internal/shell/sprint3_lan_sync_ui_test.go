@@ -342,7 +342,7 @@ func TestTamperAlertBannerAndCloudBetaToggle(t *testing.T) {
 		SyncSettings: SyncSettings{
 			Provider:           SyncProviderLAN,
 			TamperAlertCount:   2,
-			TamperAlertSummary: "检测到 2 项完整性异常：已阻止覆盖已封存实验 exp-01.asterml 与回滚审计链",
+			TamperAlertSummary: "检测到 2 项完整性异常：已阻止覆盖已封存实验 exp-01.md 与回滚审计链",
 		},
 	}
 
@@ -391,8 +391,8 @@ func TestTamperAlertBannerAndCloudBetaToggle(t *testing.T) {
 func TestSyncConflictModalDesktopAndMobile(t *testing.T) {
 	conflicts := []SyncConflictItem{
 		{
-			RelPath:           "肿瘤耐药/wb_blot.asterml",
-			ConflictPath:      "肿瘤耐药/wb_blot.sync-conflict-iPhone-20261224-134500.asterml",
+			RelPath:           "肿瘤耐药/wb_blot.md",
+			ConflictPath:      "肿瘤耐药/wb_blot.sync-conflict-iPhone-20261224-134500.md",
 			Title:             "Western Blot 耐药筛选",
 			LocalDeviceLabel:  "当前设备（电脑）",
 			LocalModTime:      "2026-12-24 13:45:12",
@@ -561,7 +561,7 @@ func TestMobileDrawerSyncStatusLANAndCacheClearHeight(t *testing.T) {
 	}
 
 	// Conflicts show calm 待处理 1 and tapping opens SyncConflictModal.
-	s.SyncConflicts = []SyncConflictItem{{RelPath: "exp.asterml", ConflictPath: "exp.sync-conflict-PC-20261224-130000.asterml"}}
+	s.SyncConflicts = []SyncConflictItem{{RelPath: "exp.md", ConflictPath: "exp.sync-conflict-PC-20261224-130000.md"}}
 	s.Invalidate()
 	tt.Frame()
 	if !tt.HasText("待处理 1") {

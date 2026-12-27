@@ -122,7 +122,7 @@ title: @ 内联引用测试
 ---
 
 #@ 准备体系
-向每孔加入 [@DMEM 培养基](asterlab://pantry?code=R-001) 与 [@96孔板](#plate-1)，参见 [[Fig4/CCK8-实验.asterml|CCK8-实验]]。
+向每孔加入 [@DMEM 培养基](asterlab://pantry?code=R-001) 与 [@96孔板](#plate-1)，参见 [[Fig4/CCK8-实验.md|CCK8-实验]]。
 
 ` + "```asterlab" + `
 kind: group_table
@@ -152,7 +152,7 @@ groups:
 			{ID: "p-1", Name: "DMEM 培养基", LabelCode: "R-001", Location: "4°C 货架", ItemType: "reagent", Status: "near_expiry"},
 			{ID: "p-2", Name: "HeLa P12", LabelCode: "C-008", Location: "-80°C #1 · A2", ItemType: "biosample", Status: "normal"},
 		},
-		VaultCompletionTargets: []string{"Fig4/CCK8-实验.asterml"},
+		VaultCompletionTargets: []string{"Fig4/CCK8-实验.md"},
 	}
 
 	// Standalone prose `@`: includes Pantry, Doc modules/steps (WITHOUT flooding with A1/A2/A3 wells), and Vault docs.
@@ -177,7 +177,7 @@ groups:
 			hasStep = true
 		case it.Label == "@CCK8-实验":
 			hasVaultDoc = true
-			if it.Insert != "[[Fig4/CCK8-实验.asterml|CCK8-实验]]" {
+			if it.Insert != "[[Fig4/CCK8-实验.md|CCK8-实验]]" {
 				t.Fatalf("unexpected vault doc insert: %q", it.Insert)
 			}
 		case strings.Contains(it.Label, "A1"):

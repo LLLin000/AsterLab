@@ -121,7 +121,7 @@ func TestExportSession_WritesFolderManifestMarkdownAndZip(t *testing.T) {
 		UIScale:    1.0,
 		DarkTheme:  false,
 		ActiveTab:  "GelMA 水凝胶溶胀实验",
-		ActiveFile: "GelMA-Swelling.asterml",
+		ActiveFile: "GelMA-Swelling.md",
 		ActiveMode: "live",
 	}
 	issues := []Issue{

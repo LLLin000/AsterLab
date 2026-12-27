@@ -71,12 +71,12 @@ func TestQA2_IMEAndCJKLiveEditingRobustness(t *testing.T) {
 		}
 	}
 
-	// 3. End-to-end live CJK typing + Backspace + Undo/Redo inside a real blank `.asterml` document.
+	// 3. End-to-end live CJK typing + Backspace + Undo/Redo inside a real blank `.md` document.
 	vaultRoot := filepath.Join(t.TempDir(), "IMETestVault")
 	if err := os.MkdirAll(filepath.Join(vaultRoot, "IME"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rel := "IME/中文输入测试.asterml"
+	rel := "IME/中文输入测试.md"
 	if err := os.WriteFile(filepath.Join(vaultRoot, filepath.FromSlash(rel)), []byte(releaseBlankTemplateDoc), 0o644); err != nil {
 		t.Fatal(err)
 	}

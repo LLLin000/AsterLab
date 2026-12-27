@@ -811,11 +811,28 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		if a.shell == nil {
 			return
 		}
-		for i := range pane.Tabs {
-			if pane.Tabs[i].ID == tab.ID {
-				pane.Tabs[i].Mode = m
-				break
+		if tab.Mode == shell.ModeSource && m != shell.ModeSource {
+			if err := ld.Flush(); err == nil {
+				a.clearEmergencyDraft(tab.FilePath)
 			}
+			ld.NotifySaved(a.vault, false)
+			if a.vaultIndex != nil {
+				a.vaultIndex.UpsertSource(tab.FilePath, ld.Source)
+			}
+			a.syncOpenLiveViewsForFile(tab.FilePath, ld)
+			a.lastCompanionKey = ""
+			a.refreshVaultTreeAndCalendar()
+		}
+		if pane.ID == a.shell.ActivePaneID && pane.ActiveTabID == tab.ID {
+			a.shell.SetActiveTabMode(m)
+		} else {
+			for i := range pane.Tabs {
+				if pane.Tabs[i].ID == tab.ID {
+					pane.Tabs[i].Mode = m
+					break
+				}
+			}
+			a.shell.SyncNousContext()
 		}
 		a.saveVaultWorkspace()
 		a.invalidateUI()
@@ -840,13 +857,6 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		prevWide := docHasWideModule(ld.Parsed)
 		if err := a.commitDocumentEdit(tab.FilePath, next, true); err != nil {
 			return
-		}
-		// Keep split-screen sibling panes (e.g. ModeEdit + ModeLab on the same file) in sync immediately.
-		for vk, lv := range a.liveViews {
-			if lv != nil && strings.HasSuffix(vk, "|"+tab.FilePath) {
-				lv.Doc = ld.Parsed
-				lv.Invalidate()
-			}
 		}
 		a.syncActiveDocCompanionState(tab.FilePath, ld.Source, ld.Parsed)
 		if docHasWideModule(ld.Parsed) != prevWide {
@@ -887,23 +897,67 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 	findOpen := a.pool().Bool("doc-find-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-find-open:"+pane.ID+":"+tab.ID, false))
 	ftbOpen := a.pool().Bool("doc-ftb-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-ftb-open:"+pane.ID+":"+tab.ID, false))
 	findQuery := a.pool().String("doc-find-q:"+pane.ID+":"+tab.ID, a.ensureDocQuery("doc-find-q:"+pane.ID+":"+tab.ID))
+	if tab.Mode == shell.ModeSource && findOpen.Peek() {
+		findOpen.Set(false)
+	}
 	if a.pendingFindQuery != nil {
 		if pq := a.pendingFindQuery[tab.FilePath]; pq != "" {
 			findQuery.Set(pq)
-			findOpen.Set(true)
+			if tab.Mode != shell.ModeSource {
+				findOpen.Set(true)
+			}
 			delete(a.pendingFindQuery, tab.FilePath)
 		}
 	}
-	if pane.ID == a.shell.ActivePaneID {
-		ui.Shortcut(ui.Cmd, ui.KeyF, func() {
-			findOpen.Set(!findOpen.Peek())
+	if a.shell != nil && pane.ID == a.shell.ActivePaneID {
+		if tab.Mode != shell.ModeSource {
+			ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+				findOpen.Set(!findOpen.Peek())
+			})
+		}
+		ui.Shortcut(ui.Cmd, ui.KeyS, func() {
+			if isSealed {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "记录已电子签章锁定，处于只读归档状态"})
+				return
+			}
+			if isTemplateReadOnly {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "模板处于只读预览，点击「编辑母版」后方可修改"})
+				return
+			}
+			if ld == nil {
+				return
+			}
+			if tab.Mode == shell.ModeSource && a.liveEditors != nil {
+				srcKey := pane.ID + "|" + tab.ID + "|" + tab.FilePath
+				if srcEd := a.liveEditors[srcKey]; srcEd != nil && srcEd.Buffer != nil {
+					bufText := strings.ReplaceAll(srcEd.Buffer.String(), "\r\n", "\n")
+					if bufText != strings.ReplaceAll(ld.Source, "\r\n", "\n") {
+						ld.ApplySourceDraft(bufText)
+					}
+				}
+			}
+			if err := ld.Flush(); err != nil {
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "保存失败：" + err.Error()})
+				return
+			}
+			a.clearEmergencyDraft(tab.FilePath)
+			ld.NotifySaved(a.vault, false)
+			if a.vaultIndex != nil {
+				a.vaultIndex.UpsertSource(tab.FilePath, ld.Source)
+			}
+			a.syncLiveEditorsForFile(tab.FilePath, ld.Source)
+			a.syncOpenLiveViewsForFile(tab.FilePath, ld)
+			a.lastCompanionKey = ""
+			a.refreshVaultTreeAndCalendar()
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已保存"})
+			a.invalidateUI()
 		})
 	}
 	if a.shell != nil && pane.ID == a.shell.ActivePaneID {
 		a.syncActiveDocCompanionState(tab.FilePath, ld.Source, ld.Parsed)
 		if ld.ParseErr != nil {
 			a.shell.StatusSaveLabel = "待语法闭合"
-			a.shell.StatusWarnLabel = "AsterML 语法待修复"
+			a.shell.StatusWarnLabel = "笔记语法待修复"
 		} else {
 			a.shell.StatusSaveLabel = "实时已保存"
 			a.shell.StatusWarnLabel = ""
@@ -1108,17 +1162,29 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						components.Tooltip(redoBtn, "重做 (Ctrl+Y)")
 					}
 
-					findBtn := components.IconButton(lucide.Search(), "页内查找 (Ctrl+F)", components.ButtonGhost).
-						Style(style.Dynamic(func() style.Attr {
-							if findOpen.Get() {
-								return style.Background(tok.AccentSoftBg)
-							}
-							return style.Attr{}
-						})).
-						OnClick(func() {
-							findOpen.Set(!findOpen.Peek())
-						})
-					_ = findBtn
+					if tab.Mode != shell.ModeSource {
+						findBtn := components.IconButton(lucide.Search(), "页内查找 (Ctrl+F)", components.ButtonGhost).
+							Style(style.Dynamic(func() style.Attr {
+								if findOpen.Get() {
+									return style.Background(tok.AccentSoftBg)
+								}
+								return style.Attr{}
+							})).
+							OnClick(func() {
+								findOpen.Set(!findOpen.Peek())
+							})
+						_ = findBtn
+					} else {
+						srcFindBtn := components.IconButton(lucide.Search(), "源码查找 (Ctrl+F)", components.ButtonGhost).
+							OnClick(func() {
+								if a.liveEditors != nil {
+									if srcEd := a.liveEditors[pane.ID+"|"+tab.ID+"|"+tab.FilePath]; srcEd != nil {
+										srcEd.Run(editor.Find)
+									}
+								}
+							})
+						_ = srcFindBtn
+					}
 
 					if !mobileLayout && tab.Mode == shell.ModeEdit && !isSealed {
 						ftbBtn := components.IconButton(lucide.Type(), "排版工具栏", components.ButtonGhost).
@@ -1408,7 +1474,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				if strings.ReplaceAll(ld.Source, "\r\n", "\n") == bufText {
 					a.liveEditorSynced[srcKey] = bufText
 					for ek, sib := range a.liveEditors {
-						if ek != srcKey && sib != nil && strings.HasSuffix(ek, "|"+tab.FilePath) {
+						if ek != srcKey && sib != nil && pipeKeyMatchesRelPath(ek, tab.FilePath) {
 							sib.Buffer = editor.NewBuffer(bufText)
 							if lang := editor.LanguageFor("design.md"); lang != nil {
 								sib.Buffer.SetLanguage(lang)
@@ -1417,9 +1483,16 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							a.liveEditorSynced[ek] = bufText
 						}
 					}
+					if a.vaultIndex != nil {
+						a.vaultIndex.UpsertSource(tab.FilePath, ld.Source)
+					}
+					a.syncOpenLiveViewsForFile(tab.FilePath, ld)
+					a.lastCompanionKey = ""
+					if a.shell != nil {
+						a.shell.BumpDataRevision()
+					}
 					if ld.ParseErr == nil {
 						_, _, _ = a.snapshotDocFile(tab.FilePath, "source-edit", false)
-						a.refreshVaultTreeAndCalendar()
 					}
 				}
 			}
@@ -1950,9 +2023,19 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			if stepID != "" {
 				a.setDocActiveSelection(tab.FilePath, stepID)
 			}
-			if err := a.appendStepObservation(tab.FilePath, stepID, kind, content); err != nil && a.shell != nil {
-				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "记录观察失败：" + err.Error()})
+			if err := a.appendStepObservation(tab.FilePath, stepID, kind, content); err != nil {
+				if a.shell != nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "记录观察失败：" + err.Error()})
+				}
+				return
 			}
+			if latest, err := a.docStore.Open(tab.FilePath); err == nil && latest != nil {
+				v.Doc = latest.Parsed
+				v.SyncDocEngineSource(latest.Source)
+				v.Invalidate()
+				a.syncActiveDocCompanionState(tab.FilePath, latest.Source, latest.Parsed)
+			}
+			a.invalidateUI()
 		}
 		v.OnSetStepStatus = func(stepID string, status asterdoc.StepStatus) {
 			if isSealed {
@@ -1961,9 +2044,19 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			if stepID != "" {
 				a.setDocActiveSelection(tab.FilePath, stepID)
 			}
-			if err := a.setStepStatus(tab.FilePath, stepID, status); err != nil && a.shell != nil {
-				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "更新步骤状态失败：" + err.Error()})
+			if err := a.setStepStatus(tab.FilePath, stepID, status); err != nil {
+				if a.shell != nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "更新步骤状态失败：" + err.Error()})
+				}
+				return
 			}
+			if latest, err := a.docStore.Open(tab.FilePath); err == nil && latest != nil {
+				v.Doc = latest.Parsed
+				v.SyncDocEngineSource(latest.Source)
+				v.Invalidate()
+				a.syncActiveDocCompanionState(tab.FilePath, latest.Source, latest.Parsed)
+			}
+			a.invalidateUI()
 		}
 		v.OnInsertStepBlock = func(stepID string, afterIdx int, block map[string]any) {
 			if isSealed {
@@ -2470,6 +2563,10 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				if err := a.savePantryMeta(a.tools.PantryMeta); err != nil {
 					return asterdoc.ReagentCapsuleInfo{}, err
 				}
+				if a.vault != nil && a.vault.Root != "" {
+					_, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
+				}
+				a.syncPantryAndVivariumToShell()
 				updated, _ := buildCapsuleInfo(it.ID)
 				return updated, nil
 			}
@@ -3573,18 +3670,9 @@ func (a *app) handleMobileDocToolbarAction(curTab shell.WorkspaceTab, action str
 		if next == curLD.Source {
 			return
 		}
-		a.stageEmergencyDraft(curTab.FilePath, next, 0)
-		_ = curLD.ApplyEdit(next)
-		curLD.NotifySaved(a.vault, false)
-		_, _, _ = a.snapshotDocFile(curTab.FilePath, "toolbar-edit", false)
-		if a.vaultIndex != nil {
-			a.vaultIndex.UpsertSource(curTab.FilePath, curLD.Source)
+		if err := a.commitDocumentEdit(curTab.FilePath, next, true); err != nil {
+			return
 		}
-		if a.liveEditorSynced != nil {
-			a.liveEditorSynced[curTab.FilePath] = strings.ReplaceAll(curLD.Source, "\r\n", "\n")
-		}
-		a.lastCompanionKey = ""
-		a.refreshVaultTreeAndCalendar()
 		a.syncActiveDocCompanionState(curTab.FilePath, curLD.Source, curLD.Parsed)
 	}
 
@@ -3619,7 +3707,13 @@ func (a *app) handleMobileDocToolbarAction(curTab shell.WorkspaceTab, action str
 	fm, _, _ := asterdoc.ScanFrontmatter(curLD.Source)
 	docTitle := strings.TrimSpace(fm.Title)
 	if docTitle == "" {
-		docTitle = strings.TrimSuffix(filepath.Base(curTab.FilePath), ".asterml")
+		base := filepath.Base(curTab.FilePath)
+		low := strings.ToLower(base)
+		if strings.HasSuffix(low, ".md") {
+			docTitle = base[:len(base)-len(".md")]
+		} else {
+			docTitle = base
+		}
 	}
 	docDate := asterdoc.NormalizeDateYMD(fm.ScheduledDate)
 
@@ -3768,7 +3862,7 @@ func (a *app) handleMobileDocToolbarAction(curTab shell.WorkspaceTab, action str
 	case "copy_source":
 		if a.windowReady {
 			ui.Current().WriteClipboard(curLD.Source)
-			addPageToast("已复制 AsterML 原文", "success")
+			addPageToast("已复制笔记源码", "success")
 		}
 	case "export_pdf":
 		if curLD.Parsed != nil {
@@ -6322,13 +6416,13 @@ func (a *app) shareDocument(relPath string, doc *asterdoc.Document) error {
 		}
 	}
 	if exportBytesPath == "" {
-		// Fallback to sharing raw .asterml if headless environment has no CJK PDF font.
-		asterPath := filepath.Join(shareDir, sanitizeExportStem(title)+".asterml")
-		if wErr := asterdoc.WriteFileAtomic(asterPath, []byte(doc.Source)); wErr != nil {
+		// Fallback to sharing raw .md if headless environment has no CJK PDF font.
+		notePath := filepath.Join(shareDir, sanitizeExportStem(title)+".md")
+		if wErr := asterdoc.WriteFileAtomic(notePath, []byte(doc.Source)); wErr != nil {
 			return wErr
 		}
-		exportBytesPath = asterPath
-		exportFilter = mygo.FileFilter{Name: "AsterML", Extensions: []string{"asterml"}}
+		exportBytesPath = notePath
+		exportFilter = mygo.FileFilter{Name: "实验笔记 (Markdown)", Extensions: []string{"md"}}
 	}
 	err = a.ShareFile(exportBytesPath, title)
 	if errors.Is(err, errors.ErrUnsupported) {
@@ -8042,7 +8136,7 @@ func (a *app) exportActiveDocXLSX() error {
 	}
 	rel := a.activeDocRelPath()
 	if rel == "" {
-		return errors.New("请先打开一份 .asterml 实验文档")
+		return errors.New("请先打开一份实验笔记")
 	}
 	ld, err := a.docStore.Open(rel)
 	if err != nil || ld.Parsed == nil {
@@ -8137,7 +8231,7 @@ func (a *app) exportActiveDocPZFX() error {
 	}
 	rel := a.activeDocRelPath()
 	if rel == "" {
-		return errors.New("请先打开一份 .asterml 实验文档")
+		return errors.New("请先打开一份实验笔记")
 	}
 	ld, err := a.docStore.Open(rel)
 	if err != nil || ld.Parsed == nil {
@@ -8294,7 +8388,7 @@ func (a *app) exportActiveDocBundle() error {
 	}
 	rel := a.activeDocRelPath()
 	if rel == "" {
-		return errors.New("请先打开一份 .asterml 实验文档")
+		return errors.New("请先打开一份实验笔记")
 	}
 	ld, err := a.docStore.Open(rel)
 	if err != nil {
@@ -8346,7 +8440,7 @@ func (a *app) exportActiveDocELN() error {
 	}
 	rel := a.activeDocRelPath()
 	if rel == "" {
-		return errors.New("请先打开一份 .asterml 实验文档")
+		return errors.New("请先打开一份实验笔记")
 	}
 	ld, err := a.docStore.Open(rel)
 	if err != nil {

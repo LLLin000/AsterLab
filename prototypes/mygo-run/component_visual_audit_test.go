@@ -670,7 +670,7 @@ func TestFB113233AndSettingsVisualAudit(t *testing.T) {
 	sh := &shell.Shell{
 		TodayDate:         "2026-11-24",
 		VaultPathInput:    `D:\LabVault\AsterLab`,
-		VaultFiles:        []vault.FileEntry{{RelPath: "a.asterml"}, {RelPath: "templates/t.asterml", IsTemplate: true}, {RelPath: "assets/p.png", IsAsset: true}},
+		VaultFiles:        []vault.FileEntry{{RelPath: "a.md"}, {RelPath: "templates/t.md", IsTemplate: true}, {RelPath: "assets/p.png", IsAsset: true}},
 		AppVersion:        "0.1.10-devdebug-r9",
 		BuildCommit:       "9fa8ff9",
 		UpdateStatus:      "up_to_date",
@@ -1555,7 +1555,7 @@ status: in_progress
 按每孔 5,000 个细胞接种至 [@96孔板](#ed-plate)，加入 [@DMEM 培养基](asterlab://pantry?code=R-001) 至 100 uL。最外圈 36 孔建议做边缘封闭保护[^1]，吹打混匀避免气泡。
 
 #@ 2. 梯度加药与 CCK-8 显色
-参考 [[Fig4/Van-Lys-抗菌测定.asterml|Van-Lys 抗菌测定]] 配制梯度后，加入临期试剂 [@CCK-8 试剂盒](asterlab://pantry?code=R-002)，混合工作液全程避光[^2]。
+参考 [[Fig4/Van-Lys-抗菌测定.md|Van-Lys 抗菌测定]] 配制梯度后，加入临期试剂 [@CCK-8 试剂盒](asterlab://pantry?code=R-002)，混合工作液全程避光[^2]。
 
 #@ 3. 酶标仪读数
 37°C 孵育后在 450 nm 测定吸光度，若使用 [@旧批号胰酶](asterlab://pantry?code=R-003) 需复核细胞状态[^3]。
@@ -1600,7 +1600,7 @@ groups:
 		ShowRightSidenotes:     true,
 		SidenoteWidth:          228,
 		PantryCompletionItems:  pantryItems,
-		VaultCompletionTargets: []string{"Fig4/Van-Lys-抗菌测定.asterml"},
+		VaultCompletionTargets: []string{"Fig4/Van-Lys-抗菌测定.md"},
 		Allowed:                map[string]bool{asterdoc.PermDocumentEdit: true},
 	}
 	renderVisualPNGSteps(t, outDir, "s6_03_live_doc_wide_sidenotes_light.png", 1365, 872, false, func() {
@@ -1631,7 +1631,7 @@ groups:
 		UnifiedLive:            true,
 		ShowRightSidenotes:     false,
 		PantryCompletionItems:  pantryItems,
-		VaultCompletionTargets: []string{"Fig4/Van-Lys-抗菌测定.asterml"},
+		VaultCompletionTargets: []string{"Fig4/Van-Lys-抗菌测定.md"},
 		Allowed:                map[string]bool{asterdoc.PermDocumentEdit: true},
 	}
 	renderVisualPNGSteps(t, outDir, "s6_04_live_doc_narrow_drawer_light.png", 1365, 872, false, func() {

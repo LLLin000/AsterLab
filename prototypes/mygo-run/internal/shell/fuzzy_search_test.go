@@ -322,3 +322,65 @@ func TestCommandPalettePinyinFuzzyAndNegation(t *testing.T) {
 		t.Fatalf("commands query 'xinjian': want cmd-new first, got %+v", hits)
 	}
 }
+
+func TestFuzzyMatchSWMRanksBiofilmChineseAboveEnglishScatter(t *testing.T) {
+	cnTitle := "02 MRSA 生物膜清除与结晶紫/CFU 测定"
+	enTitle := "NIR-Responsive GelMA-AgNP/NO Hydrogel Eradicates Mature MRSA Biofilms"
+
+	scCN, okCN := FuzzyMatch(cnTitle, "swm")
+	if !okCN {
+		t.Fatalf("expected 'swm' to match %q via pinyin initials", cnTitle)
+	}
+	if scEN, okEN := FuzzyMatch(enTitle, "swm"); okEN && scCN <= scEN {
+		t.Fatalf("expected Chinese biofilm title (%d) strictly > English loose scatter (%d)", scCN, scEN)
+	}
+
+	sh := &Shell{
+		TodayDate: "2026-12-27",
+		Experiments: []ExperimentItem{
+			{ID: "en-lit", FilePath: "Lit/biofilm_review.md", Folder: "Lit", Title: enTitle, Date: "2026-12-26", Stage: StageDraft},
+			{ID: "cn-exp", FilePath: "ExoGel/02_mrsa_biofilm.md", Folder: "ExoGel", Title: cnTitle, Date: "2026-12-27", Stage: StageReady},
+		},
+	}
+	sh.PaletteMode = "files"
+	sh.PaletteQuery = "swm"
+	hits := sh.buildPaletteEntries()
+	if len(hits) == 0 || hits[0].key != "exp-cn-exp" {
+		t.Fatalf("expected 'swm' in Ctrl+O to rank %q first, got %+v", cnTitle, hits)
+	}
+}
+
+func TestCommandPaletteDataRevisionInvalidatesMiddleItemEdit(t *testing.T) {
+	sh := &Shell{
+		TodayDate: "2026-12-27",
+		Experiments: []ExperimentItem{
+			{ID: "e1", FilePath: "A/1.md", Title: "Alpha", Date: "2026-12-25"},
+			{ID: "e2", FilePath: "A/2.md", Title: "MiddleOld", Date: "2026-12-26"},
+			{ID: "e3", FilePath: "A/3.md", Title: "Omega", Date: "2026-12-27"},
+		},
+		PantryItems: []QuickPantryItem{
+			{ID: "p1", Name: "PBS", Location: "RT-A1", Status: "opened"},
+			{ID: "p2", Name: "OldReagent", Location: "-20-B1", Status: "opened"},
+			{ID: "p3", Name: "DMEM", Location: "4C-C1", Status: "opened"},
+		},
+	}
+	sh.PaletteMode = ""
+	sh.PaletteQuery = "MiddleNew"
+	if hits := sh.buildPaletteEntries(); len(hits) != 0 {
+		t.Fatalf("expected 0 hits before edit, got %+v", hits)
+	}
+
+	// Mutate middle experiment and middle reagent in-place (counts and first/last unchanged) and bump DataRevision.
+	sh.Experiments[1].Title = "MiddleNew"
+	sh.PantryItems[1].Name = "RenamedReagent"
+	sh.DataRevision++
+
+	if hits := sh.buildPaletteEntries(); len(hits) != 1 || hits[0].key != "exp-e2" {
+		t.Fatalf("expected DataRevision bump to refresh edited middle experiment, got %+v", hits)
+	}
+	sh.PaletteQuery = "RenamedReagent"
+	if hits := sh.buildPaletteEntries(); len(hits) != 1 || hits[0].key != "pan-p2" {
+		t.Fatalf("expected DataRevision bump to refresh edited middle reagent, got %+v", hits)
+	}
+}
+

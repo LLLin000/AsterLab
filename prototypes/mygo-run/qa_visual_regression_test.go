@@ -109,20 +109,20 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(vaultRoot, "Proj"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "Alpha.asterml"), []byte(fsmTestDocAlpha), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "Alpha.md"), []byte(fsmTestDocAlpha), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "Beta.asterml"), []byte(fsmTestDocBeta), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "Beta.md"), []byte(fsmTestDocBeta), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "HUVEC.asterml"), []byte(huvecAsterDoc), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "HUVEC.md"), []byte(huvecAsterDoc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "RT-qPCR-Dense.asterml"), []byte(rtQpcrAsterDoc), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "RT-qPCR-Dense.md"), []byte(rtQpcrAsterDoc), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	corruptDoc := "---\ntitle: 损坏实验测试\n---\n\n#@ 1. 异常模块\n\n```asterlab\nkind: param_table\nid: [unclosed_yaml\n```\n"
-	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "Corrupt.asterml"), []byte(corruptDoc), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "Corrupt.md"), []byte(corruptDoc), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -181,7 +181,7 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 			w:    900, h: 600, dark: true,
 			setup: func() {
 				resetOverlays()
-				sh.OpenFileInPane(sh.ActivePaneID, "Proj/Alpha.asterml", "Alpha", shell.ModeEdit, false)
+				sh.OpenFileInPane(sh.ActivePaneID, "Proj/Alpha.md", "Alpha", shell.ModeEdit, false)
 				sh.SetRightDrawer(true, 0)
 			},
 			wantTexts: []string{"Van-Lys 液体共培养涂板计数计划", "共培养孵育计时"},
@@ -191,7 +191,7 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 			w:    1360, h: 880, dark: false,
 			setup: func() {
 				resetOverlays()
-				sh.OpenFileInPane(sh.ActivePaneID, "Proj/HUVEC.asterml", "HUVEC", shell.ModeEdit, false)
+				sh.OpenFileInPane(sh.ActivePaneID, "Proj/HUVEC.md", "HUVEC", shell.ModeEdit, false)
 				sh.SetRightDrawer(true, 0)
 			},
 			wantTexts: []string{"HUVEC 水凝胶体外成管测定", "GelMA 浓度实验分组"},
@@ -201,7 +201,7 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 			w:    1360, h: 880, dark: false,
 			setup: func() {
 				resetOverlays()
-				sh.OpenFileInPane(sh.ActivePaneID, "Proj/HUVEC.asterml", "HUVEC", shell.ModeLab, false)
+				sh.OpenFileInPane(sh.ActivePaneID, "Proj/HUVEC.md", "HUVEC", shell.ModeLab, false)
 			},
 			wantTexts: []string{"HUVEC 水凝胶体外成管测定"},
 		},
@@ -210,7 +210,7 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 			w:    1440, h: 900, dark: false,
 			setup: func() {
 				resetOverlays()
-				sh.OpenFileInPane(sh.ActivePaneID, "Proj/RT-qPCR-Dense.asterml", "RT-qPCR", shell.ModeEdit, false)
+				sh.OpenFileInPane(sh.ActivePaneID, "Proj/RT-qPCR-Dense.md", "RT-qPCR", shell.ModeEdit, false)
 			},
 			wantTexts: []string{"RT-qPCR 多靶点相对定量实验", "96 孔 qPCR 多靶点三复孔排板"},
 		},
@@ -219,7 +219,7 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 			w:    1360, h: 880, dark: false,
 			setup: func() {
 				resetOverlays()
-				sh.OpenFileInPane(sh.ActivePaneID, "Proj/Corrupt.asterml", "Corrupt", shell.ModeEdit, false)
+				sh.OpenFileInPane(sh.ActivePaneID, "Proj/Corrupt.md", "Corrupt", shell.ModeEdit, false)
 			},
 			wantTexts: []string{"实验库"},
 		},
@@ -251,9 +251,9 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 			setup: func() {
 				resetOverlays()
 				sh.ResetWorkspaceForVault()
-				sh.OpenFileInPane(sh.ActivePaneID, "Proj/Alpha.asterml", "Alpha", shell.ModeEdit, false)
+				sh.OpenFileInPane(sh.ActivePaneID, "Proj/Alpha.md", "Alpha", shell.ModeEdit, false)
 				sh.SplitPaneWithTab(sh.ActivePaneID, shell.WorkspaceTab{
-					Kind: shell.TabFile, Title: "Beta", FilePath: "Proj/Beta.asterml", Mode: shell.ModeEdit,
+					Kind: shell.TabFile, Title: "Beta", FilePath: "Proj/Beta.md", Mode: shell.ModeEdit,
 				}, "right")
 			},
 			wantTexts: []string{"Van-Lys 液体共培养涂板计数计划", "Van-Lys 滤纸片扩散抑菌圈计划"},
@@ -264,7 +264,7 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 			setup: func() {
 				resetOverlays()
 				sh.ResetWorkspaceForVault()
-				sh.OpenFileInPane(sh.ActivePaneID, "Proj/HUVEC.asterml", "HUVEC", shell.ModeEdit, false)
+				sh.OpenFileInPane(sh.ActivePaneID, "Proj/HUVEC.md", "HUVEC", shell.ModeEdit, false)
 				sh.SetRightDrawer(true, 0)
 			},
 			wantTexts: []string{"HUVEC 水凝胶体外成管测定", "实验库"},
@@ -275,7 +275,7 @@ func TestQA4_VisualRegression_MultiThemeAndViewportMatrix(t *testing.T) {
 			setup: func() {
 				resetOverlays()
 				sh.TextScale = 1.25
-				sh.OpenFileInPane(sh.ActivePaneID, "Proj/Alpha.asterml", "Alpha", shell.ModeEdit, false)
+				sh.OpenFileInPane(sh.ActivePaneID, "Proj/Alpha.md", "Alpha", shell.ModeEdit, false)
 			},
 			wantTexts: []string{"Van-Lys 液体共培养涂板计数计划", "实验库"},
 		},

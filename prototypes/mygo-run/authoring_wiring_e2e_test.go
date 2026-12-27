@@ -58,7 +58,7 @@ func TestAuthoringLiveWiringFullChainE2E(t *testing.T) {
 	}
 
 	// Create and open a real experiment document
-	relPath := "2026-12-20-elisa-dogfood.asterml"
+	relPath := "2026-12-20-elisa-dogfood.md"
 	if err := os.WriteFile(a.vault.AbsPath(relPath), []byte("# ELISA 实测验证\n\n#@ 准备孔板\n"), 0o644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestAuthoringLiveWiringFullChainE2E(t *testing.T) {
 		!strings.Contains(ld.Source, "timepoint: 24h") ||
 		!strings.Contains(ld.Source, "# @asterviz_primitive: slider") ||
 		!strings.Contains(ld.Source, "# @asterviz_primitive: stat_plot") {
-		t.Fatalf("expected custom defaults + custom/L1/L2 directives persisted in .asterml, got:\n%s", ld.Source)
+		t.Fatalf("expected custom defaults + custom/L1/L2 directives persisted in .md, got:\n%s", ld.Source)
 	}
 	if customModID == "" {
 		t.Fatalf("inserted custom_elisa_wiring module ID missing")
@@ -213,7 +213,7 @@ func TestAuthoringLiveWiringFullChainE2E(t *testing.T) {
 	sh.Toasts = nil
 	st.Callbacks.OnForkCustom(forkLoaded)
 	if !strings.Contains(ld.Source, "# @custom_def: custom_elisa_forked_rebind@1") {
-		t.Fatalf("expected OnForkCustom to rebind # @custom_def in .asterml:\n%s", ld.Source)
+		t.Fatalf("expected OnForkCustom to rebind # @custom_def in .md:\n%s", ld.Source)
 	}
 	recheckFork, err := a.vault.LoadCustomComponent(forkDef.ID)
 	if err != nil || recheckFork.Version != 1 {
@@ -384,7 +384,7 @@ func TestAuthoringStepNestedDirectivesLayoutAndUpgrade(t *testing.T) {
 		t.Fatalf("RegisterCustom v1: %v", err)
 	}
 
-	relPath := "2026-12-20-nested-step.asterml"
+	relPath := "2026-12-20-nested-step.md"
 	src := "# 步骤嵌套测试\n\n" +
 		"```asterlab\n" +
 		"kind: step\n" +
@@ -489,7 +489,7 @@ func TestAuthoringSaveCustomWritesDirectiveAndSlotPersistenceE2E(t *testing.T) {
 	customID := "custom_plate_save_bind_e2e"
 	t.Cleanup(func() { _ = vizreg.DefaultRegistry().UnregisterCustom(customID) })
 
-	relPath := "2026-12-21-save-bind-slots.asterml"
+	relPath := "2026-12-21-save-bind-slots.md"
 	baseRes := astercmd.ExecuteBatch("# 保存绑定与插槽持久化测试\n\n", astercmd.BatchRequest{
 		Mode:        astercmd.ModeEdit,
 		PlateFormat: 96,
@@ -525,7 +525,7 @@ func TestAuthoringSaveCustomWritesDirectiveAndSlotPersistenceE2E(t *testing.T) {
 		t.Fatalf("expected OnSaveCustom and OnSetStructure wired")
 	}
 
-	// 1. P0-7: OnSaveCustom MUST write `# @custom_def: <id>@<version>` into `.asterml`.
+	// 1. P0-7: OnSaveCustom MUST write `# @custom_def: <id>@<version>` into `.md`.
 	fork, err := vizreg.DefaultRegistry().ForkFromL3("plate", customID, "我的 96 孔板", nil)
 	if err != nil {
 		t.Fatalf("ForkFromL3: %v", err)
@@ -547,7 +547,7 @@ func TestAuthoringSaveCustomWritesDirectiveAndSlotPersistenceE2E(t *testing.T) {
 		t.Fatalf("ReadFile after OnSaveCustom: %v", err)
 	}
 	if !strings.Contains(string(diskBytes), "# @custom_def: "+customID+"@1") {
-		t.Fatalf("expected # @custom_def: %s@1 persisted in .asterml after OnSaveCustom, got:\n%s", customID, string(diskBytes))
+		t.Fatalf("expected # @custom_def: %s@1 persisted in .md after OnSaveCustom, got:\n%s", customID, string(diskBytes))
 	}
 
 	// Publish v2 and verify reopening Inspector stays bound to v1 (so the upgrade banner appears).
@@ -564,7 +564,7 @@ func TestAuthoringSaveCustomWritesDirectiveAndSlotPersistenceE2E(t *testing.T) {
 		t.Fatalf("RegisterCustom v2: %v", err)
 	}
 
-	// 2. P0-6: OnSetStructure persists `# @slots:` into `.asterml` and survives reopen.
+	// 2. P0-6: OnSetStructure persists `# @slots:` into `.md` and survives reopen.
 	if err := st.Callbacks.OnSetStructure(plateID, map[string][]string{"annotations": {"badge", "metric"}}); err != nil {
 		t.Fatalf("OnSetStructure persist: %v", err)
 	}
@@ -573,7 +573,7 @@ func TestAuthoringSaveCustomWritesDirectiveAndSlotPersistenceE2E(t *testing.T) {
 		t.Fatalf("ReadFile after OnSetStructure: %v", err)
 	}
 	if !strings.Contains(string(diskBytes), "# @slots:") {
-		t.Fatalf("expected # @slots: directive persisted in .asterml, got:\n%s", string(diskBytes))
+		t.Fatalf("expected # @slots: directive persisted in .md, got:\n%s", string(diskBytes))
 	}
 
 	// Reopen Inspector cleanly and verify both custom_def v1 binding AND slot structure survived.

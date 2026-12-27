@@ -30,25 +30,25 @@ func TestScenario_AllFourModernSOPWorkflowsEndToEnd(t *testing.T) {
 	}{
 		{
 			name:     "HUVEC",
-			relPath:  "Projects/HUVEC-成管.asterml",
+			relPath:  "Projects/HUVEC-成管.md",
 			source:   huvecAsterDoc,
 			wantText: "HUVEC 水凝胶体外成管测定",
 		},
 		{
 			name:     "CFU",
-			relPath:  "Projects/CFU-菌落计数.asterml",
+			relPath:  "Projects/CFU-菌落计数.md",
 			source:   cfuAsterDoc,
 			wantText: "梯度稀释涂板菌落计数（CFU）",
 		},
 		{
 			name:     "InhibitionZone",
-			relPath:  "Projects/抑菌圈测定.asterml",
+			relPath:  "Projects/抑菌圈测定.md",
 			source:   inhibitionZoneAsterDoc,
 			wantText: "四象限滤纸片抑菌圈测定",
 		},
 		{
 			name:     "RTqPCR",
-			relPath:  "Projects/RT-qPCR-多靶点.asterml",
+			relPath:  "Projects/RT-qPCR-多靶点.md",
 			source:   rtQpcrAsterDoc,
 			wantText: "RT-qPCR 多靶点相对定量实验",
 		},
@@ -223,7 +223,7 @@ func TestScenario_AllFourModernSOPWorkflowsEndToEnd(t *testing.T) {
 		t.Fatalf("expected active experiment file tab restored after restart, got %+v", active)
 	}
 	// Confirm persisted external edit survived restart on disk
-	if raw, err := os.ReadFile(filepath.Join(vaultRoot, "Projects", "HUVEC-成管.asterml")); err != nil || !strings.Contains(string(raw), "外部同步标记-HUVEC") {
+	if raw, err := os.ReadFile(filepath.Join(vaultRoot, "Projects", "HUVEC-成管.md")); err != nil || !strings.Contains(string(raw), "外部同步标记-HUVEC") {
 		t.Fatalf("expected HUVEC external edit persisted across restart, err=%v", err)
 	}
 	_ = a2
@@ -234,7 +234,7 @@ func TestScenario_AllFourModernSOPWorkflowsEndToEnd(t *testing.T) {
 // stale document hashes return CONFLICT instead of silently overwriting concurrent edits.
 func TestScenario_ExternalConflictAndInvalidUnitInvariants(t *testing.T) {
 	dir := t.TempDir()
-	docPath := filepath.Join(dir, "guard.asterml")
+	docPath := filepath.Join(dir, "guard.md")
 	journalPath := filepath.Join(dir, "journal.json")
 	initial := "---\ntitle: 不变量测试\nscheduled_date: \"2026-11-24\"\nstage: planned\n---\n\n#@ 1. 配液与孵育\n"
 	if err := asterdoc.WriteFileAtomic(docPath, []byte(initial)); err != nil {
@@ -297,11 +297,11 @@ func TestScenario_WarmFrameLatencyP95Budget(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(vaultRoot, "Lab"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(vaultRoot, "Lab", "RT-qPCR.asterml"), []byte(rtQpcrAsterDoc), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultRoot, "Lab", "RT-qPCR.md"), []byte(rtQpcrAsterDoc), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, sh := newWiredFSMTestApp(t, vaultRoot)
-	sh.OpenFileInPane(sh.ActivePaneID, "Lab/RT-qPCR.asterml", "RT-qPCR", shell.ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "Lab/RT-qPCR.md", "RT-qPCR", shell.ModeEdit, false)
 	sh.SetRightDrawer(true, 0)
 
 	st := ui.NewTester(func() {

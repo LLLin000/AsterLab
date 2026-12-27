@@ -25,7 +25,7 @@ func buildThousandDocVault(tb testing.TB) (*Vault, string, string) {
 				tb.Fatal(err)
 			}
 		}
-		rel := fmt.Sprintf("%s/exp_%04d.asterml", folder, i)
+		rel := fmt.Sprintf("%s/exp_%04d.md", folder, i)
 		extra := "常规培养记录，状态稳定。"
 		if i == 777 {
 			extra = "罕见标记词 XylophoneFluoride99 与 特殊生物膜结晶现象"
@@ -133,7 +133,7 @@ func TestVaultScanTreeStatCacheAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rel := "proj/cached.asterml"
+	rel := "proj/cached.md"
 	abs := v.AbsPath(rel)
 	_ = os.MkdirAll(filepath.Dir(abs), 0o755)
 	src1 := "---\ntitle: 初版标题\nscheduled_date: \"2026-12-01\"\n---\n"
@@ -179,7 +179,7 @@ func TestVaultIndexCompactCacheStripsLinesAndWarmsOnSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rel := "proj/compact.asterml"
+	rel := "proj/compact.md"
 	abs := v.AbsPath(rel)
 	_ = os.MkdirAll(filepath.Dir(abs), 0o755)
 	src := "---\ntitle: 紧凑索引测试\nscheduled_date: \"2026-12-01\"\n---\n\n正文专属关键词 UniqueBodyToken42 与 中文正文检索词\n"

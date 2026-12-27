@@ -131,7 +131,7 @@ func TestRunExportAndBlankRunClosure(t *testing.T) {
 		run := &asterdoc.ScientificRun{
 			RunID:              "run-export-001",
 			RunNumber:          2,
-			DesignRelPath:      "projects/cck8.asterml",
+			DesignRelPath:      "projects/cck8.md",
 			DesignTitle:        "CCK-8 细胞毒性实测",
 			DesignSnapshotSHA:  asterdoc.SourceSHA256Hex(frozenSrc),
 			FrozenDesignSource: frozenSrc,
@@ -280,8 +280,8 @@ func TestRunExportAndBlankRunClosure(t *testing.T) {
 
 	t.Run("AsterBundleIncludesMatchingRuns", func(t *testing.T) {
 		srcVault := t.TempDir()
-		expRel := "projects/cck8_assay.asterml"
-		otherRel := "projects/other_assay.asterml"
+		expRel := "projects/cck8_assay.md"
+		otherRel := "projects/other_assay.md"
 		for _, dir := range []string{
 			filepath.Join(srcVault, "projects"),
 			filepath.Join(srcVault, ".asterlab", "runs"),
@@ -295,7 +295,7 @@ func TestRunExportAndBlankRunClosure(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(srcVault, filepath.FromSlash(expRel)), []byte(expContent), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		run1JSON := `{"runID":"run-match-1","runNumber":1,"designRelPath":"projects/cck8_assay.asterml","designDocId":"doc-cck8-bundle","status":"completed"}`
+		run1JSON := `{"runID":"run-match-1","runNumber":1,"designRelPath":"projects/cck8_assay.md","designDocId":"doc-cck8-bundle","status":"completed"}`
 		runOtherJSON := `{"runID":"run-other-1","runNumber":1,"designRelPath":"` + otherRel + `","designDocId":"doc-other","status":"completed"}`
 		if err := os.WriteFile(filepath.Join(srcVault, ".asterlab", "runs", "run-match-1.json"), []byte(run1JSON), 0o644); err != nil {
 			t.Fatal(err)

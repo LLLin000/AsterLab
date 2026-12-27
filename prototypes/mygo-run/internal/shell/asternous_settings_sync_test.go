@@ -230,9 +230,9 @@ func TestLiveContextSyncOnTabSwitchAndBindNousSelection(t *testing.T) {
 	}
 
 	// Open Doc A and verify live context refreshes dynamically.
-	s.OpenFileInPane(s.ActivePaneID, "experiments/cck8.asterml", "CCK-8 增殖检测", ModeEdit, true)
+	s.OpenFileInPane(s.ActivePaneID, "experiments/cck8.md", "CCK-8 增殖检测", ModeEdit, true)
 	ctxA := ctrl.SyncContext()
-	wantPathA := filepath.Join(vaultDir, "experiments/cck8.asterml")
+	wantPathA := filepath.Join(vaultDir, "experiments/cck8.md")
 	if ctxA.DocID != "cck8" || ctxA.DocPath != wantPathA || ctxA.VaultRoot != vaultDir {
 		t.Fatalf("unexpected context for Doc A: %+v (want DocID=cck8 Path=%s)", ctxA, wantPathA)
 	}
@@ -255,7 +255,7 @@ func TestLiveContextSyncOnTabSwitchAndBindNousSelection(t *testing.T) {
 	}
 
 	// Switching to Doc B must NOT leak Doc A's pending selection!
-	s.OpenFileInPane(s.ActivePaneID, "experiments/wb.asterml", "Western Blot", ModeEdit, true)
+	s.OpenFileInPane(s.ActivePaneID, "experiments/wb.md", "Western Blot", ModeEdit, true)
 	ctxB := ctrl.SyncContext()
 	if ctxB.DocID != "wb" {
 		t.Fatalf("expected DocID=wb after tab switch, got %q", ctxB.DocID)
@@ -266,7 +266,7 @@ func TestLiveContextSyncOnTabSwitchAndBindNousSelection(t *testing.T) {
 
 	// Switch back to Doc A, re-bind selection, and submit via OnSend:
 	// Turn dispatch must capture selection, then clear pending selection cleanly.
-	s.OpenFileInPane(s.ActivePaneID, "experiments/cck8.asterml", "CCK-8 增殖检测", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "experiments/cck8.md", "CCK-8 增殖检测", ModeEdit, false)
 	s.BindNousSelection(selPrompt, true)
 	cbs := s.nousChatCallbacks(ctrl)
 	cbs.OnSend("把对照组改成 PBS")

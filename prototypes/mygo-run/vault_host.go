@@ -21,6 +21,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/LLLin000/AsterNous/pkg/tx"
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/LLLin000/AsterUI/components"
@@ -49,8 +50,7 @@ stage: planned
 
 func isBlankTemplateRelPath(rel string) bool {
 	sl := strings.ToLower(filepath.ToSlash(strings.TrimSpace(rel)))
-	return sl == "空白实验.md" || strings.HasSuffix(sl, "/空白实验.md") ||
-		sl == "空白实验.asterml" || strings.HasSuffix(sl, "/空白实验.asterml")
+	return sl == "空白实验.md" || strings.HasSuffix(sl, "/空白实验.md")
 }
 
 func isLegacyBloatedBlankTemplate(src string) bool {
@@ -451,6 +451,7 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 	if a.shell != nil {
 		a.shell.Error = ""
 		a.shell.VaultPathInput = v.Root
+		a.shell.IsDocumentSealed = a.isDocumentSealed
 		a.shell.TemplateFolder = v.TemplateFolder()
 		a.shell.FolderTemplates = v.Config.FolderTemplates
 		a.shell.PinnedNotes = append([]string(nil), v.Config.PinnedNotes...)
@@ -871,6 +872,18 @@ func (a *app) refreshVaultTreeAndCalendar() {
 	a.syncPantrySnapshotToShell()
 	a.syncPaletteCagesToShell()
 	a.syncHomePinsToShell()
+	a.shell.BumpDataRevision()
+}
+
+func (a *app) syncPantryAndVivariumToShell() {
+	if a == nil {
+		return
+	}
+	a.lastCompanionKey = ""
+	a.syncPantrySnapshotToShell()
+	a.syncPaletteCagesToShell()
+	a.syncCalendarEventsToShell()
+	a.syncHomePinsToShell()
 }
 
 func parseClockHM(raw string) (int, int, bool) {
@@ -914,7 +927,10 @@ func (a *app) syncPantrySnapshotToShell() {
 	if a.shell == nil {
 		return
 	}
-	defer a.syncCalendarEventsToShell()
+	defer func() {
+		a.syncCalendarEventsToShell()
+		a.shell.BumpDataRevision()
+	}()
 	if a.tools == nil {
 		a.shell.PantryItems = nil
 		return
@@ -961,12 +977,14 @@ func (a *app) syncCalendarEventsToShell() {
 	evs = append(evs, a.tools.ProjectVivariumCalendarEvents(now)...)
 	a.shell.CalendarEvents = evs
 	a.syncPaletteCagesToShell()
+	a.shell.BumpDataRevision()
 }
 
 func (a *app) syncPaletteCagesToShell() {
 	if a.shell == nil {
 		return
 	}
+	defer a.shell.BumpDataRevision()
 	if a.tools == nil {
 		a.shell.PaletteCages = nil
 		return
@@ -1155,11 +1173,14 @@ func (a *app) commitDocumentEdit(relPath, nextSource string, takeEditSnapshot bo
 	if a.vaultIndex != nil {
 		a.vaultIndex.UpsertSource(relPath, ld.Source)
 	}
-	if a.liveEditorSynced != nil {
-		a.liveEditorSynced[relPath] = strings.ReplaceAll(ld.Source, "\r\n", "\n")
-	}
+	a.syncLiveEditorsForFile(relPath, ld.Source)
+	a.syncOpenLiveViewsForFile(relPath, ld)
 	a.lastCompanionKey = ""
 	a.refreshVaultTreeAndCalendar()
+	if a.shell != nil {
+		a.shell.BumpDataRevision()
+	}
+	a.invalidateUI()
 	return nil
 }
 
@@ -1445,7 +1466,7 @@ func (a *app) openNewExperimentDialogAt(folderRel, dateYMD, startTimeHHMM string
 	a.newExpStartTime = asterdoc.NormalizeStartTimeHHMM(startTimeHHMM)
 	a.newExpTemplate = ""
 	// UI-10: Auto-apply folder's bound default template from `.asterlab/config.json` when configured,
-	// never auto-selecting a stale legacy bloated `templates/空白实验.asterml` from disk.
+	// never auto-selecting a stale legacy bloated `templates/空白实验.md` from disk.
 	if a.vault != nil && a.vault.Config.FolderTemplates != nil {
 		if boundTpl := strings.TrimSpace(a.vault.Config.FolderTemplates[folderRel]); boundTpl != "" {
 			useBound := true
@@ -1838,15 +1859,61 @@ func (a *app) confirmCreateVaultExperiment() {
 	a.openVaultFileInActivePane(entry.RelPath, entry.Title)
 }
 
-func remapRelPathOrPrefix(path, oldRel, newRel string) (string, bool) {
-	if path == oldRel {
-		return newRel, true
+func normalizeVaultRelPath(p string) string {
+	return strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./")
+}
+
+func extractRelPathFromPipeKey(key string) (string, bool) {
+	if idx := strings.LastIndexByte(key, '|'); idx >= 0 && idx+1 < len(key) {
+		return key[idx+1:], true
 	}
-	prefix := oldRel + "/"
-	if strings.HasPrefix(path, prefix) {
-		return newRel + "/" + strings.TrimPrefix(path, prefix), true
+	return "", false
+}
+
+func pipeKeyMatchesRelPath(key, relPath string) bool {
+	normRel := normalizeVaultRelPath(relPath)
+	if key == "" || normRel == "" {
+		return false
+	}
+	if normalizeVaultRelPath(key) == normRel {
+		return true
+	}
+	if extracted, ok := extractRelPathFromPipeKey(key); ok {
+		return normalizeVaultRelPath(extracted) == normRel
+	}
+	return false
+}
+
+func remapRelPathOrPrefix(path, oldRel, newRel string) (string, bool) {
+	normPath := normalizeVaultRelPath(path)
+	normOld := normalizeVaultRelPath(oldRel)
+	normNew := normalizeVaultRelPath(newRel)
+	if normPath == "" || normOld == "" {
+		return path, false
+	}
+	if normPath == normOld {
+		return normNew, true
+	}
+	prefix := normOld + "/"
+	if strings.HasPrefix(normPath, prefix) {
+		if normNew == "" {
+			return strings.TrimPrefix(normPath, prefix), true
+		}
+		return normNew + "/" + strings.TrimPrefix(normPath, prefix), true
 	}
 	return path, false
+}
+
+func remapPipePathKey(key, oldRel, newRel string) (string, bool) {
+	if nk, ok := remapRelPathOrPrefix(key, oldRel, newRel); ok {
+		return nk, true
+	}
+	if idx := strings.LastIndexByte(key, '|'); idx >= 0 && idx+1 < len(key) {
+		if nk, ok := remapRelPathOrPrefix(key[idx+1:], oldRel, newRel); ok {
+			return key[:idx+1] + nk, true
+		}
+	}
+	return key, false
 }
 
 func migrateStringKeyedMap[V any](m map[string]V, oldRel, newRel string) {
@@ -1870,6 +1937,27 @@ func migrateStringKeyedMap[V any](m map[string]V, oldRel, newRel string) {
 	}
 }
 
+func migratePipePathKeys[V any](m map[string]V, oldRel, newRel string) {
+	if m == nil || oldRel == "" || newRel == "" || oldRel == newRel {
+		return
+	}
+	type moveItem struct {
+		oldKey string
+		newKey string
+		val    V
+	}
+	var moves []moveItem
+	for k, v := range m {
+		if nk, ok := remapPipePathKey(k, oldRel, newRel); ok {
+			moves = append(moves, moveItem{oldKey: k, newKey: nk, val: v})
+		}
+	}
+	for _, mv := range moves {
+		delete(m, mv.oldKey)
+		m[mv.newKey] = mv.val
+	}
+}
+
 func deleteMatchingPathKeys[V any](m map[string]V, relPath string) {
 	if m == nil {
 		return
@@ -1881,12 +1969,115 @@ func deleteMatchingPathKeys[V any](m map[string]V, relPath string) {
 	}
 }
 
+func deletePipePathKeys[V any](m map[string]V, relPath string) {
+	if m == nil || relPath == "" {
+		return
+	}
+	for k := range m {
+		if _, ok := remapPipePathKey(k, relPath, relPath); ok {
+			delete(m, k)
+		}
+	}
+}
+
+func (a *app) syncLiveEditorsForFile(relPath, source string) {
+	if a == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	normSrc := strings.ReplaceAll(source, "\r\n", "\n")
+	deletePipePathKeys(a.liveEditorSynced, relPath)
+	for ek, ed := range a.liveEditors {
+		if ed == nil || !pipeKeyMatchesRelPath(ek, relPath) {
+			continue
+		}
+		if ed.Buffer == nil || strings.ReplaceAll(ed.Buffer.String(), "\r\n", "\n") != normSrc {
+			ed.Buffer = editor.NewBuffer(normSrc)
+			if lang := editor.LanguageFor("design.md"); lang != nil {
+				ed.Buffer.SetLanguage(lang)
+			}
+			ed.DiffBase = editor.NewBuffer(normSrc)
+		}
+		if a.liveEditorSynced == nil {
+			a.liveEditorSynced = map[string]string{}
+		}
+		a.liveEditorSynced[ek] = normSrc
+	}
+}
+
+func (a *app) syncOpenLiveViewsForFile(relPath string, ld *vault.LiveDocument) {
+	if a == nil || ld == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	for key, v := range a.liveViews {
+		if v != nil && pipeKeyMatchesRelPath(key, relPath) {
+			v.Doc = ld.Parsed
+			v.SyncDocEngineSource(ld.Source)
+			v.Invalidate()
+		}
+	}
+}
+
+func (a *app) flushDirtyDocsUnder(relPath string) {
+	if a == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	norm := normalizeVaultRelPath(relPath)
+	var toFlush []*vault.LiveDocument
+	for k, ld := range a.docStore.Docs {
+		if ld == nil {
+			continue
+		}
+		if _, ok := remapRelPathOrPrefix(k, norm, norm); ok {
+			toFlush = append(toFlush, ld)
+		}
+	}
+	for _, ld := range toFlush {
+		_ = ld.Flush()
+	}
+}
+
+func (a *app) reloadOpenDocsChangedOnDiskAfterVaultRewrite() {
+	if a == nil || a.vault == nil || a.docStore == nil {
+		return
+	}
+	rels := make([]string, 0, len(a.docStore.Docs))
+	for rel := range a.docStore.Docs {
+		rels = append(rels, rel)
+	}
+	for _, rel := range rels {
+		ld := a.docStore.Docs[rel]
+		if ld == nil || ld.IsDirty() {
+			continue
+		}
+		changed, _ := ld.ReloadIfExternalChangedSafe()
+		if !changed {
+			if rawBytes, err := os.ReadFile(ld.AbsPath); err == nil {
+				if strings.ReplaceAll(string(rawBytes), "\r\n", "\n") != strings.ReplaceAll(ld.Source, "\r\n", "\n") {
+					ld.DiskMtime = time.Time{}
+					changed, _ = ld.ReloadIfExternalChangedSafe()
+				}
+			}
+		}
+		if changed {
+			if a.vaultIndex != nil {
+				a.vaultIndex.UpsertSource(rel, ld.Source)
+			}
+			a.resetLiveDraftCachesForFile(rel)
+			a.syncOpenLiveViewsForFile(rel, ld)
+		}
+	}
+}
+
 func (a *app) migrateDocPathState(oldRel, newRel string) {
+	a.migrateDocPathStateWithTitle(oldRel, newRel, "")
+}
+
+func (a *app) migrateDocPathStateWithTitle(oldRel, newRel, newTitle string) {
 	if a == nil {
 		return
 	}
-	oldRel = strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(oldRel)), "./")
-	newRel = strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(newRel)), "./")
+	oldRel = normalizeVaultRelPath(oldRel)
+	newRel = normalizeVaultRelPath(newRel)
 	if oldRel == "" || newRel == "" || oldRel == newRel {
 		return
 	}
@@ -1894,7 +2085,7 @@ func (a *app) migrateDocPathState(oldRel, newRel string) {
 	if a.docStore != nil {
 		var nested []string
 		for k := range a.docStore.Docs {
-			if strings.HasPrefix(k, oldRel+"/") {
+			if strings.HasPrefix(normalizeVaultRelPath(k), oldRel+"/") {
 				nested = append(nested, k)
 			}
 		}
@@ -1906,9 +2097,9 @@ func (a *app) migrateDocPathState(oldRel, newRel string) {
 			}
 		}
 	}
-	migrateStringKeyedMap(a.liveTitleDrafts, oldRel, newRel)
-	migrateStringKeyedMap(a.liveDateDrafts, oldRel, newRel)
-	migrateStringKeyedMap(a.liveEditorSynced, oldRel, newRel)
+	migratePipePathKeys(a.liveTitleDrafts, oldRel, newRel)
+	migratePipePathKeys(a.liveDateDrafts, oldRel, newRel)
+	migratePipePathKeys(a.liveEditorSynced, oldRel, newRel)
 	migrateStringKeyedMap(a.pendingFindQuery, oldRel, newRel)
 	migrateStringKeyedMap(a.docSelectedStep, oldRel, newRel)
 	migrateStringKeyedMap(a.docActiveSelection, oldRel, newRel)
@@ -1917,7 +2108,7 @@ func (a *app) migrateDocPathState(oldRel, newRel string) {
 	migrateStringKeyedMap(a.reviewRunByDoc, oldRel, newRel)
 	migrateStringKeyedMap(a.runErrByDoc, oldRel, newRel)
 	migrateStringKeyedMap(a.cachedAssays, oldRel, newRel)
-	migrateStringKeyedMap(a.liveEditors, oldRel, newRel)
+	migratePipePathKeys(a.liveEditors, oldRel, newRel)
 
 	// Migrate header sync draft keys stored inside docFindQueries.
 	if a.docFindQueries != nil {
@@ -1945,14 +2136,11 @@ func (a *app) migrateDocPathState(oldRel, newRel string) {
 
 	// Evict liveViews and view-keyed UI state bound to the old path so closures cannot capture oldRel.
 	for k := range a.liveViews {
-		parts := strings.SplitN(k, "|", 3)
-		if len(parts) == 3 {
-			if _, ok := remapRelPathOrPrefix(parts[2], oldRel, newRel); ok {
-				delete(a.liveViews, k)
-				delete(a.prevViewFocusedCell, k)
-				delete(a.prevViewSelectedGroup, k)
-				delete(a.prevViewSelectedGroupSet, k)
-			}
+		if _, ok := remapPipePathKey(k, oldRel, newRel); ok {
+			delete(a.liveViews, k)
+			delete(a.prevViewFocusedCell, k)
+			delete(a.prevViewSelectedGroup, k)
+			delete(a.prevViewSelectedGroupSet, k)
 		}
 	}
 	if nk, ok := remapRelPathOrPrefix(a.prevActiveFilePath, oldRel, newRel); ok {
@@ -1982,78 +2170,151 @@ func (a *app) migrateDocPathState(oldRel, newRel string) {
 		if nk, ok := remapRelPathOrPrefix(a.shell.CurrentDocRelPath, oldRel, newRel); ok {
 			a.shell.CurrentDocRelPath = nk
 		}
-		a.shell.SyncFileRename(oldRel, newRel, "")
+		a.shell.SyncFileRename(oldRel, newRel, newTitle)
 	}
 	a.lastCompanionKey = ""
+}
+
+func (a *app) renameVaultPath(relPath, newName string) {
+	if a.vault == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	a.flushDirtyDocsUnder(relPath)
+	newRel, err := a.vault.Rename(relPath, newName)
+	if err != nil {
+		msg := fmt.Sprintf("重命名失败：%v", err)
+		a.syncErr = msg
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: msg})
+		}
+		return
+	}
+	if newRel == relPath {
+		return
+	}
+	displayTitle := strings.TrimSpace(newName)
+	lowTitle := strings.ToLower(displayTitle)
+	if strings.HasSuffix(lowTitle, ".md") {
+		displayTitle = displayTitle[:len(displayTitle)-len(".md")]
+	}
+	a.migrateDocPathStateWithTitle(relPath, newRel, displayTitle)
+	a.reloadOpenDocsChangedOnDiskAfterVaultRewrite()
+	a.filePreviewCache = nil
+	if a.labGallery != nil {
+		a.labGallery.dirty = true
+	}
+	a.refreshVaultTreeAndCalendar()
+	a.saveVaultWorkspace()
+	a.invalidateUI()
 }
 
 func (a *app) moveVaultFile(srcRel, destFolderRel string) {
 	if a.vault == nil || srcRel == "" {
 		return
 	}
-	// Flush any dirty in-memory LiveDocument before moving so latest edits travel with the file.
-	if a.docStore != nil {
-		if ld, ok := a.docStore.Docs[srcRel]; ok && ld != nil {
-			_ = ld.Flush()
-		}
-	}
+	// Flush any dirty in-memory LiveDocuments (file or folder children) before moving.
+	a.flushDirtyDocsUnder(srcRel)
 	newRel, err := a.vault.Move(srcRel, destFolderRel)
 	if err != nil {
-		a.syncErr = fmt.Sprintf("移动失败：%v", err)
+		msg := fmt.Sprintf("移动失败：%v", err)
+		a.syncErr = msg
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: msg})
+		}
 		return
 	}
 	if newRel == srcRel {
 		return
 	}
 	a.migrateDocPathState(srcRel, newRel)
+	a.reloadOpenDocsChangedOnDiskAfterVaultRewrite()
+	a.filePreviewCache = nil
+	if a.labGallery != nil {
+		a.labGallery.dirty = true
+	}
 	a.refreshVaultTreeAndCalendar()
 	a.saveVaultWorkspace()
+	a.invalidateUI()
 }
 
 func (a *app) deleteVaultFile(relPath string) {
 	if a.vault == nil || relPath == "" {
 		return
 	}
-	if _, err := a.vault.Trash(relPath); err != nil {
-		a.syncErr = fmt.Sprintf("移入回收站失败：%v", err)
+	normRel := normalizeVaultRelPath(relPath)
+	if _, err := a.vault.Trash(normRel); err != nil {
+		msg := fmt.Sprintf("移入回收站失败：%v", err)
+		a.syncErr = msg
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: msg})
+		}
 		return
 	}
-	a.clearEmergencyDraft(relPath)
+	a.clearEmergencyDraft(normRel)
 	if a.docStore != nil {
-		a.docStore.Evict(relPath)
-	}
-	deleteMatchingPathKeys(a.liveTitleDrafts, relPath)
-	deleteMatchingPathKeys(a.liveDateDrafts, relPath)
-	deleteMatchingPathKeys(a.liveEditorSynced, relPath)
-	deleteMatchingPathKeys(a.pendingFindQuery, relPath)
-	deleteMatchingPathKeys(a.docSelectedStep, relPath)
-	deleteMatchingPathKeys(a.docActiveSelection, relPath)
-	deleteMatchingPathKeys(a.sealedDocCache, relPath)
-	deleteMatchingPathKeys(a.activeRunByDoc, relPath)
-	deleteMatchingPathKeys(a.reviewRunByDoc, relPath)
-	deleteMatchingPathKeys(a.runErrByDoc, relPath)
-	deleteMatchingPathKeys(a.liveEditors, relPath)
-	for k := range a.liveViews {
-		parts := strings.SplitN(k, "|", 3)
-		if len(parts) == 3 {
-			if _, ok := remapRelPathOrPrefix(parts[2], relPath, relPath); ok {
-				delete(a.liveViews, k)
-				delete(a.prevViewFocusedCell, k)
-				delete(a.prevViewSelectedGroup, k)
-				delete(a.prevViewSelectedGroupSet, k)
+		var toEvict []string
+		for k := range a.docStore.Docs {
+			if _, ok := remapRelPathOrPrefix(k, normRel, normRel); ok {
+				toEvict = append(toEvict, k)
 			}
 		}
+		for _, k := range toEvict {
+			a.clearEmergencyDraft(k)
+			a.docStore.Evict(k)
+		}
 	}
-	if a.tools != nil && a.tools.HasExplicitWritebackTarget() && a.tools.WritebackTarget.DocumentPath == relPath {
-		a.tools.ClearWritebackTarget()
-		a.writebackBoundFromTab = false
+	if len(a.vault.Config.PinnedNotes) > 0 {
+		keptPins := make([]string, 0, len(a.vault.Config.PinnedNotes))
+		removedPin := false
+		for _, p := range a.vault.Config.PinnedNotes {
+			if _, ok := remapRelPathOrPrefix(p, normRel, normRel); ok {
+				removedPin = true
+				continue
+			}
+			keptPins = append(keptPins, p)
+		}
+		if removedPin {
+			a.vault.Config.PinnedNotes = keptPins
+			_ = a.vault.SaveConfig()
+		}
+	}
+	deletePipePathKeys(a.liveTitleDrafts, normRel)
+	deletePipePathKeys(a.liveDateDrafts, normRel)
+	deletePipePathKeys(a.liveEditorSynced, normRel)
+	deleteMatchingPathKeys(a.pendingFindQuery, normRel)
+	deleteMatchingPathKeys(a.docSelectedStep, normRel)
+	deleteMatchingPathKeys(a.docActiveSelection, normRel)
+	deleteMatchingPathKeys(a.sealedDocCache, normRel)
+	deleteMatchingPathKeys(a.activeRunByDoc, normRel)
+	deleteMatchingPathKeys(a.reviewRunByDoc, normRel)
+	deleteMatchingPathKeys(a.runErrByDoc, normRel)
+	deleteMatchingPathKeys(a.cachedAssays, normRel)
+	deletePipePathKeys(a.liveEditors, normRel)
+	for k := range a.liveViews {
+		if _, ok := remapPipePathKey(k, normRel, normRel); ok {
+			delete(a.liveViews, k)
+			delete(a.prevViewFocusedCell, k)
+			delete(a.prevViewSelectedGroup, k)
+			delete(a.prevViewSelectedGroupSet, k)
+		}
+	}
+	if a.tools != nil && a.tools.HasExplicitWritebackTarget() {
+		if _, ok := remapRelPathOrPrefix(a.tools.WritebackTarget.DocumentPath, normRel, normRel); ok {
+			a.tools.ClearWritebackTarget()
+			a.writebackBoundFromTab = false
+		}
+	}
+	a.filePreviewCache = nil
+	if a.labGallery != nil {
+		a.labGallery.dirty = true
 	}
 	if a.shell != nil {
-		a.shell.CloseTabsForFile(relPath)
+		a.shell.CloseTabsForFile(normRel)
 	}
 	a.lastCompanionKey = ""
 	a.refreshVaultTreeAndCalendar()
 	a.saveVaultWorkspace()
+	a.invalidateUI()
 }
 
 func (a *app) restoreVaultTrash(trashName string) {
@@ -2272,27 +2533,35 @@ func (a *app) restoreSnapshotFromHistory(relPath, snapshotID string) {
 }
 
 func (a *app) resetLiveDraftCachesForFile(relPath string) {
-	if a.liveEditorSynced != nil {
-		delete(a.liveEditorSynced, relPath)
+	normRel := normalizeVaultRelPath(relPath)
+	if normRel == "" {
+		return
 	}
-	if a.liveTitleDrafts != nil {
-		delete(a.liveTitleDrafts, relPath)
-	}
-	if a.liveDateDrafts != nil {
-		delete(a.liveDateDrafts, relPath)
-	}
+	deletePipePathKeys(a.liveEditorSynced, normRel)
+	deletePipePathKeys(a.liveEditors, normRel)
+	deletePipePathKeys(a.liveTitleDrafts, normRel)
+	deletePipePathKeys(a.liveDateDrafts, normRel)
 	var latestSrc string
+	var latestDoc *asterdoc.Document
 	if a.docStore != nil {
-		if ld, err := a.docStore.Open(relPath); err == nil && ld != nil {
+		if ld, ok := a.docStore.Docs[normRel]; ok && ld != nil {
 			latestSrc = ld.Source
+			latestDoc = ld.Parsed
+		} else if ld, ok := a.docStore.Docs[relPath]; ok && ld != nil {
+			latestSrc = ld.Source
+			latestDoc = ld.Parsed
 		}
 	}
 	for key, v := range a.liveViews {
-		if strings.HasSuffix(key, "|"+relPath) && v != nil {
+		if v != nil && pipeKeyMatchesRelPath(key, normRel) {
 			v.ClearTextDrafts()
+			if latestDoc != nil {
+				v.Doc = latestDoc
+			}
 			if latestSrc != "" {
 				v.SyncDocEngineSource(latestSrc)
 			}
+			v.Invalidate()
 		}
 	}
 }
@@ -2309,13 +2578,7 @@ func (a *app) undoActiveLiveDoc() {
 	if ld, err := a.docStore.Open(tab.FilePath); err == nil {
 		if ld.Undo() {
 			a.resetLiveDraftCachesForFile(tab.FilePath)
-			for key, v := range a.liveViews {
-				if strings.HasSuffix(key, "|"+tab.FilePath) && v != nil {
-					v.Doc = ld.Parsed
-					v.SyncDocEngineSource(ld.Source)
-					v.Invalidate()
-				}
-			}
+			a.syncOpenLiveViewsForFile(tab.FilePath, ld)
 			a.refreshVaultTreeAndCalendar()
 			a.invalidateUI()
 		}
@@ -2334,13 +2597,7 @@ func (a *app) redoActiveLiveDoc() {
 	if ld, err := a.docStore.Open(tab.FilePath); err == nil {
 		if ld.Redo() {
 			a.resetLiveDraftCachesForFile(tab.FilePath)
-			for key, v := range a.liveViews {
-				if strings.HasSuffix(key, "|"+tab.FilePath) && v != nil {
-					v.Doc = ld.Parsed
-					v.SyncDocEngineSource(ld.Source)
-					v.Invalidate()
-				}
-			}
+			a.syncOpenLiveViewsForFile(tab.FilePath, ld)
 			a.refreshVaultTreeAndCalendar()
 			a.invalidateUI()
 		}
@@ -2416,8 +2673,8 @@ func (a *app) switchVaultRootErr(newPath string) error {
 	a.wireSyncAndBackupShellCallbacks()
 	if a.shell != nil {
 		a.shell.EnsureTabs()
-		if a.shell.Toasts != nil && a.vault != nil {
-			a.shell.Toasts.Push(kit.Toast{
+		if a.vault != nil {
+			a.shell.PushToast(kit.Toast{
 				Tone:    kit.ToastSuccess,
 				Message: "已进入实验库：" + filepath.Base(a.vault.Root),
 			})
@@ -2491,7 +2748,7 @@ func (a *app) setFolderDefaultTemplate(folderRel, templateRel string) {
 }
 
 // computeVaultDiskSignatures hashes the directory structure + file mtimes/sizes of
-// all polyglot Vault files (`.md`, `.asterml`, `.csv`, `.tsv`, `.xlsx`, images, `.pdf`, `.txt`,
+// all polyglot Vault files (`.md`, `.csv`, `.tsv`, `.xlsx`, images, `.pdf`, `.txt`,
 // and `assets/**`) plus Vault-local `.asterlab/pantry-*.json` files.
 // Runs safely off the main UI goroutine so external Agent/editor/Python writes appear automatically.
 func computeVaultDiskSignatures(vaultRoot string) (vaultSig, pantrySig string) {
@@ -2613,9 +2870,10 @@ func (a *app) applyVaultDiskSignatures(nextVaultSig, nextPantrySig string) bool 
 		a.refreshVaultTreeAndCalendar()
 	}
 	if pantryChanged {
-		if a.tools != nil && !a.tools.PantryDialogOpen && !a.tools.PantryBoxDialogOpen {
+		if a.tools != nil && !a.tools.PantryDialogOpen && !a.tools.PantryBoxDialogOpen && !a.tools.VivariumDialogOpen {
 			a.tools.ResetPantryState()
 		}
+		a.lastCompanionKey = ""
 		a.syncPantrySnapshotToShell()
 	}
 	return true
@@ -2889,6 +3147,8 @@ func (a *app) wireObsidianTemplateAndCreationCallbacks() {
 		a.tools.OpenVivariumCageByID(cageID)
 		if a.shell != nil {
 			a.shell.OpenPantryTab()
+			a.shell.ActiveWorkbenchSubTarget = tools.SubTargetVivarium
+			a.shell.SyncNousContext()
 		}
 		a.invalidateUI()
 	}
@@ -2898,6 +3158,7 @@ func (a *app) wireHomeAndWorkbenchCallbacks() {
 	if a.shell == nil {
 		return
 	}
+	a.shell.IsDocumentSealed = a.isDocumentSealed
 	a.wireObsidianTemplateAndCreationCallbacks()
 	a.wireScientificNotebookV2Callbacks()
 	a.shell.HomeAgendaForDate = func(targetDate, now time.Time) vault.DayAgendaProjection {
@@ -3375,7 +3636,7 @@ func (a *app) insertTemplateIntoActiveDoc(templateRelPath string) error {
 		cleanTpl = stripTemplateFrontmatterUnsafeKeys(inst)
 	}
 
-	// Ensure there is an open note document tab (.md or .asterml); auto-create a blank .md one if none is open.
+	// Ensure there is an open note document tab (.md); auto-create a blank .md one if none is open.
 	rel := a.activeDocRelPath()
 	if rel == "" || !vault.IsNoteFileName(rel) {
 		folder := ""
@@ -4397,7 +4658,7 @@ func (a *app) openSealConfirmDialog(relPath string) error {
 	}
 	norm := filepath.ToSlash(strings.TrimSpace(relPath))
 	if norm == "" {
-		return errors.New("请先打开一份 .asterml 实验文档")
+		return errors.New("请先打开一份实验笔记")
 	}
 	if a.isDocumentSealed(norm) {
 		if a.shell != nil {
@@ -4540,7 +4801,7 @@ func (a *app) sealActiveDocumentWithOptions(relPath, actor, meaning string) (*va
 	}
 	norm := filepath.ToSlash(strings.TrimSpace(relPath))
 	if norm == "" {
-		return nil, errors.New("请先打开一份 .asterml 实验文档")
+		return nil, errors.New("请先打开一份实验笔记")
 	}
 	if a.docStore != nil {
 		if ld, err := a.docStore.Open(norm); err == nil && ld != nil {
@@ -4603,7 +4864,7 @@ func (a *app) verifyActiveDocumentSeal(relPath string) (*vault.SealVerificationR
 	}
 	norm := filepath.ToSlash(strings.TrimSpace(relPath))
 	if norm == "" {
-		return nil, errors.New("请先打开一份 .asterml 实验文档")
+		return nil, errors.New("请先打开一份实验笔记")
 	}
 	res, err := a.vault.VerifyExperimentSeal(norm)
 	a.invalidateDocumentSealCache(norm)
@@ -4657,7 +4918,7 @@ func (a *app) runPaletteActionErrorToast(label string, err error) {
 type pendingNousInsertState struct {
 	Open        bool
 	RelPath     string
-	AsterML     string
+	Markdown    string
 	NextSource  string
 	DiffPreview string
 }
@@ -4713,7 +4974,7 @@ func (a *app) commitNousInsertSource(rel, next string) error {
 		return errors.New("当前实验记录已电子签章锁定（记录已锁定），只读状态下禁止 AI 插入")
 	}
 	if modeLab {
-		return fmt.Errorf("%w: 实验模式下禁止直接插入结构化 AsterML", tx.ErrModeLabShield)
+		return fmt.Errorf("%w: 实验模式下禁止直接插入结构化实验笔记", tx.ErrModeLabShield)
 	}
 	ld, err := a.docStore.Open(rel)
 	if err != nil {
@@ -4721,13 +4982,13 @@ func (a *app) commitNousInsertSource(rel, next string) error {
 	}
 	_, _ = ld.ReloadIfExternalChanged()
 	if _, pErr := asterdoc.Parse(next); pErr != nil {
-		return fmt.Errorf("AsterML 语法校验未通过：%w", pErr)
+		return fmt.Errorf("笔记语法校验未通过：%w", pErr)
 	}
 	if a.vault != nil {
 		_ = a.vault.RecordSnapshot(rel, ld.Source, false)
 	}
 	if err := ld.ApplyEdit(next); err != nil {
-		a.syncErr = fmt.Sprintf("插入 AsterML 失败：%v", err)
+		a.syncErr = fmt.Sprintf("插入实验笔记失败：%v", err)
 		return err
 	}
 	if err := ld.Flush(); err != nil {
@@ -4739,6 +5000,8 @@ func (a *app) commitNousInsertSource(rel, next string) error {
 	if a.vaultIndex != nil {
 		a.vaultIndex.UpsertSource(rel, ld.Source)
 	}
+	a.resetLiveDraftCachesForFile(rel)
+	a.syncOpenLiveViewsForFile(rel, ld)
 	a.lastCompanionKey = ""
 	a.refreshVaultTreeAndCalendar()
 	a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
@@ -4766,7 +5029,7 @@ func (a *app) insertNousAsterML(asterml string) error {
 		return errors.New("当前实验记录已电子签章锁定（记录已锁定），只读状态下禁止 AI 插入")
 	}
 	if modeLab {
-		return fmt.Errorf("%w: 实验模式下禁止直接插入结构化 AsterML", tx.ErrModeLabShield)
+		return fmt.Errorf("%w: 实验模式下禁止直接插入结构化实验笔记", tx.ErrModeLabShield)
 	}
 	ld, err := a.docStore.Open(rel)
 	if err != nil {
@@ -4775,7 +5038,7 @@ func (a *app) insertNousAsterML(asterml string) error {
 	_, _ = ld.ReloadIfExternalChanged()
 	next := appendAsterMLBlockToSource(ld.Source, block)
 	if _, pErr := asterdoc.Parse(next); pErr != nil {
-		return fmt.Errorf("AsterML 语法校验未通过：%w", pErr)
+		return fmt.Errorf("笔记语法校验未通过：%w", pErr)
 	}
 	diffPreview := tx.UnifiedDiff(ld.Source, next, rel)
 	if a.nousAlwaysAskEdit() {
@@ -4788,13 +5051,13 @@ func (a *app) insertNousAsterML(asterml string) error {
 		a.pendingNousInsert = &pendingNousInsertState{
 			Open:        true,
 			RelPath:     rel,
-			AsterML:     block,
+			Markdown:    block,
 			NextSource:  next,
 			DiffPreview: diffPreview,
 		}
-		a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已生成写入预览，请在确认弹窗中批准"})
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: shell.ErrInsertPendingApproval.Error()})
 		a.invalidateUI()
-		return nil
+		return shell.ErrInsertPendingApproval
 	}
 	return a.commitNousInsertSource(rel, next)
 }
@@ -4811,7 +5074,7 @@ func (a *app) confirmPendingNousInsert() error {
 		return err
 	}
 	_, _ = ld.ReloadIfExternalChanged()
-	next := appendAsterMLBlockToSource(ld.Source, req.AsterML)
+	next := appendAsterMLBlockToSource(ld.Source, req.Markdown)
 	err = a.commitNousInsertSource(req.RelPath, next)
 	if err != nil && a.shell != nil {
 		a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
@@ -4869,13 +5132,7 @@ func (a *app) applyNousCommittedOnUI(newSource string) {
 					a.vaultIndex.UpsertSource(rel, ld.Source)
 				}
 				a.resetLiveDraftCachesForFile(rel)
-				for key, v := range a.liveViews {
-					if strings.HasSuffix(key, "|"+rel) && v != nil {
-						v.Doc = ld.Parsed
-						v.SyncDocEngineSource(ld.Source)
-						v.Invalidate()
-					}
-				}
+				a.syncOpenLiveViewsForFile(rel, ld)
 				a.lastCompanionKey = ""
 				a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
 			}
@@ -4897,7 +5154,7 @@ func (a *app) refreshLiveDocViewsAfterExternalMutation(relHint string) {
 	activeRel := a.activeDocRelPath()
 	seen := map[string]bool{}
 	refreshOne := func(rel string) {
-		rel = strings.TrimSpace(rel)
+		rel = normalizeVaultRelPath(rel)
 		if rel == "" || seen[rel] {
 			return
 		}
@@ -4915,13 +5172,7 @@ func (a *app) refreshLiveDocViewsAfterExternalMutation(relHint string) {
 			a.vaultIndex.UpsertSource(rel, ld.Source)
 		}
 		a.resetLiveDraftCachesForFile(rel)
-		for key, v := range a.liveViews {
-			if strings.HasSuffix(key, "|"+rel) && v != nil {
-				v.Doc = ld.Parsed
-				v.SyncDocEngineSource(ld.Source)
-				v.Invalidate()
-			}
-		}
+		a.syncOpenLiveViewsForFile(rel, ld)
 		if rel == activeRel {
 			a.lastCompanionKey = ""
 			a.syncActiveDocCompanionState(rel, ld.Source, ld.Parsed)
@@ -4930,8 +5181,10 @@ func (a *app) refreshLiveDocViewsAfterExternalMutation(relHint string) {
 	refreshOne(relHint)
 	refreshOne(activeRel)
 	for key := range a.liveViews {
-		if idx := strings.IndexByte(key, '|'); idx >= 0 && idx+1 < len(key) {
-			refreshOne(key[idx+1:])
+		if rel, ok := extractRelPathFromPipeKey(key); ok {
+			refreshOne(rel)
+		} else {
+			refreshOne(key)
 		}
 	}
 }
@@ -4940,13 +5193,13 @@ func (a *app) refreshOtherOpenLiveViews(skipRel string) {
 	if a == nil || a.docStore == nil {
 		return
 	}
-	seen := map[string]bool{skipRel: true}
+	seen := map[string]bool{normalizeVaultRelPath(skipRel): true}
 	for key := range a.liveViews {
-		idx := strings.IndexByte(key, '|')
-		if idx < 0 || idx+1 >= len(key) {
-			continue
+		otherRel, ok := extractRelPathFromPipeKey(key)
+		if !ok {
+			otherRel = key
 		}
-		otherRel := key[idx+1:]
+		otherRel = normalizeVaultRelPath(otherRel)
 		if otherRel == "" || seen[otherRel] {
 			continue
 		}
@@ -4960,13 +5213,7 @@ func (a *app) refreshOtherOpenLiveViews(skipRel string) {
 				a.vaultIndex.UpsertSource(otherRel, ld.Source)
 			}
 			a.resetLiveDraftCachesForFile(otherRel)
-			for k2, v := range a.liveViews {
-				if strings.HasSuffix(k2, "|"+otherRel) && v != nil {
-					v.Doc = ld.Parsed
-					v.SyncDocEngineSource(ld.Source)
-					v.Invalidate()
-				}
-			}
+			a.syncOpenLiveViewsForFile(otherRel, ld)
 		}
 	}
 }
@@ -5006,7 +5253,7 @@ func (a *app) renderNousInsertApprovalDialog() {
 				previewBox.Children(func() {
 					preview := strings.TrimSpace(req.DiffPreview)
 					if preview == "" {
-						preview = req.AsterML
+						preview = req.Markdown
 					}
 					ui.Text(preview).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text))
 				})

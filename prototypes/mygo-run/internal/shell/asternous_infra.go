@@ -15,6 +15,7 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/tools"
 	"asterlab-mygo-prototype/internal/uikit/kit"
+	"asterlab-mygo-prototype/internal/vault"
 	"asterlab-mygo-prototype/modules/runs"
 
 	asternous "github.com/LLLin000/AsterNous"
@@ -228,7 +229,18 @@ func (s *Shell) BuildActivePageContext() asternous.ActivePageContext {
 	case TabChat:
 		return cloneActivePageContext(s.lastScientificPageCtx)
 	default:
-		// TabFile (Design editor vs Bench Run mode)
+		// TabFile: distinguish non-note polyglot assets (CSV/TSV/PDF/image read-only preview)
+		// from scientific note documents (.md) so stale .md outline/selection never leaks.
+		rel := strings.TrimSpace(tab.FilePath)
+		if rel != "" && !vault.IsNoteFileName(rel) {
+			ctx := asternous.ActivePageContext{
+				PageKind:     "file_preview",
+				PageTitle:    firstNonEmptyStr(tab.Title, filepath.Base(rel), "文件预览"),
+				SelectedURIs: []string{"vault://" + filepath.ToSlash(rel)},
+			}
+			return s.rememberScientificPageContext(ctx)
+		}
+		// Scientific note TabFile (Design editor vs Bench Run mode)
 		modeLab := tab.Mode == ModeLab
 		kind := "editor"
 		if modeLab {
@@ -241,7 +253,7 @@ func (s *Shell) BuildActivePageContext() asternous.ActivePageContext {
 			DocPath:   docPath,
 			ModeLab:   modeLab,
 		}
-		if rel := strings.TrimSpace(tab.FilePath); rel != "" {
+		if rel != "" {
 			ctx.SelectedURIs = []string{"vault://" + filepath.ToSlash(rel)}
 		}
 		for _, step := range s.OutlineSteps {
@@ -319,12 +331,20 @@ func nonEmptyStrs(items ...string) []string {
 	return out
 }
 
-func nousRefMatches(qLower string, fields ...string) bool {
-	if qLower == "" {
+func nousRefMatches(query string, fields ...string) bool {
+	q := strings.TrimSpace(query)
+	if q == "" {
 		return true
 	}
+	qLower := strings.ToLower(q)
 	for _, f := range fields {
+		if f == "" {
+			continue
+		}
 		if strings.Contains(strings.ToLower(f), qLower) {
+			return true
+		}
+		if _, ok := FuzzyMatch(f, q); ok {
 			return true
 		}
 	}
@@ -338,7 +358,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 		return nil
 	}
 	sc := strings.ToLower(strings.TrimSpace(scope))
-	qLower := strings.ToLower(strings.TrimSpace(query))
+	qTrim := strings.TrimSpace(query)
 
 	snap := s.ensureNousRefSnapshot()
 	snap.mu.Lock()
@@ -374,21 +394,25 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 		return false
 	}
 
-	// 1. vault / file -> vault://<relpath>
+	// 1. vault / file -> vault://<relpath> (notes + data/ CSV/PNG/PDF assets)
 	if include("vault", "file") {
 		var vaultCands []nousui.ReferenceCandidate
 		for _, f := range s.VaultFiles {
-			if f.IsTemplate || f.IsAsset {
+			if f.IsTemplate {
 				continue
 			}
 			rel := strings.TrimLeft(filepath.ToSlash(strings.TrimSpace(f.RelPath)), "/")
 			if rel == "" {
 				continue
 			}
-			title := firstNonEmptyStr(f.Title, f.Name, fileStem(rel))
+			fallbackName := fileStem(rel)
+			if f.IsAsset {
+				fallbackName = filepath.Base(rel)
+			}
+			title := firstNonEmptyStr(f.Title, f.Name, fallbackName)
 			sub := strings.Join(nonEmptyStrs(rel, f.Date), " · ")
 			uri := "vault://" + rel
-			if !nousRefMatches(qLower, title, rel, f.Folder, f.Date, uri) {
+			if !nousRefMatches(qTrim, title, rel, f.Folder, f.Date, uri) {
 				continue
 			}
 			vaultCands = append(vaultCands, nousui.ReferenceCandidate{
@@ -415,7 +439,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 				label := firstNonEmptyStr(it.Name, it.ID)
 				sub := strings.Join(nonEmptyStrs(it.Location, it.LabelCode, it.ExpiresOn), " · ")
 				uri := "pantry://item/" + it.ID
-				if !nousRefMatches(qLower, label, sub, it.ID, it.LabelCode, uri) {
+				if !nousRefMatches(qTrim, label, sub, it.ID, it.LabelCode, uri) {
 					continue
 				}
 				pantryCands = append(pantryCands, nousui.ReferenceCandidate{
@@ -436,7 +460,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 				label := firstNonEmptyStr(it.Name, it.ID)
 				sub := strings.Join(nonEmptyStrs(it.Location, it.CatalogNumber, it.LotNumber), " · ")
 				uri := "pantry://item/" + it.ID
-				if !nousRefMatches(qLower, label, sub, it.ID, uri) {
+				if !nousRefMatches(qTrim, label, sub, it.ID, uri) {
 					continue
 				}
 				pantryCands = append(pantryCands, nousui.ReferenceCandidate{
@@ -464,7 +488,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 			}
 			sub := strings.Join(nonEmptyStrs("冻存盒", box.ZoneKey, box.ShelfPos, box.Rack, dims), " · ")
 			uri := "pantry://box/" + box.ID
-			if !nousRefMatches(qLower, label, sub, box.ID, uri) {
+			if !nousRefMatches(qTrim, label, sub, box.ID, uri) {
 				continue
 			}
 			pantryCands = append(pantryCands, nousui.ReferenceCandidate{
@@ -488,7 +512,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 				label := firstNonEmptyStr(cg.CageCode, cg.Strain, cg.ID)
 				sub := formatVivariumCageSubtitle(cg)
 				uri := "vivarium://cage/" + cg.ID
-				if !nousRefMatches(qLower, label, sub, cg.ID, cg.Strain, cg.Genotype, cg.Room, uri) {
+				if !nousRefMatches(qTrim, label, sub, cg.ID, cg.Strain, cg.Genotype, cg.Room, uri) {
 					continue
 				}
 				vivCands = append(vivCands, nousui.ReferenceCandidate{
@@ -513,7 +537,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 				}
 				sub := strings.Join(nonEmptyStrs(cg.Strain, cg.Species, cnt, cg.Location), " · ")
 				uri := "vivarium://cage/" + cg.ID
-				if !nousRefMatches(qLower, label, sub, cg.ID, cg.Strain, cg.Location, uri) {
+				if !nousRefMatches(qTrim, label, sub, cg.ID, cg.Strain, cg.Location, uri) {
 					continue
 				}
 				vivCands = append(vivCands, nousui.ReferenceCandidate{
@@ -540,7 +564,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 			label := firstNonEmptyStr(ev.Title, ev.ID)
 			sub := strings.Join(nonEmptyStrs(ev.DateYMD, ev.Subtitle), " · ")
 			uri := "calendar://event/" + ev.ID
-			if !nousRefMatches(qLower, label, sub, ev.DateYMD, ev.ID, uri) {
+			if !nousRefMatches(qTrim, label, sub, ev.DateYMD, ev.ID, uri) {
 				continue
 			}
 			calCands = append(calCands, nousui.ReferenceCandidate{
@@ -575,7 +599,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 			}
 			sub := strings.Join(nonEmptyStrs(bucketZH, it.Meta.Experiment.Channel, capturedDate, id), " · ")
 			uri := "gallery://photo/" + id
-			if !nousRefMatches(qLower, label, sub, id, it.ExperimentPath, it.Meta.Experiment.ExperimentID, uri) {
+			if !nousRefMatches(qTrim, label, sub, id, it.ExperimentPath, it.Meta.Experiment.ExperimentID, uri) {
 				continue
 			}
 			galCands = append(galCands, nousui.ReferenceCandidate{
@@ -598,7 +622,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 		if tab := s.ActiveTab(); tab != nil && tab.Kind == TabFile && strings.TrimSpace(tab.Title) != "" {
 			activeTitle = tab.Title
 		}
-		if nousRefMatches(qLower, "run://active", "当前台面执行", activeTitle, "active", "执行") {
+		if nousRefMatches(qTrim, "run://active", "当前台面执行", activeTitle, "active", "执行") {
 			runCands = append(runCands, nousui.ReferenceCandidate{
 				Kind:     "run",
 				Label:    "当前台面执行",
@@ -617,7 +641,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 			label := firstNonEmptyStr(st.Title, id)
 			sub := strings.Join(nonEmptyStrs("步骤", st.Number, st.Meta), " · ")
 			uri := "run://active/step/" + id
-			if !nousRefMatches(qLower, label, sub, id, uri) {
+			if !nousRefMatches(qTrim, label, sub, id, uri) {
 				continue
 			}
 			runCands = append(runCands, nousui.ReferenceCandidate{
@@ -641,7 +665,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 					}
 					seenPlate[pid] = true
 					uri := "run://active/plate/" + pid
-					if !nousRefMatches(qLower, pid, "孔板", uri) {
+					if !nousRefMatches(qTrim, pid, "孔板", uri) {
 						continue
 					}
 					runCands = append(runCands, nousui.ReferenceCandidate{
@@ -658,7 +682,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 
 	// 7. krt -> krt://table
 	if include("krt") {
-		if nousRefMatches(qLower, "krt://table", "关键资源表", "krt", "star methods", "资源") {
+		if nousRefMatches(qTrim, "krt://table", "关键资源表", "krt", "star methods", "资源") {
 			appendCapped([]nousui.ReferenceCandidate{{
 				Kind:     "krt",
 				Label:    "关键资源表 (KRT)",
@@ -696,10 +720,10 @@ func (s *Shell) onNousAttachForStore(store *nousui.ChatStore) {
 			DefaultPath: startDir,
 			Multiple:    true,
 			Filters: []mygo.FileFilter{
-				{Name: "科研附件 (图像/表格/文档/PDF)", Extensions: []string{"png", "jpg", "jpeg", "webp", "gif", "svg", "csv", "tsv", "asterml", "md", "txt", "pdf"}},
+				{Name: "科研附件 (图像/表格/文档/PDF)", Extensions: []string{"png", "jpg", "jpeg", "webp", "gif", "svg", "csv", "tsv", "md", "txt", "pdf"}},
 				{Name: "实验图像", Extensions: []string{"png", "jpg", "jpeg", "webp", "gif", "svg"}},
 				{Name: "数据表", Extensions: []string{"csv", "tsv"}},
-				{Name: "文档与 PDF", Extensions: []string{"asterml", "md", "txt", "pdf"}},
+				{Name: "文档与 PDF", Extensions: []string{"md", "txt", "pdf"}},
 			},
 		})
 	}
@@ -802,14 +826,31 @@ func (s *Shell) renderWorkspaceChatTab(tok theme.Tokens, tab WorkspaceTab) {
 		ms = mgr.GetSession(sid)
 		if ms == nil {
 			ms = mgr.OpenOrActivateSession(sid)
+		} else if strings.TrimSpace(mgr.ActiveID.Peek()) != sid {
+			// Sync manager active session when this TabChat is focused (async to stay reactivity-safe).
+			if activeTab := s.ActiveTab(); activeTab != nil && activeTab.ID == tab.ID {
+				targetSID := sid
+				s.postNousUI(func() {
+					if cur := s.ActiveTab(); cur != nil && cur.Kind == TabChat && strings.TrimSpace(cur.SessionID) == targetSID {
+						if strings.TrimSpace(mgr.ActiveID.Peek()) != targetSID {
+							mgr.OpenOrActivateSession(targetSID)
+						}
+					}
+				})
+			}
 		}
 	}
 	var store *nousui.ChatStore
 	if ms != nil && ms.Store != nil {
 		store = ms.Store
 		store.HideSessionHeader = true
+		store.OnOpenSettings = s.openNousSettings
+		store.ScrollOffset = ms.ScrollOffset
 	} else {
 		store = s.ensureNousStore()
+		if store != nil {
+			store.OnOpenSettings = s.openNousSettings
+		}
 	}
 	inSettings := s.ensureNousDockedSettings()
 
@@ -867,7 +908,7 @@ func (s *Shell) renderWorkspaceChatTab(tok theme.Tokens, tab WorkspaceTab) {
 		components.HairlineDivider()
 		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 			ui.Show(inSettings, func() {
-				nousui.RenderSettings(store, true, s.saveNousSettings)
+				nousui.RenderSettings(store, true, s.nousSaveSettingsForStore(store))
 			}, func() {
 				nousui.RenderChat(store, s.nousChatCallbacksForSession(ms, false))
 			})

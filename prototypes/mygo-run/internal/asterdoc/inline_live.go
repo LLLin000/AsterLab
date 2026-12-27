@@ -1225,7 +1225,7 @@ func UpsertStepCyclicTimerInSource(source string, doc *Document, stepID string, 
 }
 
 // ApplyStepCyclicTimer applies a preset to stepID, updates in-memory timer state,
-// and persists a real `timer` module into `.asterml` source via OnChange/OnUpdateModule.
+// and persists a real `timer` module into `.md` source via OnChange/OnUpdateModule.
 func (v *View) ApplyStepCyclicTimer(stepID, preset string, now time.Time) (string, error) {
 	if v == nil || v.Doc == nil {
 		return "", fmt.Errorf("document not loaded")
@@ -1683,6 +1683,14 @@ func (v *View) renderStepDayOffsetPopover(tok theme.Tokens, sn *StepNode) {
 	if sn.DayOffset != nil && *sn.DayOffset >= 0 {
 		curDay = *sn.DayOffset
 	}
+	if v.stepDayPopErr == nil {
+		v.stepDayPopErr = map[string]string{}
+	}
+	closeDayPop := func() {
+		delete(v.stepDayPopErr, sn.ID)
+		v.openDayOffsetStepID = ""
+		v.invalidate()
+	}
 	applyDay := func(nextDay int, nextTime string) {
 		if nextDay < 0 {
 			nextDay = 0
@@ -1691,8 +1699,12 @@ func (v *View) renderStepDayOffsetPopover(tok theme.Tokens, sn *StepNode) {
 		*dayBuf = strconv.Itoa(d)
 		nextSrc, err := UpdateStepDayOffsetInSource(v.Doc.Source, sn.ID, &d, nextTime)
 		if err != nil {
+			v.stepDayPopErr[sn.ID] = "更新天次/时间失败，请检查输入格式"
+			v.invalidate()
 			return
 		}
+		delete(v.stepDayPopErr, sn.ID)
+		v.openDayOffsetStepID = ""
 		if v.OnChange != nil {
 			v.OnChange(nextSrc)
 		}
@@ -1704,6 +1716,7 @@ func (v *View) renderStepDayOffsetPopover(tok theme.Tokens, sn *StepNode) {
 		}
 		*dayBuf = ""
 		*buf = ""
+		delete(v.stepDayPopErr, sn.ID)
 		nextSrc, err := UpdateStepTagAttrsInSource(v.Doc.Source, sn.ID, StepTagAttrPatch{
 			SetDay:  true,
 			Day:     nil,
@@ -1713,6 +1726,8 @@ func (v *View) renderStepDayOffsetPopover(tok theme.Tokens, sn *StepNode) {
 			At:      "",
 		})
 		if err != nil {
+			v.stepDayPopErr[sn.ID] = "清除排期失败"
+			v.invalidate()
 			return
 		}
 		if v.OnChange != nil {
@@ -1725,19 +1740,38 @@ func (v *View) renderStepDayOffsetPopover(tok theme.Tokens, sn *StepNode) {
 		targetDay := curDay
 		rawD := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(strings.ToUpper(*dayBuf), "D"), "+"))
 		if rawD != "" {
-			if parsed, err := strconv.Atoi(rawD); err == nil && parsed >= 0 {
-				targetDay = parsed
+			parsed, err := strconv.Atoi(rawD)
+			if err != nil || parsed < 0 {
+				v.stepDayPopErr[sn.ID] = "请输入有效天次（如 D0、D3、7）"
+				v.invalidate()
+				return
 			}
+			targetDay = parsed
 		}
-		applyDay(targetDay, *buf)
+		rawT := strings.TrimSpace(*buf)
+		if rawT != "" {
+			hStr, mStr, hasColon := strings.Cut(rawT, ":")
+			h, errH := strconv.Atoi(strings.TrimSpace(hStr))
+			m, errM := strconv.Atoi(strings.TrimSpace(mStr))
+			if !hasColon || errH != nil || errM != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+				v.stepDayPopErr[sn.ID] = "请输入有效时间（如 09:30、14:00）"
+				v.invalidate()
+				return
+			}
+			rawT = fmt.Sprintf("%02d:%02d", h, m)
+			*buf = rawT
+		}
+		applyDay(targetDay, rawT)
 	}
 
+	ui.Shortcut(0, ui.KeyEscape, closeDayPop)
 	dayPop := ui.Column().Key("step-day-popover:"+sn.ID).Style(
 		style.Width(style.Fill),
 		style.Padding(float32(tok.Spacing12)),
 		style.Radius(float32(tok.PanelRadius)),
 		style.Gap(float32(tok.Spacing8)),
 	)
+	dayPop.OnShortcut(0, ui.KeyEscape, closeDayPop)
 	theme.ApplyPanelGlass(dayPop, tok, 0.35)
 	theme.ApplyTopLitBorder(dayPop, tok, 1)
 	dayPop.Children(func() {
@@ -1750,6 +1784,13 @@ func (v *View) renderStepDayOffsetPopover(tok theme.Tokens, sn *StepNode) {
 					tbD := components.TextBox(dSig, components.TextBoxOptions{Placeholder: "天次 D0"})
 					tbD.Style(style.Width(style.Fill))
 					tbD.OnSubmit(applyCustomDayAndTime)
+					tbD.OnTextKey(func(k ui.TextKey) bool {
+						if k.Key == ui.KeyEscape {
+							closeDayPop()
+							return true
+						}
+						return false
+					})
 				})
 			}
 			ui.Box().Style(style.Width(float32(tok.Spacing48)*1.5)).Children(func() {
@@ -1757,6 +1798,13 @@ func (v *View) renderStepDayOffsetPopover(tok theme.Tokens, sn *StepNode) {
 				tb := components.TextBox(timeSig, components.TextBoxOptions{Placeholder: "14:00"})
 				tb.Style(style.Width(style.Fill))
 				tb.OnSubmit(applyCustomDayAndTime)
+				tb.OnTextKey(func(k ui.TextKey) bool {
+					if k.Key == ui.KeyEscape {
+						closeDayPop()
+						return true
+					}
+					return false
+				})
 			})
 			applyBtn := components.Button("应用", components.ButtonGhost).Key("step-day-apply:"+sn.ID)
 			applyBtn.OnClick(applyCustomDayAndTime)
@@ -1764,7 +1812,11 @@ func (v *View) renderStepDayOffsetPopover(tok theme.Tokens, sn *StepNode) {
 				clrBtn := components.Button("清除", components.ButtonGhost).Key("step-day-clear:"+sn.ID)
 				clrBtn.OnClick(clearSchedule)
 			}
+			compactIconButton(lucide.X(), "关闭", components.ButtonGhost).Key("step-day-close:" + sn.ID).OnClick(closeDayPop)
 		})
+		if errMsg := strings.TrimSpace(v.stepDayPopErr[sn.ID]); errMsg != "" {
+			ui.Text(errMsg).Key("step-day-err:" + sn.ID).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText))
+		}
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			presetDays := []struct {
 				label string
@@ -1822,6 +1874,9 @@ func (v *View) renderStepDurModePopover(tok theme.Tokens, sn *StepNode) {
 	if v.stepDurCustomBuf == nil {
 		v.stepDurCustomBuf = map[string]*string{}
 	}
+	if v.stepDurPopErr == nil {
+		v.stepDurPopErr = map[string]string{}
+	}
 	durBuf, ok := v.stepDurCustomBuf[sn.ID]
 	if !ok || durBuf == nil {
 		initDur := sn.Duration
@@ -1832,10 +1887,22 @@ func (v *View) renderStepDurModePopover(tok theme.Tokens, sn *StepNode) {
 		v.stepDurCustomBuf[sn.ID] = durBuf
 	}
 
-	applyPatch := func(patch StepTagAttrPatch) {
+	closeDurPop := func() {
+		delete(v.stepDurPopErr, sn.ID)
+		v.openStepDurModeID = ""
+		v.invalidate()
+	}
+
+	applyPatch := func(patch StepTagAttrPatch, autoClose bool) {
 		nextSrc, err := UpdateStepTagAttrsInSource(v.Doc.Source, sn.ID, patch)
 		if err != nil {
+			v.stepDurPopErr[sn.ID] = "更新时长/模式失败，请检查输入格式"
+			v.invalidate()
 			return
+		}
+		delete(v.stepDurPopErr, sn.ID)
+		if autoClose {
+			v.openStepDurModeID = ""
 		}
 		if v.OnChange != nil {
 			v.OnChange(nextSrc)
@@ -1843,12 +1910,26 @@ func (v *View) renderStepDurModePopover(tok theme.Tokens, sn *StepNode) {
 		v.invalidate()
 	}
 
+	applyCustomDuration := func() {
+		rawDur := strings.TrimSpace(*durBuf)
+		if rawDur != "" {
+			if parsed, okP := ParseDurationString(rawDur); !okP || parsed <= 0 {
+				v.stepDurPopErr[sn.ID] = "请输入有效时长（如 30m、1.5h、2d）"
+				v.invalidate()
+				return
+			}
+		}
+		applyPatch(StepTagAttrPatch{SetDuration: true, Duration: rawDur}, true)
+	}
+
+	ui.Shortcut(0, ui.KeyEscape, closeDurPop)
 	durPop := ui.Column().Key("step-dur-popover:"+sn.ID).Style(
 		style.Width(style.Fill),
 		style.Padding(float32(tok.Spacing12)),
 		style.Radius(float32(tok.PanelRadius)),
 		style.Gap(float32(tok.Spacing8)),
 	)
+	durPop.OnShortcut(0, ui.KeyEscape, closeDurPop)
 	theme.ApplyPanelGlass(durPop, tok, 0.35)
 	theme.ApplyTopLitBorder(durPop, tok, 1)
 	durPop.Children(func() {
@@ -1881,9 +1962,10 @@ func (v *View) renderStepDurModePopover(tok theme.Tokens, sn *StepNode) {
 					ui.Text(mOpt.label).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(fg), style.SingleLine(true))
 				})
 				mBtn.OnClick(func() {
-					applyPatch(StepTagAttrPatch{SetMode: true, Mode: mOpt.mode})
+					applyPatch(StepTagAttrPatch{SetMode: true, Mode: mOpt.mode}, false)
 				})
 			}
+			compactIconButton(lucide.X(), "关闭", components.ButtonGhost).Key("step-dur-close:" + sn.ID).OnClick(closeDurPop)
 		})
 
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -1925,7 +2007,7 @@ func (v *View) renderStepDurModePopover(tok theme.Tokens, sn *StepNode) {
 						patch.SetMode = true
 						patch.Mode = pr.mode
 					}
-					applyPatch(patch)
+					applyPatch(patch, true)
 				})
 			}
 		})
@@ -1935,13 +2017,16 @@ func (v *View) renderStepDurModePopover(tok theme.Tokens, sn *StepNode) {
 				durSig := stringSignalFromPtr(v, "step-dur-custom:"+sn.ID, durBuf)
 				tb := components.TextBox(durSig, components.TextBoxOptions{Placeholder: "自定义时长，如 45m / 1.5h"})
 				tb.Style(style.Width(style.Fill))
-				tb.OnSubmit(func() {
-					applyPatch(StepTagAttrPatch{SetDuration: true, Duration: strings.TrimSpace(*durBuf)})
+				tb.OnSubmit(applyCustomDuration)
+				tb.OnTextKey(func(k ui.TextKey) bool {
+					if k.Key == ui.KeyEscape {
+						closeDurPop()
+						return true
+					}
+					return false
 				})
 			})
-			components.Button("应用", components.ButtonGhost).Key("step-dur-apply:"+sn.ID).OnClick(func() {
-				applyPatch(StepTagAttrPatch{SetDuration: true, Duration: strings.TrimSpace(*durBuf)})
-			})
+			components.Button("应用", components.ButtonGhost).Key("step-dur-apply:"+sn.ID).OnClick(applyCustomDuration)
 			if stepHasExplicitDurOrMode(sn) {
 				components.Button("清除", components.ButtonGhost).Key("step-dur-clear:"+sn.ID).OnClick(func() {
 					*durBuf = ""
@@ -1950,12 +2035,13 @@ func (v *View) renderStepDurModePopover(tok theme.Tokens, sn *StepNode) {
 						Duration:    "",
 						SetMode:     true,
 						Mode:        ActionUnspecified,
-					})
-					v.openStepDurModeID = ""
-					v.invalidate()
+					}, true)
 				})
 			}
 		})
+		if errMsg := strings.TrimSpace(v.stepDurPopErr[sn.ID]); errMsg != "" {
+			ui.Text(errMsg).Key("step-dur-err:" + sn.ID).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText))
+		}
 	})
 }
 

@@ -21,11 +21,11 @@ func TestShardedDeviceAuditLogsAndVerifyAll(t *testing.T) {
 	}
 
 	// Two independent devices appending concurrently to separate shards.
-	evA1, err := v.AppendDeviceAuditEvent("win-lab/01", "alice", "created", "exp1.asterml", map[string]any{"v": 1})
+	evA1, err := v.AppendDeviceAuditEvent("win-lab/01", "alice", "created", "exp1.md", map[string]any{"v": 1})
 	if err != nil {
 		t.Fatalf("AppendDeviceAuditEvent win-lab #1: %v", err)
 	}
-	evA2, err := v.AppendDeviceAuditEvent("win-lab/01", "alice", "sealed", "exp1.asterml", nil)
+	evA2, err := v.AppendDeviceAuditEvent("win-lab/01", "alice", "sealed", "exp1.md", nil)
 	if err != nil {
 		t.Fatalf("AppendDeviceAuditEvent win-lab #2: %v", err)
 	}
@@ -33,7 +33,7 @@ func TestShardedDeviceAuditLogsAndVerifyAll(t *testing.T) {
 		t.Fatalf("unexpected shard A chain: ev1=%+v ev2=%+v", evA1, evA2)
 	}
 
-	evB1, err := v.AppendDeviceAuditEvent("mac-book", "bob", "created", "exp2.asterml", nil)
+	evB1, err := v.AppendDeviceAuditEvent("mac-book", "bob", "created", "exp2.md", nil)
 	if err != nil {
 		t.Fatalf("AppendDeviceAuditEvent mac-book #1: %v", err)
 	}

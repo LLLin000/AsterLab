@@ -268,7 +268,7 @@ func TestNutstoreAutoThrottleAndRetryAfterBackoff(t *testing.T) {
 
 	ctx := context.Background()
 	payload := []byte("CCK-8 assay data payload")
-	if err := client.Put(ctx, "exp/cck8.asterml", payload, "text/markdown"); err != nil {
+	if err := client.Put(ctx, "exp/cck8.md", payload, "text/markdown"); err != nil {
 		t.Fatalf("Put after 503/429 backoff failed: %v", err)
 	}
 
@@ -283,18 +283,18 @@ func TestNutstoreAutoThrottleAndRetryAfterBackoff(t *testing.T) {
 	}
 
 	// Verify GET with SHA-256 verification, MOVE, PROPFIND, and DELETE.
-	got, err := client.GetVerified(ctx, "exp/cck8.asterml", SHA256Bytes(payload))
+	got, err := client.GetVerified(ctx, "exp/cck8.md", SHA256Bytes(payload))
 	if err != nil || !bytes.Equal(got, payload) {
 		t.Fatalf("GetVerified mismatch: err=%v len=%d", err, len(got))
 	}
-	if err := client.Move(ctx, "exp/cck8.asterml", "exp/cck8-moved.asterml", false); err != nil {
+	if err := client.Move(ctx, "exp/cck8.md", "exp/cck8-moved.md", false); err != nil {
 		t.Fatalf("Move failed: %v", err)
 	}
 	resList, err := client.Propfind(ctx, "exp", "1")
 	if err != nil || len(resList) < 2 {
 		t.Fatalf("Propfind failed: err=%v list=%+v", err, resList)
 	}
-	if err := client.Delete(ctx, "exp/cck8-moved.asterml"); err != nil {
+	if err := client.Delete(ctx, "exp/cck8-moved.md"); err != nil {
 		t.Fatalf("Delete failed: %v", err)
 	}
 
@@ -305,7 +305,7 @@ func TestNutstoreAutoThrottleAndRetryAfterBackoff(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			_ = client.Put(ctx, fmt.Sprintf("batch/f-%d.asterml", idx), []byte("x"), "text/plain")
+			_ = client.Put(ctx, fmt.Sprintf("batch/f-%d.md", idx), []byte("x"), "text/plain")
 		}(i)
 	}
 	wg.Wait()
@@ -321,7 +321,7 @@ func TestManifestSync50UnchangedFilesUsesAtMostTwoHTTPRequests(t *testing.T) {
 
 	vaultA := t.TempDir()
 	for i := 0; i < 50; i++ {
-		p := filepath.Join(vaultA, "2026", fmt.Sprintf("exp-%02d.asterml", i))
+		p := filepath.Join(vaultA, "2026", fmt.Sprintf("exp-%02d.md", i))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -366,7 +366,7 @@ func TestManifestSync50UnchangedFilesUsesAtMostTwoHTTPRequests(t *testing.T) {
 	// Also verify a fresh device that already has the same 50 files adopts them in <= 2 requests.
 	vaultB := t.TempDir()
 	for i := 0; i < 50; i++ {
-		p := filepath.Join(vaultB, "2026", fmt.Sprintf("exp-%02d.asterml", i))
+		p := filepath.Join(vaultB, "2026", fmt.Sprintf("exp-%02d.md", i))
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)
 		_ = os.WriteFile(p, []byte(fmt.Sprintf("---\ntitle: Exp %02d\n---\n# Exp %02d\n", i, i)), 0o644)
 	}
@@ -524,7 +524,7 @@ func TestAsterMLConflictCopyPreservationAndPantryAppendMerge(t *testing.T) {
 
 	vaultA := t.TempDir()
 	vaultB := t.TempDir()
-	expRel := "2026/qpcr.asterml"
+	expRel := "2026/qpcr.md"
 	_ = os.MkdirAll(filepath.Join(vaultA, "2026"), 0o755)
 	_ = os.MkdirAll(filepath.Join(vaultA, ".asterlab"), 0o755)
 
@@ -553,7 +553,7 @@ func TestAsterMLConflictCopyPreservationAndPantryAppendMerge(t *testing.T) {
 	}
 
 	// Concurrent edits on both devices:
-	// Device A edits qpcr.asterml and appends tx-a-1 + tx-shared to pantry.jsonl, then pushes.
+	// Device A edits qpcr.md and appends tx-a-1 + tx-shared to pantry.jsonl, then pushes.
 	expA := "---\ntitle: qPCR\n---\n# Edited on Lab PC\n"
 	pantryA := initialPantry +
 		`{"type":"tx","tx_id":"tx-shared","id":"r-1","delta":-5,"timestamp":"2026-11-26T09:10:00Z"}` + "\n" +
@@ -564,7 +564,7 @@ func TestAsterMLConflictCopyPreservationAndPantryAppendMerge(t *testing.T) {
 		t.Fatalf("A concurrent push: %v", err)
 	}
 
-	// Device B concurrently edits qpcr.asterml AND appends tx-b-1 + duplicate tx-shared to pantry.jsonl.
+	// Device B concurrently edits qpcr.md AND appends tx-b-1 + duplicate tx-shared to pantry.jsonl.
 	expB := "---\ntitle: qPCR\n---\n# Edited on Bench iPhone\n"
 	pantryB := initialPantry +
 		`{"type":"tx","tx_id":"tx-shared","id":"r-1","delta":-5,"timestamp":"2026-11-26T09:10:00Z"}` + "\n" +
@@ -577,16 +577,16 @@ func TestAsterMLConflictCopyPreservationAndPantryAppendMerge(t *testing.T) {
 		t.Fatalf("B concurrent sync failed: %v", err)
 	}
 
-	// 1. Verify .asterml local edit preserved AND conflict copy created + ConflictEntry emitted.
+	// 1. Verify .md local edit preserved AND conflict copy created + ConflictEntry emitted.
 	gotLocalB, _ := os.ReadFile(filepath.Join(vaultB, filepath.FromSlash(expRel)))
 	if string(gotLocalB) != expB {
-		t.Fatalf("local .asterml was overwritten! got %q want %q", string(gotLocalB), expB)
+		t.Fatalf("local .md was overwritten! got %q want %q", string(gotLocalB), expB)
 	}
 	if len(repB.Conflicts) != 1 {
 		t.Fatalf("expected 1 ConflictEntry, got %+v", repB.Conflicts)
 	}
 	ce := repB.Conflicts[0]
-	wantConflictPath := "2026/qpcr.sync-conflict-win-lab-20261126-093000.asterml"
+	wantConflictPath := "2026/qpcr.sync-conflict-win-lab-20261126-093000.md"
 	if ce.RelPath != expRel || ce.ConflictCopyPath != wantConflictPath {
 		t.Fatalf("unexpected ConflictEntry: %+v", ce)
 	}
@@ -643,23 +643,23 @@ func TestAsterMLConflictCopyPreservationAndPantryAppendMerge(t *testing.T) {
 
 func TestCrossPlatformPathNormalizationAndCaseCollisions(t *testing.T) {
 	// NFD -> NFC normalization (e + combining acute accent -> single NFC codepoint)
-	nfd := "2026/e\u0301tude.asterml"
+	nfd := "2026/e\u0301tude.md"
 	nfc, err := NormalizeVaultPath(nfd)
 	if err != nil {
 		t.Fatalf("NormalizeVaultPath NFD failed: %v", err)
 	}
-	if nfc != "2026/\u00e9tude.asterml" {
+	if nfc != "2026/\u00e9tude.md" {
 		t.Fatalf("expected NFC path, got %q (% x)", nfc, nfc)
 	}
 
 	invalidCases := []string{
 		"",
-		"../escape.asterml",
-		"folder/CON.asterml",
-		"folder/bad<name>.asterml",
+		"../escape.md",
+		"folder/CON.md",
+		"folder/bad<name>.md",
 		"folder/trailing.",
 		"folder/trailing ",
-		`C:\abs\path.asterml`,
+		`C:\abs\path.md`,
 	}
 	for _, bad := range invalidCases {
 		if _, err := NormalizeVaultPath(bad); err == nil {
@@ -667,8 +667,8 @@ func TestCrossPlatformPathNormalizationAndCaseCollisions(t *testing.T) {
 		}
 	}
 
-	cols := CheckCaseCollisions([]string{"Exp/Plate.asterml", "exp/plate.asterml", "other.asterml"})
-	if len(cols) != 1 || cols[0].LowerPath != "exp/plate.asterml" || len(cols[0].Paths) != 2 {
+	cols := CheckCaseCollisions([]string{"Exp/Plate.md", "exp/plate.md", "other.md"})
+	if len(cols) != 1 || cols[0].LowerPath != "exp/plate.md" || len(cols[0].Paths) != 2 {
 		t.Fatalf("expected 1 case collision, got %+v", cols)
 	}
 }
@@ -744,7 +744,7 @@ func TestSyncManifestCAS412ThreeWayMerge(t *testing.T) {
 
 	vaultA := t.TempDir()
 	vaultB := t.TempDir()
-	if err := os.WriteFile(filepath.Join(vaultA, "base.asterml"), []byte("# Base\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultA, "base.md"), []byte("# Base\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -767,8 +767,8 @@ func TestSyncManifestCAS412ThreeWayMerge(t *testing.T) {
 		RemoteStore: cBBase,
 		onPutIfMatch: func(ctx context.Context, relPath string, data []byte, contentType, ifMatchETag string) (string, error, bool) {
 			if relPath == ManifestRelPath && bIntercepted.CompareAndSwap(false, true) {
-				// Simulate Device A sneaking in an edit to fileX.asterml while Device B was preparing its manifest commit!
-				_ = os.WriteFile(filepath.Join(vaultA, "fileX.asterml"), []byte("# Concurrent A File\n"), 0o644)
+				// Simulate Device A sneaking in an edit to fileX.md while Device B was preparing its manifest commit!
+				_ = os.WriteFile(filepath.Join(vaultA, "fileX.md"), []byte("# Concurrent A File\n"), 0o644)
 				if _, aErr := engA.Sync(ctx); aErr != nil {
 					t.Errorf("concurrent A sync inside CAS hook: %v", aErr)
 				}
@@ -784,8 +784,8 @@ func TestSyncManifestCAS412ThreeWayMerge(t *testing.T) {
 	}
 	bIntercepted.Store(false)
 
-	// Device B creates non-overlapping fileY.asterml and hits HTTP 412 CAS race on first manifest PUT.
-	if err := os.WriteFile(filepath.Join(vaultB, "fileY.asterml"), []byte("# Concurrent B File\n"), 0o644); err != nil {
+	// Device B creates non-overlapping fileY.md and hits HTTP 412 CAS race on first manifest PUT.
+	if err := os.WriteFile(filepath.Join(vaultB, "fileY.md"), []byte("# Concurrent B File\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	repB, err := engB.Sync(context.Background())
@@ -796,7 +796,7 @@ func TestSyncManifestCAS412ThreeWayMerge(t *testing.T) {
 		t.Fatalf("expected 412 CAS intercept & retry commit, intercepted=%v rep=%+v", bIntercepted.Load(), repB)
 	}
 
-	// Now Device A syncs again -> both fileX.asterml and fileY.asterml MUST survive!
+	// Now Device A syncs again -> both fileX.md and fileY.md MUST survive!
 	if _, err := engA.Sync(context.Background()); err != nil {
 		t.Fatalf("follow-up A sync: %v", err)
 	}
@@ -804,10 +804,10 @@ func TestSyncManifestCAS412ThreeWayMerge(t *testing.T) {
 		t.Fatalf("follow-up B sync: %v", err)
 	}
 	for _, root := range []string{vaultA, vaultB} {
-		if _, err := os.Stat(filepath.Join(root, "fileX.asterml")); err != nil {
+		if _, err := os.Stat(filepath.Join(root, "fileX.md")); err != nil {
 			t.Fatalf("missing fileX in %s after 3-way merge: %v", root, err)
 		}
-		if _, err := os.Stat(filepath.Join(root, "fileY.asterml")); err != nil {
+		if _, err := os.Stat(filepath.Join(root, "fileY.md")); err != nil {
 			t.Fatalf("missing fileY in %s after 3-way merge: %v", root, err)
 		}
 	}
@@ -819,7 +819,7 @@ func TestSyncIncrementalStateCheckpoint(t *testing.T) {
 	defer ts.Close()
 
 	vaultA := t.TempDir()
-	for _, name := range []string{"01-first.asterml", "02-second.asterml"} {
+	for _, name := range []string{"01-first.md", "02-second.md"} {
 		if err := os.WriteFile(filepath.Join(vaultA, name), []byte("# "+name+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -830,7 +830,7 @@ func TestSyncIncrementalStateCheckpoint(t *testing.T) {
 	client := &faultRemoteStore{
 		RemoteStore: baseClient,
 		onPut: func(ctx context.Context, relPath string, data []byte, contentType string) (error, bool) {
-			if relPath == "02-second.asterml" && failSecond.Load() {
+			if relPath == "02-second.md" && failSecond.Load() {
 				return errors.New("injected mid-sync failure"), true
 			}
 			return nil, false
@@ -839,26 +839,26 @@ func TestSyncIncrementalStateCheckpoint(t *testing.T) {
 
 	eng, _ := NewEngine(vaultA, client, DefaultDesktopDownloadPolicy(), "dev-ckpt")
 	if _, err := eng.Sync(context.Background()); err == nil {
-		t.Fatalf("expected mid-sync error on 02-second.asterml")
+		t.Fatalf("expected mid-sync error on 02-second.md")
 	}
-	// Checkpoint MUST have saved 01-first.asterml into LocalSyncState despite failure on file 2!
+	// Checkpoint MUST have saved 01-first.md into LocalSyncState despite failure on file 2!
 	st, err := LoadLocalSyncState(vaultA, "dev-ckpt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := st.Files["01-first.asterml"]; !ok {
-		t.Fatalf("expected 01-first.asterml checkpointed in LocalSyncState, got %+v", st.Files)
+	if _, ok := st.Files["01-first.md"]; !ok {
+		t.Fatalf("expected 01-first.md checkpointed in LocalSyncState, got %+v", st.Files)
 	}
 
-	// On retry after network recovers, 01-first.asterml should NOT be re-uploaded!
+	// On retry after network recovers, 01-first.md should NOT be re-uploaded!
 	failSecond.Store(false)
 	rep2, err := eng.Sync(context.Background())
 	if err != nil {
 		t.Fatalf("recovery sync failed: %v", err)
 	}
 	for _, up := range rep2.UploadedFiles {
-		if up == "01-first.asterml" {
-			t.Fatalf("expected checkpointed 01-first.asterml NOT to re-upload, uploaded=%v", rep2.UploadedFiles)
+		if up == "01-first.md" {
+			t.Fatalf("expected checkpointed 01-first.md NOT to re-upload, uploaded=%v", rep2.UploadedFiles)
 		}
 	}
 }
@@ -990,7 +990,7 @@ func TestOneDriveStoreEndToEndAndAuthRefresh(t *testing.T) {
 
 	vaultA := t.TempDir()
 	vaultB := t.TempDir()
-	_ = os.WriteFile(filepath.Join(vaultA, "od_exp.asterml"), []byte("# OneDrive Sync OK\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(vaultA, "od_exp.md"), []byte("# OneDrive Sync OK\n"), 0o644)
 
 	engA, _ := NewEngine(vaultA, storeA, DefaultDesktopDownloadPolicy(), "od-a")
 	if _, err := engA.Sync(context.Background()); err != nil {
@@ -1008,13 +1008,13 @@ func TestOneDriveStoreEndToEndAndAuthRefresh(t *testing.T) {
 	if _, err := engB.Sync(context.Background()); err != nil {
 		t.Fatalf("OneDrive B sync failed: %v", err)
 	}
-	got, err := os.ReadFile(filepath.Join(vaultB, "od_exp.asterml"))
+	got, err := os.ReadFile(filepath.Join(vaultB, "od_exp.md"))
 	if err != nil || string(got) != "# OneDrive Sync OK\n" {
 		t.Fatalf("expected synced file in OneDrive B, err=%v got=%q", err, string(got))
 	}
 
 	// Verify If-Match 412 rejection works on stale ETag
-	if _, err := storeA.PutIfMatch(context.Background(), "od_exp.asterml", []byte("stale"), "text/plain", `"wrong-etag"`); !errors.Is(err, ErrPreconditionFailed) {
+	if _, err := storeA.PutIfMatch(context.Background(), "od_exp.md", []byte("stale"), "text/plain", `"wrong-etag"`); !errors.Is(err, ErrPreconditionFailed) {
 		t.Fatalf("expected ErrPreconditionFailed on stale If-Match, got %v", err)
 	}
 }
@@ -1221,7 +1221,7 @@ func TestGoogleDriveStoreEndToEndAndAuthRefresh(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(vaultA, "2026"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.WriteFile(filepath.Join(vaultA, "2026", "gd_exp.asterml"), []byte("# Google Drive Nested OK\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(vaultA, "2026", "gd_exp.md"), []byte("# Google Drive Nested OK\n"), 0o644)
 
 	engA, _ := NewEngine(vaultA, storeA, DefaultDesktopDownloadPolicy(), "gd-a")
 	if _, err := engA.Sync(context.Background()); err != nil {
@@ -1239,7 +1239,7 @@ func TestGoogleDriveStoreEndToEndAndAuthRefresh(t *testing.T) {
 	if _, err := engB.Sync(context.Background()); err != nil {
 		t.Fatalf("GoogleDrive B sync failed: %v", err)
 	}
-	got, err := os.ReadFile(filepath.Join(vaultB, "2026", "gd_exp.asterml"))
+	got, err := os.ReadFile(filepath.Join(vaultB, "2026", "gd_exp.md"))
 	if err != nil || string(got) != "# Google Drive Nested OK\n" {
 		t.Fatalf("expected nested file synced via Google Drive B, err=%v got=%q", err, string(got))
 	}
@@ -1252,7 +1252,7 @@ func TestPinnedPlanSnapshotSyncsAcrossDevicesWhileHistoryStaysLocal(t *testing.T
 
 	vaultA := t.TempDir()
 	vaultB := t.TempDir()
-	expRel := "2026/freeze_exp.asterml"
+	expRel := "2026/freeze_exp.md"
 	_ = os.MkdirAll(filepath.Join(vaultA, "2026"), 0o755)
 	_ = os.MkdirAll(filepath.Join(vaultA, ".asterlab", "snapshots", "bucket1"), 0o755)
 
@@ -1261,7 +1261,7 @@ func TestPinnedPlanSnapshotSyncsAcrossDevicesWhileHistoryStaysLocal(t *testing.T
 		t.Fatal(err)
 	}
 
-	// Save immutable ADR-0003 frozen plan snapshot (.asterlab/plan-snapshots/<sha256>.asterml)
+	// Save immutable ADR-0003 frozen plan snapshot (.asterlab/plan-snapshots/<sha256>.md)
 	hmA := recovery.NewHistoryManager(vaultA, recovery.DefaultSnapshotPolicy())
 	rec, err := hmA.SavePinnedPlanSnapshot(planBytes)
 	if err != nil {
@@ -1271,7 +1271,7 @@ func TestPinnedPlanSnapshotSyncsAcrossDevicesWhileHistoryStaysLocal(t *testing.T
 	if _, created, err := hmA.SnapshotFile(expRel, "auto", true); err != nil || !created {
 		t.Fatalf("SnapshotFile failed: created=%v err=%v", created, err)
 	}
-	if err := os.WriteFile(filepath.Join(vaultA, ".asterlab", "snapshots", "bucket1", "local_only.asterml"), []byte("ephemeral"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultA, ".asterlab", "snapshots", "bucket1", "local_only.md"), []byte("ephemeral"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1279,7 +1279,7 @@ func TestPinnedPlanSnapshotSyncsAcrossDevicesWhileHistoryStaysLocal(t *testing.T
 	if IsSyncIgnored(rec.RelPath) {
 		t.Fatalf("expected %s to be sync-included (IsSyncIgnored=false)", rec.RelPath)
 	}
-	if !IsSyncIgnored(".asterlab/history/abcd/1234.blob") || !IsSyncIgnored(".asterlab/snapshots/bucket1/local_only.asterml") {
+	if !IsSyncIgnored(".asterlab/history/abcd/1234.blob") || !IsSyncIgnored(".asterlab/snapshots/bucket1/local_only.md") {
 		t.Fatalf("expected .asterlab/history/ and .asterlab/snapshots/ to be sync-ignored")
 	}
 
@@ -1295,7 +1295,7 @@ func TestPinnedPlanSnapshotSyncsAcrossDevicesWhileHistoryStaysLocal(t *testing.T
 		t.Fatalf("Sync B failed: %v", err)
 	}
 
-	// Device B must receive `.asterlab/plan-snapshots/<sha256>.asterml` and load it via HistoryManager.
+	// Device B must receive `.asterlab/plan-snapshots/<sha256>.md` and load it via HistoryManager.
 	hmB := recovery.NewHistoryManager(vaultB, recovery.DefaultSnapshotPolicy())
 	gotPlan, ok := hmB.LoadPinnedPlanSnapshot(rec.SHA256)
 	if !ok || !bytes.Equal(gotPlan, planBytes) {

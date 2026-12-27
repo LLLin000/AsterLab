@@ -339,17 +339,17 @@ func TestShellPolishScreenshots(t *testing.T) {
 }
 
 func TestShellRolloutCraftPrimitives(t *testing.T) {
-	longTitle := "2026-11-27_HAMA-GelMA_CCK8_Plate03_FOV12_48h_raw.asterml"
+	longTitle := "2026-11-27_HAMA-GelMA_CCK8_Plate03_FOV12_48h_raw.md"
 	truncTitle := kit.MiddleTruncate(longTitle, 24)
-	if truncTitle == longTitle || !strings.Contains(truncTitle, "…") || !strings.HasSuffix(truncTitle, ".asterml") {
-		t.Fatalf("expected MiddleTruncate to preserve .asterml suffix around ellipsis, got %q", truncTitle)
+	if truncTitle == longTitle || !strings.Contains(truncTitle, "…") || !strings.HasSuffix(truncTitle, ".md") {
+		t.Fatalf("expected MiddleTruncate to preserve .md suffix around ellipsis, got %q", truncTitle)
 	}
 
 	s := makeSampleV9Shell(true)
 	s.ForceMobilePreview = false
 	s.RightOpen = true
 	s.RightTab = 0
-	s.OpenFileInPane(defaultPaneID, "2026/long-raw.asterml", longTitle, ModeEdit, true)
+	s.OpenFileInPane(defaultPaneID, "2026/long-raw.md", longTitle, ModeEdit, true)
 
 	tt := ui.NewTesterWith(func() {
 		s.RenderSplitView()
@@ -485,8 +485,8 @@ func TestShellRolloutScreenshots(t *testing.T) {
 		s.BenchTimer.RemainingSec = 30 * 60
 		s.BenchTimer.Initialized = true
 		s.OpenPantryTab()
-		s.OpenFileInPane(defaultPaneID, "2026/hama-raw.asterml", "2026-11-27_HAMA-GelMA_CCK8_Plate03_FOV12_48h_raw.asterml", ModeEdit, true)
-		s.OpenFileInPane(defaultPaneID, "2026/qpcr.asterml", "VEGF_qPCR_2026-11-27_Run02_Ct_Normalized.asterml", ModeLab, true)
+		s.OpenFileInPane(defaultPaneID, "2026/hama-raw.md", "2026-11-27_HAMA-GelMA_CCK8_Plate03_FOV12_48h_raw.md", ModeEdit, true)
+		s.OpenFileInPane(defaultPaneID, "2026/qpcr.md", "VEGF_qPCR_2026-11-27_Run02_Ct_Normalized.md", ModeLab, true)
 		s.PaletteOpen = true
 
 		tt := ui.NewTesterWith(func() {

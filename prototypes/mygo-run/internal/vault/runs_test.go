@@ -20,7 +20,7 @@ func TestVaultRunsStore_IsolatedSaveLoadListAndRestart(t *testing.T) {
 	designSrc := "---\ntitle: Run Store Test\n---\n\n```asterlab\nkind: group_table\nid: gt1\nschema: 1\nrows:\n  - {id: g1, name: Group 1, role: treatment}\n```\n\n```asterlab\nkind: plate\nid: p1\nschema: 1\nformat: 96\ngroups:\n  g1: [B2, B3]\nroles:\n  B2: sample\n  B3: sample\n```\n\n```asterlab\nkind: calculator\nid: c1\nschema: 1\nmode: seeding\nplate_ref: p1\ninputs:\n  source_mode: bound\n  target_scope: cell_seeded_wells\n```\n"
 	t0 := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
 
-	r1, err := asterdoc.StartScientificRun("exp/viability.asterml", designSrc, v1.NextRunNumber("exp/viability.asterml"), t0)
+	r1, err := asterdoc.StartScientificRun("exp/viability.md", designSrc, v1.NextRunNumber("exp/viability.md"), t0)
 	if err != nil {
 		t.Fatalf("StartScientificRun #1: %v", err)
 	}
@@ -31,7 +31,7 @@ func TestVaultRunsStore_IsolatedSaveLoadListAndRestart(t *testing.T) {
 		t.Fatalf("SaveRun #1: %v", err)
 	}
 
-	r2, err := asterdoc.StartScientificRun("./exp\\viability.asterml", designSrc, v1.NextRunNumber("exp/viability.asterml"), t0.Add(time.Hour))
+	r2, err := asterdoc.StartScientificRun("./exp\\viability.md", designSrc, v1.NextRunNumber("exp/viability.md"), t0.Add(time.Hour))
 	if err != nil {
 		t.Fatalf("StartScientificRun #2: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestVaultRunsStore_IsolatedSaveLoadListAndRestart(t *testing.T) {
 		t.Fatalf("SaveRun #2: %v", err)
 	}
 
-	other, err := asterdoc.StartScientificRun("other.asterml", designSrc, 1, t0)
+	other, err := asterdoc.StartScientificRun("other.md", designSrc, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,9 +58,9 @@ func TestVaultRunsStore_IsolatedSaveLoadListAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen Vault: %v", err)
 	}
-	list, err := v2.ListRunsForDesign("exp/viability.asterml")
+	list, err := v2.ListRunsForDesign("exp/viability.md")
 	if err != nil || len(list) != 2 {
-		t.Fatalf("expected 2 runs for exp/viability.asterml, got %d err=%v", len(list), err)
+		t.Fatalf("expected 2 runs for exp/viability.md, got %d err=%v", len(list), err)
 	}
 	if list[0].RunNumber != 1 || list[1].RunNumber != 2 {
 		t.Fatalf("unexpected run ordering: %d, %d", list[0].RunNumber, list[1].RunNumber)
@@ -83,7 +83,7 @@ func TestVaultRuns_SnapshotIntegrityRejectsTampering(t *testing.T) {
 		t.Fatalf("OpenVault: %v", err)
 	}
 	t0 := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
-	run, err := asterdoc.StartScientificRun("exp/viability.asterml", vaultRunTestDesignSrc, 1, t0)
+	run, err := asterdoc.StartScientificRun("exp/viability.md", vaultRunTestDesignSrc, 1, t0)
 	if err != nil {
 		t.Fatalf("StartScientificRun: %v", err)
 	}
@@ -171,10 +171,10 @@ func TestVaultRuns_RenameMoveTrashAndSyncConflictIgnore(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "proj"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "proj", "exp1.asterml"), []byte("---\ntitle: Exp1\n---\n# Exp1\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "proj", "exp1.md"), []byte("---\ntitle: Exp1\n---\n# Exp1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run, err := asterdoc.StartScientificRun("proj/exp1.asterml", vaultRunTestDesignSrc, 1, t0)
+	run, err := asterdoc.StartScientificRun("proj/exp1.md", vaultRunTestDesignSrc, 1, t0)
 	if err != nil {
 		t.Fatalf("StartScientificRun: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestVaultRuns_RenameMoveTrashAndSyncConflictIgnore(t *testing.T) {
 	}
 
 	// Second run under a subfolder, for folder-prefix rewrite below.
-	subRun, err := asterdoc.StartScientificRun("proj/sub/exp2.asterml", vaultRunTestDesignSrc, 1, t0.Add(2*time.Hour))
+	subRun, err := asterdoc.StartScientificRun("proj/sub/exp2.md", vaultRunTestDesignSrc, 1, t0.Add(2*time.Hour))
 	if err != nil {
 		t.Fatalf("StartScientificRun sub: %v", err)
 	}
@@ -200,44 +200,44 @@ func TestVaultRuns_RenameMoveTrashAndSyncConflictIgnore(t *testing.T) {
 	}
 
 	// Rename updates stored DesignRelPath.
-	newRel, err := v.Rename("proj/exp1.asterml", "exp1-renamed")
+	newRel, err := v.Rename("proj/exp1.md", "exp1-renamed")
 	if err != nil {
 		t.Fatalf("Rename: %v", err)
 	}
-	if newRel != "proj/exp1-renamed.asterml" {
-		t.Fatalf("Rename returned %q, want proj/exp1-renamed.asterml", newRel)
+	if newRel != "proj/exp1-renamed.md" {
+		t.Fatalf("Rename returned %q, want proj/exp1-renamed.md", newRel)
 	}
 	loaded, err := v.LoadRun(run.RunID)
 	if err != nil {
 		t.Fatalf("LoadRun after Rename: %v", err)
 	}
-	if loaded.DesignRelPath != "proj/exp1-renamed.asterml" {
-		t.Fatalf("after Rename DesignRelPath=%q, want proj/exp1-renamed.asterml", loaded.DesignRelPath)
+	if loaded.DesignRelPath != "proj/exp1-renamed.md" {
+		t.Fatalf("after Rename DesignRelPath=%q, want proj/exp1-renamed.md", loaded.DesignRelPath)
 	}
 	if loaded.Revision <= revAfterSave {
 		t.Fatalf("Rename rewrite must increment Revision: before=%d after=%d", revAfterSave, loaded.Revision)
 	}
-	list, err := v.ListRunsForDesign("proj/exp1-renamed.asterml")
+	list, err := v.ListRunsForDesign("proj/exp1-renamed.md")
 	if err != nil || len(list) != 1 || list[0].RunID != run.RunID {
 		t.Fatalf("ListRunsForDesign after Rename: len=%v err=%v list=%+v", len(list), err, list)
 	}
 
 	// Move updates stored DesignRelPath.
-	movedRel, err := v.Move("proj/exp1-renamed.asterml", "archive")
+	movedRel, err := v.Move("proj/exp1-renamed.md", "archive")
 	if err != nil {
 		t.Fatalf("Move: %v", err)
 	}
-	if movedRel != "archive/exp1-renamed.asterml" {
-		t.Fatalf("Move returned %q, want archive/exp1-renamed.asterml", movedRel)
+	if movedRel != "archive/exp1-renamed.md" {
+		t.Fatalf("Move returned %q, want archive/exp1-renamed.md", movedRel)
 	}
 	loaded, err = v.LoadRun(run.RunID)
 	if err != nil {
 		t.Fatalf("LoadRun after Move: %v", err)
 	}
-	if loaded.DesignRelPath != "archive/exp1-renamed.asterml" {
-		t.Fatalf("after Move DesignRelPath=%q, want archive/exp1-renamed.asterml", loaded.DesignRelPath)
+	if loaded.DesignRelPath != "archive/exp1-renamed.md" {
+		t.Fatalf("after Move DesignRelPath=%q, want archive/exp1-renamed.md", loaded.DesignRelPath)
 	}
-	list, err = v.ListRunsForDesign("archive/exp1-renamed.asterml")
+	list, err = v.ListRunsForDesign("archive/exp1-renamed.md")
 	if err != nil || len(list) != 1 || list[0].RunID != run.RunID {
 		t.Fatalf("ListRunsForDesign after Move: len=%v err=%v", len(list), err)
 	}
@@ -253,7 +253,7 @@ func TestVaultRuns_RenameMoveTrashAndSyncConflictIgnore(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(runsDir, conflictName), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	list, err = v.ListRunsForDesign("archive/exp1-renamed.asterml")
+	list, err = v.ListRunsForDesign("archive/exp1-renamed.md")
 	if err != nil || len(list) != 1 {
 		t.Fatalf("conflict file must not duplicate run in list, len=%v err=%v", len(list), err)
 	}
@@ -263,7 +263,7 @@ func TestVaultRuns_RenameMoveTrashAndSyncConflictIgnore(t *testing.T) {
 	}
 
 	// Trash of the design file preserves historical run records on disk.
-	if _, err := v.Trash("archive/exp1-renamed.asterml"); err != nil {
+	if _, err := v.Trash("archive/exp1-renamed.md"); err != nil {
 		t.Fatalf("Trash: %v", err)
 	}
 	if _, err := os.Stat(runPath); err != nil {
@@ -285,8 +285,8 @@ func TestVaultRuns_RenameMoveTrashAndSyncConflictIgnore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadRun sub after rewrite: %v", err)
 	}
-	if loadedSub.DesignRelPath != "proj/sub-moved/exp2.asterml" {
-		t.Fatalf("prefix rewrite DesignRelPath=%q, want proj/sub-moved/exp2.asterml", loadedSub.DesignRelPath)
+	if loadedSub.DesignRelPath != "proj/sub-moved/exp2.md" {
+		t.Fatalf("prefix rewrite DesignRelPath=%q, want proj/sub-moved/exp2.md", loadedSub.DesignRelPath)
 	}
 	conflicts, err = v.ListRunConflictFiles()
 	if err != nil || len(conflicts) != 1 {
@@ -301,11 +301,11 @@ func TestListRunsForDesignWithID_StrictIDNoSamePathLeakage(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	t0 := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
-	relPath := "proj/doc.asterml"
+	relPath := "proj/doc.md"
 	if err := os.MkdirAll(filepath.Join(root, "proj"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "proj", "doc.asterml"), []byte("---\nasterml: \"2.1\"\nid: exp-doc-a\ntitle: Doc A\n---\n\n# A\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "proj", "doc.md"), []byte("---\nasterml: \"2.1\"\nid: exp-doc-a\ntitle: Doc A\n---\n\n# A\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runA, err := asterdoc.StartScientificRun(relPath, vaultRunTestDesignSrc, 1, t0)
@@ -319,7 +319,7 @@ func TestListRunsForDesignWithID_StrictIDNoSamePathLeakage(t *testing.T) {
 	if _, err := v.Trash(relPath); err != nil {
 		t.Fatalf("Trash A: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "proj", "doc.asterml"), []byte("---\nasterml: \"2.1\"\nid: exp-doc-b\ntitle: Doc B\n---\n\n# B\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "proj", "doc.md"), []byte("---\nasterml: \"2.1\"\nid: exp-doc-b\ntitle: Doc B\n---\n\n# B\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	listB, err := v.ListRunsForDesignWithID(relPath, "exp-doc-b")
@@ -329,7 +329,7 @@ func TestListRunsForDesignWithID_StrictIDNoSamePathLeakage(t *testing.T) {
 	if len(listB) != 0 {
 		t.Fatalf("Doc B at same path must inherit 0 runs, got %d", len(listB))
 	}
-	listA, err := v.ListRunsForDesignWithID("moved/path.asterml", "exp-doc-a")
+	listA, err := v.ListRunsForDesignWithID("moved/path.md", "exp-doc-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +337,7 @@ func TestListRunsForDesignWithID_StrictIDNoSamePathLeakage(t *testing.T) {
 		t.Fatalf("moved Doc A must resolve Run #1 strictly by ID, got %d runs", len(listA))
 	}
 	// Legacy fallback: run with empty DesignDocID resolves by path.
-	legacy, err := asterdoc.StartScientificRun("legacy/old.asterml", vaultRunTestDesignSrc, 1, t0)
+	legacy, err := asterdoc.StartScientificRun("legacy/old.md", vaultRunTestDesignSrc, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,14 +345,14 @@ func TestListRunsForDesignWithID_StrictIDNoSamePathLeakage(t *testing.T) {
 	if err := v.SaveRun(legacy); err != nil {
 		t.Fatal(err)
 	}
-	byPath, err := v.ListRunsForDesignWithID("legacy/old.asterml", "exp-anything")
+	byPath, err := v.ListRunsForDesignWithID("legacy/old.md", "exp-anything")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(byPath) != 1 || byPath[0].RunID != legacy.RunID {
 		t.Fatalf("legacy run must resolve by relPath, got %d runs", len(byPath))
 	}
-	byPathNoID, err := v.ListRunsForDesignWithID("legacy/old.asterml", "")
+	byPathNoID, err := v.ListRunsForDesignWithID("legacy/old.md", "")
 	if err != nil {
 		t.Fatal(err)
 	}

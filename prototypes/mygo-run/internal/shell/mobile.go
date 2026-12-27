@@ -1517,7 +1517,7 @@ func (s *Shell) attachMobileDocMenu(trigger ui.Element, activeTab *WorkspaceTab)
 				s.SetActiveTabMode(ModeManuscript)
 			}
 		})
-		srcLbl := "查看 AsterML 源码"
+		srcLbl := "查看笔记源码"
 		if activeTab.Mode == ModeSource {
 			srcLbl = "返回可视化编辑"
 		}
@@ -1531,7 +1531,7 @@ func (s *Shell) attachMobileDocMenu(trigger ui.Element, activeTab *WorkspaceTab)
 			}
 		})
 		if s.OnMobileDocToolbarAction != nil {
-			m.Item("复制 AsterML 原文").OnClick(func() {
+			m.Item("复制笔记原文").OnClick(func() {
 				s.OnMobileDocToolbarAction(*activeTab, "copy_source")
 			})
 			m.Item("导出 PDF…").OnClick(func() {

@@ -70,14 +70,14 @@ func runCLIWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 			"  tools                List available CLI tools as JSON\n"+
 			"  cmd.list             List registered Semantic Commands\n"+
 			"  cmd.describe <id>    Describe schema for one Semantic Command\n"+
-			"  vault.list           List .asterml experiments (--status/--tag/--folder)\n"+
-			"  vault.search <q>     Full-text search across .asterml files\n"+
+			"  vault.list           List .md experiments (--status/--tag/--folder)\n"+
+			"  vault.search <q>     Full-text search across .md files\n"+
 			"  vault.today          Project today's 4-section experiment agenda (--now)\n"+
 			"  vault.resource_refs  Reverse-lookup experiments by @pantry or @cage code\n"+
 			"  asterdoc.read <f>    Parse frontmatter, steps & modules\n"+
 			"  asterdoc.objects <f> List stable-ID scientific objects\n"+
 			"  asterdoc.relations <f> Resolve inline ![[...]]{@...} relations\n"+
-			"  asterdoc.validate <f> Validate AsterML syntax, schema & UCUM units\n"+
+			"  asterdoc.validate <f> Validate scientific Markdown syntax, schema & UCUM units\n"+
 			"  asterdoc.suggest <f> Offline AI card suggestions & deterministic YAML compiler\n"+
 			"  asterdoc.preview <f> Dry-run JSON BatchRequest (--ops or stdin)\n"+
 			"  asterdoc.exec <f>    Atomically execute JSON BatchRequest (--ops or stdin)\n"+
@@ -108,14 +108,14 @@ func runCLIWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 				{"name": "tools", "description": "List available CLI tools as JSON"},
 				{"name": "cmd.list", "description": "List all registered Semantic Commands (shared by UI Slash & Agent)"},
 				{"name": "cmd.describe", "description": "Describe input schema and permissions for one Semantic Command"},
-				{"name": "vault.list", "description": "List .asterml experiments with optional --status / --tag filters"},
-				{"name": "vault.search", "description": "Full-text search across all .asterml files"},
+				{"name": "vault.list", "description": "List .md experiments with optional --status / --tag filters"},
+				{"name": "vault.search", "description": "Full-text search across all .md files"},
 				{"name": "vault.today", "description": "Project today's 4-section experiment agenda (TodayActions / OverdueIncomplete / Waiting / Unscheduled)"},
-				{"name": "vault.resource_refs", "description": "Reverse-lookup .asterml experiments referencing a @pantry or @cage code (--pantry / --cage)"},
-				{"name": "asterdoc.read", "description": "Parse and return AsterML frontmatter, docHash, steps & modules"},
+				{"name": "vault.resource_refs", "description": "Reverse-lookup .md experiments referencing a @pantry or @cage code (--pantry / --cage)"},
+				{"name": "asterdoc.read", "description": "Parse and return .md frontmatter, docHash, steps & modules"},
 				{"name": "asterdoc.objects", "description": "List all stable-ID scientific objects (groups, plates, steps, blocks) with docHash"},
 				{"name": "asterdoc.relations", "description": "Extract and resolve all inline ![[...]]{@...} and attachment scientific relations"},
-				{"name": "asterdoc.validate", "description": "Validate AsterML syntax, references, and inline relation diagnostics"},
+				{"name": "asterdoc.validate", "description": "Validate scientific Markdown syntax, references, and inline relation diagnostics"},
 				{"name": "asterdoc.suggest", "description": "Run built-in offline SciGraph + NL router + deterministic compiler to suggest interactive modules for natural-language steps"},
 				{"name": "asterdoc.preview", "description": "Dry-run a JSON BatchRequest of Semantic Commands and return diff summary & warnings"},
 				{"name": "asterdoc.exec", "description": "Atomically execute a JSON BatchRequest of Semantic Commands with expected_hash & idempotency"},
@@ -275,7 +275,7 @@ func runCLIWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 
 	case "asterdoc.read", "asterdoc.objects", "asterdoc.relations", "asterdoc.validate", "asterdoc.assess", "asterdoc.analyze":
 		if len(cmdArgs) == 0 || strings.TrimSpace(cmdArgs[0]) == "" {
-			return emitError(stdout, exitUsage, cmd+" requires a relative .asterml file path")
+			return emitError(stdout, exitUsage, cmd+" requires a relative .md file path")
 		}
 		rel, abs := resolveVaultDocPath(v, cmdArgs[0])
 		rawBytes, rErr := os.ReadFile(abs)
@@ -427,7 +427,7 @@ func runCLIWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	case "asterdoc.suggest":
 		sub := flag.NewFlagSet("asterdoc.suggest", flag.ContinueOnError)
 		sub.SetOutput(stderr)
-		textFlag := sub.String("text", "", "Optional single natural-language lab sentence to compile into AsterML module(s)")
+		textFlag := sub.String("text", "", "Optional single natural-language lab sentence to compile into scientific Markdown module(s)")
 		if err := sub.Parse(cmdArgs); err != nil {
 			return emitError(stdout, exitUsage, err.Error())
 		}
@@ -466,7 +466,7 @@ func runCLIWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 			return exitOK
 		}
 		if doc == nil {
-			return emitError(stdout, exitUsage, "asterdoc.suggest requires a relative .asterml file path or --text <sentence>")
+			return emitError(stdout, exitUsage, "asterdoc.suggest requires a relative .md file path or --text <sentence>")
 		}
 		rep := asterdoc.SuggestDocumentModules(doc)
 		emitJSON(stdout, map[string]any{
@@ -490,7 +490,7 @@ func runCLIWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		}
 		posArgs := sub.Args()
 		if len(posArgs) == 0 || strings.TrimSpace(posArgs[0]) == "" {
-			return emitError(stdout, exitUsage, cmd+" requires a relative .asterml file path")
+			return emitError(stdout, exitUsage, cmd+" requires a relative .md file path")
 		}
 		rel, abs := resolveVaultDocPath(v, posArgs[0])
 		payload := strings.TrimSpace(*opsJSON)

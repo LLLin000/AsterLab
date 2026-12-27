@@ -21,7 +21,7 @@ func TestSealExperimentAndTamperDetection(t *testing.T) {
 		t.Fatalf("ImportAssetBytes: %v", err)
 	}
 
-	expRel := "proj/sealed_assay.asterml"
+	expRel := "proj/sealed_assay.md"
 	expAbs := v.AbsPath(expRel)
 	if err := os.MkdirAll(filepath.Dir(expAbs), 0o755); err != nil {
 		t.Fatal(err)
@@ -56,14 +56,14 @@ func TestSealExperimentAndTamperDetection(t *testing.T) {
 		t.Fatalf("expected canonical CRLF->LF seal verification valid, got res=%+v err=%v", res2, err)
 	}
 
-	// 1. Tamper .asterml content -> verification must fail.
+	// 1. Tamper .md content -> verification must fail.
 	if err := os.WriteFile(expAbs, []byte(expSrc+"\nTampered!\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if badExp, err := v.VerifyExperimentSeal(expRel); err == nil || badExp.Valid {
-		t.Fatalf("expected seal verification failure after .asterml tampering, got %+v", badExp)
+		t.Fatalf("expected seal verification failure after .md tampering, got %+v", badExp)
 	}
-	// Restore original .asterml
+	// Restore original .md
 	if err := os.WriteFile(expAbs, []byte(expSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -94,13 +94,13 @@ func TestAuditLogHashChainAndTamperDetection(t *testing.T) {
 		t.Fatalf("Open vault: %v", err)
 	}
 
-	if _, err := v.AppendAuditEvent("alice", "experiment_created", "exp1.asterml", map[string]any{"stage": "planned"}); err != nil {
+	if _, err := v.AppendAuditEvent("alice", "experiment_created", "exp1.md", map[string]any{"stage": "planned"}); err != nil {
 		t.Fatalf("AppendAuditEvent #1: %v", err)
 	}
-	if _, err := v.AppendAuditEvent("alice", "readout_imported", "exp1.asterml", map[string]any{"wells": 96}); err != nil {
+	if _, err := v.AppendAuditEvent("alice", "readout_imported", "exp1.md", map[string]any{"wells": 96}); err != nil {
 		t.Fatalf("AppendAuditEvent #2: %v", err)
 	}
-	if _, err := v.AppendAuditEvent("bob", "experiment_sealed", "exp1.asterml", nil); err != nil {
+	if _, err := v.AppendAuditEvent("bob", "experiment_sealed", "exp1.md", nil); err != nil {
 		t.Fatalf("AppendAuditEvent #3: %v", err)
 	}
 

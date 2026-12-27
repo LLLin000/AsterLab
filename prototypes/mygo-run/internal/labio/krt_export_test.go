@@ -42,8 +42,8 @@ func TestKRTClassifyFiveCategories(t *testing.T) {
 
 func TestKRTExtractDedupLotMergeAndARRIVE(t *testing.T) {
 	doc1 := KRTDocInput{
-		Name:    "Exp1_WB.asterml",
-		RelPath: "wb/Exp1_WB.asterml",
+		Name:    "Exp1_WB.md",
+		RelPath: "wb/Exp1_WB.md",
 		Source: `---
 title: Exp1 WB
 software: GraphPad Prism 10
@@ -74,8 +74,8 @@ components:
 	}
 
 	doc2 := KRTDocInput{
-		Name:    "Exp2_IHC.asterml",
-		RelPath: "ihc/Exp2_IHC.asterml",
+		Name:    "Exp2_IHC.md",
+		RelPath: "ihc/Exp2_IHC.md",
 		Source: `引用小鼠 @cage.SPF-M102。
 
 ` + "```asterlab" + `
@@ -258,7 +258,7 @@ func TestKRTRenderMarkdownCSVAndDOCX(t *testing.T) {
 			RRID:       "RRID:AB_726362",
 			LotNo:      "Lot#2401, #2604",
 			Notes:      "1:1000 WB",
-			SourceDocs: []string{"Exp1.asterml", "Exp2.asterml"},
+			SourceDocs: []string{"Exp1.md", "Exp2.md"},
 		},
 		{
 			Category: KRTChemicals,

@@ -544,6 +544,69 @@ func (s *Shell) calendarHomeView() {
 	s.calendarHomeBody(tok, cursor, today, todayYMD, selDateYMD, compactV, mobileMode, allExps, byDate, evByDate)
 }
 
+func (s *Shell) selectCalendarDate(ymd string) {
+	if s.SelectedDate != ymd {
+		s.SelectedDate = ymd
+	}
+	s.SyncNousContext()
+}
+
+func (s *Shell) cancelActiveCalendarDrags() bool {
+	cancelled := false
+	if s.weekUntimedDrag.active {
+		s.weekUntimedDrag = weekUntimedDragState{}
+		cancelled = true
+		if s.weekAxisRepaint != nil {
+			s.weekAxisRepaint()
+		}
+	}
+	if s.dayUntimedDrag.active {
+		s.dayUntimedDrag = dayUntimedDragState{}
+		cancelled = true
+		if s.dayAxisRepaint != nil {
+			s.dayAxisRepaint()
+		}
+	}
+	if s.dayDrag.active {
+		s.dayDrag = dayStepDragState{}
+		cancelled = true
+		if s.dayAxisRepaint != nil {
+			s.dayAxisRepaint()
+		}
+	}
+	if cancelled {
+		s.Invalidate()
+	}
+	return cancelled
+}
+
+func countScheduledCalendarExperiments(allExps []ExperimentItem) int {
+	seen := make(map[string]bool, len(allExps))
+	for _, exp := range allExps {
+		if exp.IsDerivedStep {
+			continue
+		}
+		hasDate := strings.TrimSpace(exp.Date) != "" || exp.Stage == StageInProgress
+		if !hasDate {
+			for _, st := range exp.DaySteps {
+				if strings.TrimSpace(st.DateYMD) != "" {
+					hasDate = true
+					break
+				}
+			}
+		}
+		if !hasDate {
+			continue
+		}
+		fk := firstNonEmptyStr(exp.FilePath, exp.DesignID, exp.ID)
+		if fk == "" {
+			fk = exp.Title
+		}
+		seen[fk] = true
+	}
+	return len(seen)
+}
+
 func (s *Shell) calendarHomeBody(
 
 	tok theme.Tokens,
@@ -557,6 +620,10 @@ func (s *Shell) calendarHomeBody(
 	byDate map[string][]ExperimentItem,
 	evByDate map[string][]schedule.Event,
 ) {
+	// Esc cancels any active Week/Day untimed drag or step move/duration resize drag.
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		s.cancelActiveCalendarDrags()
+	})
 	// UI-15: Generous desktop breathing margins so the calendar grid sits comfortably in the canvas.
 	padTop := float32(tok.Spacing24)
 	padH := float32(tok.Spacing32)
@@ -575,6 +642,9 @@ func (s *Shell) calendarHomeBody(
 	if !mobileMode {
 		col.Style(style.Height(style.Fill))
 	}
+	col.OnShortcut(0, ui.KeyEscape, func() {
+		s.cancelActiveCalendarDrags()
+	})
 	col.Children(func() {
 		if mobileMode {
 			s.renderMobileCalendarToolbar(tok, &cursor, today, todayYMD, &selDateYMD)
@@ -631,7 +701,7 @@ func (s *Shell) calendarHomeBody(
 							cursor = shiftMonthStart(cursor, -1)
 						case 2:
 							cursor = cursor.AddDate(0, 0, -1)
-							s.SelectedDate = cursor.Format("2006-01-02")
+							s.selectCalendarDate(cursor.Format("2006-01-02"))
 						default:
 							cursor = cursor.AddDate(0, 0, -7)
 						}
@@ -640,7 +710,7 @@ func (s *Shell) calendarHomeBody(
 					})
 					components.Button("今天", components.ButtonOutline).OnClick(func() {
 						s.calAnimDir = 0
-						s.SelectedDate = todayYMD
+						s.selectCalendarDate(todayYMD)
 						s.CalendarCursor = todayYMD
 						s.DayPopoverOpen = false
 						selDateYMD = todayYMD
@@ -655,7 +725,7 @@ func (s *Shell) calendarHomeBody(
 							cursor = shiftMonthStart(cursor, 1)
 						case 2:
 							cursor = cursor.AddDate(0, 0, 1)
-							s.SelectedDate = cursor.Format("2006-01-02")
+							s.selectCalendarDate(cursor.Format("2006-01-02"))
 						default:
 							cursor = cursor.AddDate(0, 0, 7)
 						}
@@ -680,7 +750,7 @@ func (s *Shell) calendarHomeBody(
 						s.CalendarMode = v
 						if v == 2 && selDateYMD != "" {
 							s.CalendarCursor = selDateYMD
-							s.SelectedDate = selDateYMD
+							s.selectCalendarDate(selDateYMD)
 						}
 						s.Invalidate()
 					}
@@ -757,6 +827,7 @@ func (s *Shell) calendarHomeBody(
 		}
 
 		// 3-Domain Schedule Layer Bar: Experiment × Reagent × Harvest Cryo × Vivarium
+		scheduledExpCnt := countScheduledCalendarExperiments(allExps)
 		reagentEvCnt, harvestEvCnt, animalEvCnt := 0, 0, 0
 		for _, ev := range filterCalendarDisplayEvents(s.CalendarEvents) {
 			switch ev.Domain {
@@ -782,12 +853,12 @@ func (s *Shell) calendarHomeBody(
 					s.CalendarDomainFilter = schedule.DefaultFilter()
 					s.Invalidate()
 				})
-				if len(allExps) > 0 || !s.CalendarDomainFilter.ShowExperiment {
+				if scheduledExpCnt > 0 || !s.CalendarDomainFilter.ShowExperiment {
 					expVar := components.ButtonGhost
 					if s.CalendarDomainFilter.ShowExperiment {
 						expVar = components.ButtonSecondary
 					}
-					components.Button(fmt.Sprintf("实验 (%d)", len(allExps)), expVar).Style(style.FontFeatures("tnum")).OnClick(func() {
+					components.Button(fmt.Sprintf("实验 (%d)", scheduledExpCnt), expVar).Style(style.FontFeatures("tnum")).OnClick(func() {
 						s.CalendarDomainFilter.ShowExperiment = !s.CalendarDomainFilter.ShowExperiment
 						s.Invalidate()
 					})
@@ -866,7 +937,7 @@ func (s *Shell) renderMobileCalendarToolbar(tok theme.Tokens, cursor *time.Time,
 					case 2:
 						*cursor = cursor.AddDate(0, 0, -1)
 						*selDateYMD = cursor.Format("2006-01-02")
-						s.SelectedDate = *selDateYMD
+						s.selectCalendarDate(*selDateYMD)
 					default:
 						*cursor = cursor.AddDate(0, 0, -7)
 					}
@@ -875,7 +946,7 @@ func (s *Shell) renderMobileCalendarToolbar(tok theme.Tokens, cursor *time.Time,
 				})
 				components.Button("今天", components.ButtonOutline).OnClick(func() {
 					s.calAnimDir = 0
-					s.SelectedDate = todayYMD
+					s.selectCalendarDate(todayYMD)
 					s.CalendarCursor = todayYMD
 					s.DayPopoverOpen = false
 					*selDateYMD = todayYMD
@@ -891,7 +962,7 @@ func (s *Shell) renderMobileCalendarToolbar(tok theme.Tokens, cursor *time.Time,
 					case 2:
 						*cursor = cursor.AddDate(0, 0, 1)
 						*selDateYMD = cursor.Format("2006-01-02")
-						s.SelectedDate = *selDateYMD
+						s.selectCalendarDate(*selDateYMD)
 					default:
 						*cursor = cursor.AddDate(0, 0, 7)
 					}
@@ -917,7 +988,7 @@ func (s *Shell) renderMobileCalendarToolbar(tok theme.Tokens, cursor *time.Time,
 					s.CalendarMode = v
 					if v == 2 && *selDateYMD != "" {
 						s.CalendarCursor = *selDateYMD
-						s.SelectedDate = *selDateYMD
+						s.selectCalendarDate(*selDateYMD)
 					}
 					s.Invalidate()
 				}
@@ -990,7 +1061,7 @@ func (s *Shell) renderMobileAgendaView(
 			nextCursor := cursor.AddDate(0, 0, delta)
 			nextSel := selDate.AddDate(0, 0, delta)
 			s.CalendarCursor = nextCursor.Format("2006-01-02")
-			s.SelectedDate = nextSel.Format("2006-01-02")
+			s.selectCalendarDate(nextSel.Format("2006-01-02"))
 			extra.calStripPage.Set(1)
 			mygo.Haptics.Selection()
 			s.Invalidate()
@@ -1058,7 +1129,7 @@ func (s *Shell) renderMobileAgendaView(
 					})
 					cell.OnClick(func() {
 						mygo.Haptics.Selection()
-						s.SelectedDate = ymd
+						s.selectCalendarDate(ymd)
 						s.CalendarCursor = ymd
 						s.Invalidate()
 					})
@@ -1133,7 +1204,7 @@ func (s *Shell) renderMobileAgendaView(
 					}
 					ui.Spacer()
 					components.Button("+ 安排", components.ButtonGhost).OnClick(func() {
-						s.SelectedDate = ymd
+						s.selectCalendarDate(ymd)
 						s.triggerCreateForDate(ymd)
 						s.Invalidate()
 					})
@@ -1722,12 +1793,12 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 										s.lastDayClickAt = time.Time{}
 										s.DayPopoverOpen = false
 										popSig.Set(false)
-										s.SelectedDate = ymd
+										s.selectCalendarDate(ymd)
 										s.triggerCreateForDate(ymd)
 									} else {
 										s.lastDayClickYMD = ymd
 										s.lastDayClickAt = now
-										s.SelectedDate = ymd
+										s.selectCalendarDate(ymd)
 										if !s.PeekMobileLayout() {
 											s.DayPopoverDate = ymd
 											s.DayPopoverOpen = true
@@ -1747,7 +1818,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 									s.lastDayClickAt = time.Time{}
 									s.DayPopoverOpen = false
 									popSig.Set(false)
-									s.SelectedDate = ymd
+									s.selectCalendarDate(ymd)
 									s.triggerCreateForDate(ymd)
 									s.Invalidate()
 								}
@@ -1909,34 +1980,34 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 								})
 								kit.ContextMenu(btn, tok, func(m *kit.Menu) {
 									m.Item("进入日视图").OnClick(func() {
-										s.SelectedDate = ymd
+										s.selectCalendarDate(ymd)
 										s.CalendarCursor = ymd
 										s.CalendarMode = 2
 										s.DayPopoverOpen = false
 										s.Invalidate()
 									})
 									m.Item("在此日新建实验").OnClick(func() {
-										s.SelectedDate = ymd
+										s.selectCalendarDate(ymd)
 										s.triggerCreateForDate(ymd)
 										s.Invalidate()
 									})
 									if s.OnCreateReagentForDate != nil {
 										m.Item("在此日登记试剂购入…").OnClick(func() {
-											s.SelectedDate = ymd
+											s.selectCalendarDate(ymd)
 											s.OnCreateReagentForDate(ymd)
 											s.Invalidate()
 										})
 									}
 									if s.OnCreateAnimalForDate != nil {
 										m.Item("在此日登记动物入栏 / 收样…").OnClick(func() {
-											s.SelectedDate = ymd
+											s.selectCalendarDate(ymd)
 											s.OnCreateAnimalForDate(ymd)
 											s.Invalidate()
 										})
 									}
 									if s.OnOpenTemplatePicker != nil {
 										m.Item("从模板新建…").OnClick(func() {
-											s.SelectedDate = ymd
+											s.selectCalendarDate(ymd)
 											s.OnOpenTemplatePicker(ymd)
 											s.Invalidate()
 										})
@@ -2478,7 +2549,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 				})
 				popSig := s.signalPool().Bool("cal-day-popover", &s.DayPopoverOpen)
 				hdrBtn.OnClick(func() {
-					s.SelectedDate = ymd
+					s.selectCalendarDate(ymd)
 					if !s.PeekMobileLayout() {
 						s.DayPopoverDate = ymd
 						s.DayPopoverOpen = true
@@ -2499,11 +2570,15 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 		// Untimed scheduled experiments (StartTimeSet == false) render as calm translucent-white
 		// dashed pills that can be dragged straight down onto the 07:00-22:00 hourly grid.
 		maxStripH := float32(tok.Spacing48 + tok.Spacing32 + tok.Spacing12)
+		stripBg := tok.Elevated
+		if tok.Dark {
+			stripBg = tok.Surface
+		}
 		ui.Row().Key("wk-allday-strip").Label("周视图全天栏").Style(
 			style.Width(style.Fill),
 			style.MaxHeight(maxStripH),
 			style.Overflow(style.Clip),
-			style.Background(tok.Elevated),
+			style.Background(stripBg),
 			style.Gap(0),
 		).Children(func() {
 			ui.Column().Style(style.Width(gutterW), style.NoShrink(true), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.End), style.Justify(style.Center), style.Gap(2)).Children(func() {
@@ -2927,7 +3002,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 											)
 										})
 										moreBtn.OnClick(func() {
-											s.SelectedDate = ymd
+											s.selectCalendarDate(ymd)
 											s.DayPopoverDate = ymd
 											s.DayPopoverOpen = true
 											popSig.Set(true)
@@ -2949,7 +3024,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 						dIdx := int((s.weekHoverX - gutterW) / (gridW / 7.0))
 						if dIdx >= 0 && dIdx < 7 {
 							ymd := days[dIdx].Format("2006-01-02")
-							s.SelectedDate = ymd
+							s.selectCalendarDate(ymd)
 							totalMins, _, _ := weekGridYToMinutes(s.weekHoverY, rowH, startHr, endHr)
 							startHHMM := fmt.Sprintf("%02d:%02d", totalMins/60, totalMins%60)
 							s.weekHoverOn = false
@@ -3412,8 +3487,12 @@ func (s *Shell) renderWeekAllDayPill(tok theme.Tokens, ymd string, pill weekAllD
 		exp := pill.Exp
 		_, accent, _ := experimentPillColors(tok, exp)
 		pillBg := tok.Surface.Alpha(0.86)
+		pillHover := tok.Surface
+		dashCol := tok.BorderStrong.Alpha(0.55)
 		if tok.Dark {
-			pillBg = tok.Surface.Alpha(0.72)
+			pillBg = tok.Fill2
+			pillHover = tok.Fill3
+			dashCol = tok.BorderStrong.Alpha(0.75)
 		}
 		displayTitle := formatCompactWeekTitle(exp)
 		pillBtn := ui.ButtonBase().Key(pill.Key).Label(exp.Title).Style(
@@ -3422,11 +3501,11 @@ func (s *Shell) renderWeekAllDayPill(tok theme.Tokens, ymd string, pill weekAllD
 			style.Padding(float32(tok.Spacing4)*0.35, float32(tok.Spacing4)),
 			style.Radius(float32(tok.ControlRadius)),
 			style.Background(pillBg),
-			style.Hover(style.Background(tok.Surface)),
+			style.Hover(style.Background(pillHover)),
 			style.Cursor(style.CursorGrab),
 		)
 		pillBtn.Draw(func(p *ui.Painter, r ui.Rect) {
-			p.StrokeDashed(r, tok.BorderStrong.Alpha(0.55), float32(tok.ControlRadius), 1)
+			p.StrokeDashed(r, dashCol, float32(tok.ControlRadius), 1)
 		})
 		pillBtn.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -3530,6 +3609,31 @@ func (s *Shell) renderWeekAllDayPill(tok theme.Tokens, ymd string, pill weekAllD
 			case ui.PointerCancel:
 				s.weekUntimedDrag = weekUntimedDragState{}
 				s.Invalidate()
+			}
+		})
+		rel := firstNonEmptyStr(exp.FilePath, exp.DesignID, exp.ID)
+		kit.ContextMenu(pillBtn, tok, func(m *kit.Menu) {
+			m.Item("打开").OnClick(func() {
+				s.closeWeekAllDayPopover()
+				s.openExperiment(exp)
+				s.Invalidate()
+			})
+			if s.OnCalendarSetStartTime != nil || s.OnRescheduleExperiment != nil {
+				m.Item("排到 09:00").OnClick(func() {
+					s.closeWeekAllDayPopover()
+					s.applyWeekSetStartTime(exp, ymd, ymd, 9*60)
+					if s.OnCalendarSetStartTime == nil && s.OnRescheduleExperiment != nil && rel != "" {
+						s.OnRescheduleExperiment(rel, ymd, "09:00")
+						s.Invalidate()
+					}
+				})
+			}
+			if s.OnSetExperimentDate != nil && rel != "" {
+				m.Item("清除排期日期").OnClick(func() {
+					s.closeWeekAllDayPopover()
+					s.OnSetExperimentDate(rel, "")
+					s.Invalidate()
+				})
 			}
 		})
 	case weekAllDayPillEvent:
@@ -3670,7 +3774,7 @@ func (s *Shell) renderDayPopover(panel ui.Element, tok theme.Tokens, ymd string,
 			components.Button("日视图", components.ButtonGhost).OnClick(func() {
 				s.DayPopoverOpen = false
 				s.closeWeekAllDayPopover()
-				s.SelectedDate = ymd
+				s.selectCalendarDate(ymd)
 				s.CalendarCursor = ymd
 				s.CalendarMode = 2
 				s.Invalidate()

@@ -30,7 +30,7 @@ func TestSaveAndLoadPinnedPlanSnapshotPortabilityAndLegacyFallback(t *testing.T)
 	if rec.SHA256 != wantHex {
 		t.Fatalf("SHA256 mismatch: got %q want %q", rec.SHA256, wantHex)
 	}
-	wantRel := ".asterlab/plan-snapshots/" + wantHex + ".asterml"
+	wantRel := ".asterlab/plan-snapshots/" + wantHex + ".md"
 	if rec.RelPath != wantRel {
 		t.Fatalf("RelPath mismatch: got %q want %q", rec.RelPath, wantRel)
 	}
@@ -51,7 +51,7 @@ func TestSaveAndLoadPinnedPlanSnapshotPortabilityAndLegacyFallback(t *testing.T)
 	}
 
 	// Pruning ephemeral file history (even past RetentionDays) must NEVER prune `.asterlab/plan-snapshots/`.
-	expRel := "2026/exp.asterml"
+	expRel := "2026/exp.md"
 	expAbs := filepath.Join(vaultRoot, filepath.FromSlash(expRel))
 	if err := os.MkdirAll(filepath.Dir(expAbs), 0o755); err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestSaveAndLoadPinnedPlanSnapshotPortabilityAndLegacyFallback(t *testing.T)
 		t.Fatalf("pinned plan snapshot must never be pruned: ok=%v", ok)
 	}
 
-	// Tampered `.asterlab/plan-snapshots/<sha256>.asterml` must be rejected by LoadPinnedPlanSnapshot.
+	// Tampered `.asterlab/plan-snapshots/<sha256>.md` must be rejected by LoadPinnedPlanSnapshot.
 	if err := os.WriteFile(rec.AbsPath, []byte("tampered"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestSaveAndLoadPinnedPlanSnapshotPortabilityAndLegacyFallback(t *testing.T)
 	// LoadPinnedPlanSnapshot falls back and reads it cleanly.
 	legacyVault := t.TempDir()
 	hmLegacy := NewHistoryManager(legacyVault, DefaultSnapshotPolicy())
-	legacyRel := "2026/legacy.asterml"
+	legacyRel := "2026/legacy.md"
 	legacyAbs := filepath.Join(legacyVault, filepath.FromSlash(legacyRel))
 	_ = os.MkdirAll(filepath.Dir(legacyAbs), 0o755)
 	_ = os.WriteFile(legacyAbs, planSrc, 0o644)
@@ -105,7 +105,7 @@ func TestSaveAndLoadPinnedPlanSnapshotPortabilityAndLegacyFallback(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotViaRel, err := hmFresh.ReadSnapshotBySHA256("2026/synced.asterml", recFresh.SHA256)
+	gotViaRel, err := hmFresh.ReadSnapshotBySHA256("2026/synced.md", recFresh.SHA256)
 	if err != nil || !bytes.Equal(gotViaRel, planSrc) {
 		t.Fatalf("expected ReadSnapshotBySHA256 to fall back to plan-snapshots: err=%v", err)
 	}

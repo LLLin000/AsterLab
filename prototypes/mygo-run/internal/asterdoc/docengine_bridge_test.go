@@ -116,7 +116,7 @@ func TestViewDocEngineProvenanceAndUnpinLifecycle(t *testing.T) {
 		t.Fatalf("expected single OnChange commit for Undo, got %d", len(changeLog))
 	}
 	if !strings.Contains(v.Doc.Source, "solver_digest:") {
-		t.Fatalf("expected CacheMeta.SolverDigest persisted in .asterml source")
+		t.Fatalf("expected CacheMeta.SolverDigest persisted in .md source")
 	}
 
 	// Verify A1 materialized as 100 uM, A2 as 50 uM.

@@ -76,7 +76,7 @@ func TestM3_LargeVault500Exp1000ReagentScale(t *testing.T) {
 			doc = fmt.Sprintf("---\ntitle: 细胞增殖测定 #%03d\nscheduled_date: 2026-11-%02d\nstage: planned\n---\n\n```asterlab\nkind: experiment\nid: exp-%03d\nschema: 1\ntitle: 细胞增殖测定 #%03d\nobjective: 评估药物梯度对 L929 细胞活力的影响。\nexperimental_unit: well\n```\n\n#@ 01 铺板与加药\n\n- 每孔接种 5000 cells，37°C 孵育 24 h。\n",
 				i, (i%28)+1, i, i)
 		}
-		fpath := filepath.Join(folder, fmt.Sprintf("exp-%03d.asterml", i))
+		fpath := filepath.Join(folder, fmt.Sprintf("exp-%03d.md", i))
 		if err := os.WriteFile(fpath, []byte(doc), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +165,7 @@ func TestM3_LargeVault500Exp1000ReagentScale(t *testing.T) {
 	t2 := time.Now()
 	hits := idx.SearchFullText(targetAnchor, 20)
 	searchDur := time.Since(t2)
-	if len(hits) == 0 || !strings.Contains(hits[0].RelPath, "exp-387.asterml") {
+	if len(hits) == 0 || !strings.Contains(hits[0].RelPath, "exp-387.md") {
 		t.Fatalf("expected search hit for %s, got %+v", targetAnchor, hits)
 	}
 
@@ -230,9 +230,9 @@ func TestM3_MobileMemoryWarningCacheRelease(t *testing.T) {
 		name string
 		body string
 	}{
-		{"Active.asterml", fsmTestDocAlpha},
-		{"InactiveA.asterml", fsmTestDocBeta},
-		{"InactiveB.asterml", huvecAsterDoc},
+		{"Active.md", fsmTestDocAlpha},
+		{"InactiveA.md", fsmTestDocBeta},
+		{"InactiveB.md", huvecAsterDoc},
 	} {
 		if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", f.name), []byte(f.body), 0o644); err != nil {
 			t.Fatal(err)
@@ -243,7 +243,7 @@ func TestM3_MobileMemoryWarningCacheRelease(t *testing.T) {
 	sh.ForceMobilePreview = true
 
 	// Mount and render 3 live files so liveViews / liveEditors are genuinely populated,
-	// leaving Proj/Active.asterml as the active tab.
+	// leaving Proj/Active.md as the active tab.
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(theme.LightTheme())
@@ -254,9 +254,9 @@ func TestM3_MobileMemoryWarningCacheRelease(t *testing.T) {
 		rel   string
 		title string
 	}{
-		{"Proj/InactiveA.asterml", "InactiveA"},
-		{"Proj/InactiveB.asterml", "InactiveB"},
-		{"Proj/Active.asterml", "Active"},
+		{"Proj/InactiveA.md", "InactiveA"},
+		{"Proj/InactiveB.md", "InactiveB"},
+		{"Proj/Active.md", "Active"},
 	} {
 		sh.OpenFileInPane(sh.ActivePaneID, doc.rel, doc.title, shell.ModeEdit, false)
 		tt.Frame()
@@ -289,23 +289,23 @@ func TestM3_MobileMemoryWarningCacheRelease(t *testing.T) {
 	if a.liveViews == nil {
 		a.liveViews = map[string]*asterdoc.View{}
 	}
-	if _, ok := a.liveViews["Proj/Active.asterml"]; !ok {
-		a.liveViews["Proj/Active.asterml"] = &asterdoc.View{}
+	if _, ok := a.liveViews["Proj/Active.md"]; !ok {
+		a.liveViews["Proj/Active.md"] = &asterdoc.View{}
 	}
-	a.liveViews["Proj/InactiveA.asterml"] = &asterdoc.View{}
-	a.liveViews["Proj/InactiveB.asterml"] = &asterdoc.View{}
+	a.liveViews["Proj/InactiveA.md"] = &asterdoc.View{}
+	a.liveViews["Proj/InactiveB.md"] = &asterdoc.View{}
 
 	if a.liveEditors == nil {
 		a.liveEditors = map[string]*editor.State{}
 	}
-	if _, ok := a.liveEditors["Proj/Active.asterml"]; !ok {
-		a.liveEditors["Proj/Active.asterml"] = &editor.State{}
+	if _, ok := a.liveEditors["Proj/Active.md"]; !ok {
+		a.liveEditors["Proj/Active.md"] = &editor.State{}
 	}
-	a.liveEditors["Proj/InactiveA.asterml"] = &editor.State{}
-	a.liveEditors["Proj/InactiveB.asterml"] = &editor.State{}
+	a.liveEditors["Proj/InactiveA.md"] = &editor.State{}
+	a.liveEditors["Proj/InactiveB.md"] = &editor.State{}
 
-	activeView := a.liveViews["Proj/Active.asterml"]
-	activeEditor := a.liveEditors["Proj/Active.asterml"]
+	activeView := a.liveViews["Proj/Active.md"]
+	activeEditor := a.liveEditors["Proj/Active.md"]
 
 	a.releaseMemoryCaches()
 
@@ -321,23 +321,23 @@ func TestM3_MobileMemoryWarningCacheRelease(t *testing.T) {
 	if len(a.secondaryViews) != 0 {
 		t.Fatalf("expected secondaryViews cleared, got %d", len(a.secondaryViews))
 	}
-	if got := a.liveViews["Proj/Active.asterml"]; got != activeView {
+	if got := a.liveViews["Proj/Active.md"]; got != activeView {
 		t.Fatalf("expected active liveView preserved (%p), got %p", activeView, got)
 	}
-	if _, ok := a.liveViews["Proj/InactiveA.asterml"]; ok {
-		t.Fatal("expected Proj/InactiveA.asterml liveView evicted")
+	if _, ok := a.liveViews["Proj/InactiveA.md"]; ok {
+		t.Fatal("expected Proj/InactiveA.md liveView evicted")
 	}
-	if _, ok := a.liveViews["Proj/InactiveB.asterml"]; ok {
-		t.Fatal("expected Proj/InactiveB.asterml liveView evicted")
+	if _, ok := a.liveViews["Proj/InactiveB.md"]; ok {
+		t.Fatal("expected Proj/InactiveB.md liveView evicted")
 	}
-	if got := a.liveEditors["Proj/Active.asterml"]; got != activeEditor {
+	if got := a.liveEditors["Proj/Active.md"]; got != activeEditor {
 		t.Fatalf("expected active liveEditor preserved (%p), got %p", activeEditor, got)
 	}
-	if _, ok := a.liveEditors["Proj/InactiveA.asterml"]; ok {
-		t.Fatal("expected Proj/InactiveA.asterml liveEditor evicted")
+	if _, ok := a.liveEditors["Proj/InactiveA.md"]; ok {
+		t.Fatal("expected Proj/InactiveA.md liveEditor evicted")
 	}
-	if _, ok := a.liveEditors["Proj/InactiveB.asterml"]; ok {
-		t.Fatal("expected Proj/InactiveB.asterml liveEditor evicted")
+	if _, ok := a.liveEditors["Proj/InactiveB.md"]; ok {
+		t.Fatal("expected Proj/InactiveB.md liveEditor evicted")
 	}
 
 	// Active view must continue rendering cleanly after cache eviction.
@@ -397,14 +397,14 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(vaultRoot, "Proj"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "Alpha.asterml"), []byte(fsmTestDocAlpha), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "Alpha.md"), []byte(fsmTestDocAlpha), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			_, sh := newWiredFSMTestApp(t, vaultRoot)
 			sh.ForceMobilePreview = true
 			sh.MobileEditToolbar = true
 			sh.MobileKeyboardOpen = true
-			sh.OpenFileInPane(sh.ActivePaneID, "Proj/Alpha.asterml", "Alpha", shell.ModeEdit, false)
+			sh.OpenFileInPane(sh.ActivePaneID, "Proj/Alpha.md", "Alpha", shell.ModeEdit, false)
 
 			tt := newM3VisualTester(t, 390, 844, 1.0, dark, func() {
 				sh.RenderSplitView()
@@ -512,11 +512,11 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 				if err := os.MkdirAll(filepath.Join(vaultRoot, "Proj"), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "HUVEC.asterml"), []byte(huvecAsterDoc), 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "HUVEC.md"), []byte(huvecAsterDoc), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				_, sh := newWiredFSMTestApp(t, vaultRoot)
-				sh.OpenFileInPane(sh.ActivePaneID, "Proj/HUVEC.asterml", "HUVEC", shell.ModeEdit, false)
+				sh.OpenFileInPane(sh.ActivePaneID, "Proj/HUVEC.md", "HUVEC", shell.ModeEdit, false)
 				sh.SetRightDrawer(true, 0)
 
 				tt := newM3VisualTester(t, 1440, 900, dpiScale, dark, func() {
@@ -532,7 +532,7 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 
 // TestM3_DataSafetyRoundtripQA runs an integrated end-to-end safety roundtrip
 // across syncengine (mock Nutstore WebDAV + >2MB lossless original + mobile
-// preview-only sync + on-demand fetch + .asterml conflict copy + pantry.jsonl
+// preview-only sync + on-demand fetch + .md conflict copy + pantry.jsonl
 // merge), recovery (snapshot + restore + zip backup/restore), labio (XLSX/CSV
 // import + Tidy CSV + .docx export), and crashguard (panic crash.log redaction +
 // emergency draft restore).
@@ -555,7 +555,7 @@ func TestM3_DataSafetyRoundtripQA(t *testing.T) {
 		}
 	}
 
-	expRel := "2026/cck8_assay.asterml"
+	expRel := "2026/cck8_assay.md"
 	expInit := "---\ntitle: CCK8 细胞活力\n---\n# Initial Protocol\n"
 	imgRel := "assets/microscopy_4k.png"
 	largePNG := buildM3NoisyPNG(t, 1600, 1200)
@@ -652,7 +652,7 @@ func TestM3_DataSafetyRoundtripQA(t *testing.T) {
 		t.Fatalf("fetched original mismatch: err=%v", err)
 	}
 
-	// Concurrent .asterml edit conflict + pantry.jsonl append-only merge.
+	// Concurrent .md edit conflict + pantry.jsonl append-only merge.
 	expDesk := "---\ntitle: CCK8 细胞活力\n---\n# Edited on Lab PC\n"
 	pantryDesk := pantryInit +
 		`{"type":"tx","tx_id":"tx-shared","id":"r-1","delta":-5,"timestamp":"2026-11-26T11:50:00Z"}` + "\n" +
@@ -777,7 +777,7 @@ func TestM3_DataSafetyRoundtripQA(t *testing.T) {
 		Title:    "CCK-8 数据安全全链路报告",
 		Subtitle: "Sync + Recovery + LabIO + CrashGuard",
 		Metadata: []labio.DocxMetaKV{
-			{Key: "实验", Value: "2026/cck8_assay.asterml"},
+			{Key: "实验", Value: "2026/cck8_assay.md"},
 		},
 		Footnotes: []string{"来自 XLSX 与 CSV 导入的验证汇总。"},
 		Sections: []labio.DocxSection{

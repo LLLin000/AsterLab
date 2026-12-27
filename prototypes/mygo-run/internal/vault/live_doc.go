@@ -16,7 +16,7 @@ const (
 	draftWriteDebounceDelay = 300 * time.Millisecond
 )
 
-// LiveDocument represents one in-memory `.asterml` file shared across any number
+// LiveDocument represents one in-memory `.md` file shared across any number
 // of open split panes/tabs. All visual edits and raw source edits mutate this single
 // source of truth and participate in the unified 100-step Undo/Redo ring.
 type LiveDocument struct {

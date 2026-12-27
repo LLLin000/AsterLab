@@ -41,7 +41,7 @@ type DomainAdapter interface {
 // AsterLab *app real stores and UI callbacks. When nil (e.g. in headless unit
 // tests), adapters fall back to canonical on-disk AsterLab storage files
 // (`pantry.jsonl`, `bench_timer.json`, `assets/<id>.asterphoto.json`,
-// `.asterlab/config.json`, and real `.asterml` vault files).
+// `.asterlab/config.json`, and real `.md` vault files).
 type WorkspaceBridge interface {
 	// UI / Deep-link / Refresh
 	NotifyDomainMutated(schemes ...string)
@@ -105,8 +105,14 @@ type WorkspaceBridge interface {
 	UpdateConfig(patch map[string]any) (map[string]any, error)
 }
 
+// GallerySelectionBridge is an optional extension to WorkspaceBridge that
+// allows `ui.select gallery://...` to highlight items directly in the live Gallery UI.
+type GallerySelectionBridge interface {
+	SelectGalleryIDs(ids []string, add bool) error
+}
+
 // CalendarExperimentEntry is a lightweight bridge projection of a scheduled
-// `.asterml` experiment or derived multi-day step.
+// `.md` experiment or derived multi-day step.
 type CalendarExperimentEntry struct {
 	ID          string  `json:"id"`
 	FilePath    string  `json:"file_path"`

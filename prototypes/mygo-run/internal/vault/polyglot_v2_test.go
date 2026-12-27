@@ -17,6 +17,20 @@ func TestPolyglotScanTreeMdDefaultAndStrictHiding(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
+	// 0. Pure .md is the sole scientific notebook extension; .asterml is formally retired.
+	if !IsNoteFileName("note.md") || !IsNoteFileName("NOTE.MD") {
+		t.Fatalf("expected IsNoteFileName to return true for .md")
+	}
+	if IsNoteFileName("legacy.asterml") || IsNoteFileName("LEGACY.ASTERML") {
+		t.Fatalf("expected IsNoteFileName to return false for retired .asterml")
+	}
+	if ClassifyFileKind("note.md") != FileKindNote {
+		t.Fatalf("expected ClassifyFileKind(note.md) == FileKindNote")
+	}
+	if got := ClassifyFileKind("legacy.asterml"); got != "" {
+		t.Fatalf("expected ClassifyFileKind(legacy.asterml) == empty, got %q", got)
+	}
+
 	// 1. CreateNote defaults to `.md` with clean pure Markdown.
 	note, err := v.CreateNote("ExoGel-DM", "创面愈合周报", "2026-08-01", "")
 	if err != nil {
@@ -26,7 +40,7 @@ func TestPolyglotScanTreeMdDefaultAndStrictHiding(t *testing.T) {
 		t.Fatalf("expected .md FileKindNote, got %+v", note)
 	}
 
-	// 2. CreateExperiment defaults to `.md`, while explicit `.asterml` remains permanently compatible.
+	// 2. CreateExperiment ALWAYS writes `.md` (even if a legacy suffix appears in title).
 	defaultExp, err := v.CreateExperiment("ExoGel-DM", "水凝胶成胶实验", "2026-08-02", sampleExpSource)
 	if err != nil {
 		t.Fatalf("CreateExperiment(default .md): %v", err)
@@ -34,15 +48,15 @@ func TestPolyglotScanTreeMdDefaultAndStrictHiding(t *testing.T) {
 	if !strings.HasSuffix(defaultExp.RelPath, ".md") {
 		t.Fatalf("expected CreateExperiment default .md, got %q", defaultExp.RelPath)
 	}
-	legacyExp, err := v.CreateExperiment("ExoGel-DM", "CCK8 药敏.asterml", "2026-08-02", sampleExpSource)
+	secondExp, err := v.CreateExperiment("ExoGel-DM", "CCK8 药敏.md", "2026-08-02", sampleExpSource)
 	if err != nil {
-		t.Fatalf("CreateExperiment(explicit .asterml): %v", err)
+		t.Fatalf("CreateExperiment(explicit .md): %v", err)
 	}
-	if !strings.HasSuffix(legacyExp.RelPath, ".asterml") {
-		t.Fatalf("expected explicit .asterml compat, got %q", legacyExp.RelPath)
+	if !strings.HasSuffix(secondExp.RelPath, ".md") {
+		t.Fatalf("expected .md extension, got %q", secondExp.RelPath)
 	}
 
-	// 3. Polyglot data, image, and doc files inside nested project `data/` folder + hidden files.
+	// 3. Polyglot data, image, and doc files inside nested project `data/` folder + hidden/retired files.
 	mustWrite := func(rel, content string) {
 		t.Helper()
 		abs := v.AbsPath(rel)
@@ -59,7 +73,8 @@ func TestPolyglotScanTreeMdDefaultAndStrictHiding(t *testing.T) {
 	mustWrite("ExoGel-DM/data/plate.xlsx", "PK-fake-xlsx")
 	mustWrite("ExoGel-DM/data/report.pdf", "%PDF-1.7")
 	mustWrite("ExoGel-DM/data/readme.txt", "instrument notes")
-	// Files that MUST be strictly hidden from ScanTree:
+	// Files that MUST be ignored / strictly hidden from ScanTree:
+	mustWrite("ExoGel-DM/retired.asterml", "# retired legacy extension")
 	mustWrite("ExoGel-DM/.DS_Store", "mac-junk")
 	mustWrite("ExoGel-DM/.hidden_note.md", "# secret")
 	mustWrite("ExoGel-DM/data/Fig1/panel.asterphoto.json", `{"schema":"asterphoto/1"}`)
@@ -75,15 +90,18 @@ func TestPolyglotScanTreeMdDefaultAndStrictHiding(t *testing.T) {
 	for _, f := range files {
 		byRel[f.RelPath] = f
 	}
+	if _, leaked := byRel["ExoGel-DM/retired.asterml"]; leaked {
+		t.Fatalf("retired .asterml file should not be indexed by ScanTree")
+	}
 	wantKinds := map[string]string{
-		"ExoGel-DM/创面愈合周报.md":      FileKindNote,
-		"ExoGel-DM/CCK8 药敏.asterml": FileKindNote,
+		"ExoGel-DM/创面愈合周报.md":           FileKindNote,
+		"ExoGel-DM/CCK8 药敏.md":          FileKindNote,
 		"ExoGel-DM/data/Fig1/panel.png": FileKindImage,
-		"ExoGel-DM/data/raw_od.csv": FileKindData,
-		"ExoGel-DM/data/matrix.tsv": FileKindData,
-		"ExoGel-DM/data/plate.xlsx": FileKindData,
-		"ExoGel-DM/data/report.pdf": FileKindDoc,
-		"ExoGel-DM/data/readme.txt": FileKindDoc,
+		"ExoGel-DM/data/raw_od.csv":     FileKindData,
+		"ExoGel-DM/data/matrix.tsv":     FileKindData,
+		"ExoGel-DM/data/plate.xlsx":     FileKindData,
+		"ExoGel-DM/data/report.pdf":     FileKindDoc,
+		"ExoGel-DM/data/readme.txt":     FileKindDoc,
 	}
 	for rel, wantKind := range wantKinds {
 		fe, ok := byRel[rel]

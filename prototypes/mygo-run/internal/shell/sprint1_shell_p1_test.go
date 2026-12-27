@@ -35,7 +35,7 @@ func TestSprint1ThreePaneFloatingIslandsLightAndDark(t *testing.T) {
 					IsDir: true,
 					Children: []*vault.TreeNode{
 						{Name: "proj", IsDir: true, RelPath: "proj", Children: []*vault.TreeNode{
-							{Name: "exp1.asterml", RelPath: "proj/exp1.asterml"},
+							{Name: "exp1.md", RelPath: "proj/exp1.md"},
 						}},
 					},
 				},
@@ -91,8 +91,8 @@ func TestSprint1MobileSessionRestoreForcesModeLab(t *testing.T) {
 			ActiveTabID: "file-1",
 			Tabs: []WorkspaceTab{
 				{ID: homeTabID, Kind: TabHome, Title: "主页", Pinned: true},
-				{ID: "file-1", Kind: TabFile, Title: "桌面编辑实验", FilePath: "proj/desk.asterml", Mode: ModeEdit},
-				{ID: "file-2", Kind: TabFile, Title: "桌面源码实验", FilePath: "proj/src.asterml", Mode: ModeSource},
+				{ID: "file-1", Kind: TabFile, Title: "桌面编辑实验", FilePath: "proj/desk.md", Mode: ModeEdit},
+				{ID: "file-2", Kind: TabFile, Title: "桌面源码实验", FilePath: "proj/src.md", Mode: ModeSource},
 			},
 		},
 	}
@@ -127,9 +127,9 @@ func TestSprint1MobileSessionRestoreForcesModeLab(t *testing.T) {
 func TestSprint1SplitPaneHomeNavigation(t *testing.T) {
 	s := &Shell{TodayDate: "2026-12-23"}
 	s.EnsureTabs()
-	s.OpenFileInPane(s.ActivePaneID, "proj/a.asterml", "实验 A", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "proj/a.md", "实验 A", ModeEdit, false)
 	s.SplitPaneWithTab(s.ActivePaneID, WorkspaceTab{
-		Kind: TabFile, Title: "实验 B", FilePath: "proj/b.asterml", Mode: ModeLab,
+		Kind: TabFile, Title: "实验 B", FilePath: "proj/b.md", Mode: ModeLab,
 	}, "right")
 
 	if s.leafCount() != 2 {
@@ -211,7 +211,7 @@ func TestSprint1MobileVivariumDirectEntryAndTouchTargets(t *testing.T) {
 	}
 
 	// 2. Verify key Mobile Home interactive controls meet >= 44px touch height.
-	for _, lbl := range []string{"+ 新建实验", "上一周", "下一周", "回到今天", "完整日历"} {
+	for _, lbl := range []string{"+ 新建笔记", "上一周", "下一周", "回到今天", "完整日历"} {
 		r, ok := tt.Find(lbl)
 		if !ok {
 			t.Fatalf("expected mobile home control %q found, texts=%v", lbl, tt.Texts())

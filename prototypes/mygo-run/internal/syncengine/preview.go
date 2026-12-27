@@ -75,7 +75,7 @@ func ThresholdPresets() []int64 {
 
 // ShouldDownloadOriginal decides whether an asset of originalSize bytes should
 // download the full lossless original automatically under p.
-// Non-asset files (.asterml, templates, config, pantry.jsonl) always return true.
+// Non-asset files (.md, templates, config, pantry.jsonl) always return true.
 func (p DownloadPolicy) ShouldDownloadOriginal(originalSize int64, isAsset bool) bool {
 	if !isAsset {
 		return true

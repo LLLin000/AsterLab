@@ -25,7 +25,7 @@ func TestNousLiveDocProviderNilSafeAndWired(t *testing.T) {
 		t.Fatalf("expected nil LiveDoc when no tab is open, got %v", got)
 	}
 
-	ld := &vault.LiveDocument{RelPath: "exp/demo.asterml", Source: "# Demo"}
+	ld := &vault.LiveDocument{RelPath: "exp/demo.md", Source: "# Demo"}
 	sh.SetNousLiveDocProvider(func() *vault.LiveDocument { return ld })
 
 	// Still nil when no file tab is active (EnsureTabs opens Home tab; clear RootPane first to verify true nil-tab safety).
@@ -35,7 +35,7 @@ func TestNousLiveDocProviderNilSafeAndWired(t *testing.T) {
 
 	// Open a file tab and confirm LiveDoc connects directly.
 	sh.EnsureTabs()
-	sh.OpenFileInPane("", "exp/demo.asterml", "Demo", ModeEdit, false)
+	sh.OpenFileInPane("", "exp/demo.md", "Demo", ModeEdit, false)
 	if got := sh.nousDocProvider().LiveDoc(); got != ld {
 		t.Fatalf("expected wired LiveDoc pointer, got %v", got)
 	}
@@ -753,7 +753,7 @@ func TestExportInspectorScreenshots(t *testing.T) {
 				nousStaticOrb:  true,
 				Tabs: []WorkspaceTab{{
 					ID: "tab-elisa", Title: "ELISA 实验", Kind: TabFile, Mode: ModeEdit,
-					FilePath: "exp-elisa.asterml",
+					FilePath: "exp-elisa.md",
 				}},
 				ActiveTabID: "tab-elisa",
 			}

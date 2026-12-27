@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -121,6 +122,7 @@ type labGalleryState struct {
 	open             bool
 	fromCamera       bool
 	bucket           string // "" | scicamera.BucketDarkroom | scicamera.BucketBooth
+	projectFilter    string // "" = 全部, otherwise project folder name
 	items            []scicamera.GalleryItem
 	selectedID       string
 	expandedStackKey string
@@ -2434,6 +2436,165 @@ func (a *app) closeLabGalleryState(closeCam bool) {
 	}
 }
 
+func labItemProjectFolder(it scicamera.GalleryItem) string {
+	if p := strings.Trim(strings.ReplaceAll(strings.TrimSpace(it.Project), "\\", "/"), "/"); p != "" {
+		return p
+	}
+	rel := strings.Trim(strings.ReplaceAll(strings.TrimSpace(it.RelPath), "\\", "/"), "/")
+	if rel == "" {
+		rel = strings.Trim(strings.ReplaceAll(strings.TrimSpace(it.PreviewRel), "\\", "/"), "/")
+	}
+	if idx := strings.IndexByte(rel, '/'); idx > 0 {
+		top := rel[:idx]
+		if top != "assets" && !strings.HasPrefix(top, ".") {
+			return top
+		}
+	}
+	return ""
+}
+
+func (a *app) galleryItemRelPath(it scicamera.GalleryItem) string {
+	for _, cand := range []string{it.RelPath, it.PreviewRel, it.RawRel} {
+		if norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(cand), "\\", "/"), "/"); norm != "" {
+			return norm
+		}
+	}
+	if a != nil && a.vault != nil {
+		for _, abs := range []string{it.PreviewAbs, it.RawAbs} {
+			if strings.TrimSpace(abs) != "" {
+				if rel := strings.Trim(strings.ReplaceAll(strings.TrimSpace(a.vault.RelPath(abs)), "\\", "/"), "/"); rel != "" {
+					return rel
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (a *app) exportGallerySingleItem(it scicamera.GalleryItem) {
+	var files []string
+	if it.RawAbs != "" {
+		files = append(files, it.RawAbs)
+	}
+	metaDir := filepath.Dir(it.PreviewAbs)
+	if it.PreviewAbs == "" {
+		metaDir = filepath.Dir(it.RawAbs)
+	}
+	metaAbs := filepath.Join(metaDir, it.LabPhotoID+".asterphoto.json")
+	if _, err := os.Stat(metaAbs); err == nil {
+		files = append(files, metaAbs)
+	}
+	if len(files) == 0 && it.PreviewAbs != "" {
+		files = append(files, it.PreviewAbs)
+	}
+	a.exportLabFilesWithFeedback(files, it.LabPhotoID, nil)
+}
+
+func (a *app) revealGalleryItemInTree(it scicamera.GalleryItem) {
+	rel := a.galleryItemRelPath(it)
+	if rel == "" || a.shell == nil {
+		return
+	}
+	a.shell.SelectAndExpandFolder(rel)
+	if a.labGallery != nil {
+		a.labGallery.lightboxOpen = false
+		a.labGallery.open = false
+	}
+	a.pushLabGalleryToast(kit.Toast{Tone: kit.ToastInfo, Message: "已在文件树中定位：" + rel, Duration: 3 * time.Second})
+	a.invalidateUI()
+}
+
+func (a *app) activeGalleryInsertTargetPath() string {
+	if a == nil {
+		return ""
+	}
+	checkNote := func(p string) string {
+		p = strings.TrimSpace(p)
+		if p == "" || !vault.IsNoteFileName(p) {
+			return ""
+		}
+		return p
+	}
+	if a.shell != nil {
+		if tab := a.shell.ActiveTab(); tab != nil && tab.Kind == shell.TabFile {
+			if p := checkNote(tab.FilePath); p != "" {
+				return p
+			}
+		}
+	}
+	if a.labGallery != nil {
+		if p := checkNote(a.labGallery.tabPath); p != "" {
+			if a.shell == nil || a.isFileOpenInAnyPane(p) {
+				return p
+			}
+		}
+	}
+	if a.sciCam != nil {
+		if p := checkNote(a.sciCam.tabPath); p != "" {
+			if a.shell == nil || a.isFileOpenInAnyPane(p) {
+				return p
+			}
+		}
+	}
+	if p := checkNote(a.prevActiveFilePath); p != "" {
+		if a.shell == nil || a.isFileOpenInAnyPane(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+func (a *app) attachGalleryTileContextMenu(el ui.Element, tok theme.Tokens, it scicamera.GalleryItem, openViewer func()) {
+	rel := a.galleryItemRelPath(it)
+	insertRel := strings.TrimSpace(it.PreviewRel)
+	if insertRel == "" {
+		insertRel = rel
+	}
+	c := ui.Current()
+	kit.ContextMenu(el, tok, func(m *kit.Menu) {
+		m.Item("查看原图").Icon(lucide.Maximize2()).OnClick(func() {
+			if openViewer != nil {
+				openViewer()
+			}
+		})
+		if targetNote := a.activeGalleryInsertTargetPath(); insertRel != "" && targetNote != "" {
+			m.Item("插入当前笔记").Icon(lucide.FilePlus()).OnClick(func() {
+				if a.labGallery != nil {
+					a.labGallery.tabPath = targetNote
+					a.labGallery.lightboxOpen = false
+					a.labGallery.open = false
+				}
+				a.routeArchivedPhotoIntoDoc(insertRel, it.RawAbs, it.LabPhotoID)
+				a.invalidateUI()
+			})
+		}
+		m.Item("定位到文件").Icon(lucide.FolderSearch()).Disabled(rel == "" || a.shell == nil).OnClick(func() {
+			a.revealGalleryItemInTree(it)
+		})
+		m.Item("复制相对路径").Icon(lucide.Copy()).Disabled(rel == "").OnClick(func() {
+			if rel == "" {
+				return
+			}
+			if cur := ui.Current(); cur != nil {
+				cur.WriteClipboard(rel)
+			} else if c != nil {
+				c.WriteClipboard(rel)
+			}
+			a.pushLabGalleryToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制路径", Duration: 3 * time.Second})
+			a.invalidateUI()
+		})
+		m.Item("发给 AsterNous").Icon(lucide.Sparkles()).Disabled(rel == "" || a.shell == nil).OnClick(func() {
+			if a.shell != nil && rel != "" {
+				a.shell.SendFileToNous(rel)
+			}
+		})
+		m.Separator()
+		m.Item("导出原片").Icon(lucide.Download()).OnClick(func() {
+			a.exportGallerySingleItem(it)
+		})
+	})
+}
+
 func (a *app) renderLabGalleryOverlay() {
 	g := a.labGallery
 	if g == nil {
@@ -2529,19 +2690,34 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 		maxHeaderRunes = 26
 	}
 
-	darkroomCount := 0
-	boothCount := 0
 	bucketItems := make([]scicamera.GalleryItem, 0, len(g.items))
 	for i := range g.items {
 		it := &g.items[i]
-		itBucket := it.EffectiveBucket()
-		if itBucket == scicamera.BucketBooth {
-			boothCount++
-		} else {
-			darkroomCount++
-		}
-		if itBucket == activeBucket {
+		if it.EffectiveBucket() == activeBucket {
 			bucketItems = append(bucketItems, *it)
+		}
+	}
+
+	// Collect distinct project folders in the active bucket for 1-click project filtering.
+	projSeen := map[string]bool{}
+	projectFolders := make([]string, 0, 8)
+	for _, it := range bucketItems {
+		if pf := labItemProjectFolder(it); pf != "" && !projSeen[pf] {
+			projSeen[pf] = true
+			projectFolders = append(projectFolders, pf)
+		}
+	}
+	sort.Strings(projectFolders)
+	if g.projectFilter != "" && !projSeen[g.projectFilter] {
+		g.projectFilter = ""
+	}
+	filteredItems := bucketItems
+	if g.projectFilter != "" {
+		filteredItems = make([]scicamera.GalleryItem, 0, len(bucketItems))
+		for _, it := range bucketItems {
+			if labItemProjectFolder(it) == g.projectFilter {
+				filteredItems = append(filteredItems, it)
+			}
 		}
 	}
 
@@ -2557,7 +2733,7 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 	var batches []labBatchSection
 	if !isBooth {
 		batchIndex := map[string]int{}
-		for _, it := range bucketItems {
+		for _, it := range filteredItems {
 			dateYMD := labPhotoDateYMD(it)
 			batchID := strings.TrimSpace(it.Meta.Experiment.BatchID)
 			expID := strings.TrimSpace(it.Meta.Experiment.ExperimentID)
@@ -2647,13 +2823,10 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 	}
 
 	headerTitle := "科研图库"
-	headerCount := fmt.Sprintf("%d", darkroomCount)
-	if isBooth {
-		headerCount = fmt.Sprintf("%d", boothCount)
-	}
+	headerCount := fmt.Sprintf("%d", len(filteredItems))
 	if asOverlay && g.pickerMode {
 		headerTitle = "选择图片"
-		headerCount = fmt.Sprintf("%d", len(bucketItems))
+		headerCount = fmt.Sprintf("%d", len(filteredItems))
 	}
 
 	renderBody := func() {
@@ -2721,14 +2894,14 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 							}
 						})
 					}
-					if len(bucketItems) > 0 && !g.pickerMode {
+					if len(filteredItems) > 0 && !g.pickerMode {
 						if isCompact {
 							expBtn := ui.ButtonBase().Key("gal-export-all").
 								Style(style.Width(float32(tok.ButtonHeight)), style.Height(float32(tok.ButtonHeight)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.Hover(style.Background(elevatedBg)), style.Align(style.Center), style.Justify(style.Center)).
 								Label("导出").
 								OnClick(func() {
 									var allRaw []string
-									for _, it := range bucketItems {
+									for _, it := range filteredItems {
 										if it.RawAbs != "" {
 											allRaw = append(allRaw, it.RawAbs)
 										} else if it.PreviewAbs != "" {
@@ -2750,7 +2923,7 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 								IdleIcon:  lucide.Download(),
 								OnClick: func() {
 									var allRaw []string
-									for _, it := range bucketItems {
+									for _, it := range filteredItems {
 										if it.RawAbs != "" {
 											allRaw = append(allRaw, it.RawAbs)
 										} else if it.PreviewAbs != "" {
@@ -2783,14 +2956,76 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 					}
 				})
 			})
+			if len(projectFolders) > 0 {
+				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(borderCol))
+				ui.ScrollView().Key("gal-project-filter-strip").
+					Style(
+						style.Direction(style.Horizontal),
+						style.Overflow(style.ScrollX),
+						style.Width(style.Fill),
+						style.Background(surfaceBg),
+					).
+					Scrollbars(false).
+					Children(func() {
+						ui.Row().Style(
+							style.Padding(float32(tok.Spacing4), safeRight+float32(tok.Spacing16), float32(tok.Spacing4), safeLeft+float32(tok.Spacing16)),
+							style.Align(style.Center),
+							style.Gap(float32(tok.Spacing4)),
+						).Children(func() {
+							renderProjectPill := func(key, value, label string) {
+								active := g.projectFilter == value
+								bg, fg, bd := style.Transparent, mutedCol, style.Transparent
+								fw := style.Regular
+								if active {
+									bg, fg, bd = elevatedBg, textCol, borderCol
+									fw = style.Semibold
+								}
+								btn := ui.ButtonBase().Key("gal-proj-"+key).
+									Style(
+										style.Height(float32(tok.Spacing24)),
+										style.Padding(0, float32(tok.Spacing8)),
+										style.Radius(float32(tok.PillRadius)),
+										style.Background(bg),
+										style.BorderWidth(1),
+										style.BorderColor(bd),
+										style.Hover(style.Background(elevatedBg)),
+										style.Align(style.Center),
+										style.Justify(style.Center),
+										style.NoShrink(true),
+									).
+									Label("筛选课题 " + label).
+									OnClick(func() {
+										if g.projectFilter != value {
+											g.projectFilter = value
+											g.expandedStackKey = ""
+											mygo.Haptics.Selection()
+											a.invalidateUI()
+										}
+									})
+								btn.Children(func() {
+									ui.Text(label).Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.FontWeight(fw),
+										style.TextColor(fg),
+										style.SingleLine(true),
+									)
+								})
+							}
+							renderProjectPill("all", "", "全部")
+							for _, pf := range projectFolders {
+								renderProjectPill(pf, pf, pf)
+							}
+						})
+					})
+			}
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(borderCol))
 
-			// Scrollable Gallery Body (8px card grid with crisp filename captions; zero filter strip)
+			// Scrollable Gallery Body (8px card grid with crisp filename captions)
 			tileGap := float32(tok.Spacing8)
 			ui.ScrollView().Key("gal-body-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Background(canvasBg)).Children(func() {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16), safeRight+float32(tok.Spacing16), safeBottom+float32(tok.Spacing24), safeLeft+float32(tok.Spacing16)), style.Background(canvasBg)).Children(func() {
 					if isBooth {
-						if len(bucketItems) == 0 {
+						if len(filteredItems) == 0 {
 							kit.EmptyStateCard(tok, kit.EmptyStateProps{
 								Icon:        lucide.Images(),
 								Title:       "随手拍暂无图片",
@@ -2805,7 +3040,7 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 							return
 						}
 						ui.Box().Key("booth-grid").Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(tileGap)).Children(func() {
-							for _, it := range bucketItems {
+							for _, it := range filteredItems {
 								it := it
 								tileHover := ui.NewSignal(false)
 								imgSrc := g.cachedThumb(it.PreviewAbs)
@@ -2854,6 +3089,7 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 											}
 										})
 										tile.OnClick(openBoothItem)
+										a.attachGalleryTileContextMenu(tile, tok, it, openBoothItem)
 
 										ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(borderCol))
 										capBtn := ui.ButtonBase().Key("cs-cap-"+it.LabPhotoID).
@@ -2866,6 +3102,7 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 											).
 											Label("查看 " + captionName).
 											OnClick(openBoothItem)
+										a.attachGalleryTileContextMenu(capBtn, tok, it, openBoothItem)
 										capBtn.Children(func() {
 											ui.Text(captionName).Style(
 												style.FontSize(float32(tok.TextMeta)),
@@ -3103,6 +3340,18 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 													})
 												})
 											})
+											openDarkroomViewer := func() {
+												g.selectedID = cov.LabPhotoID
+												g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
+												g.compareMode = false
+												g.tagDrawerOpen = false
+												g.lightboxOpen = true
+												if a.shell != nil {
+													a.shell.SyncNousContext()
+												}
+												mygo.Haptics.Selection()
+												a.invalidateUI()
+											}
 											tile.OnClick(func() {
 												if asOverlay && g.pickerMode {
 													mygo.Haptics.Selection()
@@ -3115,17 +3364,9 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 													a.invalidateUI()
 													return
 												}
-												g.selectedID = cov.LabPhotoID
-												g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
-												g.compareMode = false
-												g.tagDrawerOpen = false
-												g.lightboxOpen = true
-												if a.shell != nil {
-													a.shell.SyncNousContext()
-												}
-												mygo.Haptics.Selection()
-												a.invalidateUI()
+												openDarkroomViewer()
 											})
+											a.attachGalleryTileContextMenu(tile, tok, cov, openDarkroomViewer)
 
 											if !(asOverlay && g.pickerMode) {
 												actionWrap := ui.Box().Style(
@@ -3255,7 +3496,7 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 			exportLabel = "导出原片 (.DNG)"
 		}
 
-		actions := make([]kit.DarkroomLightboxAction, 0, 3)
+		actions := make([]kit.DarkroomLightboxAction, 0, 4)
 		if g.pickerMode && it.PreviewRel != "" {
 			actions = append(actions, kit.DarkroomLightboxAction{
 				ID:      "pick-for-figure",
@@ -3278,28 +3519,23 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 				},
 			})
 		}
+		if !g.pickerMode && a.shell != nil && a.galleryItemRelPath(it) != "" {
+			actions = append(actions, kit.DarkroomLightboxAction{
+				ID:    "reveal-file",
+				Label: "定位到文件",
+				Icon:  lucide.FolderSearch(),
+				OnClick: func() {
+					a.revealGalleryItemInTree(it)
+				},
+			})
+		}
 		actions = append(actions,
 			kit.DarkroomLightboxAction{
 				ID:    "export",
 				Label: exportLabel,
 				Icon:  lucide.Download(),
 				OnClick: func() {
-					var files []string
-					if it.RawAbs != "" {
-						files = append(files, it.RawAbs)
-					}
-					metaDir := filepath.Dir(it.PreviewAbs)
-					if it.PreviewAbs == "" {
-						metaDir = filepath.Dir(it.RawAbs)
-					}
-					metaAbs := filepath.Join(metaDir, it.LabPhotoID+".asterphoto.json")
-					if _, err := os.Stat(metaAbs); err == nil {
-						files = append(files, metaAbs)
-					}
-					if len(files) == 0 && it.PreviewAbs != "" {
-						files = append(files, it.PreviewAbs)
-					}
-					a.exportLabFilesWithFeedback(files, it.LabPhotoID, nil)
+					a.exportGallerySingleItem(it)
 				},
 			},
 			kit.DarkroomLightboxAction{
@@ -3395,7 +3631,7 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 		)
 
 		// Keyboard frame navigation & pick best: cycle burst frames when inside a burst stack,
-		// otherwise cycle through all photos in the active gallery bucket.
+		// otherwise cycle through all photos in the active gallery bucket & project filter.
 		var onPrev, onNext, onSpace func()
 		if inBurst {
 			st := *curStack
@@ -3433,6 +3669,9 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 			navItems := make([]scicamera.GalleryItem, 0, len(g.items))
 			for _, cand := range g.items {
 				if cand.EffectiveBucket() == activeBucket {
+					if g.projectFilter != "" && labItemProjectFolder(cand) != g.projectFilter {
+						continue
+					}
 					navItems = append(navItems, cand)
 				}
 			}
@@ -3819,6 +4058,16 @@ func (a *app) renderBurstStackStrip(tok theme.Tokens, darkChrome bool, g *labGal
 							style.NoShrink(true),
 						).Children(func() {
 						imgSrc := g.cachedThumb(shot.PreviewAbs)
+						openBurstShot := func() {
+							g.selectedID = shot.LabPhotoID
+							g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
+							g.lightboxOpen = true
+							if a.shell != nil {
+								a.shell.SyncNousContext()
+							}
+							mygo.Haptics.Selection()
+							a.invalidateUI()
+						}
 						thumbBtn := ui.ButtonBase().Key("burst-thumb-"+shot.LabPhotoID).
 							Style(style.Width(style.Fill), style.AspectRatio(1), style.Padding(0), style.Radius(tok.InnerControlRadius(tok.Spacing4)), style.Overflow(style.Clip), style.Background(thumbBg)).
 							Label("查看 " + shot.LabPhotoID).
@@ -3827,15 +4076,9 @@ func (a *app) renderBurstStackStrip(tok theme.Tokens, darkChrome bool, g *labGal
 									a.commitLabGalleryPickerSelection(shot)
 									return
 								}
-								g.selectedID = shot.LabPhotoID
-								g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
-								g.lightboxOpen = true
-								if a.shell != nil {
-									a.shell.SyncNousContext()
-								}
-								mygo.Haptics.Selection()
-								a.invalidateUI()
+								openBurstShot()
 							})
+						a.attachGalleryTileContextMenu(thumbBtn, tok, shot, openBurstShot)
 						thumbBtn.Children(func() {
 							if imgSrc != nil {
 								op := float32(1.0)

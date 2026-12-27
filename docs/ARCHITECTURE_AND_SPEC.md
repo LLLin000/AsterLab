@@ -1,4 +1,4 @@
-# AsterLab 架构、AsterML v2.1 契约与科学语义规范（权威文档）
+# AsterLab 架构、纯 `.md` 科学笔记契约与科学语义规范（权威文档）
 
 本文件合并并取代原 `CONTEXT.md`、`AGENT_API.md`、`docs/architecture.md`、`docs/asterdoc-contract.md`、`docs/adr/*`、`docs/contracts/*` 与 `docs/handbook/*`，是四仓架构、数据模型与科学计算规则的**唯一权威来源**。
 
@@ -10,22 +10,22 @@
 
 | 仓库 | 唯一职责 | 依赖方向 |
 |---|---|---|
-| **`AsterCore`** | **唯一科学权威内核**：`asterdoc`（AsterML v2.1 解析/写回/SciGraph/ProjectSchedule/Timeline）、`docengine`（增量 Kahn DAG、`ApplyTx`、非对称锁孔 `PinPolicy`、`DragSession`）、`scimath`（确定性配液/稀释/接种/溶剂纯度计算）、`analysis`（真 4PL/IC50/标曲/Assay QC）、`astercmd`（人机同源语义命令总线）、`vizui`（专业科学组件与 `asterviz_atoms` 动态原语）、`schedule` / `vault` | 无 GUI 壳依赖（`vizui` 仅依赖 `AsterUI` + MyGo） |
+| **`AsterCore`** | **唯一科学权威内核**：`asterdoc`（纯 `.md` 科学笔记解析/写回/SciGraph/ProjectSchedule/Timeline）、`docengine`（增量 Kahn DAG、`ApplyTx`、非对称锁孔 `PinPolicy`、`DragSession`）、`scimath`（确定性配液/稀释/接种/溶剂纯度计算）、`analysis`（真 4PL/IC50/标曲/Assay QC）、`astercmd`（人机同源语义命令总线）、`vizui`（专业科学组件与 `asterviz_atoms` 动态原语）、`schedule` / `vault` | 无 GUI 壳依赖（`vizui` 仅依赖 `AsterUI` + MyGo） |
 | **`AsterUI`** | 纯 UI 基础层：`tokens`、`components`、`craft`、`motion`、`geo`（几何指示器）与 `geo/interact`（8 种 Layer-2 几何直接操控原语） | 零业务逻辑 |
 | **`AsterNous`** | 离线/在线 AI Harness 与 Scientific ACI：高层科学操作均通过 `AsterCore/astercmd` & `docengine` 执行（严格受 `PolicyAbortOnPinned` 保护），Chat 内直接复用 `AsterCore/vizui` 同源渲染 | 消费 `AsterCore` + `AsterUI` |
-| **`AsterLab`** | Pure-Go 单库（Vault）跨平台应用壳（`prototypes/mygo-run`）：Obsidian 风格分屏 Shell、文件树、主页、月/周多天日历、储藏室/工作台、活文档编辑与台面执行（Run）、PDF/Word/Excel/Prism/Tidy CSV 导出、`cmd/asterlab` CLI | 薄适配层消费 `AsterCore` + `AsterUI` + `AsterNous` |
+| **`AsterLab`** | Pure-Go 单库（Vault）跨平台应用壳（`prototypes/mygo-run`）：Obsidian 风格分屏 Shell、文件树、主页、月/周/日多天日历、储藏室/工作台、活文档编辑与台面执行（Run）、PDF/Word/Excel/Prism/Tidy CSV 导出、`cmd/asterlab` CLI | 薄适配层消费 `AsterCore` + `AsterUI` + `AsterNous` |
 
 ---
 
-## 2. 单一事实源：`.asterml` 本地 Vault（ADR-0002 / ADR-0003）
+## 2. 单一事实源：纯 `.md` 本地 Vault（ADR-0002 / ADR-0003）
 
-- **一份 `.asterml` 文件 = 一份完整实验档案**（YAML frontmatter + 自由 Markdown 正文 + 通用 ` ```asterlab ` 结构化科学模块 + 行内现场观察 `> [!obs]` / 偏离 `> [!dev]`）；不再使用分离的 SQLite `records` 库或 `runs.dll`。
-- 项目归属由文件夹路径表达；日程归属由 frontmatter `scheduled_date` / `start_time` + 步骤显式 `day_offset` / `relative_after` / `time_of_day` + `schedule_calendar` 共同决定。
-- `.asterlab/cache/index.json` 为可随时重建的加速缓存；`.asterlab/plan-snapshots/<sha256>.asterml` 保存首次执行锁定的不可变原计划快照；`./assets/` 归档图片与原始仪器文件并保留 SHA-256 溯源。
+- **`.asterml` 已正式淘汰退场，全库与全链路统一纯 `.md` 单一事实源**：**一份 `.md` 文件 = 一份完整科学笔记 / 实验档案**（YAML frontmatter + 自由 Markdown 正文 + 成对 `<step>` 步骤块 + 通用 ` ```asterlab ` 结构化科学模块 + 行内现场观察 `> [!obs]` / 偏离 `> [!dev]`）；不再使用 `.asterml` 后缀、分离的 SQLite `records` 库或 `runs.dll`。
+- 项目归属由文件夹路径表达；日程归属由 frontmatter `date`（兼容旧键 `scheduled_date`）/ `start_time` / `duration` 与正文成对 `<step day/date/at/duration/mode>` 共同决定。
+- `.asterlab/cache/index.json` 为可随时重建的加速缓存；`.asterlab/plan-snapshots/<sha256>.md` 保存首次执行锁定的不可变原计划快照；`./assets/` 与各项目 `data/` 归档图片与原始仪器文件并保留 SHA-256 溯源。
 
 ---
 
-## 3. AsterML v2.1 通用模块体系与组合铁律
+## 3. 科学笔记通用模块体系与组合铁律
 
 - **严禁新增实验专用模块或实验专用字段**：凡能通过现有通用模块（`experiment`、`material`、`assay`、`step`、`prose`、`group_table`、`param_table`、`plate`、`calculator`、`timer`、`checklist`、`data_table`、`figure`、`attachment`、`subflow`）与第二层科学原语组合表达的需求，一律复用通用模块。
 - **`figure@1` 仅作表达补充**：严禁把分组、浓度、参数或读数藏在图片/SVG 中解析。
@@ -35,12 +35,12 @@
 
 1. **通用模块集合封顶**：Go 内核模块类型封顶于既有通用集合，严禁新增学科专用模块或学科专用 UI 面板；连续曲线（电化学 CV/LSV/EIS、酶动力学、FPLC 色谱、标曲、剂量-效应、肿瘤生长等）统一复用 `data_table@1` 的 `layout: "xy_curve"` 通用视图渲染。
 2. **可组合单位语法**：物理单位采用可组合的 UCUM 语法解析与显示，不再无止境地手工枚举学科单位字典。
-3. **领域显示标签文档自描述**：`endpoint_label`、`role_label`、`class_label` 等人类可读标签直接写入 `.asterml` 文档本身；Go 内置翻译字典（`materialRoleLabel` / `assayEndpointLabel` / `instrumentClassLabel`）已冻结为遗留兜底，禁止继续追加新学科词条。
+3. **领域显示标签文档自描述**：`endpoint_label`、`role_label`、`class_label` 等人类可读标签直接写入 `.md` 文档本身；Go 内置翻译字典（`materialRoleLabel` / `assayEndpointLabel` / `instrumentClassLabel`）已冻结为遗留兜底，禁止继续追加新学科词条。
 4. **学科规则内核外置**：跨学科专用质控与分析规则（如 ICH M10、化学计量学配平、Mouse-on-Mouse 等）一律通过 Custom Components 与 Domain Skills 在 Go 内核之外扩展。
 
-### 3.2 原生 Markdown + 成对 `<step>` 步骤块（退场 `#@` 与 `heading-kb`）
+### 3.2 原生 Markdown + 成对 `<step>` 步骤块（正式退场 `.asterml`、`#@` 与 `heading-kb`）
 
-- **全库默认 `.md`（永久兼容 `.asterml`）**：日常科研笔记、文献调研、论文草稿与实验方案统一以标准 `.md` 存储（现存 `.asterml` 永久一等兼容）。普通 `# / ## / ### / ####` 标题**永远只作纯文档大纲**，彻底删除 `heading-kb` 启发式猜步骤模型，0% 误判。
+- **全库与全链路统一纯 `.md` 单一事实源（`.asterml` 已正式淘汰退场）**：日常科研笔记、文献调研、论文草稿与实验方案统一以标准 `.md` 存储，`vault.IsNoteFileName` / `ClassifyFileKind`、快照、导入导出与文件关联均仅认 `.md`。普通 `# / ## / ### / ####` 标题**永远只作纯文档大纲**，彻底删除 `heading-kb` 启发式猜步骤模型，0% 误判。
 - **成对 `<step>` 块语法**（向后兼容旧版显式 `<!-- aster:step -->` 与 `kind: step` 模块）：
   - 语法：`<step [id="s1"] [day="0"] [date="2026-08-05"] [at="09:00"] [duration="30m"] [mode="hands_on|wait"]> ... </step>`（所有属性均可选；在外部 Obsidian/GitHub 中优雅降级为纯净 Markdown）。
   - **同天自然沿用**：单层 `<step>` 块内可自由空行、插 GFM 表格、孔板/配液块与复选框；连续步骤未写 `day` 时默认沿用前一步 `day`（首步默认为 `0`）。
@@ -108,12 +108,12 @@ Agent 对 AsterLab 的读写与操控严格收敛为**正交三分协议**，与
      - 实时 GUI 选中态（`selection`）：`vivarium://selection`、`pantry://selection`、`gallery://selection`
    - 过滤微语法：`q`、`sort=field:asc|desc`、`limit`（默认 `30`）、`offset`、`view=compact|full`、`group_by`、`count_only`，以及任意字段上的 OR（`a,b`）、NOT（`!x`）、数值/日期区间（`8-10`、`2026-12-25..2027-01-03`）、比较符（`>=`、`<=`、`>`、`<`、`!=`）与 `min_*`/`max_*`；所有域适配器复用同一套 `host.MatchFilter` / `MatchStringFilter` / `MatchFloatFilter`。
    - 100% 兼容历史别名（`pantry://{all,low,expired,expiring,matched,search}`、`vivarium://{all,alerts}`、`calendar://{today,week,upcoming,date/YYYY-MM-DD,range,all}`、`krt://all`、`gallery://all`、`timer://{active,bench,all}`、`cfg://all`、`run://current`、`vault://index`），并提供 `read("help://actions")` / `read("help://actions/<domain>")` 渐进式披露动作参数提示。
-2. **`edit(uri, ...)`（纯 `.asterml` 文档与会话账本原子编辑）**：
-   - 负责 `.asterml` / `vault://` 科学文档结构化变更与 `ledger://` 状态更新（统一经 `HarnessGate` + `ExpectedHash` + `PolicyAbortOnPinned` + Intent WAL，写后自动回传 `SciGraph` 诊断）；对历史非文档 `WorkspaceMutateHost` URI 保留向后兼容转发垫片。
+2. **`edit(uri, ...)`（纯 `.md` 文档与会话账本原子编辑）**：
+   - 负责纯 `.md` / `vault://` 科学文档结构化变更与 `ledger://` 状态更新（统一经 `HarnessGate` + `ExpectedHash` + `PolicyAbortOnPinned` + Intent WAL，写后自动回传 `SciGraph` 诊断）；对历史非文档 `WorkspaceMutateHost` URI 保留向后兼容转发垫片。
 3. **`act(action, target, params)`（领域级全软件操控与强审批门禁）**：
    - 经 `host.WorkspaceActionHost` 两阶段 `PrepareWorkspaceAction` / `CommitWorkspaceAction` 执行；`runtime.DefaultActionRegistry()` 注册 **10 域共 67 个标准动作**：`vivarium`（12）、`pantry`（14）、`calendar`（4）、`gallery`（4）、`krt`（4）、`timer`（5）、`run`（4）、`vault`（10）、`ui`（9）、`cfg`（1）。
    - 严格区分 `WriteTierAuto`（计时器、勾选、UI 导航/选中、导出等零摩擦执行）与 `WriteTierApproval`（持久化变更走预览与审批断点）；高风险不可逆动作 **`run.unblind` 与 `vault.seal` 强制 `ForceApproval`**，在任何 `ApprovalMode`（含 `ApprovalAutoEdit` / `ApprovalSessionSmart`）下均不可跳过人工确认；`cfg.set` 仅允许白名单非密钥配置，硬拦截所有 API Key / Token。
 4. **1 条统一 `WorkspaceBus` + N 个可插拔 `DomainAdapter` 与零影子文件铁律**：
    - `AsterLab/prototypes/mygo-run/internal/nousadapter` 通过统一 `WorkspaceBus` 调度各域 `DomainAdapter`，并以契约测试强校验与 `DefaultActionRegistry()` 67/67 动作对齐。
-   - 所有读写与变更直连 AsterLab 唯一真实存储：camelCase `.asterlab/pantry.jsonl`（含嵌套 `meta`、`box`、`vivarium`）、`bench_timer.json`、`assets/<id>.asterphoto.json`、`.asterlab/config.json` 与 `.asterml` 文档；**严禁另建任何影子存储文件**（禁止 `calendar-notes.jsonl`、`krt.jsonl`、`gallery-meta.json`、`vault-prefs.json`、`bench-timer.json`）。
+   - 所有读写与变更直连 AsterLab 唯一真实存储：camelCase `.asterlab/pantry.jsonl`（含嵌套 `meta`、`box`、`vivarium`）、`bench_timer.json`、`.asterlab/gallery_meta.json`、`.asterlab/config.json` 与纯 `.md` 文档；**严禁另建任何影子存储文件**（禁止 `calendar-notes.jsonl`、`krt.jsonl`、`vault-prefs.json`、`bench-timer.json`）。
 

@@ -14,7 +14,7 @@ import (
 
 func TestHistorySnapshotsDedupRetentionAndRestore(t *testing.T) {
 	vaultRoot := t.TempDir()
-	rel := "2026/cck8.asterml"
+	rel := "2026/cck8.md"
 	abs := filepath.Join(vaultRoot, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func TestHistorySnapshotsDedupRetentionAndRestore(t *testing.T) {
 
 func TestHistoryPrunePreservesPinnedPlanSnapshot(t *testing.T) {
 	vaultRoot := t.TempDir()
-	rel := "2026/pinned.asterml"
+	rel := "2026/pinned.md"
 	abs := filepath.Join(vaultRoot, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		t.Fatal(err)
@@ -174,7 +174,7 @@ func TestBackupZipVerifyRestoreAndChaosRollback(t *testing.T) {
 	}
 
 	origFiles := map[string][]byte{
-		"2026/exp1.asterml":      []byte("---\ntitle: Exp1\n---\n# Original\n"),
+		"2026/exp1.md":      []byte("---\ntitle: Exp1\n---\n# Original\n"),
 		"assets/gel.png":         []byte{0x89, 'P', 'N', 'G', 1, 2, 3, 4, 5},
 		".asterlab/pantry.jsonl": []byte(`{"type":"schema","version":1}` + "\n"),
 		".asterlab/config.json":  []byte(`{"themeSource":"light"}`),
@@ -212,7 +212,7 @@ func TestBackupZipVerifyRestoreAndChaosRollback(t *testing.T) {
 	_ = os.WriteFile(corruptZip, zipBytes, 0o644)
 
 	liveSentinel := []byte("DO NOT DESTROY LIVE DATA")
-	sentinelPath := filepath.Join(vaultRoot, "2026/exp1.asterml")
+	sentinelPath := filepath.Join(vaultRoot, "2026/exp1.md")
 	_ = os.WriteFile(sentinelPath, liveSentinel, 0o644)
 
 	if _, err := VerifyBackupZip(corruptZip); err == nil {
@@ -266,7 +266,7 @@ func TestBackupZipVerifyRestoreAndChaosRollback(t *testing.T) {
 
 func TestTrashMoveListCollisionSafeRestoreAndPurge(t *testing.T) {
 	vaultRoot := t.TempDir()
-	rel := "2026/sample.asterml"
+	rel := "2026/sample.md"
 	abs := filepath.Join(vaultRoot, filepath.FromSlash(rel))
 	_ = os.MkdirAll(filepath.Dir(abs), 0o755)
 	_ = os.WriteFile(abs, []byte("trashed-content"), 0o644)

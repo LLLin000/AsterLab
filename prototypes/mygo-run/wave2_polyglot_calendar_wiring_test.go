@@ -206,9 +206,12 @@ func TestWave2LiveExternalSyncRespectsDirtyBufferAndAggregatesGalleryAndCSVTab(t
 		a.renderVaultTabContent(sh.ActivePane(), *activeTab)
 	}, 960, 640, ui.TesterOptions{})
 	tt.Frame()
-	for _, want := range []string{"od.csv", "2 行 × 2 列", "用系统软件打开", "发给 AsterNous 分析"} {
+	for _, want := range []string{"od.csv", "2 行 × 2 列", "用系统软件打开"} {
 		if !tt.HasText(want) {
 			t.Fatalf("CSV tab preview missing %q; texts=%v", want, tt.Texts())
 		}
+	}
+	if tt.HasText("发给 AsterNous 分析") {
+		t.Fatalf("expected '发给 AsterNous 分析' tucked in CSV right-click context menu, not on header")
 	}
 }

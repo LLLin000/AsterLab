@@ -173,7 +173,7 @@ func TestHarnessInfra_TabChatSharedSessionAndFocus(t *testing.T) {
 	ms3.Store.BeginUserTurn("更新实验方案", "t-if-2")
 	ms3.Store.HydratePending(&asternous.ApprovalReq{
 		InterruptID: "req-1",
-		URI:         "vault://exp.asterml",
+		URI:         "vault://exp.md",
 		DiffPreview: "更新一抗稀释比例 1:500",
 	})
 	mgr.RefreshAttention(ms3.ID)
@@ -322,7 +322,7 @@ func TestHarnessInfra_QueryReferencesAllDomains(t *testing.T) {
 	s := &Shell{
 		VaultPathInput: vaultDir,
 		VaultFiles: []vault.FileEntry{
-			{RelPath: "experiments/cck8_assay.asterml", Title: "CCK-8 细胞增殖测定", Date: "2026-12-25"},
+			{RelPath: "experiments/cck8_assay.md", Title: "CCK-8 细胞增殖测定", Date: "2026-12-25"},
 		},
 		CalendarEvents: []schedule.Event{
 			{ID: "ev-weigh-1", DateYMD: "2026-12-26", Title: "小鼠每周称重", Subtitle: "M-07 笼位"},
@@ -363,8 +363,8 @@ func TestHarnessInfra_QueryReferencesAllDomains(t *testing.T) {
 		}
 	}
 
-	checkScope("vault", "cck8", "vault://experiments/cck8_assay.asterml", "")
-	checkScope("file", "cck8", "vault://experiments/cck8_assay.asterml", "")
+	checkScope("vault", "cck8", "vault://experiments/cck8_assay.md", "")
+	checkScope("file", "cck8", "vault://experiments/cck8_assay.md", "")
 	checkScope("pantry", "PBS", "pantry://item/p-pbs", "")
 	checkScope("pantry", "冻存盒", "pantry://box/box-80a", "9×9")
 	checkScope("vivarium", "C57", "vivarium://cage/cage-07", "C57BL/6J")
@@ -428,7 +428,7 @@ func TestHarnessInfra_ActivePageContextProjectionAndGallerySelection(t *testing.
 	}
 
 	// 2. Editor (ModeEdit) -> Run (ModeLab) with FocusStep
-	s.OpenFileInPane(s.ActivePaneID, "exp/wb.asterml", "Western Blot", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "exp/wb.md", "Western Blot", ModeEdit, false)
 	s.SyncNousContext()
 	got := store.ActivePageContext.Peek()
 	if got.PageKind != "editor" || got.ModeLab || got.FocusStep != "加药处理 24h" {
@@ -734,17 +734,17 @@ func TestHarnessInfra_TabChatPreservesLastScientificPageContext(t *testing.T) {
 	}
 
 	// 2. Open a scientific document, then switch to TabChat -> Context Pill preserves
-	//    the scientific document (CCK8-增殖检测.asterml), never the chat title.
-	s.OpenFileInPane(s.ActivePaneID, "exp/cck8.asterml", "CCK8-增殖检测.asterml", ModeEdit, false)
-	if got := s.BuildActivePageContext(); got.PageKind != "editor" || got.PageTitle != "CCK8-增殖检测.asterml" {
+	//    the scientific document (CCK8-增殖检测.md), never the chat title.
+	s.OpenFileInPane(s.ActivePaneID, "exp/cck8.md", "CCK8-增殖检测.md", ModeEdit, false)
+	if got := s.BuildActivePageContext(); got.PageKind != "editor" || got.PageTitle != "CCK8-增殖检测.md" {
 		t.Fatalf("expected editor ActivePageContext for CCK8 doc, got %+v", got)
 	}
 	s.OpenChatTab(ms.ID)
 	got := s.BuildActivePageContext()
-	if got.PageKind != "editor" || got.PageTitle != "CCK8-增殖检测.asterml" || got.FocusStep != "加药处理 24h" {
+	if got.PageKind != "editor" || got.PageTitle != "CCK8-增殖检测.md" || got.FocusStep != "加药处理 24h" {
 		t.Fatalf("expected TabChat to preserve CCK8 document ActivePageContext, got %+v", got)
 	}
-	if storeCtx := ms.Store.ActivePageContext.Peek(); storeCtx.PageKind != "editor" || storeCtx.PageTitle != "CCK8-增殖检测.asterml" {
+	if storeCtx := ms.Store.ActivePageContext.Peek(); storeCtx.PageKind != "editor" || storeCtx.PageTitle != "CCK8-增殖检测.md" {
 		t.Fatalf("expected TabChat store ActivePageContext to preserve CCK8 doc, got %+v", storeCtx)
 	}
 
@@ -755,7 +755,7 @@ func TestHarnessInfra_TabChatPreservesLastScientificPageContext(t *testing.T) {
 	}, 820, 640)
 	defer ttChat.Close()
 	ttChat.Frame()
-	if !ttChat.HasText("CCK8-增殖检测.asterml") {
+	if !ttChat.HasText("CCK8-增殖检测.md") {
 		t.Fatalf("expected TabChat Context Pill to render preserved scientific doc title, texts=%v", ttChat.Texts())
 	}
 

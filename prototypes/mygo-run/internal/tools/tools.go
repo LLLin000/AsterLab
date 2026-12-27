@@ -94,7 +94,7 @@ type Draft struct {
 	Assay *assays.Design
 }
 
-// LinkedDocRef is a lightweight read-only projection of an .asterml experiment
+// LinkedDocRef is a lightweight read-only projection of a .md experiment
 // referencing a Pantry reagent or Vivarium cage (ADR-0003 Track E).
 type LinkedDocRef struct {
 	RelPath string

@@ -89,8 +89,14 @@ type liveEditorEntry struct {
 	hoverCueSig        *ui.Signal[int]
 	semanticCues       []inlineSemanticCue
 	stepID             string
+	edEl               ui.Element
 	onCommit           func(nextText string) (ownedSource string)
 }
+
+const (
+	inlineCueWikiLink inlineCueKind = inlineCueLegacyDilution + 1
+	inlineCueCage     inlineCueKind = inlineCueLegacyDilution + 2
+)
 
 var (
 	reMDHeading       = regexp.MustCompile(`^(#{1,4})([ \t]+)`)
@@ -756,16 +762,17 @@ func computeLivePreviewDecorationsFull(
 					Label:       label,
 					Interactive: calloutHooks != nil && calloutHooks.onToggleFold != nil,
 					Content: func(e ui.Element, r editor.Replacement) {
+						e.Style(style.Height(style.Fill))
 						e.Children(func() {
-							ui.Row().Style(style.Align(style.Center), style.Padding(0, float32(tok.Spacing4), 0, 0), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Box().Style(style.Width(2), style.Height(float32(tok.Spacing24)-4), style.Radius(float32(tok.PillRadius)), style.Background(col))
+							ui.Row().Style(style.Height(style.Fill), style.Align(style.Center), style.Padding(0, float32(tok.Spacing4), 0, 0), style.Gap(float32(tok.Spacing4))).Children(func() {
+								ui.Box().Style(style.Width(3), style.Height(style.Fill), style.Background(col))
 								labelCol := tok.TextMuted
 								if activeCalloutTone == "warning" || activeCalloutTone == "danger" {
 									labelCol = col
 								}
 								pillBtn := ui.ButtonBase().Key("callout-fold:"+calloutKey).
 									Style(
-										style.Height(float32(tok.Spacing24)-4),
+										style.Height(float32(tok.Spacing20)),
 										style.Padding(0, float32(tok.Spacing4)),
 										style.Radius(float32(tok.ControlRadius)),
 										style.Background(style.Transparent),
@@ -801,9 +808,10 @@ func computeLivePreviewDecorationsFull(
 					Width: float32(tok.Spacing24) + float32(tok.Spacing4),
 					Label: activeCalloutTone,
 					Content: func(e ui.Element, r editor.Replacement) {
+						e.Style(style.Height(style.Fill))
 						e.Children(func() {
-							ui.Row().Style(style.Align(style.Center), style.Padding(0, float32(tok.Spacing4), 0, 0), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Box().Style(style.Width(3), style.Height(float32(tok.Spacing24)-4), style.Radius(float32(tok.PillRadius)), style.Background(col))
+							ui.Row().Style(style.Height(style.Fill), style.Align(style.Center), style.Padding(0, float32(tok.Spacing4), 0, 0), style.Gap(float32(tok.Spacing4))).Children(func() {
+								ui.Box().Style(style.Width(3), style.Height(style.Fill), style.Background(col))
 								ui.Icon(icon).Style(style.Width(float32(tok.Spacing12)+2), style.Height(float32(tok.Spacing12)+2), style.TextColor(col))
 							})
 						})
@@ -833,9 +841,10 @@ func computeLivePreviewDecorationsFull(
 						End:   lineStart + bm[1],
 						Width: float32(tok.Spacing12),
 						Content: func(e ui.Element, r editor.Replacement) {
+							e.Style(style.Height(style.Fill))
 							e.Children(func() {
-								ui.Row().Style(style.Align(style.Center)).Children(func() {
-									ui.Box().Style(style.Width(3), style.Height(float32(tok.Spacing24)-4), style.Radius(float32(tok.PillRadius)), style.Background(col.Alpha(0.8)))
+								ui.Row().Style(style.Height(style.Fill), style.Align(style.Center)).Children(func() {
+									ui.Box().Style(style.Width(3), style.Height(style.Fill), style.Background(col))
 								})
 							})
 						},
@@ -2049,6 +2058,20 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	st.ReadOnly = readOnly
 	st.Placeholder = placeholder
 	openCueCard := func(cue inlineSemanticCue) {
+		if cue.Kind == inlineCueWikiLink {
+			if v.OnOpenVaultLink != nil && cue.PantryCode != "" {
+				st.ClosePopup()
+				v.OnOpenVaultLink(cue.PantryCode)
+				return
+			}
+		}
+		if cue.Kind == inlineCueCage {
+			if cue.PantryCode != "" {
+				st.ClosePopup()
+				v.focusRelationTarget(cue.PantryCode, "")
+				return
+			}
+		}
 		cardKey := fmt.Sprintf("%s:%d:%d", key, cue.LineIdx, cue.Start)
 		pantryNow := v.pantrySnapshotsForInlineCalc()
 		st.ShowPopup(cue.Start, func(panel ui.Element) {
@@ -2691,7 +2714,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		docHash = FastSourceHash(pm.ID+"|"+pm.Status+"|"+pm.Location+"|"+pm.LabelCode, "") ^ (docHash * 1315423911)
 	}
 	for _, ps := range pantrySnaps {
-		docHash = FastSourceHash(ps.ID+"|"+ps.Name+"|"+ps.QtyUnit+"|"+ps.Notes, "") ^ (docHash * 1315423911)
+		docHash = FastSourceHash(fmt.Sprintf("%s|%s|%.6g|%s|%s|%s|%s", ps.ID, ps.Name, ps.RemainingQty, ps.QtyUnit, ps.Status, ps.ExpiresOn, ps.Notes), "") ^ (docHash * 1315423911)
 	}
 	if v.openDilutionPopoverKey != "" {
 		docHash = FastSourceHash(v.openDilutionPopoverKey, "") ^ (docHash * 1315423911)
@@ -2916,6 +2939,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			func(ruleID string) bool { return v.isFatalAlertDismissed(key, ruleID) },
 			entry.docOffset,
 		)
+		if linkCues := collectLinkAndCageSemanticCues(curBuf, activeLine, focused && !readOnly); len(linkCues) > 0 {
+			entry.semanticCues = append(entry.semanticCues, linkCues...)
+		}
 		st.SetLineStyles(styles)
 		entry.baseRepls = repls
 		st.SetReplacements(repls)
@@ -2999,6 +3025,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		} else {
 			edEl = editor.View(st).Style(style.Width(style.Fill))
 		}
+		entry.edEl = edEl
 		parkFocusForRebuild := func() {
 			if st.Focused() {
 				v.lastFocusedLiveKey = key
@@ -3186,8 +3213,14 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						leftX := st.TextX()
 						if rc, okR := st.Rect(cue.VisualStart); okR {
 							leftX = rc.X
+						} else if rc, okR := st.Rect(cue.Start); okR {
+							leftX = rc.X
 						}
-						renderInlineCueWhisperBar(tok, fmt.Sprintf("%s:%d:%d", key, cue.LineIdx, cue.Start), cue, pantrySnaps, lineTop, leftX)
+						if cue.Kind == inlineCueWikiLink || cue.Kind == inlineCueCage {
+							renderLinkOrCageCueWhisperBar(tok, fmt.Sprintf("%s:%d:%d", key, cue.LineIdx, cue.Start), cue, v.LookupVivariumCage, lineTop, leftX)
+						} else {
+							renderInlineCueWhisperBar(tok, fmt.Sprintf("%s:%d:%d", key, cue.LineIdx, cue.Start), cue, pantrySnaps, lineTop, leftX)
+						}
 					}
 				}
 			}
@@ -4792,3 +4825,215 @@ func renderCageHoverPreview(trigger ui.Element, tok theme.Tokens, info CageHover
 		CloseDelay: -1,
 	})
 }
+
+func collectLinkAndCageSemanticCues(buf string, activeLine int, focused bool) []inlineSemanticCue {
+	if strings.TrimSpace(buf) == "" {
+		return nil
+	}
+	rawLines := strings.Split(buf, "\n")
+	var out []inlineSemanticCue
+	offset := 0
+	inFence := false
+	fenceTicks := 0
+	for lineIdx, lineText := range rawLines {
+		lineStart := offset
+		offset += len(lineText) + 1
+		trimmed := strings.TrimSpace(lineText)
+		if !inFence {
+			if tk := countLeadingBackticks(trimmed); tk >= 3 {
+				inFence = true
+				fenceTicks = tk
+				continue
+			}
+		} else {
+			if isClosingBacktickFence(trimmed, fenceTicks) {
+				inFence = false
+				fenceTicks = 0
+			}
+			continue
+		}
+		if !strings.Contains(lineText, "[[") && !strings.Contains(lineText, "[@") {
+			continue
+		}
+		isActive := focused && lineIdx == activeLine
+		codeSpans := reMDCode.FindAllStringSubmatchIndex(lineText, -1)
+		inCodeSpan := func(pos int) bool {
+			for _, cs := range codeSpans {
+				if pos >= cs[0] && pos < cs[1] {
+					return true
+				}
+			}
+			return false
+		}
+		for _, m := range reWikiBracket.FindAllStringSubmatchIndex(lineText, -1) {
+			if inCodeSpan(m[0]) {
+				continue
+			}
+			isEmbed := m[2] >= 0 && m[3] > m[2]
+			if isEmbed {
+				continue
+			}
+			target := strings.TrimSpace(lineText[m[4]:m[5]])
+			if target == "" {
+				continue
+			}
+			disp := target
+			if m[6] >= 0 && strings.TrimSpace(lineText[m[6]:m[7]]) != "" {
+				disp = strings.TrimSpace(lineText[m[6]:m[7]])
+			} else {
+				disp = strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
+			}
+			vStart, vEnd := -1, -1
+			if isActive {
+				vStart, vEnd = lineStart+m[0], lineStart+m[1]
+			}
+			out = append(out, inlineSemanticCue{
+				Kind:        inlineCueWikiLink,
+				LineIdx:     lineIdx,
+				Start:       lineStart + m[0],
+				End:         lineStart + m[1],
+				VisualStart: vStart,
+				VisualEnd:   vEnd,
+				Severity:    "ok",
+				ReagentName: firstNonEmpty(disp, target),
+				PantryCode:  target,
+				LegacyToken: target,
+			})
+		}
+		for _, m := range reMDInlineMention.FindAllStringSubmatchIndex(lineText, -1) {
+			if inCodeSpan(m[0]) || (m[1] < len(lineText) && lineText[m[1]] == '{') {
+				continue
+			}
+			rawLabel := strings.TrimSpace(lineText[m[2]:m[3]])
+			href := strings.TrimSpace(lineText[m[4]:m[5]])
+			if rawLabel == "" || href == "" {
+				continue
+			}
+			var targetID string
+			if strings.HasPrefix(href, "asterlab://vivarium?cage=") {
+				rawCage := strings.TrimPrefix(href, "asterlab://vivarium?cage=")
+				if dec, err := url.QueryUnescape(rawCage); err == nil && dec != "" {
+					rawCage = dec
+				}
+				targetID = strings.TrimSpace(rawCage)
+			} else if strings.HasPrefix(href, "#") {
+				targetID = strings.TrimSpace(strings.TrimPrefix(href, "#"))
+			}
+			if targetID == "" {
+				continue
+			}
+			vStart, vEnd := -1, -1
+			if isActive {
+				vStart, vEnd = lineStart+m[0], lineStart+m[1]
+			}
+			out = append(out, inlineSemanticCue{
+				Kind:        inlineCueCage,
+				LineIdx:     lineIdx,
+				Start:       lineStart + m[0],
+				End:         lineStart + m[1],
+				VisualStart: vStart,
+				VisualEnd:   vEnd,
+				Severity:    "ok",
+				ReagentName: rawLabel,
+				PantryCode:  targetID,
+				LegacyToken: rawLabel,
+			})
+		}
+	}
+	return out
+}
+
+func renderLinkOrCageCueWhisperBar(
+	tok theme.Tokens,
+	barKey string,
+	cue inlineSemanticCue,
+	lookupCage func(codeOrID string) (CageHoverInfo, bool),
+	lineTop float32,
+	leftX float32,
+) {
+	mod := inlineCueModifierName()
+	var text string
+	switch cue.Kind {
+	case inlineCueWikiLink:
+		label := firstNonEmpty(cue.ReagentName, cue.PantryCode)
+		if label == "" {
+			return
+		}
+		text = fmt.Sprintf("双链笔记 · %s · %s+点击打开", label, mod)
+	case inlineCueCage:
+		var briefParts []string
+		if lookupCage != nil {
+			cInfo, ok := lookupCage(cue.PantryCode)
+			if !ok && cue.ReagentName != "" {
+				cInfo, ok = lookupCage(cue.ReagentName)
+			}
+			if ok {
+				if st := strings.TrimSpace(cInfo.Strain); st != "" {
+					briefParts = append(briefParts, st)
+				} else if sp := strings.TrimSpace(cInfo.Species); sp != "" {
+					briefParts = append(briefParts, sp)
+				}
+				if cInfo.Count > 0 {
+					briefParts = append(briefParts, fmt.Sprintf("%d 只", cInfo.Count))
+				}
+				if loc := strings.TrimSpace(cInfo.Location); loc != "" {
+					briefParts = append(briefParts, loc)
+				}
+			}
+		}
+		if len(briefParts) > 0 {
+			text = fmt.Sprintf("@%s · %s · %s+点击定位", firstNonEmpty(cue.ReagentName, cue.PantryCode), strings.Join(briefParts, " · "), mod)
+		} else {
+			text = fmt.Sprintf("@%s · 关联引用 · %s+点击定位", firstNonEmpty(cue.ReagentName, cue.PantryCode), mod)
+		}
+	default:
+		return
+	}
+	barH := float32(tok.Spacing24) + float32(tok.Spacing4)
+	topY := lineTop - barH - float32(tok.Spacing4)
+	if leftX < 0 {
+		leftX = 0
+	}
+	ui.Row().Key("ctrl-whisper:"+barKey).
+		IgnoreInput(true).
+		Style(
+			style.Position(style.Absolute),
+			style.Top(topY),
+			style.Left(leftX),
+			style.Height(barH),
+			style.MaxWidth(float32(tok.Spacing48)*11),
+			style.Padding(0, float32(tok.Spacing8)),
+			style.Radius(float32(tok.ControlRadius)),
+			style.Background(tok.Surface),
+			style.BorderWidth(1),
+			style.BorderColor(tok.Line1),
+			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing8)),
+			style.Shadow(style.BoxShadow{
+				X:      0,
+				Y:      4,
+				Blur:   14,
+				Spread: 0,
+				Color:  tok.ShadowColor.Alpha(0.55),
+			}),
+			style.ZIndex(60),
+		).
+		Children(func() {
+			ui.Box().Style(
+				style.Width(float32(tok.Spacing4)*1.5),
+				style.Height(float32(tok.Spacing4)*1.5),
+				style.Radius(float32(tok.PillRadius)),
+				style.Background(tok.Accent),
+				style.NoShrink(true),
+			)
+			ui.Text(text).Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.FontWeight(style.Medium),
+				style.TextColor(tok.Text),
+				style.FontFeatures("tnum"),
+				style.SingleLine(true),
+				style.Ellipsis("…"),
+			)
+		})
+}
+

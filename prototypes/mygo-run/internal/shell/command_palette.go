@@ -502,7 +502,13 @@ func (s *Shell) renderCommandPalette() {
 				s.PaletteOpen = false
 				openSig.Set(false)
 				s.resetExternalLookupState()
+				s.GlobalSearchQuery = ""
+				s.GlobalSearchLastQuery = ""
+				s.GlobalSearchCursor = 0
+				s.GlobalSearchHits = nil
 				s.GlobalSearchOpen = true
+				s.signalPool().String("global-search-query", &s.GlobalSearchQuery).Set("")
+				s.signalPool().Bool("global-search-open", &s.GlobalSearchOpen).Set(true)
 				s.refreshGlobalSearch()
 				s.Invalidate()
 			})
@@ -727,7 +733,7 @@ func (s *Shell) renderCommandPalette() {
 						kit.EmptyStateCard(tok, kit.EmptyStateProps{
 							Icon:        lucide.FileCode(),
 							Title:       "模板文件夹暂无模板",
-							Hint:        "将任意 .asterml 放入 " + s.effectiveTemplateFolder() + "/ 即可作为模板插入当前实验。",
+							Hint:        "将任意 .md 笔记放入 " + s.effectiveTemplateFolder() + "/ 即可作为模板插入当前文档。",
 							ActionLabel: actionLbl,
 							OnAction:    onAct,
 						})
@@ -735,7 +741,7 @@ func (s *Shell) renderCommandPalette() {
 					}
 					emptyTitle := "未找到匹配命令"
 					emptyHint := "尝试输入命令名称或清空搜索。"
-					emptyShortcuts := []string{"Ctrl", "K"}
+					emptyShortcuts := []string{"Ctrl", "P"}
 					if isPaletteSwitcherMode(curMode) {
 						emptyTitle = "未找到匹配文件、试剂或笼卡"
 						emptyHint = "尝试输入实验名称、货号、试剂位置或直接清空搜索。"
@@ -1382,7 +1388,7 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 							kit.EmptyStateCard(tok, kit.EmptyStateProps{
 								Icon:        lucide.FileCode(),
 								Title:       "模板文件夹暂无模板",
-								Hint:        "将任意 .asterml 放入 " + s.effectiveTemplateFolder() + "/ 即可作为模板。",
+								Hint:        "将任意 .md 笔记放入 " + s.effectiveTemplateFolder() + "/ 即可作为模板。",
 								ActionLabel: actionLbl,
 								OnAction:    onAct,
 							})
@@ -1547,16 +1553,42 @@ func paletteGroupLabel(k paletteEntryKind) string {
 	}
 }
 
+func (s *Shell) isStepExperiment(exp ExperimentItem) bool {
+	if len(exp.DaySteps) > 0 || exp.IsDerivedStep {
+		return true
+	}
+	if s != nil && strings.TrimSpace(exp.FilePath) != "" {
+		norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(exp.FilePath), "\\", "/"), "/")
+		for i := range s.VaultFiles {
+			vf := &s.VaultFiles[i]
+			if strings.Trim(strings.ReplaceAll(strings.TrimSpace(vf.RelPath), "\\", "/"), "/") == norm {
+				if vf.IsTemplate {
+					return false
+				}
+				return vf.HasSteps
+			}
+		}
+	}
+	return false
+}
+
+func (s *Shell) noteIconForExperiment(exp ExperimentItem) *ui.SVG {
+	if s.isStepExperiment(exp) {
+		return lucide.FlaskConical()
+	}
+	return lucide.FileText()
+}
+
 func paletteEntryIcon(e paletteEntry) *ui.SVG {
 	if e.icon != nil {
 		return e.icon
 	}
 	switch e.kind {
 	case paletteExperiment:
-		if e.exp != nil {
-			return stageIcon(e.exp.Stage)
+		if e.exp != nil && (len(e.exp.DaySteps) > 0 || e.exp.IsDerivedStep) {
+			return lucide.FlaskConical()
 		}
-		return lucide.FlaskConical()
+		return lucide.FileText()
 	case paletteTemplate:
 		return lucide.FileText()
 	case paletteCage:
@@ -1774,6 +1806,7 @@ func filterAndRankPaletteEntries(items []paletteEntry, terms []paletteQueryTerm)
 
 type paletteBaseCacheKey struct {
 	mode             string
+	dataRevision     uint64
 	expCount         int
 	fileCount        int
 	pantryCount      int
@@ -1851,6 +1884,7 @@ func (s *Shell) paletteCacheKey() paletteBaseCacheKey {
 	}
 	return paletteBaseCacheKey{
 		mode:             s.PaletteMode,
+		dataRevision:     s.DataRevision,
 		expCount:         expCount,
 		fileCount:        fileCount,
 		pantryCount:      len(s.PantryItems),
@@ -1980,6 +2014,7 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 						title:    exp.Title,
 						subtitle: sub,
 						keywords: kw,
+						icon:     s.noteIconForExperiment(exp),
 						exp:      &exp,
 					})
 				}
@@ -2192,19 +2227,29 @@ func (s *Shell) applyQuickTheme(source, preset string) {
 	if preset != "" {
 		s.ThemePreset = preset
 	}
-	tok := s.SyncThemeLook()
+	s.cachedTheme = nil
+	s.cachedThemeKey = ""
 	if c := currentUIContext(); c != nil {
-		wantDark := tok.Dark
-		switch s.ThemeSource {
-		case "light":
-			wantDark = false
-		case "dark":
-			wantDark = true
+		if (s.ThemeSource == "" || s.ThemeSource == "system") && s.ThemePreset != theme.PresetDarkroom {
+			theme.SetActiveLook(s.ThemePreset, s.LiquidGlass)
+			tokens.ApplyThemes(c)
+			s.SyncThemeLook()
+		} else {
+			tok := s.SyncThemeLook()
+			wantDark := tok.Dark
+			switch s.ThemeSource {
+			case "light":
+				wantDark = false
+			case "dark":
+				wantDark = true
+			}
+			if s.ThemePreset == theme.PresetDarkroom {
+				wantDark = true
+			}
+			c.SetTheme(theme.PaletteFor(s.ThemePreset, wantDark, s.LiquidGlass))
 		}
-		if s.ThemePreset == theme.PresetDarkroom {
-			wantDark = true
-		}
-		c.SetTheme(theme.PaletteFor(s.ThemePreset, wantDark, s.LiquidGlass))
+	} else {
+		s.SyncThemeLook()
 	}
 	s.notifySettingsChanged()
 	s.Invalidate()
@@ -2449,7 +2494,13 @@ func (s *Shell) buildPaletteActionsWithSearchExtras() ([]paletteEntry, []palette
 			subtitle: "搜索全部实验步骤、配方、试剂编号与笔记", shortcut: s.HotkeyDisplay("nav.global_search"),
 			icon: lucide.Search(),
 			runAct: func() {
+				s.GlobalSearchQuery = ""
+				s.GlobalSearchLastQuery = ""
+				s.GlobalSearchCursor = 0
+				s.GlobalSearchHits = nil
 				s.GlobalSearchOpen = true
+				s.signalPool().String("global-search-query", &s.GlobalSearchQuery).Set("")
+				s.signalPool().Bool("global-search-open", &s.GlobalSearchOpen).Set(true)
 				s.refreshGlobalSearch()
 			},
 		},

@@ -562,13 +562,13 @@ class LiveWindowAuditor:
         vault_dir.mkdir(parents=True, exist_ok=True)
 
         if FIXTURE_CCK8.exists():
-            shutil.copy2(FIXTURE_CCK8, vault_dir / "HUVEC_CCK8_DrugScreen.asterml")
+            shutil.copy2(FIXTURE_CCK8, vault_dir / "HUVEC_CCK8_DrugScreen.md")
         else:
-            fallback = REPO_ROOT / "prototypes" / "mygo-run" / "internal" / "asterdoc" / "testdata" / "cck8-experiment.asterml"
+            fallback = REPO_ROOT / "prototypes" / "mygo-run" / "internal" / "asterdoc" / "testdata" / "cck8-experiment.md"
             if fallback.exists():
-                shutil.copy2(fallback, vault_dir / "HUVEC_CCK8_DrugScreen.asterml")
+                shutil.copy2(fallback, vault_dir / "HUVEC_CCK8_DrugScreen.md")
         if FIXTURE_HUVEC.exists():
-            shutil.copy2(FIXTURE_HUVEC, vault_dir / "HUVEC_Tube_GelMA.asterml")
+            shutil.copy2(FIXTURE_HUVEC, vault_dir / "HUVEC_Tube_GelMA.md")
         return vault_dir
 
     def launch_app(self) -> None:

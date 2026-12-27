@@ -84,7 +84,7 @@ func (c *calendarAdapter) listAllEvents() []CalendarEntry {
 		}
 	}
 
-	// Scan real vault `.md` and `.asterml` files and canonical vivarium milestones (ZERO shadow files).
+	// Scan real vault `.md` files and canonical vivarium milestones (ZERO shadow files).
 	root := c.a.p.vaultRoot()
 	if v, err := vault.Open(root); err == nil {
 		if _, files, err := v.ScanTree(); err == nil {
@@ -358,7 +358,7 @@ func (c *calendarAdapter) resolveExistingExperimentNote(root, ref string) (relPa
 	clean := filepath.ToSlash(strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(want, "vault://file/"), "vault://"), "/"))
 	candidates := []string{clean}
 	if !isVaultNoteRelPath(clean) && filepath.Ext(clean) == "" {
-		candidates = append(candidates, clean+".md", clean+".asterml")
+		candidates = append(candidates, clean+".md")
 	}
 	for _, cand := range candidates {
 		safe, err := sanitizeVaultRel(cand)
@@ -557,9 +557,9 @@ func (c *calendarAdapter) Commit(_ context.Context, prepared *host.WorkspaceEdit
 			extraLines = append(extraLines, notes)
 		}
 
-		// Branch 1: `experiment_ref` resolves to an existing `.md` or `.asterml` document ->
+		// Branch 1: `experiment_ref` resolves to an existing `.md` document ->
 		// append a clean paired `<step ...>...</step>` block directly inside THAT document
-		// (ZERO stray files, ZERO `未命名实验*.asterml`, ZERO forced tab spam!).
+		// (ZERO stray files, ZERO `未命名实验*.md`, ZERO forced tab spam!).
 		if targetRel, targetAbs, found := c.resolveExistingExperimentNote(root, expRef); found {
 			rawBytes, rErr := os.ReadFile(targetAbs)
 			if rErr != nil {

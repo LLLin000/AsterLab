@@ -118,7 +118,7 @@ func (v *Vault) RecordSnapshot(relPath, content string, force bool) error {
 		}
 	}
 	id := fmt.Sprintf("%s_%s", time.Now().Format("20060102-150405"), sum[:8])
-	snapPath := filepath.Join(dir, id+".asterml")
+	snapPath := filepath.Join(dir, id+".md")
 	if err := asterdoc.WriteFileAtomic(snapPath, []byte(content)); err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func (v *Vault) RecordSnapshot(relPath, content string, force bool) error {
 	// Prune old snapshots beyond retention limit.
 	updated := v.ListSnapshots(relPath)
 	for i := maxSnapshotsPerFile; i < len(updated); i++ {
-		_ = os.Remove(filepath.Join(dir, updated[i].ID+".asterml"))
+		_ = os.Remove(filepath.Join(dir, updated[i].ID+".md"))
 		_ = os.Remove(filepath.Join(dir, updated[i].ID+".json"))
 	}
 	return nil
@@ -176,7 +176,7 @@ func (v *Vault) ReadSnapshot(relPath, snapshotID string) (string, error) {
 	if v == nil || relPath == "" || snapshotID == "" {
 		return "", os.ErrInvalid
 	}
-	p := filepath.Join(v.snapshotDirFor(relPath), filepath.Base(snapshotID)+".asterml")
+	p := filepath.Join(v.snapshotDirFor(relPath), filepath.Base(snapshotID)+".md")
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		return "", err
@@ -352,7 +352,7 @@ func computeRelativeMarkdownPath(noteRel, targetRel string, preferDotSlash bool)
 }
 
 // RewriteWikiAndRepeatLinks updates cross-file references (`[[old]]`, Markdown relative links
-// `[label](rel)` / `![alt](rel)`, and frontmatter `repeat_of`) across all vault `.md` and `.asterml`
+// `[label](rel)` / `![alt](rel)`, and frontmatter `repeat_of`) across all vault `.md`
 // files whenever any note, data file, image, or document is renamed or moved.
 // Files with no matching references are left completely untouched.
 func (v *Vault) RewriteWikiAndRepeatLinks(oldRel, newRel string) (int, error) {

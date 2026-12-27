@@ -17,7 +17,7 @@ import (
 
 // ComponentsDirName is the syncable Vault directory under `.asterlab/` holding
 // user-authored custom ComponentDef JSON files (kept completely separate from
-// machine-local `local.json` and document starter `templates/*.asterml`).
+// machine-local `local.json` and document starter `templates/*.md`).
 const ComponentsDirName = "components"
 
 // ComponentsDir returns the Vault's `.asterlab/components` directory path.

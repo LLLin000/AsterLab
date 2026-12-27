@@ -30,7 +30,7 @@ blocks:
 ` + "```" + `
 `
 	t0 := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("wb.asterml", src, 1, t0)
+	run, err := StartScientificRun("wb.md", src, 1, t0)
 	if err != nil {
 		t.Fatalf("StartScientificRun failed: %v", err)
 	}
@@ -168,7 +168,7 @@ blocks:
 	}
 
 	t0 := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("wb.asterml", src, 1, t0)
+	run, err := StartScientificRun("wb.md", src, 1, t0)
 	if err != nil {
 		t.Fatalf("StartScientificRun failed: %v", err)
 	}
@@ -227,7 +227,7 @@ phases:
 ` + "```" + `
 `
 	t0 := time.Date(2026, 12, 22, 18, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("timers.asterml", src, 1, t0)
+	run, err := StartScientificRun("timers.md", src, 1, t0)
 	if err != nil {
 		t.Fatalf("StartScientificRun failed: %v", err)
 	}

@@ -175,9 +175,6 @@ func iconForTreeNode(node *vault.TreeNode) *ui.SVG {
 		if entry != nil && (entry.HasSteps || strings.TrimSpace(entry.Date) != "") {
 			return lucide.FlaskConical()
 		}
-		if strings.HasSuffix(strings.ToLower(node.RelPath), ".asterml") {
-			return lucide.FlaskConical()
-		}
 		return lucide.FileText()
 	}
 }
@@ -201,15 +198,9 @@ func (s *Shell) iconForFilePath(relPath string) *ui.SVG {
 				if s.VaultFiles[i].HasSteps || strings.TrimSpace(s.VaultFiles[i].Date) != "" {
 					return lucide.FlaskConical()
 				}
-				if strings.HasSuffix(strings.ToLower(relPath), ".asterml") {
-					return lucide.FlaskConical()
-				}
 				return lucide.FileText()
 			}
 		}
-	}
-	if strings.HasSuffix(strings.ToLower(relPath), ".asterml") {
-		return lucide.FlaskConical()
 	}
 	return lucide.FileText()
 }
@@ -471,13 +462,16 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 			s.OpenGalleryTab()
 		})
 
-		// Quick Open / Command Palette (Ctrl+O / Ctrl+P)
-		renderRailItem("search", lucide.Search(), "快速打开 (Ctrl+O) · 命令 (Ctrl+P)", false, tok.TextMuted, func() {
+		// Quick Switcher (Ctrl+O)
+		renderRailItem("search", lucide.Search(), "快速跳转 (Ctrl+O)", false, tok.TextMuted, func() {
 			s.GlobalSearchOpen = false
-			s.PaletteMode = "commands"
-			s.signalPool().String("palette-mode", &s.PaletteMode).Set("commands")
+			s.PaletteMode = ""
+			s.PaletteQuery = ""
+			s.signalPool().String("palette-mode", &s.PaletteMode).Set("")
+			s.signalPool().String("palette-query", &s.PaletteQuery).Set("")
 			s.resetExternalLookupState()
 			s.PaletteOpen = true
+			s.signalPool().Bool("palette-open", &s.PaletteOpen).Set(true)
 			s.PaletteCursor = 0
 			s.Invalidate()
 		})
@@ -502,7 +496,7 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 		ui.Text("实验库").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted),
 			style.SingleLine(true), style.NoShrink(true))
 		ui.Spacer()
-		components.IconButton(lucide.FilePlus(), "新建实验 (Ctrl+N)", components.ButtonGhost).OnClick(func() {
+		components.IconButton(lucide.FilePlus(), "新建笔记 (Ctrl+N)", components.ButtonGhost).OnClick(func() {
 			s.triggerVaultNewFile(s.selectedTreeFolder())
 		})
 		components.IconButton(lucide.FolderPlus(), "新建项目文件夹", components.ButtonGhost).OnClick(func() {
@@ -822,6 +816,142 @@ func (s *Shell) renderPinnedNotesSection(tok theme.Tokens, query string) {
 	})
 }
 
+func normalizeVaultRel(p string) string {
+	return strings.Trim(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"), "/")
+}
+
+func parentVaultFolder(rel string) string {
+	norm := normalizeVaultRel(rel)
+	if norm == "" {
+		return ""
+	}
+	idx := strings.LastIndexByte(norm, '/')
+	if idx < 0 {
+		return ""
+	}
+	return norm[:idx]
+}
+
+func canDropVaultItem(dragged fileDragPayload, targetFolder string) bool {
+	src := normalizeVaultRel(dragged.RelPath)
+	dst := normalizeVaultRel(targetFolder)
+	if src == "" || src == dst {
+		return false
+	}
+	if dragged.IsDir && dst != "" && strings.HasPrefix(dst, src+"/") {
+		return false
+	}
+	if parentVaultFolder(src) == dst {
+		return false
+	}
+	return true
+}
+
+func (s *Shell) visibleTreeNodes(filterQuery string) []*vault.TreeNode {
+	if s.VaultTree == nil {
+		return nil
+	}
+	q := strings.TrimSpace(filterQuery)
+	var out []*vault.TreeNode
+	var walk func(nodes []*vault.TreeNode)
+	walk = func(nodes []*vault.TreeNode) {
+		for _, node := range nodes {
+			if node == nil || isHiddenTreeNode(node) {
+				continue
+			}
+			if q != "" && !s.treeNodeHasFilterMatch(node, q) {
+				continue
+			}
+			out = append(out, node)
+			if node.IsDir {
+				open := q != ""
+				if !open {
+					if v, seen := s.folderOpen[node.RelPath]; seen {
+						open = v
+					} else {
+						open = defaultFolderOpen(node)
+					}
+				}
+				if open {
+					walk(node.Children)
+				}
+			}
+		}
+	}
+	walk(s.VaultTree.Children)
+	return out
+}
+
+func (s *Shell) stepTreeSelection(delta int, filterQuery string) bool {
+	if s.renamingRelPath != "" {
+		return false
+	}
+	nodes := s.visibleTreeNodes(filterQuery)
+	if len(nodes) == 0 {
+		return false
+	}
+	cur := -1
+	for i, n := range nodes {
+		if n.RelPath == s.SelectedTreePath {
+			cur = i
+			break
+		}
+	}
+	var next int
+	if cur < 0 {
+		if delta >= 0 {
+			next = 0
+		} else {
+			next = len(nodes) - 1
+		}
+	} else {
+		next = cur + delta
+		if next < 0 {
+			next = 0
+		}
+		if next >= len(nodes) {
+			next = len(nodes) - 1
+		}
+	}
+	s.SelectedTreePath = nodes[next].RelPath
+	s.Invalidate()
+	return true
+}
+
+func (s *Shell) activateSelectedTreeNode(filterQuery string) bool {
+	if s.renamingRelPath != "" {
+		return false
+	}
+	nodes := s.visibleTreeNodes(filterQuery)
+	for _, node := range nodes {
+		if node.RelPath != s.SelectedTreePath {
+			continue
+		}
+		if node.IsDir {
+			if s.folderOpen == nil {
+				s.folderOpen = map[string]bool{}
+			}
+			open, seen := s.folderOpen[node.RelPath]
+			if !seen {
+				open = defaultFolderOpen(node)
+			}
+			s.folderOpen[node.RelPath] = !open
+			s.Invalidate()
+			return true
+		}
+		disp := node.Name
+		if node.Entry != nil && !node.Entry.IsAsset && !node.Entry.IsTemplate {
+			if t := strings.TrimSpace(node.Entry.Title); t != "" {
+				disp = t
+			}
+		}
+		s.openTreeLeafNode(node, disp)
+		s.Invalidate()
+		return true
+	}
+	return false
+}
+
 func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 	if s.folderOpen == nil {
 		s.folderOpen = map[string]bool{}
@@ -852,7 +982,7 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 						style.Gap(float32(tok.Spacing8)),
 					).Children(func() {
 						ui.Text("暂无实验文件").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						btn := ui.ButtonBase().Key("tree-empty-new-exp").Label("新建实验").Style(
+						btn := ui.ButtonBase().Key("tree-empty-new-exp").Label("新建笔记").Style(
 							style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
 							style.Radius(float32(tok.ControlRadius)),
 							style.Background(tok.Elevated),
@@ -864,7 +994,7 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 						btn.Children(func() {
 							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 								ui.Icon(lucide.Plus()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
-								ui.Text("新建实验").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+								ui.Text("新建笔记").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
 							})
 						})
 						btn.OnClick(func() {
@@ -904,13 +1034,23 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 		)
 	})
 
+	scrollArea.OnShortcut(0, ui.KeyDown, func() {
+		s.stepTreeSelection(1, filterQuery)
+	})
+	scrollArea.OnShortcut(0, ui.KeyUp, func() {
+		s.stepTreeSelection(-1, filterQuery)
+	})
+	scrollArea.OnShortcut(0, ui.KeyEnter, func() {
+		s.activateSelectedTreeNode(filterQuery)
+	})
+
 	// Drop onto empty root tree area moves item to Vault root ""
 	scrollArea.OnDragOver(func(dragged fileDragPayload, over bool) {
-		dragOver.Set(over && dragged.RelPath != "")
+		dragOver.Set(over && canDropVaultItem(dragged, ""))
 	})
 	scrollArea.OnDrop(func(dragged fileDragPayload, _ ui.Point) {
 		dragOver.Set(false)
-		if dragged.RelPath != "" && s.OnVaultMove != nil {
+		if canDropVaultItem(dragged, "") && s.OnVaultMove != nil {
 			s.OnVaultMove(dragged.RelPath, "")
 			s.Invalidate()
 		}
@@ -918,7 +1058,7 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 
 	// Context menu on file tree background
 	kit.ContextMenu(scrollArea, tok, func(m *kit.Menu) {
-		m.Item("新建实验").Shortcut("Ctrl+N").OnClick(func() {
+		m.Item("新建笔记").Shortcut("Ctrl+N").OnClick(func() {
 			s.triggerVaultNewFile("")
 			s.Invalidate()
 		})
@@ -1058,8 +1198,22 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			s.folderOpen[node.RelPath] = !s.folderOpen[node.RelPath]
 			s.Invalidate()
 		})
+		row.OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Mods != 0 {
+				return false
+			}
+			switch ev.Key {
+			case ui.KeyDown:
+				return s.stepTreeSelection(1, filterQuery)
+			case ui.KeyUp:
+				return s.stepTreeSelection(-1, filterQuery)
+			case ui.KeyEnter:
+				return s.activateSelectedTreeNode(filterQuery)
+			}
+			return false
+		})
 		row.OnShortcut(0, ui.KeyF2, func() {
-			if s.SelectedTreePath == node.RelPath {
+			if s.SelectedTreePath == node.RelPath && !node.IsSystem {
 				s.renamingRelPath = node.RelPath
 				s.renameDraft = node.Name
 				s.Invalidate()
@@ -1071,13 +1225,13 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			}
 		})
 
-		// Drop a dragged file/folder into this folder to move it
+		// Drop a dragged file/folder into this folder to move it (forbid dropping into self or own descendant)
 		row.OnDragOver(func(dragged fileDragPayload, over bool) {
-			dragOver.Set(over && dragged.RelPath != node.RelPath)
+			dragOver.Set(over && canDropVaultItem(dragged, node.RelPath))
 		})
 		row.OnDrop(func(dragged fileDragPayload, _ ui.Point) {
 			dragOver.Set(false)
-			if dragged.RelPath != node.RelPath && s.OnVaultMove != nil {
+			if canDropVaultItem(dragged, node.RelPath) && s.OnVaultMove != nil {
 				s.OnVaultMove(dragged.RelPath, node.RelPath)
 				s.Invalidate()
 			}
@@ -1087,7 +1241,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 		}
 
 		kit.ContextMenu(row, tok, func(m *kit.Menu) {
-			m.Item("在此文件夹新建实验").OnClick(func() {
+			m.Item("在此文件夹新建笔记").OnClick(func() {
 				s.triggerVaultNewFile(node.RelPath)
 				s.Invalidate()
 			})
@@ -1132,7 +1286,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 						})
 					}
 					if !foundTpl {
-						sub.Item("（在 " + s.effectiveTemplateFolder() + "/ 放入 .md / .asterml 即可选用）").Disabled(true)
+						sub.Item("（在 " + s.effectiveTemplateFolder() + "/ 放入 .md 即可选用）").Disabled(true)
 					}
 				})
 			}
@@ -1178,7 +1332,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 					s.OnRevealInExplorer(node.RelPath)
 				}
 			})
-			m.Item("删除").Shortcut("Del").Disabled(node.IsSystem || s.OnVaultDelete == nil).OnClick(func() {
+			m.Item("删除").Shortcut("Del").Danger().Disabled(node.IsSystem || s.OnVaultDelete == nil).OnClick(func() {
 				if !node.IsSystem && s.OnVaultDelete != nil {
 					s.requestDeleteFolder(node.RelPath, dispName)
 				}
@@ -1219,6 +1373,8 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 
 	icon := iconForTreeNode(node)
 
+	parentDir := parentVaultFolder(node.RelPath)
+	fileDragOver := ui.NewSignal(false)
 	targetBg := style.Transparent
 	if selected {
 		targetBg = tok.SelectedRow
@@ -1231,6 +1387,13 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			style.TextColor(tok.Text),
 			style.Background(targetBg),
 			style.When(!selected, style.Hover(style.Background(tok.GhostHover))),
+			style.BorderWidth(func() float32 {
+				if fileDragOver.Get() {
+					return 1
+				}
+				return 0
+			}),
+			style.BorderColor(tok.Accent),
 			theme.LiquidSurfaceTransition(),
 		).
 		AccessSelected(selected)
@@ -1276,6 +1439,20 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 		s.openTreeLeafNode(node, displayName)
 		s.Invalidate()
 	})
+	row.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
+		switch ev.Key {
+		case ui.KeyDown:
+			return s.stepTreeSelection(1, filterQuery)
+		case ui.KeyUp:
+			return s.stepTreeSelection(-1, filterQuery)
+		case ui.KeyEnter:
+			return s.activateSelectedTreeNode(filterQuery)
+		}
+		return false
+	})
 	row.OnShortcut(0, ui.KeyF2, func() {
 		if s.SelectedTreePath == node.RelPath || (activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == node.RelPath) {
 			s.renamingRelPath = node.RelPath
@@ -1286,6 +1463,19 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	row.OnShortcut(0, ui.KeyDelete, func() {
 		if (s.SelectedTreePath == node.RelPath || (activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == node.RelPath)) && s.OnVaultDelete != nil {
 			s.OnVaultDelete(node.RelPath)
+			s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已移入回收站"})
+			s.Invalidate()
+		}
+	})
+
+	// Drop onto a leaf file targets its parent folder rather than falling through to vault root.
+	row.OnDragOver(func(dragged fileDragPayload, over bool) {
+		fileDragOver.Set(over && canDropVaultItem(dragged, parentDir))
+	})
+	row.OnDrop(func(dragged fileDragPayload, _ ui.Point) {
+		fileDragOver.Set(false)
+		if canDropVaultItem(dragged, parentDir) && s.OnVaultMove != nil {
+			s.OnVaultMove(dragged.RelPath, parentDir)
 			s.Invalidate()
 		}
 	})
@@ -1300,6 +1490,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	}
 	row.Drag(fileDragPayload{RelPath: node.RelPath, Title: titleVal, Date: dateVal})
 
+	c := ui.Current()
 	kit.ContextMenu(row, tok, func(m *kit.Menu) {
 		if entry != nil && !isAsset {
 			m.Item("打开").OnClick(func() {
@@ -1419,6 +1610,21 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			})
 		}
 		m.Separator()
+		if isNote {
+			if wiki := noteWikiLinkText(node.RelPath); wiki != "" {
+				m.Item("复制双链 [[...]]").OnClick(func() {
+					s.writeClipboard(c, wiki)
+					s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制双链"})
+					s.Invalidate()
+				})
+			}
+		}
+		m.Item("复制相对路径").OnClick(func() {
+			s.writeClipboard(c, node.RelPath)
+			s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制路径"})
+			s.Invalidate()
+		})
+		m.Separator()
 		m.Item("重命名").Shortcut("F2").OnClick(func() {
 			s.renamingRelPath = node.RelPath
 			s.renameDraft = node.Name
@@ -1429,9 +1635,10 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				s.OnRevealInExplorer(node.RelPath)
 			}
 		})
-		m.Item("删除").Shortcut("Del").Disabled(s.OnVaultDelete == nil).OnClick(func() {
+		m.Item("删除").Shortcut("Del").Danger().Disabled(s.OnVaultDelete == nil).OnClick(func() {
 			if s.OnVaultDelete != nil {
 				s.OnVaultDelete(node.RelPath)
+				s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已移入回收站"})
 				s.Invalidate()
 			}
 		})
@@ -1487,22 +1694,39 @@ func (s *Shell) SelectAndExpandFolder(relPath string) {
 func (s *Shell) renderInlineTreeRename(tok theme.Tokens, relPath, origName string) {
 	pool := s.signalPool()
 	renameSig := pool.String("tree-rename:"+relPath, &s.renameDraft)
+	commitRename := func() {
+		if s.renamingRelPath != relPath {
+			return
+		}
+		next := strings.TrimSpace(s.renameDraft)
+		s.renamingRelPath = ""
+		if next != "" && next != origName && s.OnVaultRename != nil {
+			s.OnVaultRename(relPath, next)
+		}
+		s.Invalidate()
+	}
+	cancelRename := func() {
+		if s.renamingRelPath != relPath {
+			return
+		}
+		s.renamingRelPath = ""
+		s.Invalidate()
+	}
 	ui.Row().Key("rename-"+relPath).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8))).Children(func() {
 		tb := components.TextBox(renameSig, components.TextBoxOptions{})
 		tb.AutoFocus()
+		tb.OnFocus(func(focused bool) {
+			if !focused {
+				commitRename()
+			}
+		})
 		tb.OnTextKey(func(k ui.TextKey) bool {
 			if k.Key == ui.KeyEnter && k.Mods == 0 {
-				next := strings.TrimSpace(s.renameDraft)
-				s.renamingRelPath = ""
-				if next != "" && next != origName && s.OnVaultRename != nil {
-					s.OnVaultRename(relPath, next)
-				}
-				s.Invalidate()
+				commitRename()
 				return true
 			}
 			if k.Key == ui.KeyEscape {
-				s.renamingRelPath = ""
-				s.Invalidate()
+				cancelRename()
 				return true
 			}
 			return false
@@ -1518,10 +1742,10 @@ func (s *Shell) triggerVaultNewFile(folderRel string) {
 		s.SelectAndExpandFolder(norm)
 	}
 	if s.OnVaultCreateFile != nil {
-		s.OnVaultCreateFile(norm, s.ensureSelectedDate())
+		s.OnVaultCreateFile(norm, "")
 		return
 	}
-	s.triggerCreateForDate(s.ensureSelectedDate())
+	s.triggerCreateBlankExperiment()
 }
 
 func (s *Shell) startNewFolderPrompt(parentRel string) {
@@ -1539,6 +1763,11 @@ func (s *Shell) renderVaultDialogs() {
 	newFolderNameSig := pool.String("vault-new-folder-name", &s.newFolderName)
 
 	nfNudge := s.nudgeAnim("vault-new-folder")
+	closeNewFolder := func() {
+		s.newFolderDialogOpen = false
+		newFolderOpenSig.Set(false)
+		s.Invalidate()
+	}
 	submit := func() {
 		name := strings.TrimSpace(s.newFolderName)
 		if name == "" {
@@ -1559,11 +1788,7 @@ func (s *Shell) renderVaultDialogs() {
 		ui.Overlay(func() {
 			t := peekTheme(c)
 			sa := c.SafeArea().Peek()
-			s.renderMobileSwipeBackContainer("mb-newfolder-root", tok, func() {
-				s.newFolderDialogOpen = false
-				newFolderOpenSig.Set(false)
-				s.Invalidate()
-			}, func() {
+			s.renderMobileSwipeBackContainer("mb-newfolder-root", tok, closeNewFolder, func() {
 				ui.Row().Style(
 					style.Width(style.Fill),
 					style.Padding(t.Space(2)+sa.Top, t.Space(4)+sa.Right, t.Space(2), t.Space(4)+sa.Left),
@@ -1572,11 +1797,7 @@ func (s *Shell) renderVaultDialogs() {
 					style.Gap(t.Space(2)),
 					style.Background(tok.Surface),
 				).Children(func() {
-					components.Button("取消", components.ButtonGhost).Key("mb-nf-cancel").Style(style.MinHeight(t.Space(11)), style.Shrink(0)).OnClick(func() {
-						s.newFolderDialogOpen = false
-						newFolderOpenSig.Set(false)
-						s.Invalidate()
-					})
+					components.Button("取消", components.ButtonGhost).Key("mb-nf-cancel").Style(style.MinHeight(t.Space(11)), style.Shrink(0)).OnClick(closeNewFolder)
 					ui.Text("新建项目文件夹").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 					components.Button("创建", components.ButtonPrimary).Key("mb-nf-create").Style(style.MinHeight(t.Space(11)), style.Shrink(0)).OnClick(func() {
 						submit()
@@ -1596,6 +1817,10 @@ func (s *Shell) renderVaultDialogs() {
 							submit()
 							return true
 						}
+						if k.Key == ui.KeyEscape {
+							closeNewFolder()
+							return true
+						}
 						return false
 					})
 					tb.Style(style.Width(style.Fill), style.MinHeight(t.Space(11))).Key("mb-nf-input")
@@ -1609,6 +1834,8 @@ func (s *Shell) renderVaultDialogs() {
 			}
 		})
 		components.Dialog(newFolderOpenSig, func(panel ui.Element) {
+			panel.OnShortcut(0, ui.KeyEscape, closeNewFolder)
+			panel.OverlayShortcut(0, ui.KeyEscape, closeNewFolder)
 			panel.Style(style.Width(float32(tok.Spacing48)*7.5), style.Gap(float32(tok.Spacing12)), theme.NudgePose(nfNudge), theme.LiquidDialogTransition()).Children(func() {
 				ui.Text("新建项目文件夹").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
 				tb := components.TextBox(newFolderNameSig, components.TextBoxOptions{Placeholder: "输入项目或课题名称"})
@@ -1618,15 +1845,15 @@ func (s *Shell) renderVaultDialogs() {
 						submit()
 						return true
 					}
+					if k.Key == ui.KeyEscape {
+						closeNewFolder()
+						return true
+					}
 					return false
 				})
 				tb.Style(style.Width(style.Fill))
 				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
-					components.Button("取消", components.ButtonGhost).OnClick(func() {
-						s.newFolderDialogOpen = false
-						newFolderOpenSig.Set(false)
-						s.Invalidate()
-					})
+					components.Button("取消", components.ButtonGhost).OnClick(closeNewFolder)
 					components.Button("创建", components.ButtonPrimary).OnClick(func() {
 						submit()
 					})

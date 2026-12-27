@@ -2418,9 +2418,9 @@ func contrastInkForFill(fill style.Color, assigned bool, t theme.Tokens) style.C
 	}
 	lum := (0.299*float64(fill.R) + 0.587*float64(fill.G) + 0.114*float64(fill.B)) / 255.0
 	if lum > 0.54 {
-		return theme.LightTokens().Text
+		return theme.TokensFor(theme.PresetPaper, false, false).Text
 	}
-	return theme.DarkTokens().Text
+	return theme.TokensFor(theme.PresetPaper, true, false).Text
 }
 
 func roleShort(role string) string {

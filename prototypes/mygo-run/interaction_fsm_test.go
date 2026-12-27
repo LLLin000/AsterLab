@@ -311,10 +311,10 @@ func TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(vaultRoot, "Fig3.5-抗菌实验"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(vaultRoot, "Fig3.5-抗菌实验", "Van-Lys-液体共培养.asterml"), []byte(fsmTestDocAlpha), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultRoot, "Fig3.5-抗菌实验", "Van-Lys-液体共培养.md"), []byte(fsmTestDocAlpha), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(vaultRoot, "Fig3.5-抗菌实验", "Van-Lys-滤纸片抑菌圈.asterml"), []byte(fsmTestDocBeta), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultRoot, "Fig3.5-抗菌实验", "Van-Lys-滤纸片抑菌圈.md"), []byte(fsmTestDocBeta), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Plant the exact corrupt workspace.json pattern observed on user's machine:
@@ -325,10 +325,10 @@ func TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening(t *testing.T) {
     "ratio": 50,
     "tabs": [
       {"id": "calendar", "kind": 0, "title": "实验日程", "pinned": true},
-      {"id": "file-1", "kind": 1, "title": "CCK-8细胞增殖活力测定", "filePath": "templates/CCK-8细胞增殖活力测定.asterml"},
+      {"id": "file-1", "kind": 1, "title": "CCK-8细胞增殖活力测定", "filePath": "templates/CCK-8细胞增殖活力测定.md"},
       {"id": "pantry", "kind": 2, "title": "储藏室"},
-      {"id": "file-1", "kind": 1, "title": "111", "filePath": "111.asterml"},
-      {"id": "file-2", "kind": 1, "title": "空白实验", "filePath": "templates/空白实验.asterml"}
+      {"id": "file-1", "kind": 1, "title": "111", "filePath": "111.md"},
+      {"id": "file-2", "kind": 1, "title": "空白实验", "filePath": "templates/空白实验.md"}
     ],
     "activeTabId": "file-1"
   },
@@ -341,9 +341,9 @@ func TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening(t *testing.T) {
 
 	a, sh := newWiredFSMTestApp(t, vaultRoot)
 	assertUniquePaneTreeIDs(t, sh.RootPane)
-	// Stale missing files (CCK-8, 111.asterml) must be pruned automatically.
+	// Stale missing files (CCK-8, 111.md) must be pruned automatically.
 	for _, tab := range sh.ActivePane().Tabs {
-		if tab.FilePath == "111.asterml" || strings.Contains(tab.FilePath, "CCK-8") {
+		if tab.FilePath == "111.md" || strings.Contains(tab.FilePath, "CCK-8") {
 			t.Fatalf("stale missing file tab was not pruned on vault init: %+v", tab)
 		}
 	}
@@ -357,7 +357,7 @@ func TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening(t *testing.T) {
 	st.Click("Van-Lys-液体共培养")
 	assertBoundedFrame(t, st, "open-doc-1")
 	assertUniquePaneTreeIDs(t, sh.RootPane)
-	if tab := sh.ActiveTab(); tab == nil || tab.FilePath != "Fig3.5-抗菌实验/Van-Lys-液体共培养.asterml" {
+	if tab := sh.ActiveTab(); tab == nil || tab.FilePath != "Fig3.5-抗菌实验/Van-Lys-液体共培养.md" {
 		t.Fatalf("expected active tab to be doc 1, got: %+v", tab)
 	}
 	if !st.HasText("Van-Lys 液体共培养涂板计数计划") || !st.HasText("共培养孵育计时") {
@@ -368,7 +368,7 @@ func TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening(t *testing.T) {
 	st.Click("Van-Lys-滤纸片抑菌圈")
 	assertBoundedFrame(t, st, "open-doc-2")
 	assertUniquePaneTreeIDs(t, sh.RootPane)
-	if tab := sh.ActiveTab(); tab == nil || tab.FilePath != "Fig3.5-抗菌实验/Van-Lys-滤纸片抑菌圈.asterml" {
+	if tab := sh.ActiveTab(); tab == nil || tab.FilePath != "Fig3.5-抗菌实验/Van-Lys-滤纸片抑菌圈.md" {
 		t.Fatalf("expected active tab to be doc 2, got: %+v", tab)
 	}
 	if !st.HasText("Van-Lys 滤纸片扩散抑菌圈计划") || !st.HasText("贴片质控清单") {
@@ -378,10 +378,10 @@ func TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening(t *testing.T) {
 	// 3. Rapidly switch back and forth between Tab 1 and Tab 2 (10 cycles) — transition-pair stress test.
 	var tab1ID, tab2ID string
 	for _, tab := range sh.ActivePane().Tabs {
-		if tab.FilePath == "Fig3.5-抗菌实验/Van-Lys-液体共培养.asterml" {
+		if tab.FilePath == "Fig3.5-抗菌实验/Van-Lys-液体共培养.md" {
 			tab1ID = tab.ID
 		}
-		if tab.FilePath == "Fig3.5-抗菌实验/Van-Lys-滤纸片抑菌圈.asterml" {
+		if tab.FilePath == "Fig3.5-抗菌实验/Van-Lys-滤纸片抑菌圈.md" {
 			tab2ID = tab.ID
 		}
 	}
@@ -403,7 +403,7 @@ func TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening(t *testing.T) {
 
 	// 4. Re-opening an already-open doc via Calendar / Command Palette must reuse its tab (no duplicates).
 	countBefore := len(sh.ActivePane().Tabs)
-	a.openVaultFileInActivePane("Fig3.5-抗菌实验/Van-Lys-液体共培养.asterml", "")
+	a.openVaultFileInActivePane("Fig3.5-抗菌实验/Van-Lys-液体共培养.md", "")
 	assertBoundedFrame(t, st, "reopen-existing-doc-1")
 	if len(sh.ActivePane().Tabs) != countBefore {
 		t.Fatalf("expected re-opening existing doc to reuse tab (count %d), got %d", countBefore, len(sh.ActivePane().Tabs))
@@ -421,10 +421,10 @@ func TestFSM_SplitPaneModesHistoryAndPersistence(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(vaultRoot, "Proj"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "DocA.asterml"), []byte(fsmTestDocAlpha), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "DocA.md"), []byte(fsmTestDocAlpha), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "DocB.asterml"), []byte(fsmTestDocBeta), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "DocB.md"), []byte(fsmTestDocBeta), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -434,12 +434,12 @@ func TestFSM_SplitPaneModesHistoryAndPersistence(t *testing.T) {
 	}, 1440, 900)
 
 	// Open DocA in pane 1, split right with DocB in pane 2.
-	sh.OpenFileInPane(sh.ActivePaneID, "Proj/DocA.asterml", "DocA", shell.ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "Proj/DocA.md", "DocA", shell.ModeEdit, false)
 	pane1ID := sh.ActivePaneID
 	sh.SplitPaneWithTab(pane1ID, shell.WorkspaceTab{
 		Kind:     shell.TabFile,
 		Title:    "DocB",
-		FilePath: "Proj/DocB.asterml",
+		FilePath: "Proj/DocB.md",
 		Mode:     shell.ModeEdit,
 	}, "right")
 	pane2ID := sh.ActivePaneID
@@ -485,9 +485,9 @@ func TestFSM_SplitPaneModesHistoryAndPersistence(t *testing.T) {
 		a.liveDateDrafts = map[string]*string{}
 	}
 	badDate := "2026/11"
-	a.liveDateDrafts["Proj/DocB.asterml"] = &badDate
+	a.liveDateDrafts["Proj/DocB.md"] = &badDate
 	sh.Invalidate()
-	ldB, err := a.docStore.Open("Proj/DocB.asterml")
+	ldB, err := a.docStore.Open("Proj/DocB.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,8 +498,8 @@ func TestFSM_SplitPaneModesHistoryAndPersistence(t *testing.T) {
 	if ldB.Source != beforeSrc {
 		t.Fatalf("invalid date draft should not corrupt or endlessly rewrite document source")
 	}
-	if *a.liveDateDrafts["Proj/DocB.asterml"] != "2026-11-25" {
-		t.Fatalf("expected invalid unfocused date draft to snap back to docDate, got %q", *a.liveDateDrafts["Proj/DocB.asterml"])
+	if *a.liveDateDrafts["Proj/DocB.md"] != "2026-11-25" {
+		t.Fatalf("expected invalid unfocused date draft to snap back to docDate, got %q", *a.liveDateDrafts["Proj/DocB.md"])
 	}
 
 	// Closing DocB collapses split pane cleanly and persists to workspace.json (no zombie tabs on restart!).
@@ -515,11 +515,11 @@ func TestFSM_SplitPaneModesHistoryAndPersistence(t *testing.T) {
 	_, sh2 := newWiredFSMTestApp(t, vaultRoot)
 	assertUniquePaneTreeIDs(t, sh2.RootPane)
 	for _, tab := range sh2.ActivePane().Tabs {
-		if tab.FilePath == "Proj/DocB.asterml" {
+		if tab.FilePath == "Proj/DocB.md" {
 			t.Fatalf("closed tab DocB resurrected after restart: %+v", tab)
 		}
 	}
-	sh2.OpenFileInPane(sh2.ActivePaneID, "Proj/DocB.asterml", "DocB", shell.ModeEdit, false)
+	sh2.OpenFileInPane(sh2.ActivePaneID, "Proj/DocB.md", "DocB", shell.ModeEdit, false)
 	assertUniquePaneTreeIDs(t, sh2.RootPane)
 }
 
@@ -531,10 +531,10 @@ func TestFSM_AllSurfacesDialogsAndVaultSwitch(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(vault1, "抗菌课题"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(vault1, "抗菌课题", "实验甲.asterml"), []byte(fsmTestDocAlpha), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vault1, "抗菌课题", "实验甲.md"), []byte(fsmTestDocAlpha), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(vault1, "抗菌课题", "实验乙.asterml"), []byte(fsmTestDocBeta), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vault1, "抗菌课题", "实验乙.md"), []byte(fsmTestDocBeta), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -580,8 +580,8 @@ func TestFSM_AllSurfacesDialogsAndVaultSwitch(t *testing.T) {
 	if sh.GlobalSearchOpen {
 		t.Fatal("expected Global Search modal to close after clicking hit")
 	}
-	if tab := sh.ActiveTab(); tab == nil || tab.FilePath != "抗菌课题/实验乙.asterml" {
-		t.Fatalf("expected Global Search click to open 实验乙.asterml, got: %+v", tab)
+	if tab := sh.ActiveTab(); tab == nil || tab.FilePath != "抗菌课题/实验乙.md" {
+		t.Fatalf("expected Global Search click to open 实验乙.md, got: %+v", tab)
 	}
 
 	// 3. Right Companion Drawer switches all 3 tabs cleanly.
@@ -638,7 +638,7 @@ func TestFSM_AllSurfacesDialogsAndVaultSwitch(t *testing.T) {
 }
 
 // TestFSM_RealLocalTwoAntimicrobialDocsSmoke copies the user's real two Round-3
-// `.asterml` plans (when present on this workstation) into an isolated temp Vault
+// `.md` plans (when present on this workstation) into an isolated temp Vault
 // and exercises full multi-tab + side-by-side split + mode switches with strict latency checks.
 func TestFSM_RealLocalTwoAntimicrobialDocsSmoke(t *testing.T) {
 	realDir := `D:\L\AsterLab\Fig3.5-抗菌实验`
@@ -653,7 +653,7 @@ func TestFSM_RealLocalTwoAntimicrobialDocsSmoke(t *testing.T) {
 	}
 	var rels []string
 	for _, de := range entries {
-		if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".asterml") {
+		if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".md") {
 			continue
 		}
 		raw, rErr := os.ReadFile(filepath.Join(realDir, de.Name()))
@@ -666,7 +666,7 @@ func TestFSM_RealLocalTwoAntimicrobialDocsSmoke(t *testing.T) {
 		rels = append(rels, "Fig3.5-抗菌实验/"+de.Name())
 	}
 	if len(rels) < 2 {
-		t.Skip("fewer than 2 .asterml files in local Fig3.5-抗菌实验")
+		t.Skip("fewer than 2 .md files in local Fig3.5-抗菌实验")
 	}
 
 	_, sh := newWiredFSMTestApp(t, tmpVault)
@@ -765,8 +765,8 @@ func TestFSM_StatefulActionSequenceFuzzer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	docsA := []string{"Proj/Alpha.asterml", "Proj/Beta.asterml", "Proj/Gamma.asterml"}
-	docsB := []string{"Proj/Delta.asterml", "Proj/Epsilon.asterml"}
+	docsA := []string{"Proj/Alpha.md", "Proj/Beta.md", "Proj/Gamma.md"}
+	docsB := []string{"Proj/Delta.md", "Proj/Epsilon.md"}
 	for i, rel := range docsA {
 		src := fsmTestDocAlpha
 		if i%2 == 1 {

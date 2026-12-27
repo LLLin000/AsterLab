@@ -862,7 +862,7 @@ func (s *designLoadFakeService) AssessAsterDoc(_ context.Context, designID strin
 }
 
 func TestLoadDesignFailuresVisibleKeepLoadedAndRetry(t *testing.T) {
-	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.asterml")
+	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1525,7 +1525,7 @@ func (s *readinessTestService) CreateRunFromAsterDoc(_ context.Context, in runs.
 }
 
 func TestDesignReadinessStatesAndRetryOnFailure(t *testing.T) {
-	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.asterml")
+	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1588,7 +1588,7 @@ func TestDesignReadinessStatesAndRetryOnFailure(t *testing.T) {
 }
 
 func TestDesignCreateRunCommandErrorsAndSilentNoOp(t *testing.T) {
-	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.asterml")
+	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1659,7 +1659,7 @@ func TestDesignCreateRunCommandErrorsAndSilentNoOp(t *testing.T) {
 }
 
 func TestDesignStepPropertyRealTimeAutosave(t *testing.T) {
-	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.asterml")
+	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.md")
 	if err != nil {
 		t.Fatal(err)
 	}

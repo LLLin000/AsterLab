@@ -115,13 +115,13 @@ func TestAsterLabVaultCLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("vault.Open: %v", err)
 	}
-	if err := asterdoc.WriteFileAtomic(v.AbsPath("cck8.asterml"), []byte(cliSampleValidCCK8)); err != nil {
+	if err := asterdoc.WriteFileAtomic(v.AbsPath("cck8.md"), []byte(cliSampleValidCCK8)); err != nil {
 		t.Fatal(err)
 	}
-	if err := asterdoc.WriteFileAtomic(v.AbsPath("blocked.asterml"), []byte(cliSampleBlocking)); err != nil {
+	if err := asterdoc.WriteFileAtomic(v.AbsPath("blocked.md"), []byte(cliSampleBlocking)); err != nil {
 		t.Fatal(err)
 	}
-	if err := asterdoc.WriteFileAtomic(v.AbsPath("invalid.asterml"), []byte(cliSampleInvalidSyntax)); err != nil {
+	if err := asterdoc.WriteFileAtomic(v.AbsPath("invalid.md"), []byte(cliSampleInvalidSyntax)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -148,27 +148,27 @@ func TestAsterLabVaultCLI(t *testing.T) {
 		t.Fatalf("vault.search failed: code=%d res=%+v", code, res)
 	}
 
-	if code, res := run("asterdoc.read", "cck8.asterml"); code != exitOK || res["ok"] != true {
+	if code, res := run("asterdoc.read", "cck8.md"); code != exitOK || res["ok"] != true {
 		t.Fatalf("asterdoc.read failed: code=%d res=%+v", code, res)
 	}
 
-	if code, res := run("asterdoc.assess", "cck8.asterml"); code != exitOK || res["ok"] != true {
+	if code, res := run("asterdoc.assess", "cck8.md"); code != exitOK || res["ok"] != true {
 		t.Fatalf("asterdoc.assess valid failed: code=%d res=%+v", code, res)
 	}
 
-	if code, res := run("asterdoc.assess", "blocked.asterml"); code != exitBlocked || res["ok"] != false {
+	if code, res := run("asterdoc.assess", "blocked.md"); code != exitBlocked || res["ok"] != false {
 		t.Fatalf("expected exitBlocked (%d) for TARGET_EXCEEDS_STOCK, got code=%d res=%+v", exitBlocked, code, res)
 	}
 
-	if code, _ := run("asterdoc.assess", "invalid.asterml"); code != exitInvalid {
+	if code, _ := run("asterdoc.assess", "invalid.md"); code != exitInvalid {
 		t.Fatalf("expected exitInvalid (%d), got %d", exitInvalid, code)
 	}
 
-	if code, res := run("asterdoc.analyze", "cck8.asterml"); code != exitOK || res["count"] != float64(1) {
+	if code, res := run("asterdoc.analyze", "cck8.md"); code != exitOK || res["count"] != float64(1) {
 		t.Fatalf("asterdoc.analyze failed: code=%d res=%+v", code, res)
 	}
 
-	if code, _ := run("asterdoc.read", "missing.asterml"); code != exitNotFound {
+	if code, _ := run("asterdoc.read", "missing.md"); code != exitNotFound {
 		t.Fatalf("expected exitNotFound (%d), got %d", exitNotFound, code)
 	}
 }
@@ -190,7 +190,7 @@ stage: "in_progress"
 
 使用 @pantry.VAN-01 与 @cage.C-03 开展实验。
 `
-	if err := asterdoc.WriteFileAtomic(v.AbsPath("2026/van.asterml"), []byte(docSrc)); err != nil {
+	if err := asterdoc.WriteFileAtomic(v.AbsPath("2026/van.md"), []byte(docSrc)); err != nil {
 		t.Fatal(err)
 	}
 

@@ -135,7 +135,7 @@ func newReagentBridgeMockLLM(t *testing.T) (*httptest.Server, func(uri string), 
 
 func TestReagentBridge_SharedCacheOfflineAndWebEnrichment(t *testing.T) {
 	vaultDir := t.TempDir()
-	docPath := filepath.Join(vaultDir, "exp.asterml")
+	docPath := filepath.Join(vaultDir, "exp.md")
 	if err := os.WriteFile(docPath, []byte("---\nasterml: \"2.1\"\nkind: experiment\nid: exp-reagent\ntitle: Reagent Bridge Test\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

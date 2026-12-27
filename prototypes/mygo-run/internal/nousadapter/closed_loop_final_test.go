@@ -126,7 +126,7 @@ func runAct(t *testing.T, h *host.Host, action, target string, params map[string
 }
 
 func TestClosedLoop_RunActionsAndReadParity(t *testing.T) {
-	h, ld, _ := newClosedLoopTestHost(t, "elisa.asterml", runLoopFixtureAsterML, true)
+	h, ld, _ := newClosedLoopTestHost(t, "elisa.md", runLoopFixtureAsterML, true)
 	ctx := context.Background()
 
 	// 1. read("run://active") exposes checklist (done+checked), param_tables (module_id+key), and plates (plate_id).
@@ -400,7 +400,7 @@ func TestClosedLoop_VivariumCanonicalURIAndUnknownFilterRejectionAll5Domains(t *
 }
 
 func TestClosedLoop_ForceApprovalCleanChinesePreviews(t *testing.T) {
-	h, _, _ := newClosedLoopTestHost(t, "study.asterml", runLoopFixtureAsterML, false)
+	h, _, _ := newClosedLoopTestHost(t, "study.md", runLoopFixtureAsterML, false)
 	ctx := context.Background()
 	ah := h.Workspace.(host.WorkspaceActionHost)
 
@@ -423,8 +423,8 @@ func TestClosedLoop_ForceApprovalCleanChinesePreviews(t *testing.T) {
 		{"vivarium.attrition", "vivarium://cage/cg-del", map[string]any{"count": 2, "cause": "euthanasia", "animal_ids": []any{"#1", "#2"}}},
 		{"pantry.delete", "pantry://item/reag-del", nil},
 		{"pantry.box_delete", "pantry://box/box-del", nil},
-		{"vault.seal", "vault://study.asterml", map[string]any{"signer": "林研究员"}},
-		{"vault.delete", "vault://study.asterml", nil},
+		{"vault.seal", "vault://study.md", map[string]any{"signer": "林研究员"}},
+		{"vault.delete", "vault://study.md", nil},
 		{"run.unblind", "run://active", map[string]any{"operator": "林研究员", "reason": "统计复核"}},
 	}
 
@@ -454,7 +454,7 @@ func TestClosedLoop_ForceApprovalCleanChinesePreviews(t *testing.T) {
 }
 
 func TestClosedLoop_AdapterDriftsCalendarGalleryKRTUIAndCfg(t *testing.T) {
-	h, _, root := newClosedLoopTestHost(t, "wb_demo.asterml", runLoopFixtureAsterML, false)
+	h, _, root := newClosedLoopTestHost(t, "wb_demo.md", runLoopFixtureAsterML, false)
 	ctx := context.Background()
 	ah := h.Workspace.(host.WorkspaceActionHost)
 
@@ -489,13 +489,13 @@ func TestClosedLoop_AdapterDriftsCalendarGalleryKRTUIAndCfg(t *testing.T) {
 		t.Fatalf("expected maleCount reduced from 4 to 2, err=%v got: %s", err, rawCg)
 	}
 
-	// 3. calendar.reschedule resolves calendar://event/<id> without .asterml suffix.
+	// 3. calendar.reschedule resolves calendar://event/<id> without .md suffix.
 	runAct(t, h, "calendar.reschedule", "calendar://event/wb_demo", map[string]any{
 		"new_date": "2027-01-15",
 	})
-	rawExp, _ := os.ReadFile(filepath.Join(root, "wb_demo.asterml"))
+	rawExp, _ := os.ReadFile(filepath.Join(root, "wb_demo.md"))
 	if !strings.Contains(string(rawExp), "2027-01-15") {
-		t.Fatalf("expected wb_demo.asterml rescheduled to 2027-01-15, got:\n%s", string(rawExp))
+		t.Fatalf("expected wb_demo.md rescheduled to 2027-01-15, got:\n%s", string(rawExp))
 	}
 
 	// calendar.create_event honors domain/kind/experiment_ref/notes.
@@ -504,7 +504,7 @@ func TestClosedLoop_AdapterDriftsCalendarGalleryKRTUIAndCfg(t *testing.T) {
 		"date":           "2027-01-20",
 		"domain":         "imaging",
 		"kind":           "confocal",
-		"experiment_ref": "wb_demo.asterml",
+		"experiment_ref": "wb_demo.md",
 		"notes":          "使用 40x 油镜",
 	})
 	if resCalCreate.Data["domain"] != "imaging" || resCalCreate.Data["notes"] != "使用 40x 油镜" {

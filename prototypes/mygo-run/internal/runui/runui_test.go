@@ -141,12 +141,12 @@ func TestRunShortcuts(t *testing.T) {
 	tt := ui.NewTester(func() { View(w) }, 1200, 760)
 	tt.Frame()
 
-	// Cmd+N adds a draft row
+	// Cmd+Shift+N adds a draft row (avoiding global Ctrl+N New Note collision)
 	initialRows := len(w.Draft.Rows)
-	tt.Key(ui.Cmd, ui.KeyN)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyN)
 	tt.Frame()
 	if len(w.Draft.Rows) != initialRows+1 {
-		t.Fatalf("expected %d rows after Cmd+N, got %d", initialRows+1, len(w.Draft.Rows))
+		t.Fatalf("expected %d rows after Cmd+Shift+N, got %d", initialRows+1, len(w.Draft.Rows))
 	}
 
 	// Cmd+S triggers save

@@ -273,7 +273,7 @@ class CheckResult:
 def main() -> int:
     ap = argparse.ArgumentParser(description="AsterLab Mobile Touch-First Live QA Runner")
     ap.add_argument("--exe", required=True, help="Path to mygo-run-e2e.exe (-tags e2e)")
-    ap.add_argument("--protocols-dir", required=True, help="Directory containing .asterml protocols")
+    ap.add_argument("--protocols-dir", required=True, help="Directory containing .md protocols")
     ap.add_argument("--out", required=True, help="Output directory for screenshots & JSON report")
     ap.add_argument("--runtime-dir", default="", help="Temporary vault/data directory (defaults under AsterLab/tmp)")
     ap.add_argument("--port", type=int, default=47339, help="TCP port for MYGO_AUTOMATION")
@@ -296,9 +296,9 @@ def main() -> int:
     data_dir.mkdir(parents=True, exist_ok=True)
 
     wanted = [
-        "03_protein_cst_western_blot_2day.asterml",
-        "04_pharma_ncats_cck8_ic50_3day.asterml",
-        "15_organoid_intestinal_3d_matrigel_10day.asterml",
+        "03_protein_cst_western_blot_2day.md",
+        "04_pharma_ncats_cck8_ic50_3day.md",
+        "15_organoid_intestinal_3d_matrigel_10day.md",
     ]
     for fn in wanted:
         src = proto_dir / fn
@@ -375,7 +375,7 @@ def main() -> int:
         tap_node(nodes, key="mb-top-sidebar")
         time.sleep(0.65)
         nodes = client.tree()
-        row = find_node(nodes, key="mb-tree-file:03_protein_cst_western_blot_2day.asterml")
+        row = find_node(nodes, key="mb-tree-file:03_protein_cst_western_blot_2day.md")
         has_cn_title = bool(row and "CST Western" in (row.get("label") or ""))
         rec("T02a", "Drawer touch-open & human Chinese titles", has_cn_title,
             f"title={row.get('label') if row else None!r}", "t02_drawer_open.png")
@@ -392,7 +392,7 @@ def main() -> int:
             f"drawer_closed={drawer_closed}, veil={veil_info}")
 
         # Open CCK-8 protocol via drawer finger tap
-        open_drawer_file("04_pharma_ncats_cck8_ic50_3day.asterml")
+        open_drawer_file("04_pharma_ncats_cck8_ic50_3day.md")
         time.sleep(0.55)
 
         # 3. Scroll CCK-8 down to group_table & verify multi-line wrapping + zero right-edge clipping!
@@ -411,7 +411,7 @@ def main() -> int:
             "t03_cck8_touch_scroll_groups.png")
 
         # 4. Open Western Blot -> Finger-tap Scientific Panel -> Real finger horizontal swipe PageView (sci -> Aa -> 速记)
-        open_drawer_file("03_protein_cst_western_blot_2day.asterml")
+        open_drawer_file("03_protein_cst_western_blot_2day.md")
         time.sleep(0.5)
         nodes = client.tree()
         opened_pad = tap_node(nodes, key="mb-nav-sci-pad") is not None
@@ -520,7 +520,7 @@ def main() -> int:
         rec("T07b", "Native mobile.Sheet swipe-down dismiss", sheet_dismiss_ok, sheet_detail)
 
         # 8. 10-Day Organoid multi-day pill touch switch & zero collision check
-        open_drawer_file("15_organoid_intestinal_3d_matrigel_10day.asterml")
+        open_drawer_file("15_organoid_intestinal_3d_matrigel_10day.md")
         time.sleep(0.5)
         nodes = client.tree()
         tap_node(nodes, key="mb-tr-mode-lab")

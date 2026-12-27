@@ -732,8 +732,8 @@ func TestM123ShellSyncAndBackupCallbackGlue(t *testing.T) {
 	}
 
 	// Verify open_copy & use_remote conflict resolution callbacks through Shell.
-	origRel := "冲突验证实验.asterml"
-	confRel := "冲突验证实验.sync-conflict-mac-20261126T010000Z.asterml"
+	origRel := "冲突验证实验.md"
+	confRel := "冲突验证实验.sync-conflict-mac-20261126T010000Z.md"
 	if err := os.WriteFile(filepath.Join(vRoot, origRel), []byte("# 本地原件\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

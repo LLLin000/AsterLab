@@ -49,7 +49,7 @@ func TestAppLANHostAndClientMultiRoundSync(t *testing.T) {
 	}
 
 	// Desktop creates an experiment before starting LAN host.
-	hostExpPath := filepath.Join(desktopRoot, "exp-host.asterml")
+	hostExpPath := filepath.Join(desktopRoot, "exp-host.md")
 	if err := os.WriteFile(hostExpPath, []byte("# Host Experiment v1\n"), 0o644); err != nil {
 		t.Fatalf("write host exp: %v", err)
 	}
@@ -95,9 +95,9 @@ func TestAppLANHostAndClientMultiRoundSync(t *testing.T) {
 	if len(rep1.TamperAlerts) != 0 {
 		t.Fatalf("Round 1 unexpected tamper alerts: %+v", rep1.TamperAlerts)
 	}
-	got1, err := os.ReadFile(filepath.Join(mobileRoot, "exp-host.asterml"))
+	got1, err := os.ReadFile(filepath.Join(mobileRoot, "exp-host.md"))
 	if err != nil || string(got1) != "# Host Experiment v1\n" {
-		t.Fatalf("Round 1 mobile missing exp-host.asterml: got=%q err=%v", string(got1), err)
+		t.Fatalf("Round 1 mobile missing exp-host.md: got=%q err=%v", string(got1), err)
 	}
 	// Verify Desktop's public key synced, while Desktop's private key NEVER synced.
 	if _, err := os.Stat(filepath.Join(mobileRoot, ".asterlab", "keys", "desktop-lab-01.pub.json")); err != nil {
@@ -111,7 +111,7 @@ func TestAppLANHostAndClientMultiRoundSync(t *testing.T) {
 	}
 
 	// Round 2: Mobile writes new experiment -> Desktop
-	if err := os.WriteFile(filepath.Join(mobileRoot, "exp-mobile.asterml"), []byte("# Mobile Bench Note\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(mobileRoot, "exp-mobile.md"), []byte("# Mobile Bench Note\n"), 0o644); err != nil {
 		t.Fatalf("write mobile exp: %v", err)
 	}
 	rep2, err := mobileApp.runLANSyncNow(ctx)
@@ -121,9 +121,9 @@ func TestAppLANHostAndClientMultiRoundSync(t *testing.T) {
 	if len(rep2.TamperAlerts) != 0 {
 		t.Fatalf("Round 2 unexpected tamper alerts: %+v", rep2.TamperAlerts)
 	}
-	got2, err := os.ReadFile(filepath.Join(desktopRoot, "exp-mobile.asterml"))
+	got2, err := os.ReadFile(filepath.Join(desktopRoot, "exp-mobile.md"))
 	if err != nil || string(got2) != "# Mobile Bench Note\n" {
-		t.Fatalf("Round 2 desktop missing exp-mobile.asterml: got=%q err=%v", string(got2), err)
+		t.Fatalf("Round 2 desktop missing exp-mobile.md: got=%q err=%v", string(got2), err)
 	}
 	if _, err := os.Stat(filepath.Join(desktopRoot, ".asterlab", "keys", "mobile-phone-02.pub.json")); err != nil {
 		t.Fatalf("expected mobile public key on desktop: %v", err)
@@ -143,9 +143,9 @@ func TestAppLANHostAndClientMultiRoundSync(t *testing.T) {
 	if len(rep3.TamperAlerts) != 0 {
 		t.Fatalf("Round 3 unexpected tamper alerts: %+v", rep3.TamperAlerts)
 	}
-	got3, err := os.ReadFile(filepath.Join(mobileRoot, "exp-host.asterml"))
+	got3, err := os.ReadFile(filepath.Join(mobileRoot, "exp-host.md"))
 	if err != nil || string(got3) != "# Host Experiment v2 updated\n" {
-		t.Fatalf("Round 3 mobile missing updated exp-host.asterml: got=%q err=%v", string(got3), err)
+		t.Fatalf("Round 3 mobile missing updated exp-host.md: got=%q err=%v", string(got3), err)
 	}
 }
 
@@ -247,8 +247,8 @@ func TestAppResolveSyncConflictModes(t *testing.T) {
 			}
 			sh := &shell.Shell{}
 			a := &app{vault: v, shell: sh}
-			baseRel := "exp.asterml"
-			confRel := "exp.sync-conflict-iPhone-20261224-134500.asterml"
+			baseRel := "exp.md"
+			confRel := "exp.sync-conflict-iPhone-20261224-134500.md"
 			if err := os.WriteFile(filepath.Join(root, baseRel), []byte("# Local\nlocal body"), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -281,12 +281,12 @@ func TestAppResolveSyncConflictModes(t *testing.T) {
 				entries, _ := os.ReadDir(root)
 				foundCopy := false
 				for _, e := range entries {
-					if strings.Contains(e.Name(), "来自 iPhone") && strings.HasSuffix(e.Name(), ".asterml") {
+					if strings.Contains(e.Name(), "来自 iPhone") && strings.HasSuffix(e.Name(), ".md") {
 						foundCopy = true
 					}
 				}
 				if !foundCopy {
-					t.Fatalf("expected readable kept copy '(来自 iPhone HH-MM).asterml', entries=%v", entries)
+					t.Fatalf("expected readable kept copy '(来自 iPhone HH-MM).md', entries=%v", entries)
 				}
 			}
 			if sh.Toasts == nil {

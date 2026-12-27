@@ -19,7 +19,7 @@ func TestManuscriptWorkbench(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	huvecBytes, err := os.ReadFile("internal/asterdoc/testdata/huvec-tube.asterml")
+	huvecBytes, err := os.ReadFile("internal/asterdoc/testdata/huvec-tube.md")
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}

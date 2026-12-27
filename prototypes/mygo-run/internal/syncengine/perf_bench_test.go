@@ -45,9 +45,9 @@ func setup50MBBenchmarkVault(b *testing.B) string {
 
 	past := time.Now().Add(-10 * time.Second)
 
-	// 50 realistic .asterml experiment files.
+	// 50 realistic .md experiment files.
 	for i := 0; i < 50; i++ {
-		p := filepath.Join(expDir, fmt.Sprintf("exp-%03d.asterml", i))
+		p := filepath.Join(expDir, fmt.Sprintf("exp-%03d.md", i))
 		content := fmt.Sprintf(`{"id":"exp-%03d","title":"Benchmark Experiment %03d","status":"active","notes":"50MB warm poll benchmark payload"}`, i, i)
 		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 			b.Fatal(err)
@@ -207,7 +207,7 @@ func BenchmarkEngineScanLocalVault_50MBVault(b *testing.B) {
 
 func TestLANManifestIfNoneMatchAndDigestCache(t *testing.T) {
 	root := t.TempDir()
-	expPath := filepath.Join(root, "exp.asterml")
+	expPath := filepath.Join(root, "exp.md")
 	if err := os.WriteFile(expPath, []byte(`{"id":"e1","v":1}`), 0o644); err != nil {
 		t.Fatal(err)
 	}

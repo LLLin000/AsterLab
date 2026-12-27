@@ -53,6 +53,8 @@ type vivariumSprint2State struct {
 	weighCustomMode    bool
 	weighCustomMLPerKg string
 	weighDraftByCage   map[string]map[int]float64
+	weighErr           string
+	milestoneErr       string
 
 	harvestOpen          bool
 	harvestCageIDs       []string
@@ -1072,7 +1074,8 @@ func (w *Workspace) nextWeighableCageIdx(fromIdx int) int {
 // CloseVivariumWeighSheet flushes any in-progress typed weight into draft state before closing.
 func (w *Workspace) CloseVivariumWeighSheet() {
 	st := w.vivS2()
-	st.commitCurrentAnimalToDraft(w)
+	_ = st.commitCurrentAnimalToDraft(w)
+	st.weighErr = ""
 	st.weighOpen = false
 	w.Invalidate()
 }
@@ -1126,15 +1129,40 @@ func (st *vivariumSprint2State) loadWeighInputForCurrent(w *Workspace) {
 	st.weighInputStr = ""
 }
 
-func (st *vivariumSprint2State) commitCurrentAnimalToDraft(w *Workspace) {
-	v, err := strconv.ParseFloat(strings.TrimSpace(st.weighInputStr), 64)
+func (st *vivariumSprint2State) validateCurrentWeighInput(w *Workspace) (val float64, maxW float64, ok bool, errMsg string) {
+	raw := strings.TrimSpace(st.weighInputStr)
+	if raw == "" {
+		return 0, 0, true, ""
+	}
+	v, err := strconv.ParseFloat(raw, 64)
 	if err != nil || v <= 0 {
-		return
+		return 0, 0, true, ""
+	}
+	idx := w.findVivariumCageIdx(st.weighCageID)
+	if idx >= 0 {
+		maxW = vivarium.SpeciesMaxWeightG(string(w.VivariumCages[idx].Species))
+		if maxW > 0 && v > maxW {
+			return v, maxW, false, fmt.Sprintf("输入体重 %.1f g 超出物种生理上限（%.0f g），无法保存，请核对输入", v, maxW)
+		}
+	}
+	return v, maxW, true, ""
+}
+
+func (st *vivariumSprint2State) commitCurrentAnimalToDraft(w *Workspace) bool {
+	v, _, ok, errMsg := st.validateCurrentWeighInput(w)
+	if !ok {
+		st.weighErr = errMsg
+		return false
+	}
+	st.weighErr = ""
+	if v <= 0 {
+		return true
 	}
 	if st.weighDraftByCage[st.weighCageID] == nil {
 		st.weighDraftByCage[st.weighCageID] = map[int]float64{}
 	}
 	st.weighDraftByCage[st.weighCageID][st.weighAnimalIdx] = roundToTenth(v)
+	return true
 }
 
 func (w *Workspace) currentWeighFactorMLPer10g() float64 {
@@ -1153,13 +1181,27 @@ func (w *Workspace) currentWeighFactorMLPer10g() float64 {
 func (w *Workspace) saveCurrentWeighCage(advanceNext bool) bool {
 	w.EnsureVivariumLoaded()
 	st := w.vivS2()
-	st.commitCurrentAnimalToDraft(w)
+	if !st.commitCurrentAnimalToDraft(w) {
+		w.Invalidate()
+		return false
+	}
 	idx := w.findVivariumCageIdx(st.weighCageID)
 	if idx < 0 {
 		return false
 	}
 	cg := &w.VivariumCages[idx]
+	maxW := vivarium.SpeciesMaxWeightG(string(cg.Species))
 	dm := st.weighDraftByCage[cg.ID]
+	for aIdx, wt := range dm {
+		if maxW > 0 && wt > maxW {
+			st.weighAnimalIdx = aIdx
+			st.weighInputStr = fmt.Sprintf("%.1f", wt)
+			st.weighErr = fmt.Sprintf("个体 #%d 体重 %.1f g 超出物种生理上限（%.0f g），无法保存，请核对输入", aIdx, wt, maxW)
+			w.Invalidate()
+			return false
+		}
+	}
+	st.weighErr = ""
 	nowStr := time.Now().Format("2006-01-02 15:04")
 	today := time.Now().Format("2006-01-02")
 
@@ -1305,6 +1347,7 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 			style.Height(style.Fill),
 			style.Background(tok.Canvas),
 		).Modal().Children(func() {
+			ui.Shortcut(0, ui.KeyEscape, w.CloseVivariumWeighSheet)
 			// Header
 			ui.Row().Style(
 				style.Width(style.Fill),
@@ -1385,7 +1428,10 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 										style.Justify(style.Center),
 									).
 									OnClick(func() {
-										st.commitCurrentAnimalToDraft(w)
+										if !st.commitCurrentAnimalToDraft(w) {
+											w.Invalidate()
+											return
+										}
 										st.weighAnimalIdx = a
 										st.loadWeighInputForCurrent(w)
 										w.Invalidate()
@@ -1413,10 +1459,12 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 
 				// Center split readout card: Weight (g) + Live Gavage Volume (mL)
 				cardBorder := tok.Border
-				if humaneAlert || overMaxWeight {
+				if humaneAlert || overMaxWeight || st.weighErr != "" {
 					cardBorder = tok.Danger
 				}
-				if overMaxWeight {
+				if st.weighErr != "" {
+					kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerDanger, st.weighErr, "", nil)
+				} else if overMaxWeight {
 					kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerDanger,
 						fmt.Sprintf("超出物种生理上限（%.0f g），请核对输入", maxWeight), "", nil)
 				}
@@ -1570,6 +1618,7 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 									).
 									OnClick(func() {
 										mygo.Haptics.Selection()
+										st.weighErr = ""
 										switch k {
 										case "⌫":
 											if len(st.weighInputStr) > 0 {
@@ -1618,7 +1667,10 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 							style.Justify(style.Center),
 						).
 						OnClick(func() {
-							st.commitCurrentAnimalToDraft(w)
+							if !st.commitCurrentAnimalToDraft(w) {
+								w.Invalidate()
+								return
+							}
 							st.weighAnimalIdx = nextAnimalIdx
 							st.loadWeighInputForCurrent(w)
 							w.Invalidate()

@@ -15,7 +15,7 @@ func makeSwitcherTestShell() *Shell {
 	return &Shell{
 		TodayDate: "2026-12-24",
 		Experiments: []ExperimentItem{
-			{ID: "e1", FilePath: "p/wb.asterml", Title: "p-AKT Western Blot", Date: "2026-12-24", Stage: StageReady},
+			{ID: "e1", FilePath: "p/wb.md", Title: "p-AKT Western Blot", Date: "2026-12-24", Stage: StageReady},
 		},
 		PantryItems: []QuickPantryItem{
 			{ID: "p1", Name: "PBS 缓冲液", Location: "RT-A1", Status: "unopened", CatalogNumber: "P1020"},
@@ -367,9 +367,9 @@ func TestPaletteFoldedSearchRanking(t *testing.T) {
 	sh := &Shell{
 		TodayDate: "2026-12-24",
 		Experiments: []ExperimentItem{
-			{ID: "e-other", FilePath: "p/other.asterml", Title: "常规细胞传代", Summary: "后续安排 cck-8", Date: "2026-12-20", Stage: StageReady},
-			{ID: "e-cck8", FilePath: "p/cck8.asterml", Title: "CCK-8 细胞活力测定", Date: "2026-12-24", Stage: StageReady},
-			{ID: "e-tnf", FilePath: "p/tnf.asterml", Title: "TNF-α 炎症因子检测", Date: "2026-12-23", Stage: StageReady},
+			{ID: "e-other", FilePath: "p/other.md", Title: "常规细胞传代", Summary: "后续安排 cck-8", Date: "2026-12-20", Stage: StageReady},
+			{ID: "e-cck8", FilePath: "p/cck8.md", Title: "CCK-8 细胞活力测定", Date: "2026-12-24", Stage: StageReady},
+			{ID: "e-tnf", FilePath: "p/tnf.md", Title: "TNF-α 炎症因子检测", Date: "2026-12-23", Stage: StageReady},
 		},
 		PantryItems: []QuickPantryItem{
 			{ID: "p-other", Name: "PBS 缓冲液", Location: "4℃", Status: "unopened", CatalogNumber: "P1020"},
@@ -420,7 +420,7 @@ func TestSearchModalCenterAndSemanticRelevanceFolded(t *testing.T) {
 	}
 
 	hit := vault.SearchHit{
-		RelPath: "assay/viability.asterml",
+		RelPath: "assay/viability.md",
 		Title:   "CCK-8 细胞活力测定",
 		Folder:  "assay",
 		Snippet: "语义相近 · 使用 10 μL 工作液检测",
@@ -449,10 +449,10 @@ func BenchmarkPaletteFilter_1000Items(b *testing.B) {
 	items := make([]paletteEntry, 1000)
 	for i := 0; i < 1000; i++ {
 		title := fmt.Sprintf("常规细胞培养批次 %04d", i)
-		kw := fmt.Sprintf("exp_%04d.asterml batch-%d PBS-%03d", i, i%10, i%50)
+		kw := fmt.Sprintf("exp_%04d.md batch-%d PBS-%03d", i, i%10, i%50)
 		if i == 777 {
 			title = "CCK-8 细胞活力测定 RR-820A"
-			kw = "cck8.asterml Takara RR-820A IL-6"
+			kw = "cck8.md Takara RR-820A IL-6"
 		}
 		items[i] = paletteEntry{
 			kind:     paletteExperiment,

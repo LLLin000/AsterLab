@@ -176,7 +176,7 @@ func TestPathClassificationAndPrivateKeyIsolation(t *testing.T) {
 		!IsImmutableSyncPath(".asterlab/seals/abc.seal.json") ||
 		!IsImmutableSyncPath(".asterlab/keys/default.pub.json") ||
 		IsImmutableSyncPath(".asterlab/runs/run-001.json") ||
-		IsImmutableSyncPath("proj/exp.asterml") {
+		IsImmutableSyncPath("proj/exp.md") {
 		t.Fatalf("unexpected IsImmutableSyncPath classification")
 	}
 
@@ -210,7 +210,7 @@ func TestPathClassificationAndPrivateKeyIsolation(t *testing.T) {
 		actor  string
 		action string
 		target string
-	}{{"alice", "created", "exp.asterml"}}))
+	}{{"alice", "created", "exp.md"}}))
 
 	client, _ := NewWebDAVClient(WebDAVConfig{BaseURL: ts.URL})
 	eng, _ := NewEngine(vaultA, client, DefaultDesktopDownloadPolicy(), "win-lab")
@@ -238,7 +238,7 @@ func TestManifestRollbackRejectedWithoutTouchingLocalFiles(t *testing.T) {
 	defer ts.Close()
 
 	vaultA := t.TempDir()
-	expRel := "proj/assay.asterml"
+	expRel := "proj/assay.md"
 	localContent := []byte("title: Current Rev 5\n")
 	writeTestFile(t, vaultA, expRel, localContent)
 
@@ -305,7 +305,7 @@ func TestManifestEd25519SigningAndTamperRejection(t *testing.T) {
 
 	vaultA := t.TempDir()
 	vaultB := t.TempDir()
-	writeTestFile(t, vaultA, "proj/signed.asterml", []byte("title: Signed V1\n"))
+	writeTestFile(t, vaultA, "proj/signed.md", []byte("title: Signed V1\n"))
 
 	cA, _ := NewWebDAVClient(WebDAVConfig{BaseURL: ts.URL})
 	cB, _ := NewWebDAVClient(WebDAVConfig{BaseURL: ts.URL})
@@ -329,7 +329,7 @@ func TestManifestEd25519SigningAndTamperRejection(t *testing.T) {
 	if len(repB.TamperAlerts) != 0 {
 		t.Fatalf("expected 0 tamper alerts on valid signed manifest, got %+v", repB.TamperAlerts)
 	}
-	gotB, err := readTestFile(t, vaultB, "proj/signed.asterml")
+	gotB, err := readTestFile(t, vaultB, "proj/signed.md")
 	if err != nil || string(gotB) != "title: Signed V1\n" {
 		t.Fatalf("B did not receive signed file: got %q err=%v", string(gotB), err)
 	}
@@ -398,7 +398,7 @@ func TestWORMGuardBlocksRemoteModifyAndDelete(t *testing.T) {
 
 	snapRel := ".asterlab/plan-snapshots/snap-001.json"
 	sealRel := ".asterlab/seals/sealed1.seal.json"
-	expRel := "proj/sealed.asterml"
+	expRel := "proj/sealed.md"
 	pubRel := ".asterlab/keys/default.pub.json"
 
 	snapBytes := []byte(`{"snapshot":"original"}`)
@@ -494,7 +494,7 @@ func TestPostDownloadSealVerificationFlagsTamperedExperiment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	expRel := "proj/tampered_sealed.asterml"
+	expRel := "proj/tampered_sealed.md"
 	sealRel := ".asterlab/seals/t1.seal.json"
 	pubRel := ".asterlab/keys/default.pub.json"
 
@@ -548,15 +548,15 @@ func TestShardedAuditLogSyncAndTamperTruncationDetection(t *testing.T) {
 		action string
 		target string
 	}{
-		{"alice", "created", "exp1.asterml"},
-		{"alice", "edited", "exp1.asterml"},
+		{"alice", "created", "exp1.md"},
+		{"alice", "edited", "exp1.md"},
 	})
 	chainB := buildTestAuditChain(t, []struct {
 		actor  string
 		action string
 		target string
 	}{
-		{"bob", "created", "exp2.asterml"},
+		{"bob", "created", "exp2.md"},
 	})
 
 	writeTestFile(t, vaultA, shardA, chainA)
@@ -588,7 +588,7 @@ func TestShardedAuditLogSyncAndTamperTruncationDetection(t *testing.T) {
 		action string
 		target string
 	}{
-		{"alice", "created", "exp1.asterml"},
+		{"alice", "created", "exp1.md"},
 	})
 	rawM, _ := cB.Get(ctx, ManifestRelPath)
 	m, _ := ParseManifest(rawM)

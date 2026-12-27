@@ -15,6 +15,7 @@ import (
 
 	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
 )
 
@@ -1058,12 +1059,16 @@ func (s *Shell) renderDaySwimlanesView(
 		curHour = float32(now.Hour()) + float32(now.Minute())/60.0
 	}
 
-	ui.Column().Key("cal-day-root-"+selectedYMD).Label("日视图并行泳道").Style(
+	dayRoot := ui.Column().Key("cal-day-root-"+selectedYMD).Label("日视图并行泳道").Style(
 		style.Width(style.Fill),
 		style.Grow(1),
 		style.MinHeight(0),
 		style.Gap(float32(tok.Spacing8)),
-	).Children(func() {
+	)
+	dayRoot.OnShortcut(0, ui.KeyEscape, func() {
+		s.cancelActiveCalendarDrags()
+	})
+	dayRoot.Children(func() {
 		// 1. Calm Day Summary + Untimed Strip (when untimed items or conflicts exist)
 		if len(lanes) > 0 || len(untimed) > 0 || len(dayEvs) > 0 {
 			ui.Row().Key("day-summary-bar").Style(
@@ -1480,15 +1485,21 @@ func (s *Shell) renderDayEmptyState(tok theme.Tokens, selectedYMD string, hasUnt
 }
 
 func (s *Shell) renderDayUntimedStrip(tok theme.Tokens, untimed []dayUntimedEntry, lanes []daySwimlane, gutterW, dayRowH float32) {
+	stripBg := tok.Elevated
 	pillBg := tok.Surface.Alpha(0.86)
+	pillHover := tok.Surface
+	dashCol := tok.BorderStrong.Alpha(0.55)
 	if tok.Dark {
-		pillBg = tok.Surface.Alpha(0.72)
+		stripBg = tok.Surface
+		pillBg = tok.Fill2
+		pillHover = tok.Fill3
+		dashCol = tok.BorderStrong.Alpha(0.75)
 	}
 	ui.Row().Key("day-untimed-strip").Label("日视图待定时区").Style(
 		style.Width(style.Fill),
 		style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
 		style.Radius(float32(tok.ControlRadius)),
-		style.Background(tok.Elevated),
+		style.Background(stripBg),
 		style.BorderWidth(1),
 		style.BorderColor(tok.Border),
 		style.Wrap(true),
@@ -1510,11 +1521,11 @@ func (s *Shell) renderDayUntimedStrip(tok theme.Tokens, untimed []dayUntimedEntr
 					style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 					style.Radius(float32(tok.ControlRadius)),
 					style.Background(pillBg),
-					style.Hover(style.Background(tok.Surface)),
+					style.Hover(style.Background(pillHover)),
 					style.Cursor(style.CursorGrab),
 				)
 			pill.Draw(func(p *ui.Painter, r ui.Rect) {
-				p.StrokeDashed(r, tok.BorderStrong.Alpha(0.55), float32(tok.ControlRadius), 1)
+				p.StrokeDashed(r, dashCol, float32(tok.ControlRadius), 1)
 			})
 			pill.Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
@@ -1604,6 +1615,74 @@ func (s *Shell) renderDayUntimedStrip(tok theme.Tokens, untimed []dayUntimedEntr
 					s.Invalidate()
 				}
 			})
+			kit.ContextMenu(pill, tok, func(m *kit.Menu) {
+				m.Item("打开").OnClick(func() {
+					if entry.StepIdx >= 0 && entry.Step.StepID != "" {
+						s.openCalendarStep(entry.Exp, entry.Step.StepID)
+						return
+					}
+					s.openExperiment(entry.Exp)
+					s.Invalidate()
+				})
+				canSetStart := s.OnCalendarSetStartTime != nil || s.OnRescheduleExperiment != nil || (entry.StepIdx >= 0 && s.OnCalendarStepUpdateAt != nil)
+				if canSetStart {
+					m.Item("排到 09:00").OnClick(func() {
+						s.landDayUntimedEntry(entry, 9*60)
+						if entry.StepIdx < 0 && s.OnCalendarSetStartTime == nil && s.OnRescheduleExperiment != nil && entry.RelPath != "" {
+							s.OnRescheduleExperiment(entry.RelPath, entry.YMD, "09:00")
+							s.Invalidate()
+						}
+					})
+				}
+				if s.OnSetExperimentDate != nil && entry.RelPath != "" {
+					m.Item("清除排期日期").OnClick(func() {
+						s.OnSetExperimentDate(entry.RelPath, "")
+						s.Invalidate()
+					})
+				}
+			})
+		}
+	})
+}
+
+func (s *Shell) attachDayStepContextMenu(el ui.Element, tok theme.Tokens, lane daySwimlane, st dayLaneStep) {
+	kit.ContextMenu(el, tok, func(m *kit.Menu) {
+		m.Item("打开并定位步骤").OnClick(func() {
+			s.openCalendarStep(lane.Exp, st.Step.StepID)
+		})
+		if s.OnCalendarStepToggleMode != nil || st.Step.StepID != "" {
+			m.Item("切换 人工操作 / 等待孵育").OnClick(func() {
+				s.applyDayStepToggleMode(lane.ExpIdx, st.StepIdx, lane.RelPath, st.Step.StepID, st.ActionKind)
+			})
+		}
+		m.Submenu("调整时长", func(sub *kit.Menu) {
+			for _, opt := range []struct {
+				label string
+				mins  int
+			}{
+				{"15 分钟", 15},
+				{"30 分钟", 30},
+				{"1 小时", 60},
+				{"2 小时", 120},
+			} {
+				opt := opt
+				it := sub.Item(opt.label).OnClick(func() {
+					s.applyDayStepDuration(lane.ExpIdx, st.StepIdx, lane.RelPath, st.Step.StepID, opt.mins)
+				})
+				if st.HasDuration && st.DurationMin == opt.mins {
+					it.Checked(true)
+				}
+			}
+		})
+		if s.OnCalendarStepUpdateAt != nil || st.Step.StepID != "" {
+			m.Item("顺延 30 分钟").OnClick(func() {
+				nextMin := st.StartMin + 30
+				maxMin := dayViewEndHr*60 + 45
+				if nextMin > maxMin {
+					nextMin = maxMin
+				}
+				s.applyDayStepAt(lane.ExpIdx, st.StepIdx, lane.RelPath, st.Step.StepID, nextMin)
+			})
 		}
 	})
 }
@@ -1658,6 +1737,7 @@ func (s *Shell) renderDaySwimlaneStep(
 			style.Top(tickTop),
 			style.Height(tickBoxH),
 		)
+		s.attachDayStepContextMenu(tickWrap, tok, lane, st)
 		tickWrap.Draw(func(p *ui.Painter, r ui.Rect) {
 			lineY := r.Y + float32(tok.Spacing4)
 			dotR := float32(3)
@@ -1695,6 +1775,7 @@ func (s *Shell) renderDaySwimlaneStep(
 				titleBtn.OnClick(func() {
 					s.openCalendarStep(lane.Exp, st.Step.StepID)
 				})
+				s.attachDayStepContextMenu(titleBtn, tok, lane, st)
 
 				addBtn := ui.ButtonBase().Key("day-ms-add15-"+stepKey).Label("设为15分钟 "+st.Step.Title).Style(
 					style.Padding(0, float32(tok.Spacing4)),
@@ -1842,6 +1923,7 @@ func (s *Shell) renderDaySwimlaneStep(
 		style.BorderColor(cardBorderCol),
 		style.Overflow(style.Clip),
 	)
+	s.attachDayStepContextMenu(cardWrap, tok, lane, st)
 
 	// Draw solid left accent bar (hands_on) or dashed border + dashed left bar (wait)
 	cardWrap.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -1873,6 +1955,7 @@ func (s *Shell) renderDaySwimlaneStep(
 			style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8), bodyPadB, float32(tok.Spacing12)),
 			style.Cursor(style.CursorGrab),
 		)
+		s.attachDayStepContextMenu(bodyBox, tok, lane, st)
 		bodyBox.OnPointer(func(ev ui.PointerEvent) {
 			switch ev.Kind {
 			case ui.PointerPress:
@@ -1977,6 +2060,7 @@ func (s *Shell) renderDaySwimlaneStep(
 					titleBtn.OnClick(func() {
 						s.openCalendarStep(lane.Exp, st.Step.StepID)
 					})
+					s.attachDayStepContextMenu(titleBtn, tok, lane, st)
 
 					ui.Text(timeDurStr).Style(
 						style.FontSize(float32(tok.TextMeta)),

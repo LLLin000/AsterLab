@@ -85,8 +85,8 @@ func TestClosedLoop_RunModeLiveRefreshAndSplitPaneSync(t *testing.T) {
 	a.liveViews = map[string]*asterdoc.View{}
 	a.shell.EnsureTabs()
 
-	relA := "run_a.asterml"
-	relB := "split_b.asterml"
+	relA := "run_a.md"
+	relB := "split_b.md"
 	srcA1 := "---\nasterml: \"2.1\"\ntitle: \"Run A\"\n---\n\n# Run A\n\n```asterlab\nkind: checklist\nid: chk-1\nschema: 1\nitems:\n  - {id: i1, label: \"Step 1\", done: false}\n```\n"
 	srcA2 := strings.ReplaceAll(srcA1, "done: false", "done: true")
 	srcB1 := "---\nasterml: \"2.1\"\ntitle: \"Split B\"\n---\n\n# Split B\n"
@@ -146,7 +146,7 @@ func TestClosedLoop_AllRemainingInlineURISchemesHandled(t *testing.T) {
 	a := newNousBridgeTestApp(t)
 	a.shell.EnsureTabs()
 
-	rel := "assay.asterml"
+	rel := "assay.md"
 	_ = os.WriteFile(filepath.Join(a.vault.Root, rel), []byte("---\nasterml: \"2.1\"\ntitle: \"Assay\"\n---\n\n# Assay\n"), 0o644)
 	a.shell.OpenFileInPane(a.shell.ActivePaneID, rel, "Assay", shell.ModeEdit, false)
 	_, _, _ = a.nousUpsertPantryItem(runs.PantryUpsert{Name: "Triton X-100", Location: "常温"}, &tools.PantryItemMeta{CatalogNo: "T8787"})

@@ -92,7 +92,7 @@ func TestScientificCameraHUDCaptureAndLabGallery402x874(t *testing.T) {
 		return a.isExternalModalOrGalleryOpen()
 	}
 
-	expPath := filepath.Join(vaultRoot, "GelMA-Day3.asterml")
+	expPath := filepath.Join(vaultRoot, "GelMA-Day3.md")
 	curTab := shell.WorkspaceTab{Kind: shell.TabFile, FilePath: expPath, Title: "GelMA-Day3"}
 	curLD, _ := a.docStore.Open(curTab.FilePath)
 
@@ -329,7 +329,7 @@ func TestScientificCameraLabGalleryContactSheetAndLightbox402x874(t *testing.T) 
 		return a.isExternalModalOrGalleryOpen()
 	}
 
-	expPath := "HUVEC-Tube.asterml"
+	expPath := "HUVEC-Tube.md"
 	if err := os.WriteFile(filepath.Join(vaultRoot, expPath), []byte("---\ntitle: HUVEC-Tube\n---\n\n# HUVEC-Tube\n\n## 步骤 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +591,7 @@ func TestScientificCameraLabGalleryCraftPrimitivesAndEmptyState402x874(t *testin
 		return a.isExternalModalOrGalleryOpen()
 	}
 
-	expPath := "HUVEC-Craft.asterml"
+	expPath := "HUVEC-Craft.md"
 	if err := os.WriteFile(filepath.Join(vaultRoot, expPath), []byte("---\ntitle: HUVEC-Craft\n---\n\n# HUVEC-Craft\n\n## 步骤 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

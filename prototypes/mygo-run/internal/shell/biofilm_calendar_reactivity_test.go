@@ -9,16 +9,16 @@ import (
 func TestDedupeCalendarExperimentsPrefersRicherEntry(t *testing.T) {
 	items := []ExperimentItem{
 		{
-			ID:          "exp.asterml#step-generic",
-			FilePath:    "Biofilm/exp.asterml",
+			ID:          "exp.md#step-generic",
+			FilePath:    "Biofilm/exp.md",
 			Date:        "2026-12-25",
 			StartHour:   15.5,
 			Title:       "金黄色葡萄球菌生物膜实验",
 			DurationMin: 0,
 		},
 		{
-			ID:            "exp.asterml#phase-clsm",
-			FilePath:      "Biofilm/exp.asterml",
+			ID:            "exp.md#phase-clsm",
+			FilePath:      "Biofilm/exp.md",
 			Date:          "2026-12-25",
 			StartHour:     15.5,
 			Title:         "金黄色葡萄球菌生物膜实验 · CLSM 活死染色",
@@ -28,8 +28,8 @@ func TestDedupeCalendarExperimentsPrefersRicherEntry(t *testing.T) {
 			DayBadge:      "D2",
 		},
 		{
-			ID:            "exp.asterml#phase-sem",
-			FilePath:      "Biofilm/exp.asterml",
+			ID:            "exp.md#phase-sem",
+			FilePath:      "Biofilm/exp.md",
 			Date:          "2026-12-25",
 			StartHour:     16.5,
 			Title:         "金黄色葡萄球菌生物膜实验 · SEM 戊二醛固定",
@@ -44,10 +44,10 @@ func TestDedupeCalendarExperimentsPrefersRicherEntry(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("expected 2 deduped items (15:30 merged, 16:30 kept), got %d", len(got))
 	}
-	if got[0].ID != "exp.asterml#phase-clsm" {
+	if got[0].ID != "exp.md#phase-clsm" {
 		t.Fatalf("expected richer derived step kept at 15:30, got %q", got[0].ID)
 	}
-	if got[1].ID != "exp.asterml#phase-sem" {
+	if got[1].ID != "exp.md#phase-sem" {
 		t.Fatalf("expected 16:30 SEM entry preserved, got %q", got[1].ID)
 	}
 }

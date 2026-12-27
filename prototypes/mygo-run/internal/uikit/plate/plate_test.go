@@ -5,7 +5,10 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"asterlab-mygo-prototype/internal/theme"
 )
 
 func TestTwelveWellGeometry(t *testing.T) {
@@ -179,5 +182,22 @@ func TestPlateExtraLegendAsPalette(t *testing.T) {
 	}
 	if clicked != "DrugX" {
 		t.Fatalf("OnLegendClick = %q, want DrugX", clicked)
+	}
+}
+
+func TestContrastInkForFillInDarkroomOLED(t *testing.T) {
+	defer theme.SetActiveLook(theme.PresetPaper, true)
+	theme.SetActiveLook(theme.PresetDarkroom, true)
+	oledTok := theme.TokensFor(theme.PresetDarkroom, true, true)
+	wantDarkInk := theme.TokensFor(theme.PresetPaper, false, false).Text
+	wantLightInk := theme.TokensFor(theme.PresetPaper, true, false).Text
+
+	// Bright yellow/light well fill must still receive true dark ink even when PresetDarkroom is active.
+	if got := contrastInkForFill(style.Hex("#E3B354"), true, oledTok); got != wantDarkInk {
+		t.Fatalf("bright fill under PresetDarkroom got %+v, want true dark ink %+v", got, wantDarkInk)
+	}
+	// Deep cobalt fill must receive crisp light ink.
+	if got := contrastInkForFill(style.Hex("#1D4ED8"), true, oledTok); got != wantLightInk {
+		t.Fatalf("dark fill under PresetDarkroom got %+v, want true light ink %+v", got, wantLightInk)
 	}
 }

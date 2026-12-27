@@ -20,7 +20,7 @@ func TestAudit59_ShellNousActions_SyncLAN_Export_Pin_And_SegmentedTimer(t *testi
 		VaultPathInput: vaultDir,
 		VaultFolders:   []string{"ProjA"},
 		HomePins: []HomePinItem{
-			{ID: "pin-1", Kind: vault.PinKindFile, Target: "ProjA/exp1.asterml"},
+			{ID: "pin-1", Kind: vault.PinKindFile, Target: "ProjA/exp1.md"},
 			{ID: "pin-2", Kind: vault.PinKindBox, Target: "pantry", SubTarget: "box-cryo-1"},
 		},
 		OnQuickLANSync: func() { lanSyncCalls++ },
@@ -66,7 +66,7 @@ func TestAudit59_ShellNousActions_SyncLAN_Export_Pin_And_SegmentedTimer(t *testi
 	}
 
 	// 3. ui.pin -> maps canonical vault/pantry/vivarium URIs + handles pinned:false unpin
-	if err := dp.OnAppAction("pin", "vault://ProjA/exp1.asterml", map[string]any{"label": "Exp 1"}); err != nil {
+	if err := dp.OnAppAction("pin", "vault://ProjA/exp1.md", map[string]any{"label": "Exp 1"}); err != nil {
 		t.Fatalf("pin vault file: %v", err)
 	}
 	if err := dp.OnAppAction("pin", "vault://ProjA", nil); err != nil {
@@ -84,7 +84,7 @@ func TestAudit59_ShellNousActions_SyncLAN_Export_Pin_And_SegmentedTimer(t *testi
 	if len(pins) != 5 {
 		t.Fatalf("expected 5 pins, got %+v", pins)
 	}
-	if pins[0].kind != vault.PinKindFile || pins[0].target != "ProjA/exp1.asterml" {
+	if pins[0].kind != vault.PinKindFile || pins[0].target != "ProjA/exp1.md" {
 		t.Fatalf("unexpected file pin: %+v", pins[0])
 	}
 	if pins[1].kind != vault.PinKindFolder || pins[1].target != "ProjA" {
@@ -101,7 +101,7 @@ func TestAudit59_ShellNousActions_SyncLAN_Export_Pin_And_SegmentedTimer(t *testi
 	}
 
 	// Unpin pinned:false -> calls OnRemoveHomePin("pin-1")
-	if err := dp.OnAppAction("pin", "vault://ProjA/exp1.asterml", map[string]any{"pinned": false}); err != nil {
+	if err := dp.OnAppAction("pin", "vault://ProjA/exp1.md", map[string]any{"pinned": false}); err != nil {
 		t.Fatalf("unpin file failed: %v", err)
 	}
 	if len(removedPins) != 1 || removedPins[0] != "pin-1" {

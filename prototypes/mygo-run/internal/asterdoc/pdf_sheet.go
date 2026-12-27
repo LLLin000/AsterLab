@@ -154,7 +154,7 @@ func ensurePDFRoom(pdf *gofpdf.Fpdf, neededMM, pageBreakY float64) bool {
 // deterministic calculator recipes, high-DPI plate layouts, and inline SVGs/images.
 func ExportDocumentPDF(w io.Writer, doc *Document, opts DocumentPDFOptions) error {
 	if doc == nil {
-		return fmt.Errorf("cannot export PDF: nil AsterML document")
+		return fmt.Errorf("cannot export PDF: nil document")
 	}
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
@@ -233,9 +233,9 @@ func ExportDocumentPDF(w io.Writer, doc *Document, opts DocumentPDFOptions) erro
 		pdf.Line(marginL, 283.5, marginL+contentW, 283.5)
 		pdf.SetFont(font, "", 8)
 		pdf.SetTextColor(115, 110, 102)
-		leftFooter := "AsterLab · AsterML v2 Protocol & Run Sheet"
+		leftFooter := "AsterLab · Protocol & Run Sheet"
 		if font != "Helvetica" {
-			leftFooter = "AsterLab · AsterML v2 实验方案与记录单"
+			leftFooter = "AsterLab · 实验方案与记录单"
 		}
 		pdf.CellFormat(110, 6, leftFooter, "", 0, "L", false, 0, "")
 		pdf.CellFormat(70, 6, fmt.Sprintf("Page %d / {nb}", pdf.PageNo()), "", 0, "R", false, 0, "")

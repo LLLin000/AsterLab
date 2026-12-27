@@ -153,10 +153,10 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 		}
 		return string(b)
 	}
-	izSrc := readFixture("internal/asterdoc/testdata/inhibition-zone.asterml")
-	cfuSrc := readFixture("internal/asterdoc/testdata/cfu.asterml")
-	huvecSrc := readFixture("internal/asterdoc/testdata/huvec-tube.asterml")
-	qpcrSrc := readFixture("internal/asterdoc/testdata/rt-qpcr.asterml")
+	izSrc := readFixture("internal/asterdoc/testdata/inhibition-zone.md")
+	cfuSrc := readFixture("internal/asterdoc/testdata/cfu.md")
+	huvecSrc := readFixture("internal/asterdoc/testdata/huvec-tube.md")
+	qpcrSrc := readFixture("internal/asterdoc/testdata/rt-qpcr.md")
 
 	// 0. Experiment Calendar Home (实验日程 · 每月/每周 + 当日实验安排)
 	calendarExperiments := []shell.ExperimentItem{
@@ -298,7 +298,7 @@ func TestV2WorkbenchVisualGate(t *testing.T) {
 			},
 			PaletteCommands: []shell.PaletteCommand{
 				{ID: "cmd-pdf", Title: "导出当前实验 PDF", Subtitle: "按组件级 A4 版式生成方案与记录打印件"},
-				{ID: "cmd-fork", Title: "复刻当前实验为新草稿", Subtitle: "生成独立未封存 .asterml 并写入 repeat_of 溯源"},
+				{ID: "cmd-fork", Title: "复刻当前实验为新草稿", Subtitle: "生成独立未封存 .md 并写入 repeat_of 溯源"},
 			},
 			PaletteOpen: true,
 		}

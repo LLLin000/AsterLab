@@ -116,7 +116,7 @@ func TestSprint6CalendarCascadeRescheduleHelpers(t *testing.T) {
 	}
 	primary := ExperimentItem{
 		ID:        "exp1",
-		FilePath:  "studies/tumor.asterml",
+		FilePath:  "studies/tumor.md",
 		Title:     "肿瘤荷瘤药效评估",
 		Date:      "2026-12-20",
 		StartHour: 9.5,
@@ -124,7 +124,7 @@ func TestSprint6CalendarCascadeRescheduleHelpers(t *testing.T) {
 	}
 	derived := ExperimentItem{
 		ID:            "exp1#step-readout",
-		FilePath:      "studies/tumor.asterml",
+		FilePath:      "studies/tumor.md",
 		Title:         "肿瘤荷瘤药效评估 · D3 瘤体测量",
 		Date:          "2026-12-23",
 		StartHour:     14.0,
@@ -151,14 +151,14 @@ func TestSprint6CalendarCascadeRescheduleHelpers(t *testing.T) {
 	if len(calls) != 3 {
 		t.Fatalf("got %d calls, want 3: %+v", len(calls), calls)
 	}
-	if calls[0].rel != "studies/tumor.asterml" || calls[0].date != "cascade:2026-12-21" || calls[0].tm != "09:30" {
+	if calls[0].rel != "studies/tumor.md" || calls[0].date != "cascade:2026-12-21" || calls[0].tm != "09:30" {
 		t.Fatalf("call[0] unexpected: %+v", calls[0])
 	}
-	if calls[1].rel != "studies/tumor.asterml" || calls[1].date != "cascade:2026-12-19" || calls[1].tm != "09:30" {
+	if calls[1].rel != "studies/tumor.md" || calls[1].date != "cascade:2026-12-19" || calls[1].tm != "09:30" {
 		t.Fatalf("call[1] unexpected: %+v", calls[1])
 	}
 	// Derived step must anchor relative to primary Date (2026-12-20 + 2d = 2026-12-22) and not clobber start time.
-	if calls[2].rel != "studies/tumor.asterml" || calls[2].date != "cascade:2026-12-22" || calls[2].tm != "" {
+	if calls[2].rel != "studies/tumor.md" || calls[2].date != "cascade:2026-12-22" || calls[2].tm != "" {
 		t.Fatalf("call[2] unexpected: %+v", calls[2])
 	}
 }

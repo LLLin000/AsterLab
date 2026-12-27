@@ -515,7 +515,7 @@ func TestWave2_QuantitativeAssay_LLMOffE2E(t *testing.T) {
 	designSourceSnapshot := ldDesignFinal.Source
 	if dumpDir != "" {
 		_ = os.MkdirAll(dumpDir, 0o755)
-		_ = os.WriteFile(filepath.Join(dumpDir, "w2_quantitative_design.asterml"), []byte(designSourceSnapshot), 0o644)
+		_ = os.WriteFile(filepath.Join(dumpDir, "w2_quantitative_design.md"), []byte(designSourceSnapshot), 0o644)
 	}
 
 	// 3. Start Scientific Run -> Import 96-well CCK-8 CSV -> SC-24 读数热图 -> Exclude D7 -> Review & Tidy CSV
@@ -646,7 +646,7 @@ func TestWave2_QuantitativeAssay_LLMOffE2E(t *testing.T) {
 	// Verify Design document was NOT mutated by Run actions
 	ldAfterRun, _ := a.docStore.Open(relPath)
 	if ldAfterRun.Source != designSourceSnapshot {
-		t.Fatalf("Run heatmap exclusion must NOT mutate Design .asterml source")
+		t.Fatalf("Run heatmap exclusion must NOT mutate Design .md source")
 	}
 
 	// Open Review UI -> explicitly choose Blank 组扣除 + 运行分析 -> verify unit-level n=2, 20.4%, Blank校正
@@ -751,7 +751,7 @@ func TestWave2_LinkedBCAWorkflow_UIE2E(t *testing.T) {
 	shotsDir := strings.TrimSpace(os.Getenv("ASTERLAB_W2_SHOTS_DIR"))
 	if dumpDir != "" {
 		_ = os.MkdirAll(dumpDir, 0o755)
-		_ = os.WriteFile(filepath.Join(dumpDir, "w2_gate_bca_design.asterml"), []byte(designSrc), 0o644)
+		_ = os.WriteFile(filepath.Join(dumpDir, "w2_gate_bca_design.md"), []byte(designSrc), 0o644)
 	}
 
 	t0 := time.Date(2026, 12, 15, 3, 20, 0, 0, time.UTC)

@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
 )
 
@@ -51,7 +52,7 @@ type FilePreviewData struct {
 
 // IsPreviewableAssetPath reports whether relPath is a non-note Vault file rendered via
 // the lightweight read-only preview surface (CSV/TSV/PDF/XLSX/TXT/etc.) instead of the
-// scientific Markdown/.asterml document editor.
+// scientific Markdown (.md) document editor.
 func IsPreviewableAssetPath(relPath string) bool {
 	p := strings.TrimSpace(relPath)
 	if p == "" {
@@ -286,13 +287,80 @@ func (s *Shell) renderFilePreviewActionButtons(tok theme.Tokens, relPath string)
 		openBtn.OnClick(func() {
 			s.triggerOpenSystemFile(relPath)
 		})
+	})
+}
 
-		nousBtn := components.Button("发给 AsterNous 分析", components.ButtonOutline).
-			Key("file-preview-send-nous").
-			Style(style.NoShrink(true))
-		nousBtn.OnClick(func() {
+func sanitizeTSVCell(raw string) string {
+	s := strings.ReplaceAll(raw, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\t", " ")
+	return s
+}
+
+func formatPreviewAsTSV(data FilePreviewData) string {
+	colCount := len(data.Headers)
+	for _, row := range data.Rows {
+		if len(row) > colCount {
+			colCount = len(row)
+		}
+	}
+	if colCount == 0 {
+		return ""
+	}
+	lines := make([]string, 0, len(data.Rows)+1)
+	if len(data.Headers) > 0 {
+		hdr := make([]string, colCount)
+		for i := 0; i < colCount; i++ {
+			if i < len(data.Headers) {
+				hdr[i] = sanitizeTSVCell(data.Headers[i])
+			}
+		}
+		lines = append(lines, strings.Join(hdr, "\t"))
+	}
+	for _, row := range data.Rows {
+		cols := make([]string, colCount)
+		for i := 0; i < colCount; i++ {
+			if i < len(row) {
+				cols[i] = sanitizeTSVCell(row[i])
+			}
+		}
+		lines = append(lines, strings.Join(cols, "\t"))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (s *Shell) attachFilePreviewContextMenu(el ui.Element, tok theme.Tokens, data FilePreviewData) {
+	relPath := data.RelPath
+	if s == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	c := ui.Current()
+	kit.ContextMenu(el, tok, func(m *kit.Menu) {
+		m.Item("发给 AsterNous 分析").OnClick(func() {
 			s.triggerSendFileToNous(relPath)
 		})
+		if data.IsTabular && (len(data.Headers) > 0 || len(data.Rows) > 0) {
+			m.Item("复制为 TSV").OnClick(func() {
+				s.writeClipboard(c, formatPreviewAsTSV(data))
+				s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制 TSV"})
+				s.Invalidate()
+			})
+		}
+		m.Item("复制相对路径").OnClick(func() {
+			s.writeClipboard(c, relPath)
+			s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制路径"})
+			s.Invalidate()
+		})
+		m.Separator()
+		m.Item("用系统软件打开").OnClick(func() {
+			s.triggerOpenSystemFile(relPath)
+		})
+		if s.OnRevealInExplorer != nil {
+			m.Item("在资源管理器中显示").OnClick(func() {
+				s.OnRevealInExplorer(relPath)
+			})
+		}
 	})
 }
 
@@ -333,13 +401,15 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 	metaSummary := fmt.Sprintf("%d 行 × %d 列 · %s", data.TotalRows, data.TotalCols, FormatFileSizeZH(data.SizeBytes))
 	scrollState := s.scrollStateFor("csv-preview:" + data.RelPath)
 
-	ui.Column().Key("csv-preview-root:"+data.RelPath).Style(
+	csvRoot := ui.Column().Key("csv-preview-root:"+data.RelPath).Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
 		style.Background(tok.Surface),
 		style.MinWidth(0),
 		style.MinHeight(0),
-	).Children(func() {
+	)
+	s.attachFilePreviewContextMenu(csvRoot, tok, data)
+	csvRoot.Children(func() {
 		// Top calm header bar
 		ui.Row().Style(
 			style.Width(style.Fill),
@@ -676,11 +746,13 @@ func (s *Shell) renderHeavyFileMetadataCard(tok theme.Tokens, data FilePreviewDa
 		modText = data.ModTime.Format("2006-01-02 15:04")
 	}
 
-	ui.ScrollView().Key("heavy-file-card-scroll:"+data.RelPath).Style(
+	heavyRoot := ui.ScrollView().Key("heavy-file-card-scroll:"+data.RelPath).Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
 		style.Background(tok.Surface),
-	).Children(func() {
+	)
+	s.attachFilePreviewContextMenu(heavyRoot, tok, data)
+	heavyRoot.Children(func() {
 		ui.Column().Style(
 			style.Width(style.Fill),
 			style.Padding(float32(tok.Spacing24)),

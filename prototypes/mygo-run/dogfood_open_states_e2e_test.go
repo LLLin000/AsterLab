@@ -43,9 +43,9 @@ func TestPhase4InteractiveOpenStatesDogfoodAudit(t *testing.T) {
 	shotDir := strings.TrimSpace(os.Getenv("ASTERLAB_PHASE4_SHOT_DIR"))
 	vaultRoot := filepath.Join(t.TempDir(), "Phase4DogfoodVault")
 
-	// Seed a legacy bloated `templates/空白实验.asterml` on disk to prove the guard ignores it!
+	// Seed a legacy bloated `templates/空白实验.md` on disk to prove the guard ignores it!
 	_ = os.MkdirAll(filepath.Join(vaultRoot, "templates"), 0o755)
-	_ = os.WriteFile(filepath.Join(vaultRoot, "templates", "空白实验.asterml"), []byte(blankAsterDoc), 0o644)
+	_ = os.WriteFile(filepath.Join(vaultRoot, "templates", "空白实验.md"), []byte(blankAsterDoc), 0o644)
 
 	a, sh := newWiredFSMTestApp(t, vaultRoot)
 

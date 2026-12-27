@@ -53,7 +53,7 @@ func TestSearchFullTextFoldedMultiTermAndSymbols(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("assay/cck8_exp.asterml", `---
+	write("assay/cck8_exp.md", `---
 asterml: "2.1"
 title: CCK-8 细胞活力测定
 scheduled_date: "2026-12-20"
@@ -64,7 +64,7 @@ tags: [IL-6, RR-820A]
 - [ ] 加入 10 μL 工作液，置于 4℃ 避光保存，检测 TNF-α 与 TGF-β 表达
 - [ ] 使用 RT-qPCR 与 WB_01 复核
 `)
-	write("assay/other.asterml", `---
+	write("assay/other.md", `---
 asterml: "2.1"
 title: 常规细胞传代
 scheduled_date: "2026-12-21"
@@ -96,15 +96,15 @@ scheduled_date: "2026-12-21"
 	}
 	for _, q := range queries {
 		hits := idx.SearchFullText(q, 10)
-		if len(hits) == 0 || hits[0].RelPath != "assay/cck8_exp.asterml" {
-			t.Fatalf("SearchFullText(%q) = %+v, want assay/cck8_exp.asterml first", q, hits)
+		if len(hits) == 0 || hits[0].RelPath != "assay/cck8_exp.md" {
+			t.Fatalf("SearchFullText(%q) = %+v, want assay/cck8_exp.md first", q, hits)
 		}
 	}
 
 	// Verify run deviation folded matching ("cck8" matches "CCK-8" in deviation).
-	src, _ := os.ReadFile(v.AbsPath("assay/other.asterml"))
+	src, _ := os.ReadFile(v.AbsPath("assay/other.md"))
 	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.Local)
-	run, err := asterdoc.StartScientificRun("assay/other.asterml", string(src), 1, now)
+	run, err := asterdoc.StartScientificRun("assay/other.md", string(src), 1, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,13 +115,13 @@ scheduled_date: "2026-12-21"
 		t.Fatal(err)
 	}
 	devHits := idx.SearchFullText("cck8 补加", 10)
-	if len(devHits) != 1 || devHits[0].RelPath != "assay/other.asterml" {
+	if len(devHits) != 1 || devHits[0].RelPath != "assay/other.md" {
 		t.Fatalf("expected folded run deviation hit for 'cck8 补加', got %+v", devHits)
 	}
 
 	// Verify HybridSearch returns exact hits immediately without appending semantic fallback.
 	hybHits := idx.HybridSearch("cck8", 10)
-	if len(hybHits) == 0 || hybHits[0].RelPath != "assay/cck8_exp.asterml" {
+	if len(hybHits) == 0 || hybHits[0].RelPath != "assay/cck8_exp.md" {
 		t.Fatalf("HybridSearch(cck8) unexpected: %+v", hybHits)
 	}
 	for _, h := range hybHits {
@@ -138,11 +138,11 @@ func TestSearchFullTextFieldWeightedRanking(t *testing.T) {
 	}
 	now := time.Now().Format("2006-12-02")
 	docs := map[string]string{
-		"misc/body_hit.asterml": "---\ntitle: 常规观察\nscheduled_date: " + now + "\n---\n正文提到 cck8 试剂\n",
-		"cck8/folder_hit.asterml": "---\ntitle: 常规培养\nscheduled_date: " + now + "\n---\n普通步骤\n",
-		"misc/tag_hit.asterml": "---\ntitle: 药敏实验\nscheduled_date: " + now + "\ntags: [CCK-8]\n---\n普通步骤\n",
-		"misc/title_fold.asterml": "---\ntitle: CCK-8\nscheduled_date: " + now + "\n---\n普通步骤\n",
-		"misc/title_exact.asterml": "---\ntitle: cck8\nscheduled_date: " + now + "\n---\n普通步骤\n",
+		"misc/body_hit.md": "---\ntitle: 常规观察\nscheduled_date: " + now + "\n---\n正文提到 cck8 试剂\n",
+		"cck8/folder_hit.md": "---\ntitle: 常规培养\nscheduled_date: " + now + "\n---\n普通步骤\n",
+		"misc/tag_hit.md": "---\ntitle: 药敏实验\nscheduled_date: " + now + "\ntags: [CCK-8]\n---\n普通步骤\n",
+		"misc/title_fold.md": "---\ntitle: CCK-8\nscheduled_date: " + now + "\n---\n普通步骤\n",
+		"misc/title_exact.md": "---\ntitle: cck8\nscheduled_date: " + now + "\n---\n普通步骤\n",
 	}
 	for rel, src := range docs {
 		abs := v.AbsPath(rel)
@@ -159,11 +159,11 @@ func TestSearchFullTextFieldWeightedRanking(t *testing.T) {
 	}
 	hits := idx.SearchFullText("cck8", 10)
 	wantOrder := []string{
-		"misc/title_exact.asterml",
-		"misc/title_fold.asterml",
-		"misc/tag_hit.asterml",
-		"cck8/folder_hit.asterml",
-		"misc/body_hit.asterml",
+		"misc/title_exact.md",
+		"misc/title_fold.md",
+		"misc/tag_hit.md",
+		"cck8/folder_hit.md",
+		"misc/body_hit.md",
 	}
 	if len(hits) != len(wantOrder) {
 		t.Fatalf("got %d hits (%+v), want %d", len(hits), hits, len(wantOrder))
@@ -181,9 +181,9 @@ func TestAsyncWarmAndZeroZombieOverlay(t *testing.T) {
 		t.Fatal(err)
 	}
 	const nDocs = 120
-	targetRel := "batch/doc_0042.asterml"
+	targetRel := "batch/doc_0042.md"
 	for i := 0; i < nDocs; i++ {
-		rel := fmt.Sprintf("batch/doc_%04d.asterml", i)
+		rel := fmt.Sprintf("batch/doc_%04d.md", i)
 		abs := v.AbsPath(rel)
 		if i == 0 {
 			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {

@@ -225,8 +225,8 @@ func TestStage2_OnNousInsertAsterMLGuardsApprovalAndUndoStack(t *testing.T) {
 
 	// 3. AlwaysAskEdit=true via interactive pendingNousInsert dialog -> confirm -> Undo/Redo stack works!
 	a.nousApproveInsertFn = nil
-	if err := sh.OnNousInsertAsterML("## AI 建议步骤\n- 37°C 孵育 30 min"); err != nil {
-		t.Fatalf("pending insert dialog failed: %v", err)
+	if err := sh.OnNousInsertAsterML("## AI 建议步骤\n- 37°C 孵育 30 min"); !errors.Is(err, shell.ErrInsertPendingApproval) {
+		t.Fatalf("expected shell.ErrInsertPendingApproval when dialog opens, got %v", err)
 	}
 	if a.pendingNousInsert == nil {
 		t.Fatal("expected pendingNousInsert dialog state when AlwaysAskEdit=true")

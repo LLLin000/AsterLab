@@ -73,7 +73,7 @@ func TestRibbonAndVaultFileTreeNavigation(t *testing.T) {
 
 func TestPageShortcuts(t *testing.T) {
 	s := &Shell{TodayDate: "2026-11-20"}
-	s.OpenFileInPane(defaultPaneID, "proj/exp.asterml", "测试实验", ModeEdit, false)
+	s.OpenFileInPane(defaultPaneID, "proj/exp.md", "测试实验", ModeEdit, false)
 	tt := render(s.page, 1200, 760)
 	tt.Frame()
 
@@ -123,9 +123,9 @@ func TestCalendarHomeScheduleAgendaAndRouting(t *testing.T) {
 		SelectedDate:   "2026-11-19",
 		CalendarCursor: "2026-11-19",
 		Experiments: []ExperimentItem{
-			{ID: "e-draft", FilePath: "p/mtt.asterml", Title: "MTT 细胞毒性初筛", Date: "2026-11-19", Stage: StageDraft},
-			{ID: "e-ready", FilePath: "p/qpcr.asterml", Title: "RT-qPCR 多靶点定量", Date: "2026-11-20", Stage: StageReady, StartHour: 9.5, DurationMin: 90},
-			{ID: "e-run", FilePath: "p/iz.asterml", Title: "四象限抑菌圈实验", Date: "2026-11-20", Stage: StageInProgress},
+			{ID: "e-draft", FilePath: "p/mtt.md", Title: "MTT 细胞毒性初筛", Date: "2026-11-19", Stage: StageDraft},
+			{ID: "e-ready", FilePath: "p/qpcr.md", Title: "RT-qPCR 多靶点定量", Date: "2026-11-20", Stage: StageReady, StartHour: 9.5, DurationMin: 90},
+			{ID: "e-run", FilePath: "p/iz.md", Title: "四象限抑菌圈实验", Date: "2026-11-20", Stage: StageInProgress},
 		},
 		OnCreateForDate:  func(d string) { createdDate = d },
 		OnOpenExperiment: func(exp ExperimentItem) { opened = exp },
@@ -149,7 +149,7 @@ func TestCalendarHomeScheduleAgendaAndRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if opened.FilePath != "p/iz.asterml" {
+	if opened.FilePath != "p/iz.md" {
 		t.Fatalf("opened = %+v", opened)
 	}
 	if err := tt.Click("2026-11-23"); err != nil {
@@ -207,9 +207,9 @@ func TestPeerSplitTreeHistoryAndSameFileInTwoPanes(t *testing.T) {
 	tt := render(s.RenderSplitView, 1360, 880)
 	tt.Frame()
 
-	s.OpenFileInPane(defaultPaneID, "proj/a.asterml", "抑菌圈实验", ModeEdit, false)
+	s.OpenFileInPane(defaultPaneID, "proj/a.md", "抑菌圈实验", ModeEdit, false)
 	s.SetActiveTabMode(ModeRead)
-	s.OpenFileInPane(defaultPaneID, "proj/b.asterml", "RT-qPCR 定量", ModeEdit, false)
+	s.OpenFileInPane(defaultPaneID, "proj/b.md", "RT-qPCR 定量", ModeEdit, false)
 	tt.Frame()
 
 	if len(s.Tabs) != 3 || !s.CanBack() || s.CanForward() {
@@ -219,23 +219,23 @@ func TestPeerSplitTreeHistoryAndSameFileInTwoPanes(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if cur := s.ActiveTab(); cur == nil || cur.FilePath != "proj/a.asterml" || cur.Mode != ModeRead {
+	if cur := s.ActiveTab(); cur == nil || cur.FilePath != "proj/a.md" || cur.Mode != ModeRead {
 		t.Fatalf("after 1st Back active=%+v", cur)
 	}
 	s.GoBack()
 	tt.Frame()
-	if cur := s.ActiveTab(); cur == nil || cur.FilePath != "proj/a.asterml" || cur.Mode != ModeEdit {
+	if cur := s.ActiveTab(); cur == nil || cur.FilePath != "proj/a.md" || cur.Mode != ModeEdit {
 		t.Fatalf("after 2nd Back active=%+v", cur)
 	}
 	s.GoForward()
 	tt.Frame()
-	if cur := s.ActiveTab(); cur == nil || cur.FilePath != "proj/a.asterml" || cur.Mode != ModeRead {
+	if cur := s.ActiveTab(); cur == nil || cur.FilePath != "proj/a.md" || cur.Mode != ModeRead {
 		t.Fatalf("after GoForward active=%+v", cur)
 	}
 
 	// Open the SAME file in a right split pane with independent ModeSource
 	s.SplitPaneWithTab(s.ActivePaneID, WorkspaceTab{
-		Kind: TabFile, Title: "抑菌圈实验", FilePath: "proj/a.asterml", Mode: ModeSource,
+		Kind: TabFile, Title: "抑菌圈实验", FilePath: "proj/a.md", Mode: ModeSource,
 	}, "right")
 	tt.Frame()
 	if s.leafCount() != 2 || !s.SplitOpen {
@@ -255,7 +255,7 @@ func TestSlimRightCompanionDrawerOutlineAndCalc(t *testing.T) {
 		OnSelectOutlineStep: func(id string) { jumpedStep = id },
 	}
 	s.EnsureTabs()
-	s.OpenFileInPane(s.ActivePaneID, "proj/disc.asterml", "抑菌圈实验", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "proj/disc.md", "抑菌圈实验", ModeEdit, false)
 	tt := render(s.RenderSplitView, 1400, 880)
 	tt.Frame()
 
@@ -309,7 +309,7 @@ func TestCommandPaletteSearchAndAction(t *testing.T) {
 	s := &Shell{
 		TodayDate: "2026-11-18",
 		Experiments: []ExperimentItem{
-			{ID: "e1", FilePath: "p/qpcr.asterml", Title: "RT-qPCR 多靶点定量", Date: "2026-11-18", Stage: StageReady},
+			{ID: "e1", FilePath: "p/qpcr.md", Title: "RT-qPCR 多靶点定量", Date: "2026-11-18", Stage: StageReady},
 		},
 		PantryItems: []QuickPantryItem{
 			{ID: "p1", Name: "SYBR Green 预混液", Location: "-20°C A2", Status: "near_expiry"},
@@ -320,17 +320,25 @@ func TestCommandPaletteSearchAndAction(t *testing.T) {
 	}
 	tt := render(s.RenderSplitView, 1360, 880)
 	tt.Frame()
-	if err := tt.Click("快速打开 (Ctrl+O) · 命令 (Ctrl+P)"); err != nil {
+	if err := tt.Click("快速跳转 (Ctrl+O)"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
+	if !s.PaletteOpen || s.PaletteMode != "" || !tt.HasText("SYBR Green 预混液") {
+		t.Fatalf("ribbon search button did not open quick switcher: open=%v mode=%q texts=%q", s.PaletteOpen, s.PaletteMode, tt.Texts())
+	}
+	s.PaletteMode = "commands"
+	s.signalPool().String("palette-mode", &s.PaletteMode).Set("commands")
+	s.Invalidate()
 	tt.Frame()
 	if !s.PaletteOpen || s.PaletteMode != "commands" || !tt.HasText("导出当前实验 PDF") {
 		t.Fatalf("command palette did not open commands mode: open=%v mode=%q texts=%q", s.PaletteOpen, s.PaletteMode, tt.Texts())
 	}
-	if tt.HasText("SYBR Green 预混液") || tt.HasText("实验 (.asterml)") {
+	if tt.HasText("SYBR Green 预混液") || tt.HasText("实验 (.md)") {
 		t.Fatalf("commands mode must not mix in experiments or pantry items: texts=%q", tt.Texts())
 	}
 	s.PaletteQuery = "导出"
+	s.signalPool().String("palette-query", &s.PaletteQuery).Set("导出")
 	s.Invalidate()
 	tt.Frame()
 	if !tt.HasText("导出当前实验 PDF") {
@@ -432,7 +440,7 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 			toolbarActs = append(toolbarActs, action)
 		},
 	}
-	s.OpenFileInPane(defaultPaneID, "proj/l929.asterml", "L929 药物梯度测定", ModeEdit, false)
+	s.OpenFileInPane(defaultPaneID, "proj/l929.md", "L929 药物梯度测定", ModeEdit, false)
 	s.SetActiveTabMode(ModeEdit)
 	s.OpenCalendarTab()
 
@@ -477,7 +485,7 @@ func TestObsidianMobileV2FloatingDockTabSwitcherAndEditToolbar(t *testing.T) {
 	if s.MobileTabSwitcherOpen {
 		t.Fatalf("expected Tab Switcher to close after picking tab")
 	}
-	if cur := s.ActiveTab(); cur == nil || cur.FilePath != "proj/l929.asterml" {
+	if cur := s.ActiveTab(); cur == nil || cur.FilePath != "proj/l929.md" {
 		t.Fatalf("expected active tab L929, got %+v", cur)
 	}
 
@@ -683,7 +691,7 @@ func TestAmbientStewardStatusPillAndCompactDrawer(t *testing.T) {
 	opened := ""
 	s := &Shell{
 		TodayDate:         "2026-11-25",
-		CurrentDocRelPath: "exp/demo.asterml",
+		CurrentDocRelPath: "exp/demo.md",
 		StatusMetaLabel:   "2 步骤 · 3 模块",
 		CurrentMatchedReagents: []MatchedReagentItem{
 			{ID: "r1", Name: "Vancomycin", Location: "-20°C", Status: "expired", ExpiresOn: "2026-11-20"},
@@ -692,13 +700,13 @@ func TestAmbientStewardStatusPillAndCompactDrawer(t *testing.T) {
 			{Line: 12, ByteOffset: 120, Kind: "timer", KindLabel: "倒计时器", Summary: "37°C 孵育 30 min", YAML: "```asterlab\nkind: timer\n```"},
 		},
 		CurrentRelatedDocs: []RelatedDocItem{
-			{RelPath: "exp/prev.asterml", Title: "上一轮抑菌试验", Date: "2026-11-18", Folder: "抗菌", Score: 0.78},
+			{RelPath: "exp/prev.md", Title: "上一轮抑菌试验", Date: "2026-11-18", Folder: "抗菌", Score: 0.78},
 		},
 		OnApplyDocSuggestion: func(it DocSuggestionItem) { applied = it.KindLabel },
 		OnOpenSearchHit:      func(rel, _ string) { opened = rel },
 	}
 	s.EnsureTabs()
-	s.OpenFileInPane(s.ActivePaneID, "exp/demo.asterml", "示范实验", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "exp/demo.md", "示范实验", ModeEdit, false)
 	if got := s.docLinksItemCount(); got != 1 {
 		t.Fatalf("docLinksItemCount should only count related docs + backlinks (1), got %d", got)
 	}
@@ -726,8 +734,8 @@ func TestAmbientStewardStatusPillAndCompactDrawer(t *testing.T) {
 	if err := tt.Click("上一轮抑菌试验"); err != nil {
 		t.Fatal(err)
 	}
-	if opened != "exp/prev.asterml" {
-		t.Fatalf("expected OnOpenSearchHit fired with exp/prev.asterml, got %q", opened)
+	if opened != "exp/prev.md" {
+		t.Fatalf("expected OnOpenSearchHit fired with exp/prev.md, got %q", opened)
 	}
 }
 
@@ -745,7 +753,7 @@ func TestMobileMaterialsDockAndBottomSheet(t *testing.T) {
 		},
 	}
 	s.EnsureTabs()
-	s.OpenFileInPane(s.ActivePaneID, "exp/demo.asterml", "细胞培养", ModeLab, false)
+	s.OpenFileInPane(s.ActivePaneID, "exp/demo.md", "细胞培养", ModeLab, false)
 	tt := render(s.RenderSplitView, 402, 874)
 	tt.Frame()
 

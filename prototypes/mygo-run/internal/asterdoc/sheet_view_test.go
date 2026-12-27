@@ -60,7 +60,7 @@ stage: planned
 			tester.Frame()
 
 			if tester.HasText("未命名实验方案") {
-				t.Fatalf("pure markdown .asterml must NOT render as 未命名实验方案; texts=%v", tester.Texts())
+				t.Fatalf("pure markdown .md must NOT render as 未命名实验方案; texts=%v", tester.Texts())
 			}
 			if !tester.HasText(tc.wantTitle) {
 				t.Fatalf("expected title %q in rendered sheet, got texts=%v", tc.wantTitle, tester.Texts())

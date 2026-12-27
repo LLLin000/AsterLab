@@ -36,7 +36,7 @@ func TestQA5_Soak_LongRunningMemoryAndGoroutineStability(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(vaultRoot, "Proj"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	docs := []string{"Proj/Doc1.asterml", "Proj/Doc2.asterml", "Proj/Doc3.asterml"}
+	docs := []string{"Proj/Doc1.md", "Proj/Doc2.md", "Proj/Doc3.md"}
 	for i, rel := range docs {
 		src := fsmTestDocAlpha
 		if i%2 == 1 {

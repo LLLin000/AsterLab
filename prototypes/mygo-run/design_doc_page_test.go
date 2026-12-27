@@ -12,7 +12,7 @@ import (
 )
 
 func TestAsterDesignPageRendersThreeTabWorkbench(t *testing.T) {
-	raw, err := os.ReadFile("internal/asterdoc/testdata/inhibition-zone.asterml")
+	raw, err := os.ReadFile("internal/asterdoc/testdata/inhibition-zone.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestAsterDesignPageRendersThreeTabWorkbench(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("已实时同步 .asterml") || !tt.HasText("AsterML 源码编辑器") {
+	if !tt.HasText("已实时保存") || !tt.HasText("AsterML 源码编辑器") {
 		t.Fatalf("source tab missing real-time editor toolbar: %q", tt.Texts())
 	}
 }
@@ -80,7 +80,7 @@ func TestBrokenAsterMLSwitchesToSourceTabForRepair(t *testing.T) {
 }
 
 func TestWorkflowTabRendersDocStepsAndBlockComposer(t *testing.T) {
-	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.asterml")
+	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestWorkflowTabRendersDocStepsAndBlockComposer(t *testing.T) {
 }
 
 func TestPreflightDialogShowsCoreIssues(t *testing.T) {
-	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.asterml")
+	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.md")
 	if err != nil {
 		t.Fatal(err)
 	}

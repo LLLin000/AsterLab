@@ -61,9 +61,9 @@ func TestZhouchenFix1_PantryVendorKRTTableAndNoBogusAsterlabRow(t *testing.T) {
 	ctx := context.Background()
 	vaultDir := t.TempDir()
 
-	// Seed a real .asterml doc containing fenced ```asterlab blocks to confirm no bogus
+	// Seed a real .md doc containing fenced ```asterlab blocks to confirm no bogus
 	// "asterlab" software row is ever injected into KRT.
-	docPath := filepath.Join(vaultDir, "gelma_screen.asterml")
+	docPath := filepath.Join(vaultDir, "gelma_screen.md")
 	docSrc := `---
 asterml: "2.1"
 title: "GelMA Hydrogel Screen"
@@ -334,7 +334,7 @@ func TestZhouchenFix3_GalleryImportVaultAndExternalImage(t *testing.T) {
 func TestZhouchenFix4_UIModeRunToDesignSyncAndCalendarDefaultRange(t *testing.T) {
 	ctx := context.Background()
 	vaultDir := t.TempDir()
-	docPath := filepath.Join(vaultDir, "exp_mode.asterml")
+	docPath := filepath.Join(vaultDir, "exp_mode.md")
 	docSrc := `---
 asterml: "2.1"
 title: "Mode Switch Test"
@@ -438,7 +438,7 @@ stage: in_progress
 		"title": "今日对照组换液",
 		"date":  today,
 	})
-	// Include a YAML-special colon in title to verify proper quoting & valid .asterml parsing.
+	// Include a YAML-special colon in title to verify proper quoting & valid .md parsing.
 	resColon := execZhouchenBusAction(t, busCal, "calendar.create_event", "calendar://events", map[string]any{
 		"title": "Q1 筛选: GelMA+TA 交联测试",
 		"date":  future1,
@@ -448,7 +448,7 @@ stage: in_progress
 		"date":  future2,
 	})
 
-	// Verify created `.asterml` file with colon in title parses cleanly.
+	// Verify created `.md` file with colon in title parses cleanly.
 	createdRel, _ := resColon.Data["rel_path"].(string)
 	createdRaw, err := os.ReadFile(filepath.Join(calVault, filepath.FromSlash(createdRel)))
 	if err != nil {
@@ -456,7 +456,7 @@ stage: in_progress
 	}
 	fm, _, hasFM := asterdoc.ScanFrontmatter(string(createdRaw))
 	if !hasFM || fm.Title != "Q1 筛选: GelMA+TA 交联测试" || fm.ScheduledDate != future1 {
-		t.Fatalf("expected valid frontmatter on created .asterml, got hasFM=%v fm=%+v raw=%s", hasFM, fm, string(createdRaw))
+		t.Fatalf("expected valid frontmatter on created .md, got hasFM=%v fm=%+v raw=%s", hasFM, fm, string(createdRaw))
 	}
 
 	// `calendar://` MUST return all 3 events (not silently restricted to today).
@@ -498,7 +498,7 @@ func TestVaultImportAssetAndReadCSV(t *testing.T) {
 	vaultDir := t.TempDir()
 	extDir := t.TempDir()
 
-	expRel := "2026-08-01_wound_closure.asterml"
+	expRel := "2026-08-01_wound_closure.md"
 	if err := os.WriteFile(filepath.Join(vaultDir, expRel), []byte("# Wound Closure Study\n\nInitial notes.\n"), 0o644); err != nil {
 		t.Fatalf("write exp: %v", err)
 	}
@@ -541,7 +541,7 @@ func TestVaultImportAssetAndReadCSV(t *testing.T) {
 		t.Fatalf("expected 2 CSV data rows, got %+v", dataMap["data_rows"])
 	}
 
-	// Verify link_to appended cleanly to the .asterml doc.
+	// Verify link_to appended cleanly to the .md doc.
 	docAfter, err := os.ReadFile(filepath.Join(vaultDir, expRel))
 	if err != nil {
 		t.Fatalf("read linked doc: %v", err)

@@ -41,9 +41,9 @@ func makeSampleV9Shell(dark bool) *Shell {
 		ThemeSource:        srcMode,
 		VaultPathInput:     "/Users/lab/AsterLabVault",
 		VaultFiles: []vault.FileEntry{
-			{RelPath: "2026/huvec.asterml", Name: "huvec.asterml", Title: "HUVEC 血管新生", Date: "2026-11-27"},
-			{RelPath: "2026/nested/qPCR-VEGF.asterml", Name: "qPCR-VEGF.asterml", Title: "VEGF qPCR 检测", Date: "2026-11-27"},
-			{RelPath: "Templates/cck8.asterml", Name: "cck8.asterml", Title: "CCK-8 标准模板", IsTemplate: true},
+			{RelPath: "2026/huvec.md", Name: "huvec.md", Title: "HUVEC 血管新生", Date: "2026-11-27"},
+			{RelPath: "2026/nested/qPCR-VEGF.md", Name: "qPCR-VEGF.md", Title: "VEGF qPCR 检测", Date: "2026-11-27"},
+			{RelPath: "Templates/cck8.md", Name: "cck8.md", Title: "CCK-8 标准模板", IsTemplate: true},
 		},
 		VaultTree: &vault.TreeNode{
 			IsDir: true,
@@ -54,9 +54,9 @@ func makeSampleV9Shell(dark bool) *Shell {
 					IsDir:   true,
 					Children: []*vault.TreeNode{
 						{
-							RelPath: "2026/huvec.asterml",
-							Name:    "huvec.asterml",
-							Entry:   &vault.FileEntry{RelPath: "2026/huvec.asterml", Name: "huvec.asterml", Title: "HUVEC 血管新生", Date: "2026-11-27"},
+							RelPath: "2026/huvec.md",
+							Name:    "huvec.md",
+							Entry:   &vault.FileEntry{RelPath: "2026/huvec.md", Name: "huvec.md", Title: "HUVEC 血管新生", Date: "2026-11-27"},
 						},
 						{
 							RelPath: "2026/nested",
@@ -64,9 +64,9 @@ func makeSampleV9Shell(dark bool) *Shell {
 							IsDir:   true,
 							Children: []*vault.TreeNode{
 								{
-									RelPath: "2026/nested/qPCR-VEGF.asterml",
-									Name:    "qPCR-VEGF.asterml",
-									Entry:   &vault.FileEntry{RelPath: "2026/nested/qPCR-VEGF.asterml", Name: "qPCR-VEGF.asterml", Title: "VEGF qPCR 检测", Date: "2026-11-27"},
+									RelPath: "2026/nested/qPCR-VEGF.md",
+									Name:    "qPCR-VEGF.md",
+									Entry:   &vault.FileEntry{RelPath: "2026/nested/qPCR-VEGF.md", Name: "qPCR-VEGF.md", Title: "VEGF qPCR 检测", Date: "2026-11-27"},
 								},
 							},
 						},
@@ -79,9 +79,9 @@ func makeSampleV9Shell(dark bool) *Shell {
 					IsSystem: true,
 					Children: []*vault.TreeNode{
 						{
-							RelPath: "Templates/cck8.asterml",
-							Name:    "cck8.asterml",
-							Entry:   &vault.FileEntry{RelPath: "Templates/cck8.asterml", Name: "cck8.asterml", Title: "CCK-8 标准模板", IsTemplate: true},
+							RelPath: "Templates/cck8.md",
+							Name:    "cck8.md",
+							Entry:   &vault.FileEntry{RelPath: "Templates/cck8.md", Name: "cck8.md", Title: "CCK-8 标准模板", IsTemplate: true},
 						},
 					},
 				},
@@ -93,7 +93,7 @@ func makeSampleV9Shell(dark bool) *Shell {
 			{ID: "step-3", Title: "3. CCK-8 显色与 450nm 读数", IsStep: true, Number: "3", Meta: "2 模块"},
 		},
 	}
-	s.OpenFileInPane(defaultPaneID, "2026/huvec.asterml", "HUVEC 血管新生", ModeLab, false)
+	s.OpenFileInPane(defaultPaneID, "2026/huvec.md", "HUVEC 血管新生", ModeLab, false)
 	return s
 }
 

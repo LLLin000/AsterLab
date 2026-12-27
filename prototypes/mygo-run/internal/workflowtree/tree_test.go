@@ -11,7 +11,7 @@ import (
 
 func parentSourceText(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile("../../../../docs/sdk/rna-extraction-case/rtqpcr-parent-path-bound.asterml")
+	raw, err := os.ReadFile("../../../../docs/sdk/rna-extraction-case/rtqpcr-parent-path-bound.md")
 	if err != nil {
 		t.Fatalf("read path-bound parent case: %v", err)
 	}

@@ -4,6 +4,7 @@
 package shell
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/LLLin000/AsterUI/tokens"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -461,6 +463,7 @@ type Shell struct {
 	PaletteQuery     string
 	PaletteCursor    int
 	PaletteCommands  []PaletteCommand
+	DataRevision     uint64 // monotonic counter bumped on any vault/pantry/vivarium/calendar mutation
 
 	// On-demand external reagent lookup callbacks (Ctrl+O Quick Switcher & Settings).
 	ExternalLookupOffline       bool
@@ -613,6 +616,7 @@ type Shell struct {
 	OnActivateTab            func(WorkspaceTab)
 	OnSelectOutlineStep      func(stepID string)
 	OnLocatePantry           func(itemID string)
+	OnDeductPantryItem       func(itemID string)
 	OnVaultCreateFile        func(folderRel, dateYMD string)
 	OnVaultCreateFolder      func(parentRel, name string)
 	OnVaultRename            func(relPath, newName string)
@@ -691,6 +695,7 @@ type Shell struct {
 	NousDocSource          func() string
 	NousDocDirty           func() bool
 	IsFileDirty            func(relPath string) bool
+	IsDocumentSealed       func(relPath string) bool
 	NousActiveSelection    func() string
 	OnNousCommitted        func(newSource string)
 	OnNousInsertAsterML    func(asterml string) error
@@ -742,6 +747,52 @@ type Shell struct {
 	mobileWin      *mygo.Window
 }
 
+// ErrInsertPendingApproval is returned by OnNousInsertAsterML when AlwaysAskEdit
+// opens the interactive approval modal instead of immediately mutating the document,
+// so OnInsertAsterMLChecked returns false and does not prematurely mark the block inserted.
+var ErrInsertPendingApproval = errors.New("已生成写入预览，请在确认弹窗中批准")
+
+// BumpDataRevision increments the monotonic revision counter observed by caches
+// such as Quick Switcher, Calendar, and companion drawers.
+func (s *Shell) BumpDataRevision() {
+	if s == nil {
+		return
+	}
+	s.DataRevision++
+}
+
+// CanToggleNoteMode reports whether tab can toggle between ModeEdit and ModeLab.
+// Non-note preview files (CSV/PDF/images), templates, and sealed experiments are guarded.
+func (s *Shell) CanToggleNoteMode(tab *WorkspaceTab) bool {
+	if s == nil || tab == nil || tab.Kind != TabFile {
+		return false
+	}
+	if !vault.IsNoteFileName(tab.FilePath) {
+		return false
+	}
+	if s.isTemplateRelPath(tab.FilePath) {
+		return false
+	}
+	if s.IsDocumentSealed != nil && s.IsDocumentSealed(tab.FilePath) {
+		return false
+	}
+	return true
+}
+
+// ToggleActiveNoteMode toggles ModeEdit <-> ModeLab on the active tab when allowed.
+func (s *Shell) ToggleActiveNoteMode() bool {
+	t := s.ActiveTab()
+	if !s.CanToggleNoteMode(t) {
+		return false
+	}
+	if t.Mode == ModeEdit {
+		s.SetActiveTabMode(ModeLab)
+	} else {
+		s.SetActiveTabMode(ModeEdit)
+	}
+	return true
+}
+
 // AnyModalOpen reports whether any shell or host modal/dialog/popover currently covers the canvas,
 // so underlying hover-tracking widgets (e.g. week-grid timeline) stay frozen behind overlays.
 func (s *Shell) AnyModalOpen() bool {
@@ -756,7 +807,7 @@ func (s *Shell) AnyModalOpen() bool {
 	}
 	return s.VaultSettingsOpen || s.PaletteOpen || s.MobileMenuSheetOpen ||
 		s.MobileNousSheetOpen || s.MobileMaterialsOpen || s.DayPopoverOpen || s.VaultLauncherOpen ||
-		s.newFolderDialogOpen || s.FeedbackOpen || s.WelcomeOpen || s.GlobalSearchOpen
+		s.newFolderDialogOpen || s.isDeleteFolderDialogOpen() || s.FeedbackOpen || s.WelcomeOpen || s.GlobalSearchOpen
 }
 
 // NewWindow creates the AsterLab window with Ribbon + File Tree on the left
@@ -1276,21 +1327,61 @@ func (s *Shell) handleGlobalShortcuts() {
 		}
 		s.Invalidate()
 	}
-	// Obsidian-style split shortcuts:
-	// Ctrl+O -> Quick Switcher (全部 | 文件 | 试剂库 | 动物房, zero commands)
-	// Ctrl+P / Ctrl+K -> Pure Command Palette (no tab bar)
-	s.bindHotkey("cmd.palette", func() {
-		togglePalette("commands")
-	}, parsedHotkey{ui.Cmd, ui.KeyP})
-	ui.Shortcut(ui.Cmd, ui.KeyO, func() {
-		togglePalette("")
-	})
-	ui.Shortcut(ui.Cmd, ui.KeyP, func() {
-		togglePalette("commands")
-	})
-	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
-		togglePalette("commands")
-	})
+	// Obsidian-style split shortcuts without duplicate/conflicting bindings:
+	// cmd.quick_switcher (Ctrl+O) -> Quick Switcher (全部 | 文件 | 试剂库 | 动物房, zero commands)
+	// cmd.palette (Ctrl+P / Ctrl+K) -> Pure Command Palette (no tab bar)
+	boundPaletteKeys := map[parsedHotkey]bool{}
+	bindPaletteShortcut := func(hk parsedHotkey, mode string) {
+		if boundPaletteKeys[hk] {
+			return
+		}
+		boundPaletteKeys[hk] = true
+		ui.Shortcut(hk.mods, hk.key, func() {
+			togglePalette(mode)
+		})
+	}
+	quickSwitcherUnbound := false
+	var quickSwitcherKeys []parsedHotkey
+	if s.Hotkeys != nil {
+		if raw, explicit := s.Hotkeys["cmd.quick_switcher"]; explicit {
+			if isUnboundHotkeySpec(raw) {
+				quickSwitcherUnbound = true
+			} else {
+				quickSwitcherKeys = parseHotkeySpec(raw)
+			}
+		}
+	}
+	if !quickSwitcherUnbound {
+		if len(quickSwitcherKeys) == 0 {
+			quickSwitcherKeys = []parsedHotkey{{ui.Cmd, ui.KeyO}}
+		}
+		for _, hk := range quickSwitcherKeys {
+			bindPaletteShortcut(hk, "")
+		}
+	}
+	paletteUnbound := false
+	paletteExplicit := false
+	if s.Hotkeys != nil {
+		if raw, explicit := s.Hotkeys["cmd.palette"]; explicit {
+			paletteExplicit = true
+			if isUnboundHotkeySpec(raw) {
+				paletteUnbound = true
+			}
+		}
+	}
+	if !paletteUnbound {
+		spec := s.HotkeyDisplay("cmd.palette")
+		parsed := parseHotkeySpec(spec)
+		if len(parsed) == 0 {
+			parsed = []parsedHotkey{{ui.Cmd, ui.KeyP}}
+		}
+		for _, hk := range parsed {
+			bindPaletteShortcut(hk, "commands")
+		}
+		if !paletteExplicit || strings.EqualFold(strings.TrimSpace(spec), "Ctrl+O / Ctrl+P") {
+			bindPaletteShortcut(parsedHotkey{ui.Cmd, ui.KeyK}, "commands")
+		}
+	}
 
 	s.bindHotkey("nav.global_search", func() {
 		s.GlobalSearchOpen = !s.GlobalSearchOpen
@@ -1356,13 +1447,7 @@ func (s *Shell) handleGlobalShortcuts() {
 	}, parsedHotkey{ui.Cmd, ui.KeyBackslash})
 
 	s.bindHotkey("doc.toggle_mode", func() {
-		if t := s.ActiveTab(); t != nil && t.Kind == TabFile {
-			if t.Mode == ModeEdit {
-				s.SetActiveTabMode(ModeLab)
-			} else {
-				s.SetActiveTabMode(ModeEdit)
-			}
-		}
+		s.ToggleActiveNoteMode()
 	}, parsedHotkey{ui.Cmd, ui.KeyE})
 
 	// Let native text editors (Source mode & focused text inputs) handle their own Cmd+Z / Cmd+Y
@@ -1538,25 +1623,33 @@ func (s *Shell) SyncThemeLook() theme.Tokens {
 		}
 		cur := peekTheme(c)
 		dark := cur != nil && cur.Dark
+		isSystem := s.ThemeSource != "dark" && s.ThemeSource != "light"
 		switch s.ThemeSource {
 		case "dark":
 			dark = true
 		case "light":
 			dark = false
 		}
+		if s.ThemePreset == theme.PresetDarkroom {
+			dark = true
+		}
 		prefs := ui.Untrack(c.Preferences)
 		key := fmt.Sprintf("%s|%s|%v|%s|%.3f|%v|%v|%.3f|%v",
 			s.ThemeSource, s.ThemePreset, s.LiquidGlass, s.Density, s.TextScale, s.ReduceMotion,
 			dark, prefs.TextScale, prefs.HighContrast)
 		if s.cachedTheme == nil || s.cachedThemeKey != key {
-			if s.ThemeSource == "dark" || s.ThemeSource == "light" {
+			if s.ThemePreset == theme.PresetDarkroom || !isSystem {
 				s.cachedTheme = theme.PaletteFor(s.ThemePreset, dark, s.LiquidGlass)
+				c.SetTheme(s.cachedTheme)
 			} else {
-				s.cachedTheme = theme.Window()
+				tokens.ApplyThemes(c)
+				s.cachedTheme = peekTheme(c)
 			}
-			s.cachedThemeKey = key
-		}
-		if cur != s.cachedTheme {
+			cur = peekTheme(c)
+			s.cachedThemeKey = fmt.Sprintf("%s|%s|%v|%s|%.3f|%v|%v|%.3f|%v",
+				s.ThemeSource, s.ThemePreset, s.LiquidGlass, s.Density, s.TextScale, s.ReduceMotion,
+				cur != nil && cur.Dark, prefs.TextScale, prefs.HighContrast)
+		} else if cur != s.cachedTheme && s.cachedTheme != nil {
 			c.SetTheme(s.cachedTheme)
 			cur = peekTheme(c)
 		}
@@ -1663,7 +1756,13 @@ func (s *Shell) renderPage() {
 		if s.RenderOverlays != nil {
 			s.RenderOverlays()
 		}
-		components.Toasts()
+		var extraRight float32
+		if s.RightOpen {
+			if rw := s.RightDrawerWidth(); rw > 0 {
+				extraRight = rw + float32(tok.Spacing8)
+			}
+		}
+		components.ToastsWithRightInset(extraRight)
 	})
 }
 
@@ -2160,6 +2259,41 @@ func (s *Shell) renderDesktopTitleBar(tok theme.Tokens) {
 	})
 }
 
+func trimNoteExt(p string) string {
+	lower := strings.ToLower(p)
+	if strings.HasSuffix(lower, ".md") {
+		return p[:len(p)-len(".md")]
+	}
+	return p
+}
+
+func noteWikiLinkText(relPath string) string {
+	norm := strings.Trim(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")
+	if norm == "" {
+		return ""
+	}
+	base := filepath.Base(norm)
+	stem := strings.TrimSpace(trimNoteExt(base))
+	if stem == "" {
+		return ""
+	}
+	return "[[" + stem + "]]"
+}
+
+func (s *Shell) writeClipboard(c *ui.Context, text string) {
+	if cur := ui.Current(); cur != nil {
+		cur.WriteClipboard(text)
+		return
+	}
+	if c != nil {
+		c.WriteClipboard(text)
+		return
+	}
+	if s != nil && s.hostCtx != nil {
+		s.hostCtx.WriteClipboard(text)
+	}
+}
+
 // renderInlineTabStrip renders the horizontal tab scroll strip plus the trailing '+' button
 // directly into the current Row (shared by the unified titlebar and split-pane tab bars).
 func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
@@ -2212,10 +2346,24 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 						s.CloseOtherTabs(pane.ID, tab.ID)
 						s.Invalidate()
 					})
-					m.Item("关闭右侧标签页").OnClick(func() {
-						s.CloseTabsToRight(pane.ID, tab.ID)
-						s.Invalidate()
-					})
+					hasClosableRight := false
+					for i := range pane.Tabs {
+						if pane.Tabs[i].ID == tab.ID {
+							for _, rt := range pane.Tabs[i+1:] {
+								if !rt.Pinned && rt.Kind != TabHome {
+									hasClosableRight = true
+									break
+								}
+							}
+							break
+						}
+					}
+					if hasClosableRight {
+						m.Item("关闭右侧标签页").OnClick(func() {
+							s.CloseTabsToRight(pane.ID, tab.ID)
+							s.Invalidate()
+						})
+					}
 					m.Separator()
 					m.Item("向右分屏").Shortcut("Ctrl+\\").OnClick(func() {
 						cp := tab
@@ -2241,6 +2389,9 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 					}
 					if tab.Kind == TabFile && tab.FilePath != "" {
 						m.Separator()
+						m.Item("发给 AsterNous 分析").OnClick(func() {
+							s.triggerSendFileToNous(tab.FilePath)
+						})
 						m.Item("在文件树中定位").OnClick(func() {
 							s.SelectedTreePath = tab.FilePath
 							if !s.LeftExpanded() {
@@ -2250,9 +2401,9 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 							}
 						})
 						m.Item("复制相对路径").OnClick(func() {
-							if c != nil {
-								c.WriteClipboard(tab.FilePath)
-							}
+							s.writeClipboard(c, tab.FilePath)
+							s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制路径"})
+							s.Invalidate()
 						})
 						m.Item("在资源管理器中显示").Disabled(s.OnRevealInExplorer == nil).OnClick(func() {
 							if s.OnRevealInExplorer != nil {

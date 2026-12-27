@@ -62,7 +62,7 @@ func wave2DrugBCSV() []byte {
 
 func TestWave2_GenericImportDecoupledAndRawSourceRecoverable(t *testing.T) {
 	t0 := time.Date(2026, 12, 15, 2, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("cck8.asterml", wave2DrugBDesignSource(), 1, t0)
+	run, err := StartScientificRun("cck8.md", wave2DrugBDesignSource(), 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestWave2_GenericImportDecoupledAndRawSourceRecoverable(t *testing.T) {
 
 func TestWave2_CCK8UnitLevelAggregationAndBlankModes(t *testing.T) {
 	t0 := time.Date(2026, 12, 15, 2, 10, 0, 0, time.UTC)
-	run, err := StartScientificRun("cck8.asterml", wave2DrugBDesignSource(), 1, t0)
+	run, err := StartScientificRun("cck8.md", wave2DrugBDesignSource(), 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestWave2_CCK8UnitLevelAggregationAndBlankModes(t *testing.T) {
 
 func TestWave2_MultiMetricReadoutRequiresExplicitMetric(t *testing.T) {
 	t0 := time.Date(2026, 12, 15, 2, 20, 0, 0, time.UTC)
-	run, err := StartScientificRun("multi.asterml", wave2DrugBDesignSource(), 1, t0)
+	run, err := StartScientificRun("multi.md", wave2DrugBDesignSource(), 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestWave2_MultiMetricReadoutRequiresExplicitMetric(t *testing.T) {
 
 func TestWave2_ValueStatusConsistencyAndTidyCSV(t *testing.T) {
 	t0 := time.Date(2026, 12, 15, 2, 30, 0, 0, time.UTC)
-	run, err := StartScientificRun("status.asterml", wave2DrugBDesignSource(), 1, t0)
+	run, err := StartScientificRun("status.md", wave2DrugBDesignSource(), 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,11 +320,11 @@ func TestWave2_ValueStatusConsistencyAndTidyCSV(t *testing.T) {
 func TestWave2_AnalysisExclusionReasonRestoreAndIsolation(t *testing.T) {
 	t0 := time.Date(2026, 12, 15, 2, 40, 0, 0, time.UTC)
 	src := wave2DrugBDesignSource()
-	run1, err := StartScientificRun("iso.asterml", src, 1, t0)
+	run1, err := StartScientificRun("iso.md", src, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run2, err := StartScientificRun("iso.asterml", src, 2, t0.Add(time.Hour))
+	run2, err := StartScientificRun("iso.md", src, 2, t0.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestWave2_LinkedBCAWorkflow_SerialDilutionToPlateToRunStdCurve(t *testing.T
 	}
 
 	t0 := time.Date(2026, 12, 15, 3, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("bca.asterml", designSrc, 1, t0)
+	run, err := StartScientificRun("bca.md", designSrc, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +526,7 @@ func TestWave2_BCA_MultiDilutionUnknownRollup(t *testing.T) {
 		"columns:\n  - {key: well, label: 孔位, value_kind: text}\n  - {key: OD562, label: OD562, value_kind: number}\nrows:\n  - {well: A1, OD562: 0.08}\n```\n"
 
 	t0 := time.Date(2026, 12, 15, 6, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("md.asterml", designSrc, 1, t0)
+	run, err := StartScientificRun("md.md", designSrc, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -589,7 +589,7 @@ func TestWave2_BCA_ExplicitStandardIdentityAndScimathUnits(t *testing.T) {
 		"columns:\n  - {key: well, label: 孔位, value_kind: text}\n  - {key: OD562, label: OD562, value_kind: number}\nrows:\n  - {well: A1, OD562: 0.08}\n```\n"
 
 	t0 := time.Date(2026, 12, 15, 6, 10, 0, 0, time.UTC)
-	run, err := StartScientificRun("units.asterml", designSrc, 1, t0)
+	run, err := StartScientificRun("units.md", designSrc, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -622,7 +622,7 @@ func TestWave2_BCA_ExplicitStandardIdentityAndScimathUnits(t *testing.T) {
 
 	// Incompatible standard unit (10 mM into µg/mL) must fail loudly with dimensional diagnostic
 	badUnitSrc := strings.ReplaceAll(designSrc, `A5: "1 mg/mL"`, `A5: "10 mM"`)
-	runBad, err := StartScientificRun("badunit.asterml", badUnitSrc, 1, t0)
+	runBad, err := StartScientificRun("badunit.md", badUnitSrc, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -645,7 +645,7 @@ func TestWave2_CCK8_MixedSampleIDAndNonEstimableSD(t *testing.T) {
 	mixedSrc = strings.ReplaceAll(mixedSrc, "  D5: 1\n", "  D5: 1\n")
 	mixedSrc = strings.Replace(mixedSrc, "replicates:\n  B2: 1\n  B3: 2\n  B4: 3\n  B5: 1\n  B6: 2\n  B7: 3\n", "replicates:\n  B2: 1\n  B3: 2\n  B4: 3\n  B5: 1\n  B6: 2\n", 1)
 	t0 := time.Date(2026, 12, 15, 6, 20, 0, 0, time.UTC)
-	runMixed, err := StartScientificRun("mixed.asterml", mixedSrc, 1, t0)
+	runMixed, err := StartScientificRun("mixed.md", mixedSrc, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +673,7 @@ func TestWave2_CCK8_MixedSampleIDAndNonEstimableSD(t *testing.T) {
 		"samples:\n  B2: C1\n  B3: C2\n  C2: U1\n```\n\n" +
 		"```asterlab\nkind: data_table\nid: dt-1\nschema: 1\ntitle: T1\ncontainer_ref: plate-1\n" +
 		"columns:\n  - {key: well, label: W, value_kind: text}\n  - {key: value, label: V, value_kind: number}\nrows:\n  - {well: B2, value: 1.0}\n```\n"
-	runOne, err := StartScientificRun("one.asterml", singleUnitSrc, 1, t0)
+	runOne, err := StartScientificRun("one.md", singleUnitSrc, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -710,7 +710,7 @@ func TestWave2_StandardCurve_NoAcceptedRangeGuard(t *testing.T) {
 		"columns:\n  - {key: well, label: W, value_kind: text}\n  - {key: OD, label: OD, value_kind: number}\nrows:\n  - {well: A1, OD: 100}\n```\n"
 
 	t0 := time.Date(2026, 12, 15, 6, 30, 0, 0, time.UTC)
-	run, err := StartScientificRun("distorted.asterml", designSrc, 1, t0)
+	run, err := StartScientificRun("distorted.md", designSrc, 1, t0)
 	if err != nil {
 		t.Fatal(err)
 	}

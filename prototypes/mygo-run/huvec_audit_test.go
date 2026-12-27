@@ -298,7 +298,7 @@ func TestComplexHUVECFullWorkflowAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	richSrc := buildComplexHUVECSource(imgRel)
-	relPath := "HUVEC/huvec-full-audit.asterml"
+	relPath := "HUVEC/huvec-full-audit.md"
 	if err := asterdoc.WriteFileAtomic(filepath.Join(vRoot, filepath.FromSlash(relPath)), []byte(richSrc)); err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +560,7 @@ rows:
 - 室温避光二抗孵育 1 h；随后加 DAPI 染核 5 min
 - 对全部实验孔每孔采集 6 个非重叠荧光视野
 `
-	relPath := filepath.Join("notes", "2026", "11", "scigraph-demo.asterml")
+	relPath := filepath.Join("notes", "2026", "11", "scigraph-demo.md")
 	fullPath := filepath.Join(vRoot, relPath)
 	_ = os.MkdirAll(filepath.Dir(fullPath), 0o755)
 	if err := os.WriteFile(fullPath, []byte(demoDoc), 0o644); err != nil {
@@ -603,7 +603,7 @@ title: SciGraph 多动作分路与上下文继承演示
 - 室温避光二抗孵育 1 h；随后加 DAPI 染核 5 min
 - 4% PFA 室温固定 15 min，然后 0.2% Triton X-100 透膜 10 min
 `
-	relStep := filepath.Join("notes", "2026", "11", "scigraph-multi.asterml")
+	relStep := filepath.Join("notes", "2026", "11", "scigraph-multi.md")
 	fullStep := filepath.Join(vRoot, relStep)
 	if err := os.WriteFile(fullStep, []byte(stepFocusDoc), 0o644); err != nil {
 		t.Fatal(err)

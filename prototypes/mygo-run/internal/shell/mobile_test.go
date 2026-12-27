@@ -40,7 +40,7 @@ func TestMobileToolbarCustomizationAndPersistence(t *testing.T) {
 			fired = append(fired, action)
 		},
 	}
-	s.OpenFileInPane(defaultPaneID, "proj/pcr.asterml", "qPCR 扩增验证", ModeEdit, false)
+	s.OpenFileInPane(defaultPaneID, "proj/pcr.md", "qPCR 扩增验证", ModeEdit, false)
 	s.SetActiveTabMode(ModeEdit)
 
 	// Verify all required scientific, formatting/structure, and mobile-native nav actions exist.
@@ -93,7 +93,7 @@ func TestMobileToolbarCustomizationAndPersistence(t *testing.T) {
 		ForceMobilePreview: true,
 		VaultPathInput:     tmpVault,
 	}
-	s2.OpenFileInPane(defaultPaneID, "proj/pcr.asterml", "qPCR 扩增验证", ModeEdit, false)
+	s2.OpenFileInPane(defaultPaneID, "proj/pcr.md", "qPCR 扩增验证", ModeEdit, false)
 	if s2.IsMobileToolbarActionVisible("at_entity") {
 		t.Fatalf("expected at_entity to stay hidden after reload from disk")
 	}
@@ -193,7 +193,7 @@ func TestMobileBackDismissalStack(t *testing.T) {
 		MobileDrawer:          "tree",
 	}
 	s.OpenCalendarTab()
-	s.OpenFileInPane(defaultPaneID, "proj/a.asterml", "实验 A", ModeEdit, false)
+	s.OpenFileInPane(defaultPaneID, "proj/a.md", "实验 A", ModeEdit, false)
 
 	// 1. Palette closes first
 	if !s.HandleMobileBack() || s.PaletteOpen {
@@ -320,9 +320,9 @@ func TestMobileSafeAreaAndFileTreeSwipeActions(t *testing.T) {
 			IsDir: true,
 			Children: []*vault.TreeNode{
 				{
-					RelPath: "proj/exp1.asterml",
-					Name:    "exp1.asterml",
-					Entry:   &vault.FileEntry{RelPath: "proj/exp1.asterml", Name: "exp1.asterml", Title: "细胞活力测定", Date: "2026-11-20"},
+					RelPath: "proj/exp1.md",
+					Name:    "exp1.md",
+					Entry:   &vault.FileEntry{RelPath: "proj/exp1.md", Name: "exp1.md", Title: "细胞活力测定", Date: "2026-11-20"},
 				},
 			},
 		},
@@ -375,8 +375,8 @@ func TestMobileSafeAreaAndFileTreeSwipeActions(t *testing.T) {
 		t.Fatalf("click SwipeRow 置顶 action: %v", err)
 	}
 	tt.Frame()
-	if !s.IsFilePinned("proj/exp1.asterml") {
-		t.Fatalf("expected proj/exp1.asterml to be pinned after SwipeRow tap")
+	if !s.IsFilePinned("proj/exp1.md") {
+		t.Fatalf("expected proj/exp1.md to be pinned after SwipeRow tap")
 	}
 
 	// Swipe left to reveal Trailing "副本" / "删除" actions.
@@ -400,8 +400,8 @@ func TestMobileSafeAreaAndFileTreeSwipeActions(t *testing.T) {
 		t.Fatalf("click SwipeRow 副本 action: %v", err)
 	}
 	tt.Frame()
-	if len(duplicated) != 1 || duplicated[0] != "proj/exp1.asterml" {
-		t.Fatalf("expected duplicate callback for proj/exp1.asterml, got %v", duplicated)
+	if len(duplicated) != 1 || duplicated[0] != "proj/exp1.md" {
+		t.Fatalf("expected duplicate callback for proj/exp1.md, got %v", duplicated)
 	}
 	_ = deleted
 }
@@ -493,7 +493,7 @@ func TestMobileModeReviewHeaderAndThreeLayerCards402x874(t *testing.T) {
 			{Code: "SCI-01", Severity: "needs_confirmation", Message: "请确认对照组孔位"},
 		},
 	}
-	s.OpenFileInPane(defaultPaneID, "proj/exp.asterml", "CCK-8 实验回顾", ModeReview, false)
+	s.OpenFileInPane(defaultPaneID, "proj/exp.md", "CCK-8 实验回顾", ModeReview, false)
 
 	tt := ui.NewTesterWith(func() {
 		s.RenderSplitView()

@@ -58,8 +58,8 @@
   - 时间排班采用 **GPU 绘制的 24h 昼夜带 / 跨天节点标尺**（实心胶囊=人工操作，半透描边=等待孵育，琥珀点=夜间触点，水平拖拽直接推移启动时间），禁止按钮墙和纯文字清单。
   - 状态采用 `geo.StatusGlyph` / `geo.ProgressRing`；数值配比采用比例条与坐标标尺。
   - **Layer-2 直接几何操控原语（`AsterUI/geo/interact`）**：统一复用 `ScrubTrack`、`AxisHandle`、`InlineExact`、`ClusterHandle`、`CurveNode`、`RadialDial`、`MatrixBrush`、`ArcConnect`、`VernierScrubRail`（`Shift = 0.1×` 精调、`<= 6px` 阻尼墙）。
-- **组件唯一语义**：主/次按钮用 `components.Button`；图标按钮用 `components.IconButton` + `lucide.*`；右键与级联菜单**强制统一调用 `kit.ContextMenu` + `m.Submenu`**（内置安全三角区与防误关延时，禁止直接调用 `components.ContextMenu`）；对话框用 `components.Dialog`。
-- **文案纪律**：书面语、去感叹号、去营销腔、去口语；数值与单位间留 1 个空格（`100 µL`、`37 °C`）并启用 `tnum`。
+- **组件唯一语义与右键收敛**：主/次按钮用 `components.Button`；图标按钮用 `components.IconButton` + `lucide.*`；右键与级联菜单**强制统一调用 `kit.ContextMenu` + `m.Submenu`**（内置安全三角区与防误关延时，禁止直接调用 `components.ContextMenu`）；对话框用 `components.Dialog`；「发给 AsterNous 分析」等 AI 协作入口统一收敛至右键上下文菜单，严禁裸露为顶栏按钮墙。
+- **文案纪律与纯 `.md` 统一**：书面语、去感叹号、去营销腔、去口语；**`.asterml` 已正式淘汰退场，全库与全链路统一纯 `.md` 单一事实源**，面向科研用户的全部界面、文件筛选器、导出与错误提示严禁出现 `.asterml` 或 `AsterML` 工程术语（统一表达为 `.md` / `实验笔记`）；数值与单位间留 1 个空格（`100 µL`、`37 °C`）并启用 `tnum`。
 
 ---
 

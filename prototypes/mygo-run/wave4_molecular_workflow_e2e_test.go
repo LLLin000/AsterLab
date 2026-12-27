@@ -417,7 +417,7 @@ func TestWave4_MolecularWBAndQPCR_LLMOffE2E(t *testing.T) {
 		if err := os.MkdirAll(dumpDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		_ = os.WriteFile(filepath.Join(dumpDir, "w4_molecular_design.asterml"), []byte(ldReopen.Source), 0o644)
+		_ = os.WriteFile(filepath.Join(dumpDir, "w4_molecular_design.md"), []byte(ldReopen.Source), 0o644)
 		_ = os.WriteFile(filepath.Join(dumpDir, "w4_molecular_run.json"), runJSONBytes, 0o644)
 		_ = os.WriteFile(filepath.Join(dumpDir, "wb_strip1_ecl.png"), largeECL, 0o644)
 		blobReport, _ := json.MarshalIndent(map[string]any{

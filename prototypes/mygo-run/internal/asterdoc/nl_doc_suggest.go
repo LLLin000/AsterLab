@@ -8,9 +8,8 @@ import (
 )
 
 // DocumentSuggestion represents one actionable interactive module suggestion
-// extracted from a natural-language line in an `.asterml` document by the
+// extracted from a natural-language line in a `.md` document by the
 // built-in offline SciGraph + NL router + deterministic module compiler.
-// Shared between desktop Alt+Hover and the `asterlab asterdoc.suggest` CLI.
 type DocumentSuggestion struct {
 	Line          int              `json:"line"`
 	ByteOffset    int              `json:"byteOffset"`
@@ -32,7 +31,7 @@ type DocumentSuggestion struct {
 }
 
 // DocumentSuggestReport summarizes all non-intrusive module upgrade suggestions
-// discovered across a Markdown-first `.asterml` document.
+// discovered across a scientific Markdown `.md` document.
 type DocumentSuggestReport struct {
 	Engine       string               `json:"engine"`
 	ScannedLines int                  `json:"scannedLines"`

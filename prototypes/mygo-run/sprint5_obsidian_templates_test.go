@@ -140,9 +140,9 @@ func TestSprint5CustomTemplateFolderPersistenceAndDiscovery(t *testing.T) {
 		t.Fatalf("expected config.json templateFolder=SOP/模板库, got %q", cfg.TemplateFolder)
 	}
 
-	// Drop ANY .asterml inside custom folder + nested subfolder.
-	customA := filepath.Join(root, "SOP", "模板库", "流式细胞术.asterml")
-	customB := filepath.Join(root, "SOP", "模板库", "分子", "PCR扩增.asterml")
+	// Drop ANY .md inside custom folder + nested subfolder.
+	customA := filepath.Join(root, "SOP", "模板库", "流式细胞术.md")
+	customB := filepath.Join(root, "SOP", "模板库", "分子", "PCR扩增.md")
 	if err := os.MkdirAll(filepath.Dir(customB), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestSprint5InsertTemplateIntoActiveDocAndSeedDefaults(t *testing.T) {
 	}
 
 	// 2. Create a dirty template with source id, plan_snapshot, completed stage, and placeholders.
-	dirtyTplRel := "templates/脏模板测试.asterml"
+	dirtyTplRel := "templates/脏模板测试.md"
 	dirtyTpl := `---
 asterml: "2.1"
 id: exp-source-leak-123
@@ -263,7 +263,7 @@ blocks:
 
 	todayYMD := time.Now().Format("2006-01-02")
 
-	// Case A: No open .asterml tab -> auto-creates blank doc and fills cleanly.
+	// Case A: No open .md tab -> auto-creates blank doc and fills cleanly.
 	a.shell.ResetWorkspaceForVault()
 	if err := a.insertTemplateIntoActiveDoc(dirtyTplRel); err != nil {
 		t.Fatalf("insertTemplateIntoActiveDoc (no open tab): %v", err)
@@ -291,7 +291,7 @@ blocks:
 	}
 
 	// Case B: Blank renamed doc keeps custom title and its own id:.
-	customRel := "研究/自定义标题.asterml"
+	customRel := "研究/自定义标题.md"
 	if err := os.MkdirAll(filepath.Join(root, "研究"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +315,7 @@ blocks:
 	}
 
 	// Case C: Non-blank doc appends body cleanly without duplicating frontmatter, and is undoable.
-	nonBlankRel := "研究/已有内容.asterml"
+	nonBlankRel := "研究/已有内容.md"
 	nonBlankInit := "---\nasterml: \"2.1\"\nid: exp-existing-888\ntitle: 已有实验\nscheduled_date: \"2026-11-11\"\nstage: planned\n---\n\n原有记录段落\n"
 	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(nonBlankRel)), []byte(nonBlankInit), 0o644); err != nil {
 		t.Fatal(err)

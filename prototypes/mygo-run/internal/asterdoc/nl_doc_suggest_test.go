@@ -84,10 +84,10 @@ func TestSuggestSentenceModules_SingleSentenceWithDocContext(t *testing.T) {
 func TestModernSOPTemplates_UseHeadingStepsAndNoLegacyBoilerplate(t *testing.T) {
 	templateDir := filepath.Join("..", "..", "templates")
 	files := []string{
-		"sop-cfu.asterml",
-		"sop-inhibition-zone.asterml",
-		"sop-huvec-tube.asterml",
-		"sop-rt-qpcr.asterml",
+		"sop-cfu.md",
+		"sop-inhibition-zone.md",
+		"sop-huvec-tube.md",
+		"sop-rt-qpcr.md",
 	}
 	forbiddenKinds := map[string]bool{
 		"step":       true,

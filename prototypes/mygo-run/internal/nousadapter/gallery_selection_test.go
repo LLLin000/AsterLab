@@ -63,7 +63,7 @@ func TestLiveControllerConfigAndActivePageContext(t *testing.T) {
 	store := nousui.NewChatStore()
 	ctrl := NewLiveController(DocProvider{
 		VaultRoot: func() string { return vaultDir },
-		Path:      func() string { return vaultDir + "/exp.asterml" },
+		Path:      func() string { return vaultDir + "/exp.md" },
 	}, store)
 	t.Cleanup(func() { _ = ctrl.Close() })
 

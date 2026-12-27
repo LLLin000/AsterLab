@@ -14,7 +14,7 @@ import (
 
 func TestP1WorkspaceMutateHostEndToEndAllSchemes(t *testing.T) {
 	vaultDir := t.TempDir()
-	docPath := filepath.Join(vaultDir, "exp.asterml")
+	docPath := filepath.Join(vaultDir, "exp.md")
 	initialDoc := "---\nasterml: \"2.1\"\nkind: experiment\nid: exp-1\ntitle: Demo\n---\n\n## Step 1\n"
 	if err := os.WriteFile(docPath, []byte(initialDoc), 0o644); err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestP1WorkspaceMutateHostEndToEndAllSchemes(t *testing.T) {
 		t.Fatalf("symmetric read(vivarium://all) failed: out=%s err=%v", vivRead, err)
 	}
 
-	// 3. calendar:// upsert -> commit -> persisted as canonical .asterml file (ZERO shadow file)
+	// 3. calendar:// upsert -> commit -> persisted as canonical .md file (ZERO shadow file)
 	pwCal, err := tools["edit"].PrepareWrite(context.Background(), "cal1", `{"uri":"calendar://event/if-day2","props":{"date_ymd":"2026-12-26","title":"Secondary Antibody Incubation"}}`)
 	if err != nil || pwCal == nil {
 		t.Fatalf("calendar PrepareWrite failed: %v", err)

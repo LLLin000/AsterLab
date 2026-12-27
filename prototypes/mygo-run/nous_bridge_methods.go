@@ -22,6 +22,7 @@ import (
 	"asterlab-mygo-prototype/internal/tools"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/uikit/labsticker"
+	"asterlab-mygo-prototype/internal/vault"
 	"asterlab-mygo-prototype/internal/vivarium"
 	"asterlab-mygo-prototype/modules/runs"
 	"github.com/egoist/mygo"
@@ -112,6 +113,7 @@ func (a *app) notifyDomainMutated(schemes ...string) {
 					a.tools.PantryBoxes = boxes
 				}
 			}
+			a.lastCompanionKey = ""
 			a.syncPantrySnapshotToShell()
 			a.syncHomePinsToShell()
 		}
@@ -121,6 +123,7 @@ func (a *app) notifyDomainMutated(schemes ...string) {
 					a.tools.VivariumCages = cages
 				}
 			}
+			a.lastCompanionKey = ""
 			a.syncPaletteCagesToShell()
 		}
 		if refreshRun {
@@ -255,9 +258,10 @@ func (a *app) resolveMediaArtifactAbsPath(rawPath string) string {
 	return filepath.Clean(trimmed)
 }
 
-// handleOpenMediaArtifact opens eval/chat media artifacts (.png/.jpg/.jpeg/.webp/.gif/.svg)
-// in AsterLab's native DarkroomLightbox and non-image artifacts (.pdf/.html/.csv/.tsv) via
-// the OS file opener — NEVER calling docStore.Open as an .asterml document.
+// handleOpenMediaArtifact opens eval/chat image artifacts (.png/.jpg/.jpeg/.webp/.gif/.svg)
+// in AsterLab's native DarkroomLightbox, vault-relative scientific notes (.md) and
+// previewable data/document files (.csv/.tsv/.pdf) in AsterLab's built-in TabFile / read-only
+// preview tab, and non-previewable or external files via the OS file opener.
 func (a *app) handleOpenMediaArtifact(rawPath string) error {
 	if a == nil {
 		return errors.New("workspace host unavailable")
@@ -282,21 +286,26 @@ func (a *app) handleOpenMediaArtifact(rawPath string) error {
 		}
 		return mygo.Shell.OpenPath(absPath)
 	}
+	if a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
+		if rel, err := filepath.Rel(a.vault.Root, absPath); err == nil && !strings.HasPrefix(rel, "..") && rel != "." {
+			relSlash := filepath.ToSlash(rel)
+			if vault.IsNoteFileName(relSlash) || shell.IsInAppPreviewDocPath(relSlash) {
+				if _, err := os.Stat(absPath); err != nil {
+					return fmt.Errorf("未找到文件：%s", filepath.Base(absPath))
+				}
+				a.postUI(func() {
+					a.openVaultIntentInActivePane(shell.OpenExperimentIntent{FilePath: relSlash})
+					a.invalidateUI()
+				})
+				return nil
+			}
+		}
+	}
 	if isMedia {
 		if _, err := os.Stat(absPath); err != nil {
 			return fmt.Errorf("未找到附件文件：%s", filepath.Base(absPath))
 		}
 		return mygo.Shell.OpenPath(absPath)
-	}
-	if strings.EqualFold(filepath.Ext(absPath), ".asterml") && a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
-		if rel, err := filepath.Rel(a.vault.Root, absPath); err == nil && !strings.HasPrefix(rel, "..") {
-			relSlash := filepath.ToSlash(rel)
-			a.postUI(func() {
-				a.openVaultIntentInActivePane(shell.OpenExperimentIntent{FilePath: relSlash})
-				a.invalidateUI()
-			})
-			return nil
-		}
 	}
 	if _, err := os.Stat(absPath); err != nil {
 		return fmt.Errorf("未找到文件：%s", filepath.Base(absPath))
@@ -753,8 +762,9 @@ func (a *app) handleVaultURI(u *url.URL) error {
 		}
 	}
 
-	// Never open non-.asterml media/chart artifacts (.png/.svg/.pdf/.html/.csv/etc.)
-	// inside the .asterml document editor — route them to the native image lightbox / OS viewer.
+	// Route image & external HTML artifacts to native DarkroomLightbox / OS viewer;
+	// scientific notes (.md) and vault-relative .csv/.tsv/.pdf fall through
+	// to AsterLab's built-in TabFile / read-only preview tab.
 	if _, _, isMedia := shell.IsMediaArtifactPath(rel); isMedia {
 		return a.handleOpenMediaArtifact(rel)
 	}
@@ -813,11 +823,12 @@ func (a *app) handleRunURI(u *url.URL) error {
 			stepID = segs[1]
 		}
 	default:
-		if strings.HasSuffix(strings.ToLower(host), ".asterml") {
-			targetRel = host
-			if len(segs) > 0 {
-				targetRel = host + "/" + strings.Join(segs, "/")
-			}
+		candRel := host
+		if len(segs) > 0 {
+			candRel = host + "/" + strings.Join(segs, "/")
+		}
+		if vault.IsNoteFileName(candRel) {
+			targetRel = candRel
 		} else if stepID == "" {
 			stepID = host
 		}
@@ -2133,6 +2144,51 @@ func (a *app) nousSelectedGalleryIDs() []string {
 	return nil
 }
 
+// SelectGalleryIDs updates the live Gallery UI selection (implements nousadapter.GallerySelectionBridge).
+func (a *app) SelectGalleryIDs(ids []string, add bool) error {
+	return a.nousSelectGalleryIDs(ids, add)
+}
+
+func (a *app) nousSelectGalleryIDs(ids []string, add bool) error {
+	if a == nil {
+		return nil
+	}
+	cleaned := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		if t := strings.TrimSpace(raw); t != "" {
+			cleaned = append(cleaned, t)
+		}
+	}
+	a.postUI(func() {
+		g := a.ensureLabGallery()
+		if len(g.items) == 0 && a.vault != nil {
+			g.dirty = true
+			a.refreshLabGallery()
+		}
+		if len(cleaned) == 0 {
+			if !add {
+				g.selectedID = ""
+			}
+		} else {
+			target := cleaned[len(cleaned)-1]
+			matched := target
+			for _, it := range g.items {
+				if strings.EqualFold(it.LabPhotoID, target) {
+					matched = it.LabPhotoID
+					g.bucket = it.EffectiveBucket()
+					break
+				}
+			}
+			g.selectedID = matched
+		}
+		if a.shell != nil {
+			a.shell.SyncNousContext()
+		}
+		a.invalidateUI()
+	})
+	return nil
+}
+
 func (a *app) nousUpdateGalleryPhotoMeta(labPhotoID string, mutate func(*scicamera.PhotoMetadata)) (scicamera.PhotoMetadata, error) {
 	if a == nil || a.vault == nil {
 		return scicamera.PhotoMetadata{}, errors.New("未打开本地实验库")
@@ -2474,10 +2530,14 @@ func (a *app) nousUpdateConfig(patch map[string]any) (map[string]any, error) {
 				return nil, fmt.Errorf("%s 需要字符串", rawKey)
 			}
 			v := strings.ToLower(strings.TrimSpace(s))
-			if v != "aurora" && v != "zinc" && v != "warm" {
-				return nil, fmt.Errorf("theme_preset 仅支持 aurora / zinc / warm")
+			switch v {
+			case "paper", "warm", "amber", "zinc", "darkroom":
+				nextCfg.ThemePreset = v
+			case "aurora", "obsidian":
+				nextCfg.ThemePreset = "paper"
+			default:
+				return nil, fmt.Errorf("theme_preset 仅支持 paper / warm / amber / zinc / darkroom")
 			}
-			nextCfg.ThemePreset = v
 		case "liquid_glass":
 			b, err := coerceConfigBool(rawVal)
 			if err != nil {
@@ -2499,8 +2559,8 @@ func (a *app) nousUpdateConfig(patch map[string]any) (map[string]any, error) {
 				return nil, fmt.Errorf("%s 需要字符串", rawKey)
 			}
 			v := strings.ToLower(strings.TrimSpace(s))
-			if v != "comfortable" && v != "compact" {
-				return nil, fmt.Errorf("density 仅支持 comfortable / compact")
+			if v != "compact" && v != "default" && v != "comfortable" {
+				return nil, fmt.Errorf("density 仅支持 compact / default / comfortable")
 			}
 			nextCfg.Density = v
 		case "reduce_motion":
@@ -2764,6 +2824,11 @@ func (b *appNousWorkspaceBridge) RefreshGallery() {
 func (b *appNousWorkspaceBridge) SelectedGalleryIDs() []string {
 	return b.a.nousSelectedGalleryIDs()
 }
+func (b *appNousWorkspaceBridge) SelectGalleryIDs(ids []string, add bool) error {
+	return b.a.nousSelectGalleryIDs(ids, add)
+}
+
+var _ nousadapter.GallerySelectionBridge = (*appNousWorkspaceBridge)(nil)
 
 func (b *appNousWorkspaceBridge) ExtractKRT(scope, relPath, folderRel string) (labio.KRTResult, error) {
 	return b.a.nousExtractKRT(scope, relPath, folderRel)

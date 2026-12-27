@@ -177,7 +177,7 @@ blocks:
 
 func writeTouchAuditProtocol(t *testing.T, vaultRoot string) string {
 	t.Helper()
-	rel := "touch_audit_multiday.asterml"
+	rel := "touch_audit_multiday.md"
 	full := filepath.Join(vaultRoot, rel)
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		t.Fatalf("mkdir vault: %v", err)
@@ -429,7 +429,7 @@ func saveTesterPNG(t *testing.T, tt *ui.Tester, path string) {
 	}
 }
 
-// TestMobileViewportScaleMatrix renders real .asterml documents across multiple phone sizes
+// TestMobileViewportScaleMatrix renders real .md documents across multiple phone sizes
 // (375x812 Small, 402x874 Standard Pro, 440x956 Large Pro Max) and zoom/text scales
 // (1.20x Windows-inflated baseline, 1.00x neutral, 0.90x Obsidian-precision compact)
 // when ASTERLAB_SCALE_MATRIX_DIR is set.
@@ -445,13 +445,13 @@ func TestMobileViewportScaleMatrix(t *testing.T) {
 	relMain := writeTouchAuditProtocol(t, vaultRoot)
 	if protoDir != "" {
 		for _, fn := range []string{
-			"03_protein_cst_western_blot_2day.asterml",
-			"04_pharma_ncats_cck8_ic50_3day.asterml",
-			"15_organoid_intestinal_3d_matrigel_10day.asterml",
+			"03_protein_cst_western_blot_2day.md",
+			"04_pharma_ncats_cck8_ic50_3day.md",
+			"15_organoid_intestinal_3d_matrigel_10day.md",
 		} {
 			if raw, err := os.ReadFile(filepath.Join(protoDir, fn)); err == nil {
 				_ = os.WriteFile(filepath.Join(vaultRoot, fn), raw, 0o644)
-				if fn == "03_protein_cst_western_blot_2day.asterml" {
+				if fn == "03_protein_cst_western_blot_2day.md" {
 					relMain = fn
 				}
 			}

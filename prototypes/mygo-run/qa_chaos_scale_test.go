@@ -28,7 +28,7 @@ func TestQA1_ChaosFS_CorruptTruncatedFilesNeverPanicOrLoseData(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Corrupt config.json + truncated workspace.json + unclosed YAML `.asterml` + valid `.asterml`.
+	// 1. Corrupt config.json + truncated workspace.json + unclosed YAML `.md` + valid `.md`.
 	if err := os.WriteFile(filepath.Join(sysDir, "config.json"), []byte("{not-valid-json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -36,10 +36,10 @@ func TestQA1_ChaosFS_CorruptTruncatedFilesNeverPanicOrLoseData(t *testing.T) {
 		t.Fatal(err)
 	}
 	brokenDoc := "---\ntitle: 损坏实验\n---\n\n```asterlab\nkind: param_table\nid: pt-broken\nschema: 1\nrows:\n  - [unclosed\n"
-	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "Broken.asterml"), []byte(brokenDoc), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "Broken.md"), []byte(brokenDoc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "Healthy.asterml"), []byte(fsmTestDocAlpha), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vaultRoot, "Proj", "Healthy.md"), []byte(fsmTestDocAlpha), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -51,15 +51,15 @@ func TestQA1_ChaosFS_CorruptTruncatedFilesNeverPanicOrLoseData(t *testing.T) {
 	}, 1280, 800)
 	assertBoundedFrame(t, st, "chaos-initial-frame")
 
-	// Opening the broken `.asterml` must show graceful source-repair fallback instead of crashing.
-	sh.OpenFileInPane(sh.ActivePaneID, "Proj/Broken.asterml", "损坏实验", shell.ModeEdit, false)
+	// Opening the broken `.md` must show graceful source-repair fallback instead of crashing.
+	sh.OpenFileInPane(sh.ActivePaneID, "Proj/Broken.md", "损坏实验", shell.ModeEdit, false)
 	assertBoundedFrame(t, st, "chaos-open-broken-doc")
 	if !st.HasText("切换到源码模式修复") && !st.HasText("待语法闭合") {
-		t.Fatalf("expected graceful parse-repair UI for broken .asterml, got: %q", st.Texts())
+		t.Fatalf("expected graceful parse-repair UI for broken .md, got: %q", st.Texts())
 	}
 
-	// Opening the healthy sibling `.asterml` right after must work cleanly.
-	sh.OpenFileInPane(sh.ActivePaneID, "Proj/Healthy.asterml", "正常实验", shell.ModeEdit, false)
+	// Opening the healthy sibling `.md` right after must work cleanly.
+	sh.OpenFileInPane(sh.ActivePaneID, "Proj/Healthy.md", "正常实验", shell.ModeEdit, false)
 	assertBoundedFrame(t, st, "chaos-open-healthy-doc")
 	if !st.HasText("Van-Lys 液体共培养涂板计数计划") {
 		t.Fatalf("expected healthy doc to render cleanly after opening broken doc")
@@ -116,7 +116,7 @@ func TestQA3_ScaleAndPerformanceGate_200FilesAndHeavyDoc(t *testing.T) {
 		} else {
 			doc = strings.Replace(fsmTestDocBeta, "Van-Lys 滤纸片扩散抑菌圈计划", fmt.Sprintf("滤纸片抑菌圈实验 #%03d", i), 1)
 		}
-		fpath := filepath.Join(folder, fmt.Sprintf("exp-%03d.asterml", i))
+		fpath := filepath.Join(folder, fmt.Sprintf("exp-%03d.md", i))
 		if err := os.WriteFile(fpath, []byte(doc), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -179,7 +179,7 @@ func TestQA3_ScaleAndPerformanceGate_200FilesAndHeavyDoc(t *testing.T) {
 		fmt.Fprintf(&sb, "```asterlab\nkind: timer\nid: tm-h-%d\nschema: 1\ntitle: 阶段 %d 孵育\nmode: countdown\nstatus: idle\nduration:\n  value: 30\n  unit: min\n```\n\n", s, s)
 		fmt.Fprintf(&sb, "```asterlab\nkind: checklist\nid: ck-h-%d\nschema: 1\ntitle: 阶段 %d 核对\nitems:\n  - id: c1\n    label: 核对标签编号\n    checked: false\n    blocking: false\n```\n\n", s, s)
 	}
-	heavyRel := "Project-00/Heavy24Modules.asterml"
+	heavyRel := "Project-00/Heavy24Modules.md"
 	if err := os.WriteFile(filepath.Join(vaultRoot, filepath.FromSlash(heavyRel)), []byte(sb.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}

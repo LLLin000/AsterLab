@@ -148,7 +148,7 @@ func buildSyntheticCanonicalPantryStore(now time.Time) (canonicalPantryStore, []
 			IACUCExpiresOn: now.AddDate(1, 0, 0).Format("2006-01-02"),
 			Vendor:         vendors[i%len(vendors)],
 			Status:         status,
-			ExperimentRef:  fmt.Sprintf("exp-%03d.asterml", (i%25)+1),
+			ExperimentRef:  fmt.Sprintf("exp-%03d.md", (i%25)+1),
 			HealthNotes:    "Routine SPF health check normal",
 			UpdatedAt:      now.Format("2006-01-02 15:04"),
 		})

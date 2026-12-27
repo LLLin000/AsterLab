@@ -528,7 +528,7 @@ func renderWorkspaceView(w *Workspace) {
 		w.save()
 		w.invalidate()
 	})
-	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyN, func() {
 		if w.Grid == nil {
 			w.Draft.Rows = append(w.Draft.Rows, DraftRow{})
 			w.invalidate()
@@ -561,21 +561,11 @@ func renderWorkspaceView(w *Workspace) {
 			ui.Spacer()
 			// Metadata Badges
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if w.View.Status != "" {
-					// TODO(mygo 1.0): .Background(tokens.NeutralBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				if statusLbl := runViewStatusLabel(w.View.Status); statusLbl != "" {
 					ui.Row().Style(s.Padding(3, 8), s.Radius(6), s.Background(tokens.NeutralBg)).Children(func() {
-						// TODO(mygo 1.0): .FontSize(t.Rem(0.79)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .TextColor(tokens.NeutralText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Text(w.View.Status).Style(s.FontSize(t.Rem(0.79)), s.TextColor(tokens.NeutralText), s.FontWeight(s.Bold)) // UX-P3: 11px → Rem.
+						ui.Text(statusLbl).Style(s.FontSize(t.Rem(0.79)), s.TextColor(tokens.NeutralText), s.FontWeight(s.Bold)) // UX-P3: 11px → Rem.
 					})
 				}
-				// TODO(mygo 1.0): .Background(tokens.NeutralBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(s.Padding(3, 8), s.Radius(6), s.Background(tokens.NeutralBg)).Children(func() {
-					// TODO(mygo 1.0): .FontSize(t.Rem(0.79)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(tokens.NeutralText) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Textf("rev %d", w.View.Revision).Style(s.FontSize(t.Rem(0.79)), s.TextColor(tokens.NeutralText), s.FontWeight(s.Bold)) // UX-P3: 11px → Rem.
-				})
 				// Save State Badge
 				renderStateBadge(w.State, tokens)
 			})
@@ -998,6 +988,29 @@ type notebookRow struct {
 	entry *notebook.Entry
 }
 
+func runViewStatusLabel(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return ""
+	case "draft":
+		return "草稿"
+	case "ready", "planned", "pending":
+		return "就绪"
+	case "in_progress", "running", "active":
+		return "进行中"
+	case "completed", "done":
+		return "已完成"
+	case "aborted", "failed":
+		return "已终止"
+	case "blocked":
+		return "已阻塞"
+	case "sealed":
+		return "已封存"
+	default:
+		return strings.TrimSpace(raw)
+	}
+}
+
 // notebookPanel renders the stored timeline with Onevra's List, following the
 // activity-feed pattern: day headings, a category icon per record, the action
 // first, its time right-aligned, and details folded behind one disclosure.
@@ -1011,7 +1024,7 @@ func notebookPanel(w *Workspace, t *ui.Theme) {
 		ui.Row().Style(s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
 			ui.Text("运行日志").Style(s.FontSize(t.Rem(1.43)), s.FontWeight(s.Bold), s.TextColor(t.Text)) // UX-P3: 20px → Rem.
 			ui.Text("只读 · 系统记录").Style(s.FontSize(t.Rem(0.79)), s.TextColor(t.TextMuted))             // UX-P3: 11px → Rem.
-			ui.Textf("Design rev %d · %d 条记录", w.Notebook.DesignRevision, len(entries)).
+			ui.Textf("方案第 %d 版 · %d 条记录", w.Notebook.DesignRevision, len(entries)).
 				Style(s.FontSize(t.Rem(0.86)), s.TextColor(t.TextMuted)) // UX-P3: 12px → Rem.
 		})
 		if len(entries) == 0 {

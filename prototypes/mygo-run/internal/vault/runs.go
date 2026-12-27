@@ -28,7 +28,7 @@ func sanitizeRunID(runID string) (string, error) {
 }
 
 // SaveRun atomically persists an isolated ScientificRun JSON file under `.asterlab/runs/<runID>.json`.
-// It never writes back to the source Design `.asterml` file.
+// It never writes back to the source Design `.md` file.
 func (v *Vault) SaveRun(run *asterdoc.ScientificRun) error {
 	if v == nil || v.Root == "" {
 		return fmt.Errorf("Vault 未初始化")

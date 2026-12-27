@@ -278,8 +278,8 @@ func TestSyncConflictResolutionAndZipBackupRestore(t *testing.T) {
 		SettingsView:      SettingsState{Category: "sync"},
 		SyncConflicts: []SyncConflictItem{
 			{
-				RelPath:      "肿瘤耐药/wb_blot.asterml",
-				ConflictPath: "肿瘤耐药/wb_blot.sync-conflict-ipad-20261126-001200.asterml",
+				RelPath:      "肿瘤耐药/wb_blot.md",
+				ConflictPath: "肿瘤耐药/wb_blot.sync-conflict-ipad-20261126-001200.md",
 				DetectedAt:   "2026-11-26 00:12",
 			},
 		},
@@ -319,7 +319,7 @@ func TestSyncConflictResolutionAndZipBackupRestore(t *testing.T) {
 		resolved[2].choice != "both" {
 		t.Fatalf("unexpected conflict resolutions: %+v", resolved)
 	}
-	if resolved[0].rel != "肿瘤耐药/wb_blot.asterml" || resolved[0].conflict != "肿瘤耐药/wb_blot.sync-conflict-ipad-20261126-001200.asterml" {
+	if resolved[0].rel != "肿瘤耐药/wb_blot.md" || resolved[0].conflict != "肿瘤耐药/wb_blot.sync-conflict-ipad-20261126-001200.md" {
 		t.Fatalf("unexpected conflict paths: %+v", resolved[0])
 	}
 
@@ -385,7 +385,7 @@ func TestMobileDrawerSyncIndicatorLightAndDark390x844(t *testing.T) {
 			}
 
 			// When conflicts exist, indicator switches to calm neutral copy and tapping opens SyncConflictModal.
-			s.SyncConflicts = []SyncConflictItem{{RelPath: "a.asterml", ConflictPath: "a.sync-conflict-m-1.asterml"}}
+			s.SyncConflicts = []SyncConflictItem{{RelPath: "a.md", ConflictPath: "a.sync-conflict-m-1.md"}}
 			s.Invalidate()
 			tt.Frame()
 			if !tt.HasText("待处理 1") {

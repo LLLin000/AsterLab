@@ -22,7 +22,7 @@ func TestCompileAsterDocProjectsGroupsAssaysAndSteps(t *testing.T) {
 		t.Fatalf("designs: %v %v", designs, err)
 	}
 	designID := designs[0].DesignID
-	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.asterml")
+	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestCompileAsterDocPreservesSDKModules(t *testing.T) {
 	if err != nil || len(designs) == 0 {
 		t.Fatalf("designs: %v %v", designs, err)
 	}
-	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.asterml")
+	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.md")
 	if err != nil {
 		t.Fatal(err)
 	}

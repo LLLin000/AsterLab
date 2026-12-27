@@ -133,7 +133,7 @@ func TestNousBridgeWorkspaceURIRouterAndDomainHelpers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(a.vault.AssetsDir(), photoID+".jpg"), []byte("stub"), 0o644); err != nil {
 		t.Fatalf("write stub jpg: %v", err)
 	}
-	changed, err := a.nousLinkGalleryPhotoToDoc(photoID, "wb_exp.asterml")
+	changed, err := a.nousLinkGalleryPhotoToDoc(photoID, "wb_exp.md")
 	if err != nil || !changed {
 		t.Fatalf("nousLinkGalleryPhotoToDoc: changed=%v err=%v", changed, err)
 	}
@@ -183,7 +183,7 @@ func TestNousBridgeWorkspaceURIRouterAndDomainHelpers(t *testing.T) {
 	if a.labGallery == nil || a.labGallery.selectedID != photoID {
 		t.Fatalf("expected gallery selectedID=%q, got %+v", photoID, a.labGallery)
 	}
-	if err := a.shell.HandleWorkspaceURI("vault://../escape.asterml"); err == nil {
+	if err := a.shell.HandleWorkspaceURI("vault://../escape.md"); err == nil {
 		t.Fatal("expected path-traversal vault URI to be rejected")
 	}
 

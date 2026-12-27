@@ -35,7 +35,7 @@ func TestSciGraphDirectionA5DisciplineProtocolSuite(t *testing.T) {
 
 	suite := []expectSpec{
 		{
-			file:              "01_huvec_angiogenesis.asterml",
+			file:              "01_huvec_angiogenesis.md",
 			discipline:        "Cell Biology / HUVEC 3D Hydrogel",
 			wantSampleWells:   9,
 			wantBlankWells:    3,
@@ -49,7 +49,7 @@ func TestSciGraphDirectionA5DisciplineProtocolSuite(t *testing.T) {
 			wantAnchorID:      "t0",
 		},
 		{
-			file:                "02_rt_qpcr_ddct.asterml",
+			file:                "02_rt_qpcr_ddct.md",
 			discipline:          "Molecular Biology / RT-qPCR ΔΔCt",
 			wantSampleWells:     18,
 			wantBlankWells:      2,
@@ -63,7 +63,7 @@ func TestSciGraphDirectionA5DisciplineProtocolSuite(t *testing.T) {
 			wantMultiLineSubstr: "65°C 水浴变性 5 min；随后冰上静置 2 min",
 		},
 		{
-			file:                "03_western_blot_phospho.asterml",
+			file:                "03_western_blot_phospho.md",
 			discipline:          "Protein Biochemistry / Western Blot",
 			wantSampleWells:     0,
 			wantBlankWells:      0,
@@ -73,7 +73,7 @@ func TestSciGraphDirectionA5DisciplineProtocolSuite(t *testing.T) {
 			wantMultiLineSubstr: "冰上裂解 30 min；随后 4°C 12000 rpm 离心 15 min 取上清",
 		},
 		{
-			file:              "04_cck8_ic50_drug_screen.asterml",
+			file:              "04_cck8_ic50_drug_screen.md",
 			discipline:        "Pharmacology / CCK-8 IC50 Screen",
 			wantSampleWells:   21,
 			wantBlankWells:    3,
@@ -87,7 +87,7 @@ func TestSciGraphDirectionA5DisciplineProtocolSuite(t *testing.T) {
 			wantAnchorID:      "t0",
 		},
 		{
-			file:                "05_if_confocal_dual_stain.asterml",
+			file:                "05_if_confocal_dual_stain.md",
 			discipline:          "Cell Imaging / Dual-Stain Confocal IF",
 			wantSampleWells:     8,
 			wantBlankWells:      2,
@@ -282,8 +282,8 @@ func TestSciGraphDirectionAVisualEvidence(t *testing.T) {
 	outDir := filepath.Join("..", "..", "docs", "sdk", "evidence", "v2-visual-catalog")
 	_ = os.MkdirAll(outDir, 0o755)
 
-	// Load our real 01_huvec_angiogenesis.asterml protocol directly so the screenshot reflects an actual protocol!
-	raw, err := os.ReadFile(filepath.Join("testdata", "protocols", "01_huvec_angiogenesis.asterml"))
+	// Load our real 01_huvec_angiogenesis.md protocol directly so the screenshot reflects an actual protocol!
+	raw, err := os.ReadFile(filepath.Join("testdata", "protocols", "01_huvec_angiogenesis.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ schedule_window: "t0 + 6 h 明场采图"
 ` + "```" + `
 `
 	_ = liveSrc
-	relPath := filepath.Join("notes", "2026", "11", "direction-a-chain.asterml")
+	relPath := filepath.Join("notes", "2026", "11", "direction-a-chain.md")
 	fullPath := filepath.Join(vRoot, relPath)
 	_ = os.MkdirAll(filepath.Dir(fullPath), 0o755)
 	if err := os.WriteFile(fullPath, []byte(focusSrc), 0o644); err != nil {
@@ -426,7 +426,7 @@ schedule_window: "t0 + 6 h 明场采图"
 // 8) Persist to disk, close completely, reopen fresh from disk (simulated app restart), and verify 100% lossless state!
 func TestV020RealHUVECClosedLoopExperimentGate(t *testing.T) {
 	vRoot := t.TempDir()
-	relPath := filepath.Join("notes", "2026", "11", "huvec-v020-closed-loop.asterml")
+	relPath := filepath.Join("notes", "2026", "11", "huvec-v020-closed-loop.md")
 	fullPath := filepath.Join(vRoot, relPath)
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
 		t.Fatal(err)

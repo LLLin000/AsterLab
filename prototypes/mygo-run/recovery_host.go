@@ -254,7 +254,7 @@ func (a *app) restoreVaultTrashSafely(trashName string) {
 		return
 	}
 	a.refreshVaultTreeAndCalendar()
-	if strings.HasSuffix(strings.ToLower(restoredRel), ".asterml") {
+	if vault.IsNoteFileName(restoredRel) {
 		a.openVaultFileInActivePane(restoredRel, "")
 	}
 }

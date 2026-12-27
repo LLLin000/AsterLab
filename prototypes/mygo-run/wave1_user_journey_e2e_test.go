@@ -554,7 +554,7 @@ func TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E(t *testing.T) {
 		"plate_ref: " + plate1ID, "source_mode: bound",
 	} {
 		if !strings.Contains(ldReload.Source, want) {
-			t.Fatalf("reloaded .asterml missing %q:\n%s", want, ldReload.Source)
+			t.Fatalf("reloaded .md missing %q:\n%s", want, ldReload.Source)
 		}
 	}
 	for _, d := range asterdoc.DiagnoseDocument(ldReload.Parsed, nil) {

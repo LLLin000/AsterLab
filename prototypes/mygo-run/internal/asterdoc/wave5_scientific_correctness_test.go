@@ -35,7 +35,7 @@ func TestWave5PreflightBlocks_DAGCycleVolumeConservationAndDanglingRefs(t *testi
 		dag.Nodes[i].TransferRef = ""
 	}
 	srcCycle := buildWave5TestAsterML(t, dag.ToBlockMap("subflow-cycle"))
-	if _, err := StartScientificRun("w5_cycle.asterml", srcCycle, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "环路") {
+	if _, err := StartScientificRun("w5_cycle.md", srcCycle, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "环路") {
 		t.Fatalf("expected DAG cycle hard-block error, got %v", err)
 	}
 
@@ -44,7 +44,7 @@ func TestWave5PreflightBlocks_DAGCycleVolumeConservationAndDanglingRefs(t *testi
 	aliq.SourceRef = ""
 	aliq.Rows[0].AliquotVolUL = 110 // 3*110 + 15 = 345 > 300 uL stock
 	srcOverflow := buildWave5TestAsterML(t, aliq.ToBlockMap("table-overflow"))
-	if _, err := StartScientificRun("w5_overflow.asterml", srcOverflow, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "体积守恒硬阻断") {
+	if _, err := StartScientificRun("w5_overflow.md", srcOverflow, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "体积守恒硬阻断") {
 		t.Fatalf("expected aliquot volume conservation hard-block error, got %v", err)
 	}
 
@@ -52,7 +52,7 @@ func TestWave5PreflightBlocks_DAGCycleVolumeConservationAndDanglingRefs(t *testi
 	dangling := coreasterdoc.DefaultAliquotTransferModel()
 	dangling.SourceRef = "nonexistent-module-id"
 	srcDangle := buildWave5TestAsterML(t, dangling.ToBlockMap("table-dangle"))
-	if _, err := StartScientificRun("w5_dangle.asterml", srcDangle, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "不存在的上游模块") {
+	if _, err := StartScientificRun("w5_dangle.md", srcDangle, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "不存在的上游模块") {
 		t.Fatalf("expected dangling source_ref error, got %v", err)
 	}
 }
@@ -61,7 +61,7 @@ func TestWave5NegativeCompletionGatesAndGuards(t *testing.T) {
 	blocks := ExampleWave5LinkedWorkflowBlocks("s1")
 	src := buildWave5TestAsterML(t, blocks...)
 	t0 := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("w5_gates.asterml", src, 1, t0)
+	run, err := StartScientificRun("w5_gates.md", src, 1, t0)
 	if err != nil {
 		t.Fatalf("StartScientificRun: %v", err)
 	}

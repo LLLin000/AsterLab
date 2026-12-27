@@ -155,7 +155,7 @@ func (s *openAIScriptedServer) serveHTTP(w http.ResponseWriter, r *http.Request)
 			{
 				"name": "edit",
 				"args": map[string]any{
-					"uri":             "vault://exp-if.asterml",
+					"uri":             "vault://exp-if.md",
 					"expected_hash":   docHash,
 					"idempotency_key": "rc1-edit-1",
 					"ops": []map[string]any{
@@ -189,7 +189,7 @@ func waitWorkbenchCond(t *testing.T, desc string, cond func() bool) {
 
 func TestRC1WorkbenchClosedLoop(t *testing.T) {
 	vault := t.TempDir()
-	docPath := filepath.Join(vault, "exp-if.asterml")
+	docPath := filepath.Join(vault, "exp-if.md")
 	if err := os.WriteFile(docPath, []byte(rc1DocSource), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestRC1WorkbenchClosedLoop(t *testing.T) {
 		t.Fatalf("OnMutateScene triggered an LLM call")
 	}
 
-	// Human approves pending astercmd edit -> OnCommitted updates disk .asterml.
+	// Human approves pending astercmd edit -> OnCommitted updates disk .md.
 	ctrl.Approve(interruptID, true)
 	ctrl.Wait()
 

@@ -437,7 +437,7 @@ func TestWave3_HistologyIF_LLMOffE2E(t *testing.T) {
 		if err := os.MkdirAll(dumpDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		_ = os.WriteFile(filepath.Join(dumpDir, "w3_histology_design.asterml"), []byte(ldReopen.Source), 0o644)
+		_ = os.WriteFile(filepath.Join(dumpDir, "w3_histology_design.md"), []byte(ldReopen.Source), 0o644)
 		_ = os.WriteFile(filepath.Join(dumpDir, "w3_histology_run.json"), runJSONBytes, 0o644)
 		blobReport, _ := json.MarshalIndent(map[string]any{
 			"blob_rel_path":        imgSlotPath,

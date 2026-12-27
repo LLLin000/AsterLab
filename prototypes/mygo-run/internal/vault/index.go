@@ -28,7 +28,7 @@ type indexCacheFile struct {
 	Docs          map[string]IndexedDoc `json:"docs"`
 }
 
-// IndexedDoc holds cached Obsidian-MetadataCache-equivalent metadata for one `.md`/`.asterml` note.
+// IndexedDoc holds cached Obsidian-MetadataCache-equivalent metadata for one `.md` note.
 type IndexedDoc struct {
 	RelPath       string               `json:"relPath"`
 	Title         string               `json:"title"`
@@ -98,7 +98,7 @@ type IndexedStepSummary struct {
 	DayInherited    bool   `json:"dayInherited,omitempty"`
 }
 
-// DocRef is a lightweight back-reference from Pantry/Vivarium or Unscheduled agenda to an `.asterml` file.
+// DocRef is a lightweight back-reference from Pantry/Vivarium or Unscheduled agenda to a `.md` file.
 type DocRef struct {
 	RelPath string `json:"relPath"`
 	Title   string `json:"title"`
@@ -149,7 +149,7 @@ type TodayAgendaProjection struct {
 	Unscheduled       []DocRef      `json:"unscheduled,omitempty"`
 }
 
-// VaultTimerEntry represents a running/paused timer inside any `.asterml` file in the Vault.
+// VaultTimerEntry represents a running/paused timer inside any `.md` file in the Vault.
 type VaultTimerEntry struct {
 	RelPath     string `json:"relPath"`
 	DocTitle    string `json:"docTitle"`
@@ -397,7 +397,7 @@ func (idx *VaultIndex) FlushCache() error {
 	return nil
 }
 
-// Refresh incrementally re-indexes only `.asterml` files whose ModTime or Size changed.
+// Refresh incrementally re-indexes only `.md` files whose ModTime or Size changed.
 func (idx *VaultIndex) Refresh() error {
 	if idx == nil || idx.vault == nil {
 		return nil
@@ -1721,7 +1721,7 @@ func betterSearchHit(a, b scoredSearchHit) bool {
 }
 
 // SearchFullText performs lock-free RCU inverted n-gram search over titles, tags, reagents,
-// folders, every line of non-template `.asterml` files, and persisted `.asterlab/runs/` records,
+// folders, every line of non-template `.md` files, and persisted `.asterlab/runs/` records,
 // with scientific symbol/separator folding, multi-term AND matching, and field-weighted ranking.
 func (idx *VaultIndex) SearchFullText(query string, limit int) []SearchHit {
 	qTrim := strings.TrimSpace(query)
@@ -2372,7 +2372,7 @@ func (idx *VaultIndex) RelationsFor(relPath, objectID, subTarget string) []Index
 	return out
 }
 
-// ActiveTimers aggregates running/paused timers across all Vault `.asterml` files.
+// ActiveTimers aggregates running/paused timers across all Vault `.md` files.
 func (idx *VaultIndex) ActiveTimers() []VaultTimerEntry {
 	if idx == nil {
 		return nil

@@ -284,7 +284,7 @@ func sealFilePathForExp(sealsDir, expRel string) string {
 	return filepath.Join(sealsDir, hex.EncodeToString(sum[:16])+".seal.json")
 }
 
-// SealExperiment hashes the canonical `.asterml` document and all referenced assets,
+// SealExperiment hashes the canonical `.md` document and all referenced assets,
 // signs the payload with an Ed25519 key under `.asterlab/keys/`, writes the seal to
 // `.asterlab/seals/`, and appends an immutable event to `.asterlab/audit_log.jsonl`.
 func (v *Vault) SealExperiment(expRelPath string, opts SealOptions) (*ExperimentSealRecord, error) {
@@ -407,7 +407,7 @@ func (v *Vault) SealExperiment(expRelPath string, opts SealOptions) (*Experiment
 }
 
 // VerifyExperimentSeal verifies the stored Ed25519 seal for expRelPath against the live
-// `.asterml` file, referenced assets, and key stored under `.asterlab/keys/`.
+// `.md` file, referenced assets, and key stored under `.asterlab/keys/`.
 func (v *Vault) VerifyExperimentSeal(expRelPath string) (*SealVerificationResult, error) {
 	if v == nil || strings.TrimSpace(v.Root) == "" {
 		return nil, errors.New("vault: uninitialized vault")
@@ -459,7 +459,7 @@ func (v *Vault) VerifyExperimentSealRecord(rec *ExperimentSealRecord) (*SealVeri
 		return res, errors.New(res.Reason)
 	}
 
-	// 2. Verify canonical .asterml digest.
+	// 2. Verify canonical .md digest.
 	rawExp, err := os.ReadFile(v.AbsPath(rec.Payload.ExperimentRelPath))
 	if err != nil {
 		res.Reason = "missing experiment file"

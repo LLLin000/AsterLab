@@ -102,11 +102,11 @@ func TestEcosystemOnboardingFeedbackAndCrashBanner(t *testing.T) {
 	sh.FeedbackOpen = false
 	sh.Invalidate()
 
-	// Verify external .asterml file opening jumps right to the clicked file.
+	// Verify external .md file opening jumps right to the clicked file.
 	extAbs := v.AbsPath("示范实验项目")
-	matches, _ := filepath.Glob(filepath.Join(extAbs, "*.asterml"))
+	matches, _ := filepath.Glob(filepath.Join(extAbs, "*.md"))
 	if len(matches) == 0 {
-		t.Fatalf("expected seeded .asterml file in %s", extAbs)
+		t.Fatalf("expected seeded .md file in %s", extAbs)
 	}
 	if gotArg := astermlFileArg([]string{"mygo-run.exe", matches[0]}); gotArg != matches[0] {
 		t.Fatalf("astermlFileArg = %q, want %q", gotArg, matches[0])

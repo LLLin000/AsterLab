@@ -301,8 +301,8 @@ func TestDesktopStatusBarPreviewAssetMetadataAndWideCSVScrollCue(t *testing.T) {
 	if !IsPreviewableAssetPath("ExoGel/data/od450.csv") || !IsPreviewableAssetPath("ExoGel/data/report.pdf") {
 		t.Fatalf("expected .csv and .pdf to be previewable asset paths")
 	}
-	if IsPreviewableAssetPath("ExoGel/day1.md") || IsPreviewableAssetPath("ExoGel/day1.asterml") || IsPreviewableAssetPath("") {
-		t.Fatalf("expected .md, .asterml, and empty path NOT previewable asset paths")
+	if IsPreviewableAssetPath("ExoGel/day1.md") || IsPreviewableAssetPath("") {
+		t.Fatalf("expected .md and empty path NOT previewable asset paths")
 	}
 
 	dir := t.TempDir()
@@ -387,10 +387,10 @@ func TestFooterCounterExcludesTemplatesAndNonNoteAssets(t *testing.T) {
 	sh := &Shell{
 		VaultTree: &vault.TreeNode{RelPath: "", IsDir: true},
 		VaultFiles: []vault.FileEntry{
-			{RelPath: "templates/CCK8.asterml", IsTemplate: true, FileKind: vault.FileKindNote},
-			{RelPath: "templates/WB.asterml", IsTemplate: true, FileKind: vault.FileKindNote},
-			{RelPath: "templates/ELISA.asterml", IsTemplate: true, FileKind: vault.FileKindNote},
-			{RelPath: "templates/IF.asterml", IsTemplate: true, FileKind: vault.FileKindNote},
+			{RelPath: "templates/CCK8.md", IsTemplate: true, FileKind: vault.FileKindNote},
+			{RelPath: "templates/WB.md", IsTemplate: true, FileKind: vault.FileKindNote},
+			{RelPath: "templates/ELISA.md", IsTemplate: true, FileKind: vault.FileKindNote},
+			{RelPath: "templates/IF.md", IsTemplate: true, FileKind: vault.FileKindNote},
 			{RelPath: "ExoGel/data/od.csv", IsAsset: true, FileKind: vault.FileKindData},
 			{RelPath: "ExoGel/data/Fig1/fig.png", IsAsset: true, FileKind: vault.FileKindImage},
 		},
@@ -413,7 +413,7 @@ func TestFooterCounterExcludesTemplatesAndNonNoteAssets(t *testing.T) {
 
 	sh.VaultFiles = append(sh.VaultFiles,
 		vault.FileEntry{RelPath: "ExoGel/day1.md", FileKind: vault.FileKindNote},
-		vault.FileEntry{RelPath: "ExoGel/day2.asterml", FileKind: vault.FileKindNote},
+		vault.FileEntry{RelPath: "ExoGel/day2.md", FileKind: vault.FileKindNote},
 	)
 	sh.Invalidate()
 	tt.Frame()
@@ -480,16 +480,24 @@ func TestCSV50RowReadOnlyPreviewAndHeavyFileMetadataCard(t *testing.T) {
 	}, 960, 680, ui.TesterOptions{})
 	tt.Frame()
 
-	for _, want := range []string{"plate_120rows.csv", "120 行 × 3 列", "仅展示前 50 行 · 共 120 行（只读预览）", "用系统软件打开", "发给 AsterNous 分析"} {
+	for _, want := range []string{"plate_120rows.csv", "120 行 × 3 列", "仅展示前 50 行 · 共 120 行（只读预览）", "用系统软件打开"} {
 		if !tt.HasText(want) {
 			t.Fatalf("CSV preview missing %q; texts=%v", want, tt.Texts())
 		}
+	}
+	if tt.HasText("发给 AsterNous 分析") {
+		t.Fatalf("expected '发给 AsterNous 分析' tucked into right-click context menu, not shown prominently on CSV header")
 	}
 	if tt.HasText("W051") {
 		t.Fatalf("expected row 51 (W051) NOT rendered in 50-row capped preview")
 	}
 
 	tt.Click("用系统软件打开")
+	tt.RightClickAt(ui.Point{X: 240, Y: 200})
+	tt.Frame()
+	if !tt.HasText("发给 AsterNous 分析") {
+		t.Fatalf("expected '发给 AsterNous 分析' in CSV right-click context menu; texts=%v", tt.Texts())
+	}
 	tt.Click("发给 AsterNous 分析")
 	tt.Frame()
 	if openedSys != "ExoGel-DM/data/plate_120rows.csv" {
@@ -499,14 +507,14 @@ func TestCSV50RowReadOnlyPreviewAndHeavyFileMetadataCard(t *testing.T) {
 		t.Fatalf("expected OnSendFileToNous called with relPath, got %q", sentNous)
 	}
 
-	// Verify built-in SendFileToNous attaches @vault://file/<rel> and opens AsterNous drawer.
+	// Verify built-in SendFileToNous attaches canonical vault:// reference and opens AsterNous drawer.
 	sh.OnSendFileToNous = nil
 	sh.SendFileToNous("ExoGel-DM/data/plate_120rows.csv")
 	if !sh.RightOpen || sh.RightTab != 3 {
 		t.Fatalf("expected SendFileToNous to open right AsterNous drawer (RightOpen=true, RightTab=3), got open=%v tab=%d", sh.RightOpen, sh.RightTab)
 	}
-	if draft := sh.ActiveNousStore().Input.Peek(); !strings.Contains(draft, "@vault://file/ExoGel-DM/data/plate_120rows.csv") {
-		t.Fatalf("expected @vault://file/ token in Nous composer draft, got %q", draft)
+	if draft := sh.ActiveNousStore().Input.Peek(); !strings.Contains(draft, "ExoGel-DM/data/plate_120rows.csv") && len(sh.ActiveNousStore().DraftRefTokens.Peek()) == 0 {
+		t.Fatalf("expected canonical vault reference in Nous composer draft/tokens, got draft=%q tokens=%+v", draft, sh.ActiveNousStore().DraftRefTokens.Peek())
 	}
 
 	// 2. Heavy-File Metadata Card for `.pdf` with backlinks.
@@ -528,10 +536,13 @@ func TestCSV50RowReadOnlyPreviewAndHeavyFileMetadataCard(t *testing.T) {
 		})
 	}, 960, 680, ui.TesterOptions{})
 	ttPDF.Frame()
-	for _, want := range []string{"supplement.pdf", "文件信息卡 · PDF", "反向引用 (1)", "实验总结", "用系统软件打开", "发给 AsterNous 分析"} {
+	for _, want := range []string{"supplement.pdf", "文件信息卡 · PDF", "反向引用 (1)", "实验总结", "用系统软件打开"} {
 		if !ttPDF.HasText(want) {
 			t.Fatalf("PDF metadata card missing %q; texts=%v", want, ttPDF.Texts())
 		}
+	}
+	if ttPDF.HasText("发给 AsterNous 分析") {
+		t.Fatalf("expected '发给 AsterNous 分析' tucked into right-click context menu on PDF preview too")
 	}
 }
 

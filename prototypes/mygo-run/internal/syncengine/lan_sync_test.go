@@ -456,7 +456,7 @@ func TestLANZeroPrivateKeyLeakage(t *testing.T) {
 	desktopDir := t.TempDir()
 	writeFile(t, desktopDir, ".asterlab/keys/default.key.json", `{"privateKey":"TOP-SECRET-ED25519"}`)
 	writeFile(t, desktopDir, ".asterlab/sync_config.json", `{"password":"SECRET-WEBDAV-PASSWORD"}`)
-	writeFile(t, desktopDir, "notes.asterml", `{"title":"safe"}`)
+	writeFile(t, desktopDir, "notes.md", `{"title":"safe"}`)
 
 	host, _ := startTestLANHost(t, desktopDir, nil)
 	ticket, err := host.GeneratePairingTicket(2 * time.Minute)
@@ -503,8 +503,8 @@ func TestLANZeroPrivateKeyLeakage(t *testing.T) {
 			t.Fatalf("SECURITY VIOLATION: live manifest leaked private path %q", p)
 		}
 	}
-	if _, ok := manifest.Entries["notes.asterml"]; !ok {
-		t.Fatalf("expected live manifest to include notes.asterml")
+	if _, ok := manifest.Entries["notes.md"]; !ok {
+		t.Fatalf("expected live manifest to include notes.md")
 	}
 }
 
@@ -514,7 +514,7 @@ func TestLANBidirectionalTwoVaultSync(t *testing.T) {
 	mobileDir := t.TempDir()
 
 	// Seed Desktop vault with experiment, pantry reagent A, and run record.
-	writeFile(t, desktopDir, "exp.asterml", `{"id":"exp-1","title":"Western Blot v1"}`)
+	writeFile(t, desktopDir, "exp.md", `{"id":"exp-1","title":"Western Blot v1"}`)
 	writeFile(t, desktopDir, PantryLedgerRelPath, strings.Join([]string{
 		`{"type":"schema","version":1}`,
 		`{"type":"tx","tx_id":"tx-a","reagent":"PBS","delta":500,"timestamp":"2026-12-24T01:00:00Z"}`,
@@ -551,7 +551,7 @@ func TestLANBidirectionalTwoVaultSync(t *testing.T) {
 	if len(rep1.DownloadedOriginals) < 3 {
 		t.Fatalf("expected at least 3 downloaded files on initial sync, got %+v", rep1.DownloadedOriginals)
 	}
-	for _, rel := range []string{"exp.asterml", PantryLedgerRelPath, ".asterlab/runs/run1.json"} {
+	for _, rel := range []string{"exp.md", PantryLedgerRelPath, ".asterlab/runs/run1.json"} {
 		deskBytes, _ := os.ReadFile(filepath.Join(desktopDir, filepath.FromSlash(rel)))
 		mobBytes, err := os.ReadFile(filepath.Join(mobileDir, filepath.FromSlash(rel)))
 		if err != nil {
@@ -563,14 +563,14 @@ func TestLANBidirectionalTwoVaultSync(t *testing.T) {
 	}
 
 	// Step 2: Concurrent offline edits on BOTH Desktop and Mobile!
-	writeFile(t, desktopDir, "exp.asterml", `{"id":"exp-1","title":"Western Blot v2 DESKTOP"}`)
+	writeFile(t, desktopDir, "exp.md", `{"id":"exp-1","title":"Western Blot v2 DESKTOP"}`)
 	writeFile(t, desktopDir, PantryLedgerRelPath, strings.Join([]string{
 		`{"type":"schema","version":1}`,
 		`{"type":"tx","tx_id":"tx-a","reagent":"PBS","delta":500,"timestamp":"2026-12-24T01:00:00Z"}`,
 		`{"type":"tx","tx_id":"tx-b","reagent":"TBST","delta":250,"timestamp":"2026-12-24T02:00:00Z"}`,
 	}, "\n")+"\n")
 
-	writeFile(t, mobileDir, "exp.asterml", `{"id":"exp-1","title":"Western Blot v2 MOBILE"}`)
+	writeFile(t, mobileDir, "exp.md", `{"id":"exp-1","title":"Western Blot v2 MOBILE"}`)
 	writeFile(t, mobileDir, PantryLedgerRelPath, strings.Join([]string{
 		`{"type":"schema","version":1}`,
 		`{"type":"tx","tx_id":"tx-a","reagent":"PBS","delta":500,"timestamp":"2026-12-24T01:00:00Z"}`,
@@ -585,8 +585,8 @@ func TestLANBidirectionalTwoVaultSync(t *testing.T) {
 	if !rep2.MergedPantry {
 		t.Fatalf("expected MergedPantry=true, got report: %+v", rep2)
 	}
-	if len(rep2.Conflicts) != 1 || rep2.Conflicts[0].RelPath != "exp.asterml" {
-		t.Fatalf("expected 1 conflict for exp.asterml, got %+v", rep2.Conflicts)
+	if len(rep2.Conflicts) != 1 || rep2.Conflicts[0].RelPath != "exp.md" {
+		t.Fatalf("expected 1 conflict for exp.md, got %+v", rep2.Conflicts)
 	}
 	if mutated.Load() == 0 {
 		t.Fatalf("expected Desktop OnVaultMutated callback to be invoked")
@@ -610,9 +610,9 @@ func TestLANBidirectionalTwoVaultSync(t *testing.T) {
 	}
 
 	// Verify Mobile preserved its own edit AND kept Desktop's edit in .sync-conflict copy.
-	mobExp, _ := os.ReadFile(filepath.Join(mobileDir, "exp.asterml"))
+	mobExp, _ := os.ReadFile(filepath.Join(mobileDir, "exp.md"))
 	if !strings.Contains(string(mobExp), "v2 MOBILE") {
-		t.Fatalf("mobile exp.asterml lost local edit: %s", string(mobExp))
+		t.Fatalf("mobile exp.md lost local edit: %s", string(mobExp))
 	}
 	conflictPath := filepath.Join(mobileDir, filepath.FromSlash(rep2.Conflicts[0].ConflictCopyPath))
 	conflictData, err := os.ReadFile(conflictPath)
@@ -622,9 +622,9 @@ func TestLANBidirectionalTwoVaultSync(t *testing.T) {
 	if !strings.Contains(string(conflictData), "v2 DESKTOP") {
 		t.Fatalf("conflict copy missing desktop content: %s", string(conflictData))
 	}
-	deskExp, _ := os.ReadFile(filepath.Join(desktopDir, "exp.asterml"))
+	deskExp, _ := os.ReadFile(filepath.Join(desktopDir, "exp.md"))
 	if !strings.Contains(string(deskExp), "v2 DESKTOP") {
-		t.Fatalf("desktop exp.asterml unexpectedly overwritten: %s", string(deskExp))
+		t.Fatalf("desktop exp.md unexpectedly overwritten: %s", string(deskExp))
 	}
 }
 
@@ -695,7 +695,7 @@ func TestLANSignedManifestTwoVaultRoundTrip(t *testing.T) {
 		t.Fatalf("GenerateKey mobile: %v", err)
 	}
 
-	writeFile(t, desktopDir, "exp-signed.asterml", "# Signed Exp v1\n")
+	writeFile(t, desktopDir, "exp-signed.md", "# Signed Exp v1\n")
 
 	host, err := NewLANHostServer(LANHostOptions{
 		VaultRoot:     desktopDir,
@@ -748,7 +748,7 @@ func TestLANSignedManifestTwoVaultRoundTrip(t *testing.T) {
 	}
 
 	// Round 2: Mobile edits -> pushes signed manifest with mobile-client-01
-	writeFile(t, mobileDir, "mobile-note.asterml", "# Mobile bench note\n")
+	writeFile(t, mobileDir, "mobile-note.md", "# Mobile bench note\n")
 	rep2, err := eng.Sync(ctx)
 	if err != nil {
 		t.Fatalf("Sync round 2 (mobile signed push) failed: %v", err)
@@ -758,7 +758,7 @@ func TestLANSignedManifestTwoVaultRoundTrip(t *testing.T) {
 	}
 
 	// Round 3: Desktop edits -> host re-signs manifest -> Mobile pulls cleanly
-	writeFile(t, desktopDir, "desktop-v2.asterml", "# Desktop v2\n")
+	writeFile(t, desktopDir, "desktop-v2.md", "# Desktop v2\n")
 	rep3, err := eng.Sync(ctx)
 	if err != nil {
 		t.Fatalf("Sync round 3 (host re-signed -> mobile) failed: %v", err)
@@ -766,8 +766,8 @@ func TestLANSignedManifestTwoVaultRoundTrip(t *testing.T) {
 	if len(rep3.TamperAlerts) != 0 {
 		t.Fatalf("unexpected tamper alerts on round 3: %+v", rep3.TamperAlerts)
 	}
-	if _, err := os.Stat(filepath.Join(mobileDir, "desktop-v2.asterml")); err != nil {
-		t.Fatalf("expected desktop-v2.asterml synced to mobile: %v", err)
+	if _, err := os.Stat(filepath.Join(mobileDir, "desktop-v2.md")); err != nil {
+		t.Fatalf("expected desktop-v2.md synced to mobile: %v", err)
 	}
 
 	// Tamper check: corrupt manifest signature on disk -> Mobile MUST reject!
@@ -866,7 +866,7 @@ func TestLANAdapterRankingCampus17217WiFiBeatsVirtualBoxAndDocker(t *testing.T) 
 func TestLANHostRevokePeerKeepsPairingTicketAlive(t *testing.T) {
 	ctx := context.Background()
 	hostRoot := t.TempDir()
-	writeFile(t, hostRoot, "exp.asterml", "# Host\n")
+	writeFile(t, hostRoot, "exp.md", "# Host\n")
 
 	srv, err := NewLANHostServer(LANHostOptions{
 		VaultRoot:  hostRoot,
@@ -928,7 +928,7 @@ func TestEmptyVaultFirstSyncNoConfigConflict(t *testing.T) {
 	mobileRoot := t.TempDir()
 
 	writeFile(t, hostRoot, ".asterlab/config.json", `{"name":"Desktop Lab"}`)
-	writeFile(t, hostRoot, "exp-01.asterml", "# Experiment 01\n")
+	writeFile(t, hostRoot, "exp-01.md", "# Experiment 01\n")
 	writeFile(t, mobileRoot, ".asterlab/config.json", `{"name":"Fresh Mobile"}`)
 
 	srv, err := NewLANHostServer(LANHostOptions{

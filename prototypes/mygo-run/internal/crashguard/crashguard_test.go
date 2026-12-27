@@ -58,7 +58,7 @@ func runPanickingBody(logDir string) {
 
 func TestEmergencyDraftAtomicSaveLoadListAndTamperReject(t *testing.T) {
 	baseDir := t.TempDir()
-	rel := "2026/western_blot.asterml"
+	rel := "2026/western_blot.md"
 	content := "---\ntitle: WB\n---\n# Unsaved step notes\n"
 
 	saved, err := SaveEmergencyDraft(baseDir, rel, content, 42, "v1.0.0")

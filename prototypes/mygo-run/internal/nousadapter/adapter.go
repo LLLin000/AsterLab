@@ -72,7 +72,7 @@ type TimerEntry struct {
 	ActiveStepIdx int             `json:"active_step_idx,omitempty"`
 }
 
-// VaultFileEntry is a lightweight projection of an indexed vault `.asterml` file.
+// VaultFileEntry is a lightweight projection of an indexed vault `.md` file.
 type VaultFileEntry struct {
 	RelPath string `json:"rel_path"`
 	Title   string `json:"title"`

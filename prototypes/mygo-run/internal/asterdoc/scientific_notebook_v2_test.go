@@ -102,6 +102,13 @@ func TestScientificNotebookV2_StepTagMicroCapsulesHideRawTagsAndNoDoubleNumberin
 	if !strings.Contains(latestSrc, `duration="2h"`) {
 		t.Fatalf("expected duration=\"2h\" written atomically to <step>, got:\n%s", latestSrc)
 	}
+	if v.openStepDurModeID != "" {
+		t.Fatalf("expected duration preset click to auto-close popover, still open: %q", v.openStepDurModeID)
+	}
+	if err := tt.Click("时长 2h"); err != nil {
+		t.Fatalf("failed re-opening duration micro-capsule '时长 2h': %v (texts=%v)", err, tt.Texts())
+	}
+	tt.Frame()
 	if err := tt.Click("静置孵育"); err != nil {
 		t.Fatalf("failed clicking 静置孵育 mode toggle: %v", err)
 	}

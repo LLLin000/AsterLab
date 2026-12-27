@@ -45,10 +45,23 @@ func TestPlainThemeNamesNoFancyLabels(t *testing.T) {
 			}
 		}
 	}
+	var foundQuick, foundPalette bool
 	for _, spec := range defaultHotkeySpecs {
-		if spec.ID == "cmd.palette" && spec.Default != "Ctrl+O / Ctrl+P" {
-			t.Fatalf("cmd.palette default=%q, want Ctrl+O / Ctrl+P", spec.Default)
+		if spec.ID == "cmd.quick_switcher" {
+			foundQuick = true
+			if spec.Default != "Ctrl+O" || spec.Action != "快速跳转" {
+				t.Fatalf("cmd.quick_switcher = (%q, %q), want (快速跳转, Ctrl+O)", spec.Action, spec.Default)
+			}
 		}
+		if spec.ID == "cmd.palette" {
+			foundPalette = true
+			if spec.Default != "Ctrl+P / Ctrl+K" || spec.Action != "命令面板" {
+				t.Fatalf("cmd.palette = (%q, %q), want (命令面板, Ctrl+P / Ctrl+K)", spec.Action, spec.Default)
+			}
+		}
+	}
+	if !foundQuick || !foundPalette {
+		t.Fatalf("expected both cmd.quick_switcher and cmd.palette in defaultHotkeySpecs (quick=%v palette=%v)", foundQuick, foundPalette)
 	}
 }
 
@@ -113,7 +126,7 @@ func TestCommandPaletteCompactSingleLineAndOrdering(t *testing.T) {
 		},
 	}
 	sh.EnsureTabs()
-	sh.OpenFileInPane(sh.ActivePaneID, "exp/a.asterml", "A", ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "exp/a.md", "A", ModeEdit, false)
 
 	entries := sh.buildPaletteEntries()
 	themeIdx, feedbackIdx := -1, -1
@@ -152,7 +165,7 @@ func TestCommandPaletteCompactSingleLineAndOrdering(t *testing.T) {
 	// Ctrl+O switcher shows single-line kind badge + right-aligned meta.
 	sh.PaletteMode = ""
 	sh.Experiments = []ExperimentItem{
-		{ID: "e1", Folder: "wb", FilePath: "wb/akt.asterml", Title: "p-AKT 检测", Date: "2026-12-25", Stage: StageReady},
+		{ID: "e1", Folder: "wb", FilePath: "wb/akt.md", Title: "p-AKT 检测", Date: "2026-12-25", Stage: StageReady},
 	}
 	sh.PantryItems = []QuickPantryItem{
 		{ID: "p1", Name: "PBS 缓冲液", Location: "RT-A1", Status: "unopened"},
@@ -217,7 +230,7 @@ func TestCommandPaletteOnlyInFileTabAndGroupFolding(t *testing.T) {
 	}
 
 	// Open a file tab: OnlyInFileTab items appear in export sub-view, main list, and direct search.
-	sh.OpenFileInPane(sh.ActivePaneID, "exp/demo.asterml", "Demo", ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "exp/demo.md", "Demo", ModeEdit, false)
 	sh.PaletteMode = "commands"
 	sh.PaletteQuery = ""
 	fileCmds := sh.buildPaletteEntries()
@@ -301,7 +314,7 @@ func TestCommandPaletteExportAndThemeSubViews(t *testing.T) {
 		},
 	}
 	sh.EnsureTabs()
-	sh.OpenFileInPane(sh.ActivePaneID, "exp/a.asterml", "A", ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "exp/a.md", "A", ModeEdit, false)
 
 	tt := render(sh.RenderSplitView, 1280, 820)
 	tt.Frame()
@@ -374,7 +387,7 @@ func TestCommandPaletteSubViewEscapeReturnsToCommandsEvenUnfocused(t *testing.T)
 		},
 	}
 	sh.EnsureTabs()
-	sh.OpenFileInPane(sh.ActivePaneID, "exp/a.asterml", "A", ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "exp/a.md", "A", ModeEdit, false)
 
 	tt := render(sh.RenderSplitView, 1280, 820)
 	tt.Frame()

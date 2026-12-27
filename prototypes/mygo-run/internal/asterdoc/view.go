@@ -270,6 +270,7 @@ type View struct {
 	openReagentCode         string
 	openTimerStepID         string
 	hoveredStepID           string
+	hoveredStepSig          *ui.Signal[string]
 	stepCyclicTimers        map[string]*CyclicTimerState
 	reagentDeductQty        map[string]string
 	reagentDeductCustom     map[string]bool
@@ -283,6 +284,8 @@ type View struct {
 	stepDayTimeBuf          map[string]*string
 	stepCustomDayBuf        map[string]*string
 	stepDurCustomBuf        map[string]*string
+	stepDayPopErr           map[string]string
+	stepDurPopErr           map[string]string
 	editingGFMTableKey      string
 	gfmTableScrolls         map[string]*ui.ScrollState
 	editingChecklistItemKey string
@@ -380,6 +383,8 @@ type View struct {
 	stenoHoveredKey          string
 	stenoPadRootEl           ui.Element
 	stenoNeedFocus           bool
+	stenoP1Scroll            *ui.ScrollState
+	stenoP2Scroll            *ui.ScrollState
 	dismissedFatalRules      map[string]bool
 	fatalBannerRevSig        *ui.Signal[int]
 	openDilutionPopoverKey   string
@@ -1195,13 +1200,27 @@ func (v *View) renderUnifiedLiveDocument() {
 						}
 					} else {
 						proseWrap := ui.Box().Key("prose-ctx:" + segKey).Style(style.Width(style.Fill))
-						if editableDesign && !vs.isStepHeader && trimmed != "" && StepOwnerAtOffset(stepTree, editStart) == nil {
+						var buildProseMenu func(m *asterMenu)
+						if !vs.isStepHeader && trimmed != "" {
+							canWrapStep := editableDesign && StepOwnerAtOffset(stepTree, editStart) == nil
 							wrapStart, wrapEnd := editStart, editEnd
-							asterContextMenu(proseWrap, func(m *asterMenu) {
-								m.Item("转为步骤").OnClick(func() {
-									v.WrapRangeAsStep(wrapStart, wrapEnd, StepTagAttrs{})
+							copyText := trimmed
+							cCtx := ui.Current()
+							buildProseMenu = func(m *asterMenu) {
+								if canWrapStep {
+									m.Item("转为步骤").OnClick(func() {
+										v.WrapRangeAsStep(wrapStart, wrapEnd, StepTagAttrs{})
+									})
+								}
+								m.Item("复制段落").OnClick(func() {
+									if cCtx == nil || copyText == "" {
+										return
+									}
+									cCtx.WriteClipboard(copyText)
+									cCtx.AddToast(ui.Toast{Title: "已复制段落", Type: "success"})
 								})
-							})
+							}
+							asterContextMenu(proseWrap, buildProseMenu)
 						}
 						proseWrap.Children(func() {
 							v.renderLiveMarkdownSegmentFull(
@@ -1218,6 +1237,11 @@ func (v *View) renderUnifiedLiveDocument() {
 								makeSpanCommit(editStart, editEnd),
 								nil,
 							)
+							if buildProseMenu != nil && v.liveEditors != nil {
+								if ent := v.liveEditors[segKey]; ent != nil && ent.edEl.Valid() {
+									asterContextMenu(ent.edEl, buildProseMenu)
+								}
+							}
 						})
 					}
 
@@ -1424,39 +1448,110 @@ func (v *View) renderUnifiedLiveDocument() {
 							collapsed := v.stepCollapsed[sn.ID]
 							hasBody := j > i+1
 							badges := collectStepModuleSummaryBadges(sn, modByID)
+							if v.hoveredStepSig == nil {
+								v.hoveredStepSig = ui.NewSignal(v.hoveredStepID)
+							}
 							isRowHovered := v.hoveredStepID == sn.ID
+							_, hasStepTimerMod := v.stepTimerModule(sn)
+							hasSched := stepHasExplicitSchedule(sn)
+							hasDurMode := stepHasExplicitDurOrMode(sn)
+							hasActiveTimer := v.stepCyclicTimers[sn.ID] != nil || hasStepTimerMod != nil
+							hasPopOpen := v.openDayOffsetStepID == sn.ID || v.openStepDurModeID == sn.ID || v.openTimerStepID == sn.ID
+							needsHoverPills := !v.MobileCompact && (!hasSched || (sn.IsStepTag && !hasDurMode) || (!sn.IsStepTag && !hasActiveTimer))
 
 							// 1. Z1 single-axis step header row: zero-footprint left fold chevron (hovered/collapsed only)
 							//    + flush-left baseline-locked number & heading + on-demand/hover right-side schedule/duration capsules.
 							hdrStepID := sn.ID
+							cRow := ui.Current()
 							hdrRow := ui.Row().Key("step-hdr-row:"+sn.ID).
 								Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).
 								Group().
 								OnHover(func(in bool) {
+									next := ""
 									if in {
-										if v.hoveredStepID != hdrStepID {
-											v.hoveredStepID = hdrStepID
-											v.invalidate()
-										}
-									} else if v.hoveredStepID == hdrStepID {
-										v.hoveredStepID = ""
-										v.invalidate()
+										next = hdrStepID
+									} else if v.hoveredStepID != hdrStepID {
+										return
+									}
+									if v.hoveredStepID == next {
+										return
+									}
+									v.hoveredStepID = next
+									if !needsHoverPills || v.hoveredStepSig == nil {
+										return
+									}
+									if cRow != nil {
+										cRow.Post(func() {
+											if v.hoveredStepSig != nil && v.hoveredStepSig.Peek() != v.hoveredStepID {
+												v.hoveredStepSig.Set(v.hoveredStepID)
+											}
+										})
+									} else {
+										v.hoveredStepSig.Set(next)
 									}
 								})
+							var buildStepMenu func(m *asterMenu)
 							if !v.ReadOnly && sn.IsStepTag {
-								unwrapID := sn.ID
-								asterContextMenu(hdrRow, func(m *asterMenu) {
-									m.Item("解散为普通正文").OnClick(func() {
-										v.UnwrapStep(unwrapID)
+								stepID := sn.ID
+								snMode := sn.Mode
+								buildStepMenu = func(m *asterMenu) {
+									m.Item("设定天次 / 时间 / 时长").OnClick(func() {
+										if v.openDayOffsetStepID == stepID {
+											v.openDayOffsetStepID = ""
+											v.openStepDurModeID = stepID
+										} else {
+											v.openDayOffsetStepID = stepID
+											v.openStepDurModeID = ""
+										}
+										v.openTimerStepID = ""
+										v.openReagentStepID = ""
+										v.invalidate()
 									})
-								})
+									m.Item("切换 人工操作 / 等待孵育").OnClick(func() {
+										if v.Doc == nil || v.OnChange == nil {
+											return
+										}
+										curMode := snMode
+										if tree := ParseStepTree(v.Doc.Source, v.Doc); tree != nil {
+											if cur := tree.ByID[stepID]; cur != nil {
+												curMode = cur.Mode
+											}
+										}
+										nextMode := ActionWait
+										if curMode == ActionWait {
+											nextMode = ActionHandsOn
+										}
+										if nextSrc, err := UpdateStepTagAttrsInSource(v.Doc.Source, stepID, StepTagAttrPatch{
+											SetMode: true,
+											Mode:    nextMode,
+										}); err == nil {
+											v.OnChange(nextSrc)
+											v.invalidate()
+										}
+									})
+									m.Separator()
+									m.Item("解散为普通正文").OnClick(func() {
+										v.UnwrapStep(stepID)
+									})
+								}
+								asterContextMenu(hdrRow, buildStepMenu)
 							} else if !v.ReadOnly && sn.HeadingSyntax != "legacy" {
 								absLine := sn.LineStart
-								asterContextMenu(hdrRow, func(m *asterMenu) {
+								stepID := sn.ID
+								buildStepMenu = func(m *asterMenu) {
+									m.Item("设定天次 / 时间 / 时长").OnClick(func() {
+										v.openDayOffsetStepID = stepID
+										v.openStepDurModeID = ""
+										v.openTimerStepID = ""
+										v.openReagentStepID = ""
+										v.invalidate()
+									})
+									m.Separator()
 									m.Item("解散为普通正文").OnClick(func() {
 										v.ToggleHeadingRoleAtLine(absLine, false)
 									})
-								})
+								}
+								asterContextMenu(hdrRow, buildStepMenu)
 							}
 							hdrRow.Children(func() {
 								if hasBody {
@@ -1510,9 +1605,16 @@ func (v *View) renderUnifiedLiveDocument() {
 										})
 									} else {
 										renderSingleSegment(vs, false)
+										if buildStepMenu != nil && vs.stableKey != "" && v.liveEditors != nil {
+											if ent := v.liveEditors[vs.stableKey]; ent != nil && ent.edEl.Valid() {
+												asterContextMenu(ent.edEl, buildStepMenu)
+											}
+										}
 									}
 								})
-								if (collapsed && !v.MobileCompact && len(badges) > 0) || sn.ChecksTotal > 0 || sn.RunningTimers > 0 {
+								isDocCompleted := v.Doc != nil && strings.EqualFold(strings.TrimSpace(v.Doc.Frontmatter.Stage), "completed")
+								isStepDone := sn.Status == StepCompleted || (sn.ChecksTotal > 0 && sn.ChecksDone >= sn.ChecksTotal) || isDocCompleted
+								if (collapsed && !v.MobileCompact && len(badges) > 0) || sn.ChecksTotal > 0 || sn.RunningTimers > 0 || (isStepDone && !(labWritable && v.OnSetStepStatus != nil)) {
 									ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 										if collapsed && !v.MobileCompact {
 											for bi, b := range badges {
@@ -1541,7 +1643,7 @@ func (v *View) renderUnifiedLiveDocument() {
 										}
 										if sn.ChecksTotal > 0 {
 											ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-												if sn.ChecksDone >= sn.ChecksTotal {
+												if sn.ChecksDone >= sn.ChecksTotal || isStepDone {
 													geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(15), geo.WithStatusLabel("检查项已完成"))
 												} else {
 													geo.ProgressRing(tok.Tokens, float32(sn.ChecksDone)/float32(sn.ChecksTotal), geo.WithProgressSize(15), geo.WithProgressLabel("检查项进度"))
@@ -1549,6 +1651,8 @@ func (v *View) renderUnifiedLiveDocument() {
 												ui.Textf("%d/%d", sn.ChecksDone, sn.ChecksTotal).
 													Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 											})
+										} else if isStepDone && !(labWritable && v.OnSetStepStatus != nil) {
+											geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(15), geo.WithStatusLabel("步骤已完成"))
 										}
 										if sn.RunningTimers > 0 {
 											ui.Box().Style(style.Width(float32(tok.Spacing8)*0.75), style.Height(float32(tok.Spacing8)*0.75), style.Radius(float32(tok.PillRadius)), style.Background(tok.InfoText))
@@ -1558,7 +1662,7 @@ func (v *View) renderUnifiedLiveDocument() {
 								if labWritable && (v.OnSetStepStatus != nil || v.OnAppendStepObservation != nil) {
 									ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 										if v.OnSetStepStatus != nil {
-											isDone := sn.Status == StepCompleted
+											isDone := isStepDone
 											lbl := "完成"
 											glyph := geo.StatusPlanned
 											if isDone {
@@ -1636,12 +1740,19 @@ func (v *View) renderUnifiedLiveDocument() {
 										}
 									})
 								}
-								_, hasStepTimerMod := v.stepTimerModule(sn)
-								hasSched := stepHasExplicitSchedule(sn)
-								hasDurMode := stepHasExplicitDurOrMode(sn)
-								hasActiveTimer := v.stepCyclicTimers[sn.ID] != nil || hasStepTimerMod != nil
-								hasPopOpen := v.openDayOffsetStepID == sn.ID || v.openStepDurModeID == sn.ID || v.openTimerStepID == sn.ID
-								if hasSched || hasDurMode || hasActiveTimer || hasPopOpen || (!v.MobileCompact && isRowHovered) {
+								if needsHoverPills {
+									ui.Dynamic(func() {
+										if v.hoveredStepSig != nil {
+											_ = v.hoveredStepSig.Get()
+										}
+										hoveredNow := v.hoveredStepID == sn.ID
+										if hasSched || hasDurMode || hasActiveTimer || hasPopOpen || hoveredNow {
+											ui.Row().Key("step-hdr-pills-wrap:"+sn.ID).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.End), style.Gap(float32(tok.Spacing4))).Children(func() {
+												v.renderStepHeaderGeometricPills(tok, sn, !v.ReadOnly)
+											})
+										}
+									})
+								} else if hasSched || hasDurMode || hasActiveTimer || hasPopOpen {
 									ui.Row().Key("step-hdr-pills-wrap:"+sn.ID).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.End), style.Gap(float32(tok.Spacing4))).Children(func() {
 										v.renderStepHeaderGeometricPills(tok, sn, !v.ReadOnly)
 									})
@@ -3996,6 +4107,11 @@ func (v *View) ClearTextDrafts() {
 	v.moduleDrafts = nil
 	v.moduleDraftBool = nil
 	v.calcScratch = nil
+	v.stepDurCustomBuf = nil
+	v.stepCustomDayBuf = nil
+	v.stepDayTimeBuf = nil
+	v.stepDayPopErr = nil
+	v.stepDurPopErr = nil
 	v.titleEditID = ""
 	v.titleEditBuf = ""
 }
@@ -4421,9 +4537,9 @@ func overlayContrastInk(bg style.Color, tok theme.Tokens) style.Color {
 	}
 	lum := (0.299*float64(bg.R) + 0.587*float64(bg.G) + 0.114*float64(bg.B)) / 255.0
 	if lum > 0.54 {
-		return theme.LightTokens().Text
+		return theme.TokensFor(theme.PresetPaper, false, false).Text
 	}
-	return theme.DarkTokens().Text
+	return theme.TokensFor(theme.PresetPaper, true, false).Text
 }
 
 func containsString(values []string, target string) bool {

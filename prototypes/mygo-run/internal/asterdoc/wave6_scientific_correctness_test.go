@@ -55,7 +55,7 @@ func TestWave6PreflightBlocks_CageOverflowShortageThicknessAndCalibration(t *tes
 		{Slot: "A3", AnimalID: "M03", CageID: "C1", Group: "Drug"},
 	}
 	srcCage := buildWave6TestAsterML(t, plateObjToMap(coreToLocalPlate(coreasterdoc.BuildPlateFromAnimalCage("cage-ovf", cage))))
-	if _, err := StartScientificRun("w6_cage_ovf.asterml", srcCage, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "动物笼位") {
+	if _, err := StartScientificRun("w6_cage_ovf.md", srcCage, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "动物笼位") {
 		t.Fatalf("expected animal cage overflow hard-block, got %v", err)
 	}
 
@@ -68,7 +68,7 @@ func TestWave6PreflightBlocks_CageOverflowShortageThicknessAndCalibration(t *tes
 		},
 	}
 	srcBud := buildWave6TestAsterML(t, bud.ToBlockMap("bud-short"))
-	if _, err := StartScientificRun("w6_bud_short.asterml", srcBud, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "关键库存不足") {
+	if _, err := StartScientificRun("w6_bud_short.md", srcBud, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "关键库存不足") {
 		t.Fatalf("expected critical shortage hard-block, got %v", err)
 	}
 
@@ -76,7 +76,7 @@ func TestWave6PreflightBlocks_CageOverflowShortageThicknessAndCalibration(t *tes
 	st := coreasterdoc.BlankMultilayerStackModel()
 	st.Layers = append(st.Layers, coreasterdoc.StackLayer{ID: "l2", Name: "过厚凝胶层", PlannedThicknessUM: 650})
 	srcStack := buildWave6TestAsterML(t, st.ToBlockMap("stack-ovf"))
-	if _, err := StartScientificRun("w6_stack_ovf.asterml", srcStack, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "总厚约束") {
+	if _, err := StartScientificRun("w6_stack_ovf.md", srcStack, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "总厚约束") {
 		t.Fatalf("expected multilayer constraint breach hard-block, got %v", err)
 	}
 
@@ -84,7 +84,7 @@ func TestWave6PreflightBlocks_CageOverflowShortageThicknessAndCalibration(t *tes
 	qc := coreasterdoc.BlankQuantCanvasModel()
 	qc.Shapes = []coreasterdoc.QuantShape{{ID: "s1", Label: "未校准抑菌环", ShapeKind: "circle", XMM: 10, YMM: 10, DiameterMM: 12, MeasuredMM: 12.1}}
 	srcQC := buildWave6TestAsterML(t, qc.ToBlockMap("qc-uncal"))
-	if _, err := StartScientificRun("w6_qc_uncal.asterml", srcQC, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "物理画布") {
+	if _, err := StartScientificRun("w6_qc_uncal.md", srcQC, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "物理画布") {
 		t.Fatalf("expected uncalibrated QuantCanvas hard-block, got %v", err)
 	}
 
@@ -92,7 +92,7 @@ func TestWave6PreflightBlocks_CageOverflowShortageThicknessAndCalibration(t *tes
 	cent := coreasterdoc.BlankCentrifugeModel()
 	cent.RadiusMM = 0
 	srcCent := buildWave6TestAsterML(t, cent.ToBlockMap("cent-bad"))
-	if _, err := StartScientificRun("w6_cent_bad.asterml", srcCent, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "离心换算") {
+	if _, err := StartScientificRun("w6_cent_bad.md", srcCent, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "离心换算") {
 		t.Fatalf("expected invalid centrifuge radius hard-block, got %v", err)
 	}
 }
@@ -123,7 +123,7 @@ func TestWave6NegativeCompletionGatesSchematicNonExecAndProjection(t *testing.T)
 	blocks := ExampleWave6LongtailWorkflowBlocks("sc6")
 	src := buildWave6TestAsterML(t, blocks...)
 	t0 := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("w6_gates.asterml", src, 1, t0)
+	run, err := StartScientificRun("w6_gates.md", src, 1, t0)
 	if err != nil {
 		t.Fatalf("StartScientificRun: %v", err)
 	}

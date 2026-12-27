@@ -64,6 +64,26 @@ func (v *View) StenoPadOpen() bool {
 	return v != nil && v.stenoOpen
 }
 
+func (v *View) restoreLastLiveEditorFocus() {
+	if v == nil || v.lastFocusedLiveKey == "" || v.liveEditors == nil {
+		return
+	}
+	ent := v.liveEditors[v.lastFocusedLiveKey]
+	if ent == nil || !ent.edEl.Valid() {
+		return
+	}
+	el := ent.edEl
+	if c := ui.Current(); c != nil {
+		c.Post(func() {
+			if el.Valid() {
+				el.Focus(ui.FocusOptions{PreventScroll: true})
+			}
+		})
+	} else {
+		el.Focus(ui.FocusOptions{PreventScroll: true})
+	}
+}
+
 // SetStenoPadOpen opens or closes the floating Style A「备料速记本」.
 func (v *View) SetStenoPadOpen(open bool) {
 	if v == nil {
@@ -78,6 +98,7 @@ func (v *View) SetStenoPadOpen(open bool) {
 	} else {
 		v.stenoScratchFocused = false
 		v.stenoNeedFocus = false
+		v.restoreLastLiveEditorFocus()
 	}
 	v.bumpStenoRev()
 }
@@ -343,6 +364,7 @@ func (v *View) HandleStenoKey(key ui.Key, mods ui.Modifiers) bool {
 		}
 		v.stenoOpen = false
 		v.stenoNeedFocus = false
+		v.restoreLastLiveEditorFocus()
 		v.bumpStenoRev()
 		return true
 	}
@@ -571,12 +593,12 @@ func (v *View) RenderFloatingStenoPad(tok theme.Tokens) {
 	}
 	v.ensureMaterialsRevSig()
 	v.ensureStenoRevSig()
-	rows := v.MaterialsRows(time.Now())
 	pal := resolveStenoPalette(tok)
 
 	ui.Dynamic(func() {
 		_ = v.materialsRevSig.Get()
 		_ = v.stenoRevSig.Get()
+		rows := v.MaterialsRows(time.Now())
 
 		if !v.stenoOpen {
 			if len(rows) == 0 {
@@ -586,10 +608,35 @@ func (v *View) RenderFloatingStenoPad(tok theme.Tokens) {
 			return
 		}
 
+		// Register global Esc while Prep Pad is open so Esc dismisses even if focus returned to editor.
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			v.HandleStenoKey(ui.KeyEscape, 0)
+		})
+
 		paperBg := pal.p1Bg
 		if v.stenoFlipped {
 			paperBg = pal.p2Bg
 		}
+		minH := float32(236)
+		maxH := float32(560)
+		if c := ui.Current(); c != nil {
+			if wh := c.Size().Peek().Height; wh > 0 {
+				capH := wh*0.74 - float32(tok.Spacing20)
+				if capH < minH {
+					capH = minH
+				}
+				if capH < maxH {
+					maxH = capH
+				}
+			}
+		}
+		desiredH := float32(436)
+		if !v.stenoFlipped {
+			itemCount := max(len(rows), 1)
+			desiredH = float32(156) + float32(itemCount)*56
+		}
+		padH := min(max(desiredH, minH), maxH)
+
 		padEl := ui.Column().Key("steno-pad-panel").
 			Focusable().
 			TabStop(false).
@@ -598,7 +645,9 @@ func (v *View) RenderFloatingStenoPad(tok theme.Tokens) {
 				style.Position(style.Absolute),
 				style.Right(float32(tok.Spacing16)),
 				style.Top(style.Percent(15)),
-				style.Bottom(float32(tok.Spacing20)),
+				style.Height(padH),
+				style.MinHeight(minH),
+				style.MaxHeight(maxH),
 				style.Width(style.Percent(34)),
 				style.MinWidth(296),
 				style.MaxWidth(332),
@@ -990,10 +1039,15 @@ func (v *View) renderStenoPage1(tok theme.Tokens, pal stenoPalette, rows []labgu
 	curIdx := v.stenoClampCursor(rows)
 
 	listKey := "steno-p1-list"
+	scrollKey := "steno-p1-scroll"
 	if mobileTouch {
 		listKey = "m-materials-list"
+		scrollKey = "m-materials-scroll"
 	}
-	ui.ScrollView().Style(
+	if v.stenoP1Scroll == nil {
+		v.stenoP1Scroll = ui.NewScrollState()
+	}
+	ui.ScrollView().Key(scrollKey).TrackScroll(v.stenoP1Scroll).Style(
 		style.Grow(1),
 		style.Width(style.Fill),
 		style.MinHeight(0),
@@ -1041,6 +1095,104 @@ func (v *View) renderStenoPage1(tok theme.Tokens, pal stenoPalette, rows []labgu
 	})
 }
 
+func formatMaterialCopyInfo(row labguide.MaterialRow, mult float64) string {
+	name := firstNonEmpty(strings.TrimSpace(row.DisplayName), strings.TrimSpace(row.Key))
+	var parts []string
+	if name != "" {
+		parts = append(parts, name)
+	}
+	if loc := materialPantryLocText(row); loc != "" {
+		parts = append(parts, loc)
+	}
+	if spec := materialSpecText(row); spec != "" {
+		parts = append(parts, spec)
+	} else {
+		var cv []string
+		if conc := strings.TrimSpace(row.Concentration); conc != "" {
+			cv = append(cv, conc)
+		}
+		if vol := strings.TrimSpace(row.TargetVolume); vol != "" {
+			cv = append(cv, vol)
+		}
+		if len(cv) > 0 {
+			parts = append(parts, strings.Join(cv, " · "))
+		}
+	}
+	if prep := materialPrepText(row, mult); prep != "" {
+		parts = append(parts, prep)
+	}
+	return strings.Join(parts, " | ")
+}
+
+func materialQuickDeductSpec(row labguide.MaterialRow) (float64, string) {
+	reqUnit := strings.TrimSpace(row.RequiredUnit)
+	remUnit := strings.TrimSpace(row.RemainingUnit)
+	if row.RequiredQty > 0 && (remUnit == "" || reqUnit == "" || strings.EqualFold(reqUnit, remUnit)) {
+		return row.RequiredQty, firstNonEmpty(remUnit, reqUnit, "份")
+	}
+	return 1, firstNonEmpty(remUnit, reqUnit, "份")
+}
+
+func (v *View) attachMaterialRowContextMenu(target ui.Element, row labguide.MaterialRow) {
+	if v == nil || !target.Valid() {
+		return
+	}
+	c := ui.Current()
+	pantryID := strings.TrimSpace(row.PantryID)
+	name := firstNonEmpty(row.DisplayName, row.Key)
+	canLocate := (pantryID != "" || row.InPantry) && (v.OnLocatePantryCode != nil || v.OnOpenPantryDetail != nil)
+	canDeduct := v.OnDeductPantryReagent != nil && pantryID != ""
+
+	asterContextMenu(target, func(m *asterMenu) {
+		if canLocate {
+			m.Item("在储藏室定位").OnClick(func() {
+				targetCode := firstNonEmpty(pantryID, row.DisplayName)
+				if v.OnLocatePantryCode != nil {
+					v.OnLocatePantryCode(targetCode)
+				} else if v.OnOpenPantryDetail != nil {
+					v.OnOpenPantryDetail(targetCode)
+				}
+			})
+		}
+		if canDeduct {
+			m.Item("快速领用 1 份").OnClick(func() {
+				amt, unit := materialQuickDeductSpec(row)
+				operator := strings.TrimSpace(v.DefaultOperator)
+				if operator == "" {
+					operator = "实验员"
+				}
+				updated, err := v.OnDeductPantryReagent(pantryID, amt, unit, operator, "备料速记本快速领用")
+				if err != nil {
+					if c != nil {
+						c.AddToast(ui.Toast{Title: "领用失败：" + err.Error(), Type: "error"})
+					}
+					return
+				}
+				if c != nil {
+					remUnit := firstNonEmpty(updated.QtyUnit, unit)
+					c.AddToast(ui.Toast{
+						Title: fmt.Sprintf("已领用 %s %s %s（剩余 %s %s）", name, formatCleanFloat(amt), unit, formatCleanFloat(updated.RemainingQty), remUnit),
+						Type:  "success",
+					})
+				}
+				v.bumpMaterialsRev()
+				v.bumpStenoRev()
+			})
+		}
+		if canLocate || canDeduct {
+			m.Separator()
+		}
+		m.Item("复制用量信息").OnClick(func() {
+			txt := formatMaterialCopyInfo(row, v.materialScale(row.Key))
+			if txt == "" || c == nil {
+				return
+			}
+			c.WriteClipboard(txt)
+			c.AddToast(ui.Toast{Title: "已复制用量信息", Type: "success"})
+		})
+	})
+}
+
 func (v *View) renderStenoRow(tok theme.Tokens, pal stenoPalette, row labguide.MaterialRow, idx int, selected bool, mobileTouch bool, padH float32) {
 	hasPrep := materialHasPrepInfo(row)
 	checked := v.isMaterialChecked(row.Key)
@@ -1076,6 +1228,7 @@ func (v *View) renderStenoRow(tok theme.Tokens, pal stenoPalette, row labguide.M
 		style.Background(rowBg),
 		style.Hover(style.Background(tok.GhostHover.Alpha(0.55))),
 	)
+	v.attachMaterialRowContextMenu(outer, row)
 	if !mobileTouch && hasPrep {
 		outer.OnHover(func(over bool) {
 			if over {
@@ -1297,7 +1450,14 @@ func (v *View) renderStenoPage2(tok theme.Tokens, pal stenoPalette, rows []labgu
 	switchRows := stenoPrepSwitchRows(rows)
 	focusedRow, hasFocused := v.stenoResolveFocusedRow(rows)
 
-	ui.ScrollView().Style(
+	scrollKey := "steno-p2-scroll"
+	if mobileTouch {
+		scrollKey = "m-materials-p2-scroll"
+	}
+	if v.stenoP2Scroll == nil {
+		v.stenoP2Scroll = ui.NewScrollState()
+	}
+	ui.ScrollView().Key(scrollKey).TrackScroll(v.stenoP2Scroll).Style(
 		style.Grow(1),
 		style.Width(style.Fill),
 		style.MinHeight(0),
@@ -1363,7 +1523,7 @@ func (v *View) renderStenoPage2(tok theme.Tokens, pal stenoPalette, rows []labgu
 				v.renderStenoFocusedCard(tok, pal, focusedRow, mobileTouch)
 			}
 
-			// Always-available transient scratchpad calculator (never writes to .asterml).
+			// Always-available transient scratchpad calculator (never writes to .md).
 			v.renderStenoScratchCalc(tok, pal, mobileTouch)
 		})
 	})
@@ -1883,6 +2043,7 @@ func (v *View) renderDesktopMaterialRow(tok theme.Tokens, row labguide.MaterialR
 	outer := ui.Column().Key("mat-row:"+row.Key).Style(
 		style.Width(style.Fill),
 	)
+	v.attachMaterialRowContextMenu(outer, row)
 	if hasCard {
 		outer.OnHover(func(over bool) {
 			if over {

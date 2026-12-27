@@ -17,11 +17,11 @@ func TestGlobalSearchModalAndCompanionDiagnosticsTab(t *testing.T) {
 		GlobalSearchOpen: true,
 		GlobalSearchQuery: "CCK8",
 		GlobalSearchHits: []vault.SearchHit{
-			{RelPath: "2026/cck8.asterml", Title: "CCK-8 筛选实验", LineNum: 12, Snippet: "OD450 读数与对照组设置", Date: "2026-11-20"},
+			{RelPath: "2026/cck8.md", Title: "CCK-8 筛选实验", LineNum: 12, Snippet: "OD450 读数与对照组设置", Date: "2026-11-20"},
 		},
 		OnGlobalSearch: func(q string) []vault.SearchHit {
 			return []vault.SearchHit{
-				{RelPath: "2026/cck8.asterml", Title: "CCK-8 筛选实验", LineNum: 12, Snippet: "OD450 读数与对照组设置", Date: "2026-11-20"},
+				{RelPath: "2026/cck8.md", Title: "CCK-8 筛选实验", LineNum: 12, Snippet: "OD450 读数与对照组设置", Date: "2026-11-20"},
 			}
 		},
 		OnOpenSearchHit: func(relPath, query string) {
@@ -29,17 +29,17 @@ func TestGlobalSearchModalAndCompanionDiagnosticsTab(t *testing.T) {
 			openedQuery = query
 		},
 		VaultTimers: []vault.VaultTimerEntry{
-			{RelPath: "2026/cck8.asterml", DocTitle: "CCK-8 筛选实验", TimerID: "tm-1", Title: "孵育计时", Status: "running", Mode: "countdown", PlannedSec: 3600, StartedAt: time.Now().UTC().Format(time.RFC3339)},
+			{RelPath: "2026/cck8.md", DocTitle: "CCK-8 筛选实验", TimerID: "tm-1", Title: "孵育计时", Status: "running", Mode: "countdown", PlannedSec: 3600, StartedAt: time.Now().UTC().Format(time.RFC3339)},
 		},
-		CurrentDocRelPath: "2026/cck8.asterml",
+		CurrentDocRelPath: "2026/cck8.md",
 		CurrentBacklinks: []vault.LinkRef{
-			{SourceRel: "2026/followup.asterml", SourceTitle: "复现验证实验", SourceDate: "2026-11-21", Kind: "repeat_of"},
+			{SourceRel: "2026/followup.md", SourceTitle: "复现验证实验", SourceDate: "2026-11-21", Kind: "repeat_of"},
 		},
 		CurrentDiagnostics: []DiagnosticItem{
 			{Code: "ARRIVE_MISSING_N", Severity: "needs_confirmation", Message: "缺少独立 n", NextAction: "补充 independent_n"},
 		},
 		CurrentSnapshots: []vault.SnapshotMeta{
-			{ID: "snap-1", RelPath: "2026/cck8.asterml", CreatedAt: time.Now(), Size: 512},
+			{ID: "snap-1", RelPath: "2026/cck8.md", CreatedAt: time.Now(), Size: 512},
 		},
 		OnRestoreSnapshot: func(relPath, snapID string) {
 			restoredSnap = relPath + ":" + snapID
@@ -59,12 +59,12 @@ func TestGlobalSearchModalAndCompanionDiagnosticsTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if openedRel != "2026/cck8.asterml" || openedQuery != "CCK8" {
+	if openedRel != "2026/cck8.md" || openedQuery != "CCK8" {
 		t.Fatalf("OnOpenSearchHit mismatch: rel=%q query=%q", openedRel, openedQuery)
 	}
 
 	// Open document tab and merged 文档导览 drawer (tab 0 includes Outline + 关联, without 方案体检).
-	s.OpenFileInPane(s.ActivePaneID, "2026/cck8.asterml", "CCK-8 筛选实验", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "2026/cck8.md", "CCK-8 筛选实验", ModeEdit, false)
 	s.SetRightDrawer(true, 0)
 	tt.Frame()
 	if !tt.HasText("复现验证实验") {
@@ -86,7 +86,7 @@ func TestGlobalSearchModalAndCompanionDiagnosticsTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if restoredSnap != "2026/cck8.asterml:snap-1" {
-		t.Fatalf("restoredSnap = %q, want 2026/cck8.asterml:snap-1", restoredSnap)
+	if restoredSnap != "2026/cck8.md:snap-1" {
+		t.Fatalf("restoredSnap = %q, want 2026/cck8.md:snap-1", restoredSnap)
 	}
 }

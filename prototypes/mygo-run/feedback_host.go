@@ -64,7 +64,7 @@ func astermlFileArg(args []string) string {
 		if tr == "" || strings.HasPrefix(tr, "-") || strings.HasPrefix(tr, "asterlab://") {
 			continue
 		}
-		if strings.EqualFold(filepath.Ext(tr), ".asterml") {
+		if strings.EqualFold(filepath.Ext(tr), ".md") {
 			if abs, err := filepath.Abs(tr); err == nil {
 				return abs
 			}
@@ -296,7 +296,7 @@ func (a *app) openExternalAstermlFile(filePath string) {
 	}
 	if a.vault == nil || !strings.EqualFold(filepath.Clean(a.vault.Root), filepath.Clean(vaultRoot)) {
 		if err := a.initVaultWorkspace(vaultRoot); err != nil {
-			log.Printf("open external .asterml initVaultWorkspace(%s): %v", vaultRoot, err)
+			log.Printf("open external .md initVaultWorkspace(%s): %v", vaultRoot, err)
 			return
 		}
 		if a.vault != nil {

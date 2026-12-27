@@ -95,7 +95,7 @@ func TestV1HomeIntegrationPreReleaseHygieneAndBlankExperiment(t *testing.T) {
 		t.Fatalf("ReadDir(templates): %v", err)
 	}
 	for _, ent := range entries {
-		if !ent.IsDir() && strings.HasSuffix(strings.ToLower(ent.Name()), ".asterml") {
+		if !ent.IsDir() && strings.HasSuffix(strings.ToLower(ent.Name()), ".md") {
 			t.Fatalf("expected clean personal templates/ on new vault, found auto-seeded %q", ent.Name())
 		}
 	}
@@ -120,7 +120,7 @@ func TestV1HomeIntegrationPreReleaseHygieneAndBlankExperiment(t *testing.T) {
 
 	cur := sh.ActiveTab()
 	if cur == nil || cur.Kind != shell.TabFile || cur.FilePath == "" {
-		t.Fatalf("expected OnCreateBlank to open created .asterml in TabFile, got %+v", cur)
+		t.Fatalf("expected OnCreateBlank to open created .md in TabFile, got %+v", cur)
 	}
 	rawBytes, err := os.ReadFile(a.vault.AbsPath(cur.FilePath))
 	if err != nil {
@@ -305,7 +305,7 @@ func TestV1HomeIntegrationPinsFileTreeContextMenuAndLifecycle(t *testing.T) {
 
 	// Rename file -> HomePin target and live display label update automatically.
 	sh.OnVaultRename(expEntry.RelPath, "CCK8 药敏复测")
-	if sh.HomePins[0].Target != "ProjA/CCK8 药敏复测.asterml" || sh.HomePins[0].Label != "CCK8 药敏复测" {
+	if sh.HomePins[0].Target != "ProjA/CCK8 药敏复测.md" || sh.HomePins[0].Label != "CCK8 药敏复测" {
 		t.Fatalf("expected renamed pin sync, got %+v", sh.HomePins[0])
 	}
 
@@ -385,7 +385,7 @@ func TestV1HomeIntegrationWorkbenchRoutingDraftsAndWriteback(t *testing.T) {
 		t.Fatalf("expected WritebackTarget bound to %q when launched from TabFile, got %+v", expEntry.RelPath, a.tools.WritebackTarget)
 	}
 
-	// Verify ListWritebackTargets enumerates vault .asterml files and steps.
+	// Verify ListWritebackTargets enumerates vault .md files and steps.
 	targets := a.tools.Callbacks.ListWritebackTargets()
 	foundTarget := false
 	stepID := ""
@@ -413,7 +413,7 @@ func TestV1HomeIntegrationWorkbenchRoutingDraftsAndWriteback(t *testing.T) {
 		},
 		"final_volume": map[string]any{"value": 500.0, "unit": "uL"},
 	}
-	a.tools.SelectWritebackTargetDoc("missing/nonexistent.asterml", stepID, "", tools.WritebackModeInsert)
+	a.tools.SelectWritebackTargetDoc("missing/nonexistent.md", stepID, "", tools.WritebackModeInsert)
 	if _, err := a.tools.PrepareBenchBlockWriteback("集成回写稀释计算", calcBlock); err != nil {
 		t.Fatalf("PrepareBenchBlockWriteback: %v", err)
 	}
@@ -439,7 +439,7 @@ func TestV1HomeIntegrationWorkbenchRoutingDraftsAndWriteback(t *testing.T) {
 		t.Fatalf("read written-back experiment: %v", err)
 	}
 	if !strings.Contains(string(afterBytes), "集成回写稀释计算") || !strings.Contains(string(afterBytes), "wb-calc-1") {
-		t.Fatalf("expected written-back calculator block in .asterml on disk, got:\n%s", string(afterBytes))
+		t.Fatalf("expected written-back calculator block in .md on disk, got:\n%s", string(afterBytes))
 	}
 
 	// 4. Plate writeback commits plate + synced groups into explicit DocumentPath + stepID.

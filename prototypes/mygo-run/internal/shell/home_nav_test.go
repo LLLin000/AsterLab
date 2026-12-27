@@ -53,9 +53,9 @@ func TestTabHomeWorkbenchEnumAndSingletonLifecycle(t *testing.T) {
 	if cur := s.ActiveTab(); cur == nil || cur.Kind != TabWorkbench || cur.ID != pantryTabID {
 		t.Fatalf("expected TabWorkbench active on pantry singleton ID, got %+v", cur)
 	}
-	s.OpenFileInPane(s.ActivePaneID, "proj/a.asterml", "实验 A", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "proj/a.md", "实验 A", ModeEdit, false)
 	s.SplitPaneWithTab(s.ActivePaneID, WorkspaceTab{
-		Kind: TabFile, Title: "实验 A", FilePath: "proj/a.asterml", Mode: ModeSource,
+		Kind: TabFile, Title: "实验 A", FilePath: "proj/a.md", Mode: ModeSource,
 	}, "right")
 	if s.leafCount() != 2 {
 		t.Fatalf("expected TabFile allowed in 2 split panes, got %d leaves", s.leafCount())
@@ -102,14 +102,14 @@ func TestRestorePersistStateLegacyWorkspaceMigration(t *testing.T) {
 				ActiveTabID: "file-a",
 				Tabs: []WorkspaceTab{
 					{ID: "calendar", Kind: TabCalendar, Title: "实验日程", Pinned: true},
-					{ID: "file-a", Kind: TabFile, Title: "实验 A", FilePath: "proj/a.asterml", Mode: ModeEdit},
+					{ID: "file-a", Kind: TabFile, Title: "实验 A", FilePath: "proj/a.md", Mode: ModeEdit},
 				},
 			},
 			Second: &PaneNode{
 				ID:          "pane-2",
 				ActiveTabID: "file-b",
 				Tabs: []WorkspaceTab{
-					{ID: "file-b", Kind: TabFile, Title: "实验 B", FilePath: "proj/b.asterml", Mode: ModeLab},
+					{ID: "file-b", Kind: TabFile, Title: "实验 B", FilePath: "proj/b.md", Mode: ModeLab},
 				},
 			},
 		},
@@ -155,7 +155,7 @@ func TestTabBarPlusDoubleClickAndShortcuts(t *testing.T) {
 		},
 	}
 	s.EnsureTabs()
-	s.OpenFileInPane(s.ActivePaneID, "proj/exp.asterml", "测试实验", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "proj/exp.md", "测试实验", ModeEdit, false)
 	if s.ActiveTab().Kind != TabFile {
 		t.Fatalf("expected TabFile active")
 	}
@@ -173,7 +173,7 @@ func TestTabBarPlusDoubleClickAndShortcuts(t *testing.T) {
 	}
 
 	// Switch back to file tab and verify blank tab-bar double-click focuses global TabHome.
-	s.OpenFileInPane(s.ActivePaneID, "proj/exp.asterml", "测试实验", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "proj/exp.md", "测试实验", ModeEdit, false)
 	s.Invalidate()
 	tt.Frame()
 	if blankBox, ok := tt.Find("tab-bar-blank-" + s.ActivePaneID); ok && blankBox.W > 4 {
@@ -232,21 +232,21 @@ func makeSampleHomeShell() *Shell {
 		HomeDate:     "2026-12-06",
 		VaultFolders: []string{"抗菌评价", "细胞毒性"},
 		VaultFiles: []vault.FileEntry{
-			{RelPath: "抗菌评价/biofilm.asterml", Name: "biofilm", Folder: "抗菌评价", Title: "Biofilm · 染色记录", Date: "2026-12-04", Status: "in_progress", ModTime: time.Date(2026, 12, 6, 9, 30, 0, 0, loc)},
-			{RelPath: "抗菌评价/mic.asterml", Name: "mic", Folder: "抗菌评价", Title: "万古霉素 MIC 梯度测定", Date: "2026-12-06", Status: "in_progress", ModTime: time.Date(2026, 12, 6, 8, 15, 0, 0, loc)},
-			{RelPath: "细胞毒性/cck8.asterml", Name: "cck8", Folder: "细胞毒性", Title: "L929 CCK-8 细胞活力测定", Date: "2026-12-06", Status: "planned", ModTime: time.Date(2026, 12, 5, 17, 40, 0, 0, loc)},
-			{RelPath: "细胞毒性/hela_pass.asterml", Name: "hela_pass", Folder: "细胞毒性", Title: "HeLa 传代与冻存记录", Date: "2026-12-03", Status: "completed", ModTime: time.Date(2026, 12, 3, 16, 0, 0, 0, loc)},
-			{RelPath: "templates/tpl.asterml", Name: "tpl", Folder: "templates", IsTemplate: true, Title: "模板不应出现在最近实验", ModTime: time.Date(2026, 12, 6, 10, 0, 0, 0, loc)},
+			{RelPath: "抗菌评价/biofilm.md", Name: "biofilm", Folder: "抗菌评价", Title: "Biofilm · 染色记录", Date: "2026-12-04", Status: "in_progress", ModTime: time.Date(2026, 12, 6, 9, 30, 0, 0, loc)},
+			{RelPath: "抗菌评价/mic.md", Name: "mic", Folder: "抗菌评价", Title: "万古霉素 MIC 梯度测定", Date: "2026-12-06", Status: "in_progress", ModTime: time.Date(2026, 12, 6, 8, 15, 0, 0, loc)},
+			{RelPath: "细胞毒性/cck8.md", Name: "cck8", Folder: "细胞毒性", Title: "L929 CCK-8 细胞活力测定", Date: "2026-12-06", Status: "planned", ModTime: time.Date(2026, 12, 5, 17, 40, 0, 0, loc)},
+			{RelPath: "细胞毒性/hela_pass.md", Name: "hela_pass", Folder: "细胞毒性", Title: "HeLa 传代与冻存记录", Date: "2026-12-03", Status: "completed", ModTime: time.Date(2026, 12, 3, 16, 0, 0, 0, loc)},
+			{RelPath: "templates/tpl.md", Name: "tpl", Folder: "templates", IsTemplate: true, Title: "模板不应出现在最近实验", ModTime: time.Date(2026, 12, 6, 10, 0, 0, 0, loc)},
 		},
 		Experiments: []ExperimentItem{
-			{ID: "抗菌评价/biofilm.asterml", FilePath: "抗菌评价/biofilm.asterml", Folder: "抗菌评价", Title: "Biofilm · 染色记录", Date: "2026-12-04", Stage: StageInProgress},
-			{ID: "抗菌评价/mic.asterml", FilePath: "抗菌评价/mic.asterml", Folder: "抗菌评价", Title: "万古霉素 MIC 梯度测定", Date: "2026-12-06", StartHour: 14, Stage: StageInProgress},
-			{ID: "细胞毒性/cck8.asterml", FilePath: "细胞毒性/cck8.asterml", Folder: "细胞毒性", Title: "L929 CCK-8 细胞活力测定", Date: "2026-12-06", StartHour: 16, Stage: StageReady},
+			{ID: "抗菌评价/biofilm.md", FilePath: "抗菌评价/biofilm.md", Folder: "抗菌评价", Title: "Biofilm · 染色记录", Date: "2026-12-04", Stage: StageInProgress},
+			{ID: "抗菌评价/mic.md", FilePath: "抗菌评价/mic.md", Folder: "抗菌评价", Title: "万古霉素 MIC 梯度测定", Date: "2026-12-06", StartHour: 14, Stage: StageInProgress},
+			{ID: "细胞毒性/cck8.md", FilePath: "细胞毒性/cck8.md", Folder: "细胞毒性", Title: "L929 CCK-8 细胞活力测定", Date: "2026-12-06", StartHour: 16, Stage: StageReady},
 		},
 		TodayAgenda: vault.TodayAgendaProjection{
 			TodayActions: []vault.AgendaEntry{
 				{
-					RelPath:      "抗菌评价/mic.asterml",
+					RelPath:      "抗菌评价/mic.md",
 					DocTitle:     "万古霉素 MIC 梯度测定",
 					StepID:       "step-2",
 					StepTitle:    "OD600 酶标仪读数",
@@ -258,7 +258,7 @@ func makeSampleHomeShell() *Shell {
 			},
 			OverdueIncomplete: []vault.AgendaEntry{
 				{
-					RelPath:      "抗菌评价/newer_ov.asterml",
+					RelPath:      "抗菌评价/newer_ov.md",
 					DocTitle:     "昨日未完实验",
 					DocDate:      "2026-12-05",
 					StepID:       "step-1",
@@ -267,7 +267,7 @@ func makeSampleHomeShell() *Shell {
 					ResumeStepID: "step-1",
 				},
 				{
-					RelPath:      "抗菌评价/biofilm.asterml",
+					RelPath:      "抗菌评价/biofilm.md",
 					DocTitle:     "Biofilm · 染色记录",
 					DocDate:      "2026-12-04",
 					StepID:       "step-stain",
@@ -278,20 +278,20 @@ func makeSampleHomeShell() *Shell {
 			},
 			Waiting: []vault.AgendaEntry{
 				{
-					RelPath:   "细胞毒性/cck8.asterml",
+					RelPath:   "细胞毒性/cck8.md",
 					DocTitle:  "L929 CCK-8 细胞活力测定",
 					StepID:    "step-wait",
 					StepTitle: "37°C 孵育 2 h",
 				},
 			},
 			Unscheduled: []vault.DocRef{
-				{RelPath: "抗菌评价/idea.asterml", Title: "耐药株传代方案草稿", Folder: "抗菌评价"},
+				{RelPath: "抗菌评价/idea.md", Title: "耐药株传代方案草稿", Folder: "抗菌评价"},
 			},
 		},
 		HomePins: []HomePinItem{
-			{ID: "pin-1", Kind: "file", Target: "抗菌评价/biofilm.asterml", Label: "Biofilm · 染色记录"},
+			{ID: "pin-1", Kind: "file", Target: "抗菌评价/biofilm.md", Label: "Biofilm · 染色记录"},
 			{ID: "pin-2", Kind: "box", Target: "box-1", Label: "-80°C 菌株冻存盒 A1"},
-			{ID: "pin-3", Kind: "file", Target: "抗菌评价/old.asterml", Label: "已删除对照实验", Status: "trashed"},
+			{ID: "pin-3", Kind: "file", Target: "抗菌评价/old.md", Label: "已删除对照实验", Status: "trashed"},
 		},
 		PantryItems: []QuickPantryItem{
 			{ID: "p1", Name: "Vancomycin Stock", Status: "near_expiry", ExpiresOn: "2026-12-10"},
@@ -330,15 +330,15 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 	}
 
 	// Verify templates excluded from Recent Experiments, bottom orange alert boxes removed,
-	// fixed "+ 新建实验", deterministic oldest overdue spotlight, and overdue deduplication.
+	// fixed "+ 新建笔记", deterministic oldest overdue spotlight, and overdue deduplication.
 	if ttWide.HasText("模板不应出现在最近实验") {
 		t.Fatalf("templates must not appear in recent experiments")
 	}
 	if ttWide.HasText("需关注提醒") {
 		t.Fatalf("legacy orange alert boxes (需关注提醒) must be removed")
 	}
-	if !ttWide.HasText("+ 新建实验") || !ttWide.HasText("Biofilm · 染色记录") || !ttWide.HasText("结晶紫染色") {
-		t.Fatalf("expected fixed + 新建实验 and oldest overdue spotlight, texts=%q", ttWide.Texts())
+	if !ttWide.HasText("+ 新建笔记") || !ttWide.HasText("Biofilm · 染色记录") || !ttWide.HasText("结晶紫染色") {
+		t.Fatalf("expected fixed + 新建笔记 and oldest overdue spotlight, texts=%q", ttWide.Texts())
 	}
 	if !ttWide.HasText("昨日未完实验") {
 		t.Fatalf("expected remaining non-spotlight overdue item in 需要处理")
@@ -355,12 +355,12 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 		t.Fatalf("click resume CTA: %v", err)
 	}
 	ttWide.Frame()
-	if len(intents) != 1 || intents[0].FilePath != "抗菌评价/biofilm.asterml" || intents[0].StepID != "step-stain" || intents[0].Mode != OpenModeLab {
+	if len(intents) != 1 || intents[0].FilePath != "抗菌评价/biofilm.md" || intents[0].StepID != "step-stain" || intents[0].Mode != OpenModeLab {
 		t.Fatalf("unexpected resume intent: %+v", intents)
 	}
 
-	if err := ttWide.Click("+ 新建实验"); err != nil {
-		t.Fatalf("click + 新建实验: %v", err)
+	if err := ttWide.Click("+ 新建笔记"); err != nil {
+		t.Fatalf("click + 新建笔记: %v", err)
 	}
 	if blankCreated != 1 {
 		t.Fatalf("expected blank experiment creation without scheduled_date, count=%d", blankCreated)
@@ -428,7 +428,7 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 	ttMob.SetInsets(44, 0, 34, 0)
 	ttMob.Frame()
 	ttMob.Frame()
-	if !ttMob.HasText("今天") || !ttMob.HasText("+ 新建实验") || !ttMob.HasText("台面工具") {
+	if !ttMob.HasText("今天") || !ttMob.HasText("+ 新建笔记") || !ttMob.HasText("台面工具") {
 		t.Fatalf("expected native mobile Home sections at 402x874, texts=%q", ttMob.Texts())
 	}
 	mobRange, okRange := ttMob.Find("11/30 – 12/06")

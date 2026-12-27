@@ -93,7 +93,7 @@ func TestMobileSettingsBrightnessParity(t *testing.T) {
 				ForceMobilePreview: true,
 				ThemeSource:        srcMode,
 			}
-			s.OpenFileInPane(defaultPaneID, "proj/huvec.asterml", "HUVEC 血管新生实验", ModeLab, false)
+			s.OpenFileInPane(defaultPaneID, "proj/huvec.md", "HUVEC 血管新生实验", ModeLab, false)
 
 			tt := ui.NewTesterWith(func() {
 				s.RenderSplitView()
@@ -154,16 +154,16 @@ func TestMobileDrawerControlsAndVaultManagerGate(t *testing.T) {
 		VaultPathInput:     "/Users/lab/CellPlannerVault",
 		MobileDrawer:       "tree",
 		VaultFiles: []vault.FileEntry{
-			{RelPath: "proj/cck8.asterml", Name: "cck8.asterml", Title: "CCK-8 细胞增殖"},
-			{RelPath: "Templates/cck8-tpl.asterml", Name: "cck8-tpl.asterml", Title: "CCK-8 标准模板", IsTemplate: true},
+			{RelPath: "proj/cck8.md", Name: "cck8.md", Title: "CCK-8 细胞增殖"},
+			{RelPath: "Templates/cck8-tpl.md", Name: "cck8-tpl.md", Title: "CCK-8 标准模板", IsTemplate: true},
 		},
 		VaultTree: &vault.TreeNode{
 			IsDir: true,
 			Children: []*vault.TreeNode{
 				{
-					RelPath: "proj/cck8.asterml",
-					Name:    "cck8.asterml",
-					Entry:   &vault.FileEntry{RelPath: "proj/cck8.asterml", Name: "cck8.asterml", Title: "CCK-8 细胞增殖"},
+					RelPath: "proj/cck8.md",
+					Name:    "cck8.md",
+					Entry:   &vault.FileEntry{RelPath: "proj/cck8.md", Name: "cck8.md", Title: "CCK-8 细胞增殖"},
 				},
 				{
 					RelPath:  "Templates",
@@ -172,9 +172,9 @@ func TestMobileDrawerControlsAndVaultManagerGate(t *testing.T) {
 					IsSystem: true,
 					Children: []*vault.TreeNode{
 						{
-							RelPath: "Templates/cck8-tpl.asterml",
-							Name:    "cck8-tpl.asterml",
-							Entry:   &vault.FileEntry{RelPath: "Templates/cck8-tpl.asterml", Name: "cck8-tpl.asterml", Title: "CCK-8 标准模板", IsTemplate: true},
+							RelPath: "Templates/cck8-tpl.md",
+							Name:    "cck8-tpl.md",
+							Entry:   &vault.FileEntry{RelPath: "Templates/cck8-tpl.md", Name: "cck8-tpl.md", Title: "CCK-8 标准模板", IsTemplate: true},
 						},
 					},
 				},
@@ -237,7 +237,7 @@ func TestMobileModeToggleAndNoDesktopMenuGate(t *testing.T) {
 		ThemeSource:        "dark",
 		Content:            func() {},
 	}
-	s.OpenFileInPane(defaultPaneID, "proj/exp.asterml", "CCK-8", ModeLab, false)
+	s.OpenFileInPane(defaultPaneID, "proj/exp.md", "CCK-8", ModeLab, false)
 
 	tt := ui.NewTesterWith(func() {
 		s.RenderSplitView()
@@ -348,7 +348,7 @@ func TestMobileScrollFrameBudgetGate(t *testing.T) {
 		ForceMobilePreview: true,
 		ThemeSource:        "dark",
 	}
-	s.OpenFileInPane(defaultPaneID, "proj/huvec.asterml", "HUVEC 细胞成管与 CCK-8", ModeLab, false)
+	s.OpenFileInPane(defaultPaneID, "proj/huvec.md", "HUVEC 细胞成管与 CCK-8", ModeLab, false)
 
 	tt := ui.NewTesterWith(func() {
 		s.RenderSplitView()

@@ -29,7 +29,7 @@ func sha256File(t *testing.T, p string) string {
 func TestB4ChatDraftIsolationAndExplicitCommit(t *testing.T) {
 	ctx := context.Background()
 	vault := t.TempDir()
-	docPath := filepath.Join(vault, "isolation.asterml")
+	docPath := filepath.Join(vault, "isolation.md")
 	initialSrc := "---\nasterml: \"2.1\"\nkind: experiment\nid: exp-iso\ntitle: Draft Isolation Check\n---\n\n#@ 1. Working Buffer {#step-1}\n\nPrepare antibody solution.\n"
 	if err := os.WriteFile(docPath, []byte(initialSrc), 0o644); err != nil {
 		t.Fatal(err)
@@ -99,9 +99,9 @@ func TestB4ChatDraftIsolationAndExplicitCommit(t *testing.T) {
 		t.Fatalf("unexpected deterministic recompute: %+v", res1.Calculation)
 	}
 
-	// 3. Verify formal .asterml bytes & SHA-256 are 100% untouched AND persisted in .asterlab/sessions/<id>.drafts.json.
+	// 3. Verify formal .md bytes & SHA-256 are 100% untouched AND persisted in .asterlab/sessions/<id>.drafts.json.
 	if hashMid := sha256File(t, docPath); hashMid != hashBefore {
-		t.Fatalf("formal .asterml modified during Chat trial edits! before=%s mid=%s", hashBefore, hashMid)
+		t.Fatalf("formal .md modified during Chat trial edits! before=%s mid=%s", hashBefore, hashMid)
 	}
 	if committedCalls != 0 {
 		t.Fatalf("expected OnCommitted=0 during trial drafting, got %d", committedCalls)
@@ -136,10 +136,10 @@ func TestB4ChatDraftIsolationAndExplicitCommit(t *testing.T) {
 		t.Fatalf("expected CommitDraftWidget with stale hash to fail conflict check, got %+v", staleResp)
 	}
 	if sha256File(t, docPath) != extHash || committedCalls != 0 {
-		t.Fatal("stale hash commit unexpectedly mutated formal .asterml")
+		t.Fatal("stale hash commit unexpectedly mutated formal .md")
 	}
 
-	// 6. Explicit user confirmation with current hash promotes draft to formal .asterml via HarnessGate!
+	// 6. Explicit user confirmation with current hash promotes draft to formal .md via HarnessGate!
 	cResp := svc.CommitDraftWidget(ctx, rSol.DraftWidget.DraftID, extHash)
 	if !cResp.OK || cResp.Status != aci.StatusCommitted || cResp.DraftWidget == nil || !cResp.DraftWidget.Committed {
 		t.Fatalf("CommitDraftWidget failed: resp=%+v errDetail=%+v", cResp, cResp.Error)
@@ -148,13 +148,13 @@ func TestB4ChatDraftIsolationAndExplicitCommit(t *testing.T) {
 		t.Fatalf("expected OnCommitted=1 after explicit confirmation, got %d", committedCalls)
 	}
 	if hashFinal := sha256File(t, docPath); hashFinal == extHash {
-		t.Fatal("expected formal .asterml SHA-256 to change after explicit CommitDraftWidget")
+		t.Fatal("expected formal .md SHA-256 to change after explicit CommitDraftWidget")
 	}
 	doc, parseErr := asterdoc.Parse(curSrc)
 	if parseErr != nil || doc == nil {
-		t.Fatalf("formal .asterml failed asterdoc.Parse after commit: %v\n%s", parseErr, curSrc)
+		t.Fatalf("formal .md failed asterdoc.Parse after commit: %v\n%s", parseErr, curSrc)
 	}
 	if !strings.Contains(curSrc, "kind: calculator") || !strings.Contains(curSrc, "Ki67 Dilution Trial") {
-		t.Fatalf("expected committed calculator block inside formal .asterml:\n%s", curSrc)
+		t.Fatalf("expected committed calculator block inside formal .md:\n%s", curSrc)
 	}
 }

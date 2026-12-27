@@ -140,7 +140,7 @@ status: in_progress
 按每孔 5,000 个细胞接种至 [@96孔板](#sb-ed-plate)，加入 [@DMEM 培养基](asterlab://pantry?code=R-001) 至每孔 100 uL。若先前使用 [@旧批号胰酶](asterlab://pantry?code=R-003) 消化需注意细胞贴壁状态，最外圈 36 孔建议做边缘封闭保护[^1]。
 
 #@ STEP 2 · 梯度加药与显色
-参考 [[Fig4/Van-Lys-抗菌测定.asterml|Van-Lys 抗菌测定]] 配制浓度梯度后，配制好的 [@CCK-8 试剂盒](asterlab://pantry?code=R-002) 混合工作液注意避光操作[^2]，37°C 孵育后在 450 nm 测定吸光度[^3]。
+参考 [[Fig4/Van-Lys-抗菌测定.md|Van-Lys 抗菌测定]] 配制浓度梯度后，配制好的 [@CCK-8 试剂盒](asterlab://pantry?code=R-002) 混合工作液注意避光操作[^2]，37°C 孵育后在 450 nm 测定吸光度[^3]。
 
 ` + "```asterlab" + `
 kind: group_table
@@ -183,7 +183,7 @@ groups:
 			ShowRightSidenotes:     true,
 			SidenoteWidth:          224,
 			PantryCompletionItems:  sbPantry,
-			VaultCompletionTargets: []string{"Fig4/Van-Lys-抗菌测定.asterml"},
+			VaultCompletionTargets: []string{"Fig4/Van-Lys-抗菌测定.md"},
 			OnOpenVaultLink:        func(string) {},
 			OnLocatePantryCode:     func(string) {},
 			Allowed:                map[string]bool{asterdoc.PermDocumentEdit: true},
@@ -194,7 +194,7 @@ groups:
 			UnifiedLive:            true,
 			ShowRightSidenotes:     false,
 			PantryCompletionItems:  sbPantry,
-			VaultCompletionTargets: []string{"Fig4/Van-Lys-抗菌测定.asterml"},
+			VaultCompletionTargets: []string{"Fig4/Van-Lys-抗菌测定.md"},
 			OnOpenVaultLink:        func(string) {},
 			OnLocatePantryCode:     func(string) {},
 			Allowed:                map[string]bool{asterdoc.PermDocumentEdit: true},
@@ -238,7 +238,7 @@ groups:
 			ID:       "asterdoc-modules",
 			Group:    "文档模块",
 			NavTitle: "AsterDoc 文档模块",
-			Title:    "5. AsterML v2 实验文档模块矩阵",
+			Title:    "5. 科学笔记实验文档模块矩阵",
 			Subtitle: "Live Preview 正文 · checklist · group_table · param_table · timer · data_table",
 			Icon:     lucide.FileText(),
 			Render: func(c *ui.Context, tok theme.Tokens) {
@@ -246,7 +246,7 @@ groups:
 				kit.ApplyElevation(card, tok, kit.ElevationCard)
 				card.Children(func() {
 					kit.SectionHeader(tok, lucide.FileText(), "5A. AsterDoc 单真源文档组件实战预览",
-						"同源消费 .asterml 解析树，所见即所得", nil)
+						"同源消费 .md 科学笔记解析树，所见即所得", nil)
 					if docView != nil {
 						docView.Render()
 					} else if parseErrStr != "" {

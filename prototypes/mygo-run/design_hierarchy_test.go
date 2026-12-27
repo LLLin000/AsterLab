@@ -64,7 +64,7 @@ func TestDesignHierarchyUsesNativeCore(t *testing.T) {
 }
 
 func TestCanvasStepsCarryCompositeMarker(t *testing.T) {
-	raw, err := os.ReadFile("../../docs/sdk/rna-extraction-case/rtqpcr-parent-path-bound.asterml")
+	raw, err := os.ReadFile("../../docs/sdk/rna-extraction-case/rtqpcr-parent-path-bound.md")
 	if err != nil {
 		t.Fatal(err)
 	}

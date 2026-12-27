@@ -11,10 +11,12 @@ import (
 	"github.com/LLLin000/AsterUI/geo"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/LLLin000/AsterUI/motion"
+	"github.com/LLLin000/AsterUI/tokens"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/search"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 )
@@ -84,7 +86,7 @@ type settingsOptions struct {
 type settingsResult struct{ Category, Group, Item int }
 
 func searchSettings(categories []settingsCategory, query string) []settingsResult {
-	terms := strings.Fields(strings.ToLower(query))
+	pq := search.ParseSearchQuery(query)
 	var results []settingsResult
 	for ci, category := range categories {
 		if category.Placeholder != nil {
@@ -92,19 +94,16 @@ func searchSettings(categories []settingsCategory, query string) []settingsResul
 		}
 		for gi, group := range category.Groups {
 			for ii, item := range group.Items {
-				haystack := strings.ToLower(strings.Join([]string{
+				if len(pq.Terms) == 0 {
+					results = append(results, settingsResult{ci, gi, ii})
+					continue
+				}
+				haystack := strings.Join([]string{
 					category.Title, category.Section, category.Description,
 					group.Title, item.Title, item.Description,
 					strings.Join(item.Keywords, " "),
-				}, " "))
-				match := true
-				for _, term := range terms {
-					if !strings.Contains(haystack, term) {
-						match = false
-						break
-					}
-				}
-				if match {
+				}, " ")
+				if _, ok := search.FuzzyMatchPrepared(search.GetPreparedFuzzyText(haystack), pq); ok {
 					results = append(results, settingsResult{ci, gi, ii})
 				}
 			}
@@ -457,7 +456,8 @@ type hotkeySpec struct {
 }
 
 var defaultHotkeySpecs = []hotkeySpec{
-	{ID: "cmd.palette", Action: "打开命令面板 / 快速切换实验", Group: "导航", Default: "Ctrl+O / Ctrl+P"},
+	{ID: "cmd.quick_switcher", Action: "快速跳转", Group: "导航", Default: "Ctrl+O"},
+	{ID: "cmd.palette", Action: "命令面板", Group: "导航", Default: "Ctrl+P / Ctrl+K"},
 	{ID: "nav.global_search", Action: "全库搜索", Group: "导航", Default: "Ctrl+Shift+F"},
 	{ID: "vault.new_exp", Action: "新建实验", Group: "导航", Default: "Ctrl+N"},
 	{ID: "nav.calendar", Action: "实验日程主页", Group: "导航", Default: "Ctrl+1"},
@@ -1231,26 +1231,32 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 	isMobile := s.PeekMobileLayout()
 	isMobileOS := runtime.GOOS == "ios" || runtime.GOOS == "android"
 
+	setNativeThemeSource := func(src mygo.ThemeSource) {
+		if s.window != nil || s.desktopWin != nil || s.mobileWin != nil {
+			mygo.Theme.SetSource(src)
+		}
+	}
+
 	applyThemeChoice := func(choice string) {
 		s.ThemeSource = choice
-		var wantDark bool
+		s.SyncThemeLook()
 		switch choice {
 		case "light":
-			mygo.Theme.SetSource(mygo.ThemeLight)
-			wantDark = false
+			setNativeThemeSource(mygo.ThemeLight)
+			if c != nil {
+				c.SetTheme(theme.PaletteFor(s.ThemePreset, false, s.LiquidGlass))
+			}
 		case "dark":
-			mygo.Theme.SetSource(mygo.ThemeDark)
-			wantDark = true
+			setNativeThemeSource(mygo.ThemeDark)
+			if c != nil {
+				c.SetTheme(theme.PaletteFor(s.ThemePreset, true, s.LiquidGlass))
+			}
 		default:
-			mygo.Theme.SetSource(mygo.ThemeSystem)
-			if c != nil && c.Theme() != nil {
-				wantDark = c.Theme().Dark
+			setNativeThemeSource(mygo.ThemeSystem)
+			if c != nil {
+				tokens.ApplyThemes(c)
 			}
 		}
-		if c != nil {
-			c.SetTheme(theme.PaletteFor(s.ThemePreset, wantDark, s.LiquidGlass))
-		}
-		s.SyncThemeLook()
 		s.notifySettingsChanged()
 		s.Invalidate()
 	}
@@ -1369,8 +1375,8 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 					},
 					{
 						ID:       "default-proj",
-						Title:    "新建实验默认位置",
-						Keywords: []string{"project", "folder", "默认", "新建", "项目"},
+						Title:    "新建笔记默认位置",
+						Keywords: []string{"project", "folder", "默认", "新建", "项目", "笔记", "实验"},
 						Build: func() {
 							c := ui.Current()
 							choices := append([]string{"", "/"}, s.VaultFolders...)
@@ -1824,17 +1830,17 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 											s.ThemePreset = pr.Value
 											s.SyncThemeLook()
 											if c != nil {
-												wantDark := tok.Dark
-												switch s.ThemeSource {
-												case "light":
-													wantDark = false
-												case "dark":
-													wantDark = true
+												switch {
+												case pr.Value == theme.PresetDarkroom:
+													c.SetTheme(theme.PaletteFor(pr.Value, true, s.LiquidGlass))
+												case s.ThemeSource == "light":
+													c.SetTheme(theme.PaletteFor(pr.Value, false, s.LiquidGlass))
+												case s.ThemeSource == "dark":
+													c.SetTheme(theme.PaletteFor(pr.Value, true, s.LiquidGlass))
+												default:
+													setNativeThemeSource(mygo.ThemeSystem)
+													tokens.ApplyThemes(c)
 												}
-												if pr.Value == theme.PresetDarkroom {
-													wantDark = true
-												}
-												c.SetTheme(theme.PaletteFor(pr.Value, wantDark, s.LiquidGlass))
 											}
 											s.notifySettingsChanged()
 											s.Invalidate()

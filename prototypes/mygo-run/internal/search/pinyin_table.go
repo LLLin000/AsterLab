@@ -1,11 +1,13 @@
-package shell
+package search
 
 // Code generated from Unicode CLDR/Unihan Han-Latin (ICU 74) for CJK Unified Ideographs U+4E00..U+9FFF.
 // Zero external runtime dependencies; O(1) array lookup covering all 20,906 BMP Hanzi + common polyphones.
 
 const (
-	pinyinRangeStart = 0x4E00
-	pinyinRangeEnd   = 0x9FFF
+	PinyinRangeStart = 0x4E00
+	PinyinRangeEnd   = 0x9FFF
+	pinyinRangeStart = PinyinRangeStart
+	pinyinRangeEnd   = PinyinRangeEnd
 )
 
 var pinyinSyllables = [413]string{

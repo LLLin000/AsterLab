@@ -71,10 +71,10 @@ done
 过去 67 轮高密度迭代与 6 轮多角色实测中，用户明确拍板了以下**不可违背的设计决策**，现已同步更新至四份权威规范文档（[`PRODUCT_AND_UX.md`](PRODUCT_AND_UX.md)、[`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md)、[`ARCHITECTURE_AND_SPEC.md`](ARCHITECTURE_AND_SPEC.md)、`AsterNous/docs/design/01-harness-kernel-architecture.md`）：
 
 ### 3.1 必须坚守的已定稿设计
-1. **纯净白纸 Markdown 与 Z1 零缩进排版**：
-   - 彻底退场 `#@` 步骤语法，用户只打标准 `# / ## / ### / ####`，由 10 KB 模型识别步骤并严格按标题层级建树。
+1. **纯 `.md` 单一事实源、纯净白纸 Markdown 与 Z1 零缩进排版**：
+   - **`.asterml` 已正式淘汰退场，全库与全链路统一纯 `.md` 单一事实源**；彻底退场 `#@` 与 `heading-kb` 启发式猜步骤，普通 `# / ## / ### / ####` 永远保持纯净文档大纲，显式实验步骤统一采用成对 `<step ...>...</step>`（原位隐藏标签 + 悬停微胶囊 UI）。
    - 视觉重心锁死 `0px` 左对齐（零步骤缩进、零左侧竖导轨），**预设 1 行距 × 预设 4 极简风**（标题到正文 `4–5px`、正文行高 `1.65`），**系统绝不自动画 H2 分隔线**（由用户手打 `---` 决定）。
-   - 正文内科学提示绝不破坏纸面连贯性：采用极轻标记 + **`Ctrl+Hover` 悬浮预览 / `Ctrl+Click` 跳转**（对齐 Obsidian 双链心智）。
+   - 正文内科学提示绝不破坏纸面连贯性：采用极轻标记 + **`Ctrl+Hover` 悬浮预览 / `Ctrl+Click` 跳转**（对齐 Obsidian 双链心智）；「发给 AsterNous 分析」统一收敛进右键上下文菜单，严禁裸露为顶栏按钮墙。
 2. **风格 A 悬浮「备料速记本」（Kokuyo Steno）+ 全局层级 `Esc`**：
    - 备料与配液彻底移出正文与右侧栏，桌面从主区右缘 `Top(15%)` 滑出（`Alt+M`），手机从底栏「材料表」按钮一键拉起。
    - 双栏速记格式（左 `材料 · 盒位` | 右 `浓度 · 用量`），P.1 备料勾选，P.2 翻页独立配液计算（`×0.5/×1/×2/×5` + 不落盘临时草稿速算）；**大幅弱化危险警告说教**（仅 P.2 留 1 条安静提示）。
@@ -90,8 +90,10 @@ done
    - **局域网同步优先**：TLS + QR / 6 位码局域网直连为主力（私钥绝对不出本机，防篡改/防回滚硬拦截），云同步折叠为 `(Beta)`。
 
 ### 3.2 明确否决 / 已退场事项（严禁死灰复燃）
-- ❌ `#@` 专有步骤语法
+- ❌ **`.asterml` 专有文件后缀**（已正式淘汰退场，全库与全链路统一纯 `.md` 单一事实源）
+- ❌ `#@` 专有步骤语法与 `heading-kb` 启发式猜步骤
 - ❌ `Alt+Hover` 触发路径
+- ❌ 在文档/图库/预览顶栏暴露「发给 AsterNous 分析」等明面 AI 按钮墙（统一收敛进右键上下文菜单）
 - ❌ 右侧栏「方案体检」、旧版「可转交互组件」、右侧栏重复材料表
 - ❌ 正文内红色/绿色块级警告横幅、与正文混在一起的 `@DMSO` 突兀标签
 - ❌ 实验图库强制黑色暗房背景、`DNG原片 / 灰卡` 冗余筛选标签、花哨不可用的 BioRender 拟物调色旋钮/倍率滚轮
@@ -100,7 +102,7 @@ done
 - ❌ 移动端塞入 GPL 传染的 Linux 虚拟机（`iSH` / `PRoot`），以及现阶段不必要的跨设备手机→桌面 LAN 远程算力委派
 - ❌ 强加四阶段科研闭环（AsterLab 本质是“后端语义连通的科研笔记本”，不强加用户行为）
 - ❌ 为每种具体湿实验换算/公式建细化 LLM 工具（退场 75 参 `compute` 与独立 `calc`，践行「Harness 管数据，后端存在工具计算，开放算账/分析交给 `eval`」）
-- ❌ 69 组件 / 10.8 KB 私有 JSON DSL `viz` 工具、Google A2UI Express DSL（含 DSL+`.asterml` 拼接层）、OpenAI `DIL` 流式编译器与 JS Reconciler
+- ❌ 69 组件 / 10.8 KB 私有 JSON DSL `viz` 工具、Google A2UI Express DSL（含 DSL+`.md` 拼接层）、OpenAI `DIL` 流式编译器与 JS Reconciler
 - ❌ 在桌面端人为“默认关闭”或分多档切换去阉割 LLM 写代码/跑分析的能力，或每轮前置再调一次 LLM 做 `toolanalysis`
 
 ---
@@ -140,7 +142,7 @@ done
 1. **`eval` 端差异化实现**：
    - **桌面端**：直接开放本机 Python / R / Shell 执行能力（走统一 `ApprovalMode` 审批，绝不默认禁用或制造复杂切换摩擦）；仅在裸机未装 Python 时无缝回落内嵌 Pure-Go ES6 JS（`goja`，MIT，限步限内存），确保算账与 CSV 数据分析永不罢工；后端 `AsterCore` 确定性算法按需经 `asterlab` CLI 或轻桥接供脚本调用。
    - **移动端**：自然差异化，仅保留轻量纯 Go 内嵌 `eval`（`goja`）+ 手机原生实验台能力（相机 OCR / 计时 / 速记本 / 系统语音输入法），零 GPL 虚拟机、不做跨设备 LAN 算力委派。
-2. **全软件对称 `edit(uri)` 处理器补全**：按 `SchemeSpec` 依次打通 `asterml://`（含 `docengine` 全量事务与 `Undo`）、`vault://`、`pantry://`（含 `reagent-kb` 自动补全与 KRT 回写）、`vivarium://`、`calendar://`、`timer://`、`run://`、`labguide://`、`gallery://`、`app://`（导航/聚焦/导出）与 `cfg://` 设置。
+2. **全软件对称 `edit(uri)` 处理器补全**：按 `SchemeSpec` 依次打通纯 `.md` 科学文档（`vault://`，含 `docengine` 全量事务与 `Undo`）、`pantry://`（含 `reagent-kb` 自动补全与 KRT 回写）、`vivarium://`、`calendar://`、`timer://`、`run://`、`labguide://`、`gallery://`、`app://`（导航/聚焦/导出）与 `cfg://` 设置。
 
 ### P2 — Harness vNext Wave B & C（MyGo 聊天体验、隐私可观测性与跨实验记忆）
 1. **MyGo 聊天 UI 与 `vizui/chatfence` 完善（`AsterCore/vizui` + `AsterNous/ui` + `AsterLab`）**：抽离共享 `chatfence`（补齐 CSV/TSV 表格、Obsidian `> [!NOTE]` Callout、`doi://`/`pmid://`/`vault://` 悬停预览卡与图片灯箱）；引入 Alma 同源 `SendKey` 消息状态账本 + Tombstone 规则、首字静默 10 秒计时器（`思考中… 24s · 约 XXK tokens`）、统一 MyGo 小动画至 30fps 节拍避免长期占住 GPU 显存；接入会话相对媒体 URI（借鉴 `minis://`）与 `ModelImageGate`。

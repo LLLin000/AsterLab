@@ -32,7 +32,7 @@ func writeTinyPNG(t *testing.T, path string) {
 
 func TestClosedLoop_ShellMediaLightboxAndCheckedInsertAndTabSync(t *testing.T) {
 	vaultDir := t.TempDir()
-	docPath := filepath.Join(vaultDir, "exp1.asterml")
+	docPath := filepath.Join(vaultDir, "exp1.md")
 	if err := os.WriteFile(docPath, []byte("---\nasterml: \"2.1\"\ntitle: \"Exp 1\"\n---\n\n# Exp 1\n"), 0o644); err != nil {
 		t.Fatalf("write exp1: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestClosedLoop_ShellMediaLightboxAndCheckedInsertAndTabSync(t *testing.T) {
 
 	s := &Shell{VaultPathInput: vaultDir}
 	s.EnsureTabs()
-	s.OpenFileInPane(s.ActivePaneID, "exp1.asterml", "Exp 1", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "exp1.md", "Exp 1", ModeEdit, false)
 	ctrl := s.ensureNous()
 	cb := s.nousChatCallbacks(ctrl)
 
@@ -173,7 +173,7 @@ func TestClosedLoop_NousStoreVaultRootSyncBeforeControllerAndOnUpdate(t *testing
 
 func TestClosedLoop_UIModeActionSyncsModeLabImmediately(t *testing.T) {
 	vaultDir := t.TempDir()
-	docPath := filepath.Join(vaultDir, "exp-mode.asterml")
+	docPath := filepath.Join(vaultDir, "exp-mode.md")
 	if err := os.WriteFile(docPath, []byte("---\nasterml: \"2.1\"\ntitle: \"Mode Test\"\n---\n\n# Mode Test\n"), 0o644); err != nil {
 		t.Fatalf("write exp-mode: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestClosedLoop_UIModeActionSyncsModeLabImmediately(t *testing.T) {
 		},
 	}
 	s.EnsureTabs()
-	s.OpenFileInPane(s.ActivePaneID, "exp-mode.asterml", "Mode Test", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "exp-mode.md", "Mode Test", ModeEdit, false)
 	ctrl := s.ensureNous()
 	dp := s.nousDocProvider()
 	cb := s.nousChatCallbacks(ctrl)

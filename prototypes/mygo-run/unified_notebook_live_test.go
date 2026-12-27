@@ -60,7 +60,7 @@ func TestUnifiedLivePreviewLabModeAndInlineRelations(t *testing.T) {
 	}
 
 	// Write a blank note into the vault for white-paper visual capture
-	blankRel := "空白笔记.asterml"
+	blankRel := "空白笔记.md"
 	if err := asterdoc.WriteFileAtomic(filepath.Join(vRoot, blankRel), []byte(releaseBlankTemplateDoc)); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestUnifiedLivePreviewLabModeAndInlineRelations(t *testing.T) {
 	if !res.OK {
 		t.Fatalf("ExecuteBatch failed: %v", res.Error)
 	}
-	relPath := "HUVEC/huvec-live.asterml"
+	relPath := "HUVEC/huvec-live.md"
 	absPath := filepath.Join(vRoot, filepath.FromSlash(relPath))
 	if err := asterdoc.WriteFileAtomic(absPath, []byte(res.NextSource)); err != nil {
 		t.Fatal(err)
@@ -104,7 +104,7 @@ func TestUnifiedLivePreviewLabModeAndInlineRelations(t *testing.T) {
 	if !resCompact.OK {
 		t.Fatalf("compact ExecuteBatch failed: %v", resCompact.Error)
 	}
-	compactRel := "HUVEC/huvec-embed.asterml"
+	compactRel := "HUVEC/huvec-embed.md"
 	if err := asterdoc.WriteFileAtomic(filepath.Join(vRoot, filepath.FromSlash(compactRel)), []byte(resCompact.NextSource)); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestUnifiedLivePreviewLabModeAndInlineRelations(t *testing.T) {
 
 	// 6. Capture orthogonal `#@` / `##@` lightweight nested steps + Unified Document Outline (`全部 / 仅步骤`)
 	stepDocSrc := "---\nasterml: \"2.1\"\ntitle: HUVEC 成管方案（轻量化步骤）\nscheduled_date: \"2026-11-21\"\nstage: in_progress\n---\n\n## 1.1 实验目的\n评估 GelMA 浓度梯度对 HUVEC 体外成管的影响。\n\n## 1.2 实验步骤\n\n#@ GelMA 配液与交联\n##@ 热循环溶解\n- 称量 3% / 5% / 7% GelMA 冻干粉\n- 80°C 水浴 5 min 与冰上 10 min 交替 3 轮至澄清\n\n##@ 405 nm 光交联\n1. 每孔加入 200 μL 前体液\n2. 405 nm 蓝光照射 120 s 至完全固化\n\n#@ 细胞接种与成管培养\n- 4°C PBS 浸泡清洗 ≥ 2 h\n- 接种 5×10⁴ HUVEC / 孔，分别于 6h / 12h / 24h 成像\n\n---\n补充说明：本批次 GelMA 溶胶时间略快于上一批。\n\n## 2. 实验讨论\n- [ ] 复核 VEGF 批次活性\n"
-	stepRel := "HUVEC/huvec-heading-steps.asterml"
+	stepRel := "HUVEC/huvec-heading-steps.md"
 	if err := asterdoc.WriteFileAtomic(filepath.Join(vRoot, filepath.FromSlash(stepRel)), []byte(stepDocSrc)); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestFloatingToolbarSlashSingleEscAndInlineEmbedTyping(t *testing.T) {
 
 	// Create a doc containing a 12-well plate so inline relation resolves cleanly
 	docSrc := "---\nasterml: \"2.1\"\ntitle: 终验回归测试\n---\n\n```asterlab\nid: plate-1\nkind: plate\nschema: 1\ntitle: 12 孔成管板\nformat: 12\ngroups: {}\n```\n\n"
-	relPath := "final-regression.asterml"
+	relPath := "final-regression.md"
 	if err := asterdoc.WriteFileAtomic(filepath.Join(vRoot, relPath), []byte(docSrc)); err != nil {
 		t.Fatal(err)
 	}
@@ -593,7 +593,7 @@ rows:
 		t.Fatalf("expected inline relation to resolve BOTH @plate-huvec:A1 and @obs-6h step anchor, got %+v", rels)
 	}
 
-	relPath := "HUVEC/huvec-full-protocol.asterml"
+	relPath := "HUVEC/huvec-full-protocol.md"
 	if err := asterdoc.WriteFileAtomic(filepath.Join(vRoot, filepath.FromSlash(relPath)), []byte(richSrc)); err != nil {
 		t.Fatal(err)
 	}
@@ -682,7 +682,7 @@ stage: in_progress
 - 80°C 水浴 5 min 与冰上 10 min 交替 3 轮至澄清
 - 用无菌 PBS 轻柔清洗细胞 2 遍后吸弃上清
 `
-	relPath := "HUVEC/huvec-nl-hover.asterml"
+	relPath := "HUVEC/huvec-nl-hover.md"
 	if err := asterdoc.WriteFileAtomic(filepath.Join(vRoot, filepath.FromSlash(relPath)), []byte(nlDocSrc)); err != nil {
 		t.Fatal(err)
 	}
@@ -806,7 +806,7 @@ stage: in_progress
 - 80°C 水浴 5 min 与冰上 10 min 交替 3 轮至澄清
 - 用无菌 PBS 轻柔清洗细胞 2 遍后吸弃上清
 `
-	relPath := "HUVEC/huvec-real-alt.asterml"
+	relPath := "HUVEC/huvec-real-alt.md"
 	if err := asterdoc.WriteFileAtomic(filepath.Join(vRoot, filepath.FromSlash(relPath)), []byte(nlDocSrc)); err != nil {
 		t.Fatal(err)
 	}

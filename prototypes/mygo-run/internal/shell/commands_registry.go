@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"strings"
 	"time"
 
 	"github.com/LLLin000/AsterUI/icons/lucide"
@@ -19,6 +20,9 @@ func (s *Shell) PushToast(t kit.Toast) {
 	}
 	if s.Toasts == nil {
 		s.Toasts = kit.NewToastQueue()
+	}
+	if t.Tone == kit.ToastDanger && strings.TrimSpace(t.Message) == ErrInsertPendingApproval.Error() {
+		t.Tone = kit.ToastInfo
 	}
 	if t.Duration <= 0 {
 		t.Duration = 3500 * time.Millisecond
@@ -120,7 +124,7 @@ func (s *Shell) ensureCommandRegistry() *kit.CommandRegistry {
 
 	specs := []kit.CommandSpec{
 		{
-			ID: "vault.new_exp", Title: "新建实验", Subtitle: "新建空白 .asterml 实验文档（不自动排期）",
+			ID: "vault.new_exp", Title: "新建实验", Subtitle: "新建空白实验笔记（不自动排期）",
 			Category: "导航", DefaultShortcut: "Ctrl+N", Icon: lucide.Plus(),
 			Run: func() { s.triggerCreateBlankExperiment() },
 		},
@@ -130,7 +134,7 @@ func (s *Shell) ensureCommandRegistry() *kit.CommandRegistry {
 			Run: func() { s.OpenHomeTab() },
 		},
 		{
-			ID: "nav.global_search", Title: "Vault 全局全文搜索", Subtitle: "跨所有 .asterml 实验步骤、配方、试剂编号与笔记全文检索",
+			ID: "nav.global_search", Title: "全库全文搜索", Subtitle: "跨所有实验笔记、步骤、配方与试剂编号全文检索",
 			Category: "导航", DefaultShortcut: "Ctrl+Shift+F", Icon: lucide.Search(),
 			Run: func() {
 				s.GlobalSearchOpen = true
@@ -160,15 +164,11 @@ func (s *Shell) ensureCommandRegistry() *kit.CommandRegistry {
 		{
 			ID: "doc.toggle_mode", Title: "切换编辑 / 实验操作模式", Subtitle: "在结构编辑与实时实验记录态间无损切换",
 			Category: "编辑器", DefaultShortcut: "Ctrl+E", Icon: lucide.FlaskConical(),
-			When: func(ctx kit.CommandContext) bool { return ctx.IsFileTab && !ctx.ModalOpen },
+			When: func(ctx kit.CommandContext) bool {
+				return ctx.IsFileTab && !ctx.ModalOpen && s.CanToggleNoteMode(s.ActiveTab())
+			},
 			Run: func() {
-				if t := s.ActiveTab(); t != nil && t.Kind == TabFile {
-					if t.Mode == ModeEdit {
-						s.SetActiveTabMode(ModeLab)
-					} else {
-						s.SetActiveTabMode(ModeEdit)
-					}
-				}
+				s.ToggleActiveNoteMode()
 			},
 		},
 		{
@@ -183,6 +183,16 @@ func (s *Shell) ensureCommandRegistry() *kit.CommandRegistry {
 	return s.Commands
 }
 
+func (s *Shell) isDeleteFolderDialogOpen() bool {
+	if s == nil {
+		return false
+	}
+	folderDeleteMu.Lock()
+	defer folderDeleteMu.Unlock()
+	st, ok := folderDeleteStates[s]
+	return ok && st != nil && st.open
+}
+
 func (s *Shell) registerShellOverlays() {
 	if s == nil {
 		return
@@ -194,6 +204,15 @@ func (s *Shell) registerShellOverlays() {
 	s.Layers.Register("vault-settings", s.VaultSettingsOpen, func() { s.VaultSettingsOpen = false })
 	s.Layers.Register("global-search", s.GlobalSearchOpen, func() { s.GlobalSearchOpen = false })
 	s.Layers.Register("command-palette", s.PaletteOpen, func() { s.PaletteOpen = false })
+	s.Layers.Register("new-folder-dialog", s.newFolderDialogOpen, func() {
+		s.newFolderDialogOpen = false
+		if s.pool != nil {
+			s.pool.Bool("vault-new-folder-open", &s.newFolderDialogOpen).Set(false)
+		}
+	})
+	s.Layers.Register("delete-folder-dialog", s.isDeleteFolderDialogOpen(), func() {
+		s.cancelPendingDeleteFolder()
+	})
 	s.Layers.Register("spotlight-tour", s.TourOpen, func() {
 		s.TourOpen = false
 		s.syncTourRightDrawer()

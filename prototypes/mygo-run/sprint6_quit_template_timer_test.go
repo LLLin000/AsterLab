@@ -24,8 +24,8 @@ func TestSprint6QuitFlushesSourceDraftAndDebouncedLiveDoc(t *testing.T) {
 	ds := vault.NewDocStore(v)
 	idx := vault.NewVaultIndex(v)
 
-	srcRel := "exp_source.asterml"
-	debounceRel := "exp_debounce.asterml"
+	srcRel := "exp_source.md"
+	debounceRel := "exp_debounce.md"
 	initial := "---\nasterml: \"2.0\"\ntitle: Initial\nstage: planned\n---\n\nInitial body\n"
 	if err := os.WriteFile(v.AbsPath(srcRel), []byte(initial), 0o644); err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestSprint6TemplateFileOpensReadOnlyAndBlocksLabMode(t *testing.T) {
 	if err := os.MkdirAll(tplDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	tplRel := filepath.ToSlash(filepath.Join(v.TemplateFolder(), "cck8-template.asterml"))
+	tplRel := filepath.ToSlash(filepath.Join(v.TemplateFolder(), "cck8-template.md"))
 	tplSrc := "---\nasterml: \"2.0\"\ntitle: {{title}}\nscheduled_date: {{date}}\nstage: planned\n---\n\n# CCK-8 模板\n\n步骤正文\n"
 	if err := os.WriteFile(v.AbsPath(tplRel), []byte(tplSrc), 0o644); err != nil {
 		t.Fatal(err)
@@ -172,8 +172,8 @@ func TestSprint6GlobalMultiTimerDockDesktopAndMobile(t *testing.T) {
 			selected = id
 		},
 		ActiveTimers: []runs.ActiveTimer{
-			{RunID: "vault:expA.asterml|s1", RunTitle: "37℃ 孵育", TimerID: "t1", ElapsedS: 10, RemainingS: &remSoon},
-			{RunID: "vault:expB.asterml|s2", RunTitle: "离心等待", TimerID: "t2", ElapsedS: 20, RemainingS: &remLater},
+			{RunID: "vault:expA.md|s1", RunTitle: "37℃ 孵育", TimerID: "t1", ElapsedS: 10, RemainingS: &remSoon},
+			{RunID: "vault:expB.md|s2", RunTitle: "离心等待", TimerID: "t2", ElapsedS: 20, RemainingS: &remLater},
 		},
 	}
 
@@ -187,8 +187,8 @@ func TestSprint6GlobalMultiTimerDockDesktopAndMobile(t *testing.T) {
 		t.Fatalf("click desktop timer dock primary: %v", err)
 	}
 	dt.Frame()
-	if selected != "vault:expA.asterml|s1" {
-		t.Fatalf("desktop timer click selected %q, want vault:expA.asterml|s1", selected)
+	if selected != "vault:expA.md|s1" {
+		t.Fatalf("desktop timer click selected %q, want vault:expA.md|s1", selected)
 	}
 
 	// Zero active timers: pill disappears completely.
@@ -203,8 +203,8 @@ func TestSprint6GlobalMultiTimerDockDesktopAndMobile(t *testing.T) {
 	selected = ""
 	sh.ForceMobilePreview = true
 	sh.ActiveTimers = []runs.ActiveTimer{
-		{RunID: "vault:expM.asterml|s3", RunTitle: "显色计时", TimerID: "t3", ElapsedS: 5, RemainingS: &remSoon},
-		{RunID: "vault:expM2.asterml|s4", RunTitle: "封闭等待", TimerID: "t4", ElapsedS: 12, RemainingS: &remLater},
+		{RunID: "vault:expM.md|s3", RunTitle: "显色计时", TimerID: "t3", ElapsedS: 5, RemainingS: &remSoon},
+		{RunID: "vault:expM2.md|s4", RunTitle: "封闭等待", TimerID: "t4", ElapsedS: 12, RemainingS: &remLater},
 	}
 	mt := ui.NewTester(sh.RenderSplitView, 402, 874)
 	mt.Frame()
@@ -215,17 +215,17 @@ func TestSprint6GlobalMultiTimerDockDesktopAndMobile(t *testing.T) {
 		t.Fatalf("click mobile mini timer capsule: %v", err)
 	}
 	mt.Frame()
-	if selected != "vault:expM.asterml|s3" {
-		t.Fatalf("mobile timer capsule click selected %q, want vault:expM.asterml|s3", selected)
+	if selected != "vault:expM.md|s3" {
+		t.Fatalf("mobile timer capsule click selected %q, want vault:expM.md|s3", selected)
 	}
 
 	// Verify pollTimers merges running vault timers (ignoring paused ones).
 	now := time.Now()
 	got := vaultTimersToActiveTimers([]vault.VaultTimerEntry{
-		{RelPath: "a.asterml", DocTitle: "Exp A", StepID: "s1", TimerID: "t1", Title: "孵育", Status: "running", Mode: "countdown", PlannedSec: 600, ElapsedSec: 60},
-		{RelPath: "b.asterml", DocTitle: "Exp B", StepID: "s2", TimerID: "t2", Title: "已暂停", Status: "paused", Mode: "countdown", PlannedSec: 600, ElapsedSec: 30},
+		{RelPath: "a.md", DocTitle: "Exp A", StepID: "s1", TimerID: "t1", Title: "孵育", Status: "running", Mode: "countdown", PlannedSec: 600, ElapsedSec: 60},
+		{RelPath: "b.md", DocTitle: "Exp B", StepID: "s2", TimerID: "t2", Title: "已暂停", Status: "paused", Mode: "countdown", PlannedSec: 600, ElapsedSec: 30},
 	}, now)
-	if len(got) != 1 || got[0].RunID != "vault:a.asterml|s1" || got[0].RemainingS == nil || *got[0].RemainingS != 540 {
+	if len(got) != 1 || got[0].RunID != "vault:a.md|s1" || got[0].RemainingS == nil || *got[0].RemainingS != 540 {
 		t.Fatalf("vaultTimersToActiveTimers unexpected result: %+v", got)
 	}
 }

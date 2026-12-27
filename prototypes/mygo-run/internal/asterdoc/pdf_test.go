@@ -198,9 +198,9 @@ func TestExportDocumentPDFVisualComponents(t *testing.T) {
 		pdfOut    string
 		wantImage bool
 	}{
-		{"testdata/rt-qpcr.asterml", "sample_rt_qpcr_bench_sheet.pdf", true},
-		{"testdata/inhibition-zone.asterml", "sample_inhibition_zone_sheet.pdf", true},
-		{"testdata/huvec-tube.asterml", "sample_huvec_sheet.pdf", false},
+		{"testdata/rt-qpcr.md", "sample_rt_qpcr_bench_sheet.pdf", true},
+		{"testdata/inhibition-zone.md", "sample_inhibition_zone_sheet.pdf", true},
+		{"testdata/huvec-tube.md", "sample_huvec_sheet.pdf", false},
 	}
 	captureDir := os.Getenv("ASTER_CAPTURE_DIR")
 	for _, tc := range cases {
@@ -243,7 +243,7 @@ func TestExportDocumentPDFVisualComponents(t *testing.T) {
 
 	// Hydrated Run Record A4 PDF (same component engine with actual params, checked boxes,
 	// calculated table columns, and Markdown lab notes + inline asterlab block).
-	izRaw, err := os.ReadFile("testdata/inhibition-zone.asterml")
+	izRaw, err := os.ReadFile("testdata/inhibition-zone.md")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,9 +13,9 @@ import (
 
 func TestSprint1ScrollStatePersistenceAcrossRebuilds(t *testing.T) {
 	a := &app{}
-	s1 := a.docScrollState("doc-scroll:pane-1:tab-1:exp.asterml")
-	s2 := a.docScrollState("doc-scroll:pane-1:tab-1:exp.asterml")
-	sOther := a.docScrollState("doc-scroll:pane-1:tab-2:other.asterml")
+	s1 := a.docScrollState("doc-scroll:pane-1:tab-1:exp.md")
+	s2 := a.docScrollState("doc-scroll:pane-1:tab-1:exp.md")
+	sOther := a.docScrollState("doc-scroll:pane-1:tab-2:other.md")
 	if s1 == nil || s1 != s2 {
 		t.Fatalf("expected docScrollState to return identical persistent ScrollState instance across rebuilds")
 	}
@@ -40,20 +40,20 @@ func TestSprint1TitleEditSyncsOpenTabTitle(t *testing.T) {
 		First: &shell.PaneNode{
 			ID: "pane-1",
 			Tabs: []shell.WorkspaceTab{
-				{ID: "t1", Kind: shell.TabFile, FilePath: "exp/cck8.asterml", Title: "cck8.asterml"},
-				{ID: "t2", Kind: shell.TabFile, FilePath: "exp/other.asterml", Title: "Other"},
+				{ID: "t1", Kind: shell.TabFile, FilePath: "exp/cck8.md", Title: "cck8.md"},
+				{ID: "t2", Kind: shell.TabFile, FilePath: "exp/other.md", Title: "Other"},
 			},
 		},
 		Second: &shell.PaneNode{
 			ID: "pane-2",
 			Tabs: []shell.WorkspaceTab{
-				{ID: "t3", Kind: shell.TabFile, FilePath: "exp/cck8.asterml", Title: "cck8.asterml"},
+				{ID: "t3", Kind: shell.TabFile, FilePath: "exp/cck8.md", Title: "cck8.md"},
 			},
 		},
 	}
 
 	a := &app{shell: &shell.Shell{RootPane: root}}
-	a.syncOpenTabTitle("exp/cck8.asterml", "CCK-8 药物敏感性测定")
+	a.syncOpenTabTitle("exp/cck8.md", "CCK-8 药物敏感性测定")
 
 	if got := root.First.Tabs[0].Title; got != "CCK-8 药物敏感性测定" {
 		t.Fatalf("pane-1 tab title not synced: got %q", got)
@@ -127,7 +127,7 @@ func TestSprint1UndoCoversStructuralGroupAndBlockMutations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("vault.Open failed: %v", err)
 	}
-	rel := "exp/undo-test.asterml"
+	rel := "exp/undo-test.md"
 	abs := v.AbsPath(rel)
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		t.Fatalf("mkdir failed: %v", err)

@@ -27,7 +27,7 @@ func TestSprint4SealedDocumentBlocksRunMutationsAndUsesShardedAudit(t *testing.T
 	defer a.stopActiveLANHost()
 	defer a.stopInstrumentWatcher()
 
-	expRel := "projects/seal_block_test.asterml"
+	expRel := "projects/seal_block_test.md"
 	expAbs := a.vault.AbsPath(expRel)
 	if err := os.MkdirAll(filepath.Dir(expAbs), 0o755); err != nil {
 		t.Fatal(err)
@@ -121,7 +121,7 @@ func TestSprint4CompleteRunPersistsStageAndStopsTimerWithoutLoop(t *testing.T) {
 	defer a.stopActiveLANHost()
 	defer a.stopInstrumentWatcher()
 
-	expRel := "projects/complete_persist.asterml"
+	expRel := "projects/complete_persist.md"
 	expAbs := a.vault.AbsPath(expRel)
 	if err := os.MkdirAll(filepath.Dir(expAbs), 0o755); err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestSprint4CompleteRunPersistsStageAndStopsTimerWithoutLoop(t *testing.T) {
 		t.Fatalf("expected running timer to be cleanly stopped on CompleteRun")
 	}
 
-	// Re-read .asterml directly from disk (simulating full restart) and verify stage: completed persisted!
+	// Re-read .md directly from disk (simulating full restart) and verify stage: completed persisted!
 	diskRaw, err := os.ReadFile(expAbs)
 	if err != nil {
 		t.Fatalf("read disk file: %v", err)

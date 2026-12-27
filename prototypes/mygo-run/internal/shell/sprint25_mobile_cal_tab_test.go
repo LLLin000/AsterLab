@@ -21,14 +21,14 @@ func TestSprint25MobileModeLabOnAllOpenPaths(t *testing.T) {
 	s.EnsureTabs()
 
 	// 1. OpenFileInPane passing explicit ModeEdit on Mobile must land in ModeLab.
-	s.OpenFileInPane(s.ActivePaneID, "proj/desk.asterml", "桌面创建实验", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "proj/desk.md", "桌面创建实验", ModeEdit, false)
 	if got := s.ActiveTab(); got == nil || got.Mode != ModeLab {
 		t.Fatalf("OpenFileInPane(ModeEdit) on mobile got %+v, want ModeLab", got)
 	}
 
 	// 2. Re-opening an existing tab that had ModeEdit must coerce to ModeLab.
 	s.SetActiveTabMode(ModeEdit)
-	s.OpenFileInPane(s.ActivePaneID, "proj/desk.asterml", "桌面创建实验", ModeEdit, false)
+	s.OpenFileInPane(s.ActivePaneID, "proj/desk.md", "桌面创建实验", ModeEdit, false)
 	if got := s.ActiveTab(); got == nil || got.Mode != ModeLab {
 		t.Fatalf("re-opening ModeEdit tab on mobile got %+v, want ModeLab", got)
 	}
@@ -36,7 +36,7 @@ func TestSprint25MobileModeLabOnAllOpenPaths(t *testing.T) {
 	// 3. OpenExperimentTab from Calendar / Schedule must land in ModeLab.
 	s.OpenExperimentTab(ExperimentItem{
 		ID:       "exp-cal",
-		FilePath: "proj/cal.asterml",
+		FilePath: "proj/cal.md",
 		Title:    "日程实验",
 	}, Design)
 	if got := s.ActiveTab(); got == nil || got.Mode != ModeLab {
@@ -47,7 +47,7 @@ func TestSprint25MobileModeLabOnAllOpenPaths(t *testing.T) {
 	s.SplitPaneWithTab(s.ActivePaneID, WorkspaceTab{
 		Kind:     TabFile,
 		Title:    "分栏实验",
-		FilePath: "proj/split.asterml",
+		FilePath: "proj/split.md",
 		Mode:     ModeEdit,
 	}, "right")
 	if got := s.ActiveTab(); got == nil || got.Mode != ModeLab {
@@ -58,7 +58,7 @@ func TestSprint25MobileModeLabOnAllOpenPaths(t *testing.T) {
 	s.History = append(s.History, NavEntry{
 		PaneID:   s.ActivePaneID,
 		TabID:    "nonexistent",
-		FilePath: "proj/hist.asterml",
+		FilePath: "proj/hist.md",
 		Mode:     ModeEdit,
 	})
 	s.applyHistoryIndex(len(s.History) - 1)
@@ -72,7 +72,7 @@ func TestSprint25MobileModeLabOnAllOpenPaths(t *testing.T) {
 		ForceMobilePreview: true,
 		DefaultOpenMode:    "edit",
 	}
-	sEdit.OpenFileInPane(defaultPaneID, "proj/optout.asterml", "编辑偏好实验", ModeEdit, false)
+	sEdit.OpenFileInPane(defaultPaneID, "proj/optout.md", "编辑偏好实验", ModeEdit, false)
 	if got := sEdit.ActiveTab(); got == nil || got.Mode != ModeEdit {
 		t.Fatalf("DefaultOpenMode=edit should preserve ModeEdit, got %+v", got)
 	}

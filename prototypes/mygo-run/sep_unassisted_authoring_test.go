@@ -362,11 +362,11 @@ func TestSEPUnassistedAuthoring_BlankToManuscriptPBS(t *testing.T) {
 	}
 	diskSrc := string(diskBytes)
 	if !strings.Contains(diskSrc, "10x PBS dilution plan") {
-		t.Fatalf("disk .asterml missing typed protocol text '10x PBS dilution plan':\n%s", diskSrc)
+		t.Fatalf("disk .md missing typed protocol text '10x PBS dilution plan':\n%s", diskSrc)
 	}
 	if !strings.Contains(diskSrc, obsText) {
 		tm.friction("BLOCKER: ModeLab '实验空白补记区' observation did not persist to disk: view.go:1331 updates *draft without v.invalidate() so '写入实验记录' never renders, and clicking read-only prose to blur does not trigger v.invalidate() for live_markdown.go:2040 onBlur")
-		t.Errorf("BLOCKER: disk .asterml missing ModeLab observation %q:\n%s", obsText, diskSrc)
+		t.Errorf("BLOCKER: disk .md missing ModeLab observation %q:\n%s", obsText, diskSrc)
 	}
 
 	reopenedVault, err := vault.Open(vaultRoot)
@@ -633,7 +633,7 @@ func TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip(t *testing
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(diskAfterApply), "8.64") {
-		t.Fatalf("disk .asterml missing persisted 8.64 after 应用到方案:\n%s", string(diskAfterApply))
+		t.Fatalf("disk .md missing persisted 8.64 after 应用到方案:\n%s", string(diskAfterApply))
 	}
 
 	a2, sh2 := newWiredFSMTestApp(t, vaultRoot)

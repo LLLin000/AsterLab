@@ -202,7 +202,7 @@ func TestLoadAsterDocAtReturnsExactImmutableRevision(t *testing.T) {
 
 func readTestDoc(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.asterml")
+	raw, err := os.ReadFile("internal/asterdoc/testdata/cck8-experiment.md")
 	if err != nil {
 		t.Fatal(err)
 	}

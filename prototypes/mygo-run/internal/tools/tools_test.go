@@ -543,7 +543,7 @@ func TestPantryAndVivariumLinkedExperimentsJump(t *testing.T) {
 			for _, c := range codes {
 				if c == "VAN-01" {
 					return []LinkedDocRef{
-						{RelPath: "2026/biofilm.asterml", Title: "生物膜抗菌实验", Date: "2026-12-03", Status: "in_progress"},
+						{RelPath: "2026/biofilm.md", Title: "生物膜抗菌实验", Date: "2026-12-03", Status: "in_progress"},
 					}
 				}
 			}
@@ -553,7 +553,7 @@ func TestPantryAndVivariumLinkedExperimentsJump(t *testing.T) {
 			for _, c := range codes {
 				if c == "C-01" {
 					return []LinkedDocRef{
-						{RelPath: "2026/mouse_model.asterml", Title: "小鼠伤口感染模型", Date: "2026-12-04", Status: "planned"},
+						{RelPath: "2026/mouse_model.md", Title: "小鼠伤口感染模型", Date: "2026-12-04", Status: "planned"},
 					}
 				}
 			}
@@ -595,7 +595,7 @@ func TestPantryAndVivariumLinkedExperimentsJump(t *testing.T) {
 	if w.PantryDialogOpen {
 		t.Fatalf("expected PantryDialogOpen to close after jumping to linked experiment")
 	}
-	if openedRel != "2026/biofilm.asterml" || openedTitle != "生物膜抗菌实验" {
+	if openedRel != "2026/biofilm.md" || openedTitle != "生物膜抗菌实验" {
 		t.Fatalf("unexpected OnOpenLinkedDoc args: rel=%q title=%q", openedRel, openedTitle)
 	}
 
@@ -614,7 +614,7 @@ func TestPantryAndVivariumLinkedExperimentsJump(t *testing.T) {
 	if w.VivariumPeekOpen {
 		t.Fatalf("expected VivariumPeekOpen to close after jumping to linked experiment")
 	}
-	if openedRel != "2026/mouse_model.asterml" || openedTitle != "小鼠伤口感染模型" {
+	if openedRel != "2026/mouse_model.md" || openedTitle != "小鼠伤口感染模型" {
 		t.Fatalf("unexpected Vivarium OnOpenLinkedDoc args: rel=%q title=%q", openedRel, openedTitle)
 	}
 }

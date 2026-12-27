@@ -402,7 +402,7 @@ func bytesTrimSpace(b []byte) []byte {
 }
 
 // ExportBundle writes a privacy-scrubbed diagnostic ZIP containing logs, crash reports,
-// sanitized update/app metadata, and NO .asterml experiment contents or tokens.
+// sanitized update/app metadata, and NO .md experiment contents or tokens.
 func ExportBundle(destZipPath string, meta EnvironmentMeta) error {
 	if strings.TrimSpace(destZipPath) == "" {
 		return fmt.Errorf("未指定诊断包输出路径")

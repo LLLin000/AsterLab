@@ -40,7 +40,7 @@ func (s *Shell) BuiltinShellStorySection() kit.StorySection {
 						ico            *ui.SVG
 					}{
 						{"实验日程", false, true, lucide.CalendarDays()},
-						{"HAMA 水凝胶抗菌.asterml", true, false, lucide.FlaskConical()},
+						{"HAMA 水凝胶抗菌.md", true, false, lucide.FlaskConical()},
 						{"储藏室 · 动物房", false, false, lucide.PawPrint()},
 					}
 					for idx, tb := range tabs {
@@ -134,7 +134,7 @@ func (s *Shell) BuiltinShellStorySection() kit.StorySection {
 // 「关联体检」 drawer body for the UI Gallery Storybook.
 func RenderStewardPreviewPanel(tok theme.Tokens) {
 	demo := &Shell{
-		CurrentDocRelPath: "HAMA/L929-CCK8.asterml",
+		CurrentDocRelPath: "HAMA/L929-CCK8.md",
 		CurrentDiagnostics: []DiagnosticItem{
 			{
 				Code:         "PANTRY_EXPIRED",
@@ -161,8 +161,8 @@ func RenderStewardPreviewPanel(tok theme.Tokens) {
 			{KindLabel: "计时器 (timer)", Summary: "避光显色 90 min", ByteOffset: 240},
 		},
 		CurrentRelatedDocs: []RelatedDocItem{
-			{RelPath: "Fig4/Van-Lys-抗菌测定.asterml", Title: "Van-Lys 液体共培养抗菌测定", Date: "2026-11-20", Folder: "Fig4"},
-			{RelPath: "Cell/L929-毒性初筛-R1.asterml", Title: "L929 细胞毒性初筛（第 1 轮）", Date: "2026-11-12", Folder: "Cell"},
+			{RelPath: "Fig4/Van-Lys-抗菌测定.md", Title: "Van-Lys 液体共培养抗菌测定", Date: "2026-11-20", Folder: "Fig4"},
+			{RelPath: "Cell/L929-毒性初筛-R1.md", Title: "L929 细胞毒性初筛（第 1 轮）", Date: "2026-11-12", Folder: "Cell"},
 		},
 		OnLocatePantry:       func(string) {},
 		OnApplyDocSuggestion: func(DocSuggestionItem) {},

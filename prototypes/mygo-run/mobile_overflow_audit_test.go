@@ -81,7 +81,7 @@ func TestOverflowAuditAllMobileSurfaces402x874(t *testing.T) {
 	sh.ForceMobilePreview = true
 
 	// Seed rich sample experiment containing ---, group_table, param_table, calculator, data_table, figure
-	richExpRel := "2026-11-23-overflow-audit.asterml"
+	richExpRel := "2026-11-23-overflow-audit.md"
 	richExpSrc := `---
 title: "Mobile Overflow Full Audit"
 date: "2026-11-23"
@@ -635,7 +635,7 @@ func TestMobileNativeGesturesScrimAndFootnoteUX402x874(t *testing.T) {
 	if p := sh.ActivePane(); p != nil {
 		paneID = p.ID
 	}
-	sh.OpenFileInPane(paneID, "实验模板/空白实验.asterml", "空白实验", shell.ModeEdit, false)
+	sh.OpenFileInPane(paneID, "实验模板/空白实验.md", "空白实验", shell.ModeEdit, false)
 	sh.MobileDockForceNav = false
 	tt.SetInsets(59, 0, 336, 0)
 	settleIPhoneFrames(tt, 260)

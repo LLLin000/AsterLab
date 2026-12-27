@@ -120,7 +120,7 @@ func TestWave4_StrictUnitIsolation_KDaVsBpVsMMAndGelPreflight(t *testing.T) {
 	gelData := coreasterdoc.SerializeGelLanesToPlateData("plate-gel", "SDS-PAGE", gel)
 	src := "---\nasterml: \"2.1\"\nid: exp-gel-block\ntitle: Gel Block\nstage: planned\n---\n\n```asterlab\n" +
 		mustYAMLTest(t, grp) + "```\n\n```asterlab\n" + mustYAMLTest(t, gelData) + "```\n"
-	if _, err := StartScientificRun("gel.asterml", src, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "超出单孔梳齿上限") {
+	if _, err := StartScientificRun("gel.md", src, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "超出单孔梳齿上限") {
 		t.Fatalf("expected gel comb overflow to block StartScientificRun, got err=%v", err)
 	}
 }
@@ -131,7 +131,7 @@ func TestWave4_WBMembrane_CutCollisionHostConflictAndLargeECLBlob(t *testing.T) 
 	wbBadUnit.AxisUnit = "bp"
 	badUnitData := coreasterdoc.SerializeWBMembraneToAttachment("att-wb-bad", "WB Bad Unit", wbBadUnit)
 	badUnitSrc := "---\nasterml: \"2.1\"\nid: exp-wb-bad\ntitle: WB Bad\nstage: planned\n---\n\n```asterlab\n" + mustYAMLTest(t, badUnitData) + "```\n"
-	if _, err := StartScientificRun("wb_bad.asterml", badUnitSrc, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "仅允许 kDa") {
+	if _, err := StartScientificRun("wb_bad.md", badUnitSrc, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "仅允许 kDa") {
 		t.Fatalf("expected invalid non-kDa WB unit to block StartScientificRun, got err=%v", err)
 	}
 
@@ -157,7 +157,7 @@ func TestWave4_WBMembrane_CutCollisionHostConflictAndLargeECLBlob(t *testing.T) 
 	goodData := coreasterdoc.SerializeWBMembraneToAttachment("att-wb", "WB 裁膜", wb)
 	goodSrc := "---\nasterml: \"2.1\"\nid: exp-wb-good\ntitle: WB Good\nstage: planned\n---\n\n```asterlab\n" + mustYAMLTest(t, goodData) + "```\n"
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("wb.asterml", goodSrc, 1, now)
+	run, err := StartScientificRun("wb.md", goodSrc, 1, now)
 	if err != nil {
 		t.Fatalf("StartScientificRun WB failed: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestWave4_Thermocycler_LidBlockRampTimeAndSC21Bridge(t *testing.T) {
 	tcOutOfRange.LidTempC = 140
 	badSrc := "---\nasterml: \"2.1\"\nid: exp-tc-bad\ntitle: TC Bad\nstage: planned\n---\n\n```asterlab\n" +
 		mustYAMLTest(t, coreasterdoc.SerializeThermocyclerToTimer("tc-1", "PCR", tcOutOfRange)) + "```\n"
-	if _, err := StartScientificRun("tc_bad.asterml", badSrc, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "热盖温度") {
+	if _, err := StartScientificRun("tc_bad.md", badSrc, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "热盖温度") {
 		t.Fatalf("expected out-of-range lid_temp 140C to block StartScientificRun, got err=%v", err)
 	}
 
@@ -227,7 +227,7 @@ func TestWave4_Thermocycler_LidBlockRampTimeAndSC21Bridge(t *testing.T) {
 	goodSrc := "---\nasterml: \"2.1\"\nid: exp-tc-good\ntitle: TC Good\nstage: planned\n---\n\n```asterlab\n" +
 		mustYAMLTest(t, coreasterdoc.SerializeThermocyclerToTimer("tc-1", "qPCR", qpcr)) + "```\n"
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("tc_good.asterml", goodSrc, 1, now)
+	run, err := StartScientificRun("tc_good.md", goodSrc, 1, now)
 	if err != nil {
 		t.Fatalf("StartScientificRun qPCR failed: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestWave4_MasterMix_OrderConservationAndOverVolumeBlock(t *testing.T) {
 	})
 	badSrc := "---\nasterml: \"2.1\"\nid: exp-mm-bad\ntitle: MM Bad\nstage: planned\n---\n\n```asterlab\n" +
 		mustYAMLTest(t, coreasterdoc.SerializeMasterMixToCalculator("calc-mm", "MM", mmBad)) + "```\n"
-	if _, err := StartScientificRun("mm_bad.asterml", badSrc, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "超过设定总体积") {
+	if _, err := StartScientificRun("mm_bad.md", badSrc, 1, time.Now()); err == nil || !strings.Contains(err.Error(), "超过设定总体积") {
 		t.Fatalf("expected Master Mix over-volume to block StartScientificRun, got err=%v", err)
 	}
 
@@ -257,7 +257,7 @@ func TestWave4_MasterMix_OrderConservationAndOverVolumeBlock(t *testing.T) {
 	goodSrc := "---\nasterml: \"2.1\"\nid: exp-mm-good\ntitle: MM Good\nstage: planned\n---\n\n```asterlab\n" +
 		mustYAMLTest(t, coreasterdoc.SerializeMasterMixToCalculator("calc-mm", "MM", mmGood)) + "```\n"
 	now := time.Date(2026, 12, 16, 13, 0, 0, 0, time.UTC)
-	run, err := StartScientificRun("mm_good.asterml", goodSrc, 1, now)
+	run, err := StartScientificRun("mm_good.md", goodSrc, 1, now)
 	if err != nil {
 		t.Fatalf("StartScientificRun MM failed: %v", err)
 	}

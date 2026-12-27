@@ -23,8 +23,8 @@ func TestSprint4SearchSnippetCenteredAndRejectsGibberish(t *testing.T) {
 		GlobalSearchQuery: "LOT-MK8821ERK2-Thr202气泡偏离",
 		OnGlobalSearch: func(q string) []vault.SearchHit {
 			return []vault.SearchHit{
-				{RelPath: "a.asterml", Title: "2026-12-20 HUVEC 实验记录", Snippet: "语义相近 · LOT-AB4821 细胞培养出现气泡偏离"},
-				{RelPath: "b.asterml", Title: "CCK-8 药物敏感性测定", Snippet: "语义相近 · OD450 吸光度读数"},
+				{RelPath: "a.md", Title: "2026-12-20 HUVEC 实验记录", Snippet: "语义相近 · LOT-AB4821 细胞培养出现气泡偏离"},
+				{RelPath: "b.md", Title: "CCK-8 药物敏感性测定", Snippet: "语义相近 · OD450 吸光度读数"},
 			}
 		},
 	}
@@ -37,11 +37,11 @@ func TestSprint4SearchSnippetCenteredAndRejectsGibberish(t *testing.T) {
 	sh.GlobalSearchQuery = "VEGF"
 	sh.OnGlobalSearch = func(q string) []vault.SearchHit {
 		return []vault.SearchHit{
-			{RelPath: "v.asterml", Title: "血管成管方案", Snippet: "语义相近 · 含 VEGF 梯度诱导"},
+			{RelPath: "v.md", Title: "血管成管方案", Snippet: "语义相近 · 含 VEGF 梯度诱导"},
 		}
 	}
 	sh.refreshGlobalSearch()
-	if len(sh.GlobalSearchHits) != 1 || sh.GlobalSearchHits[0].RelPath != "v.asterml" {
+	if len(sh.GlobalSearchHits) != 1 || sh.GlobalSearchHits[0].RelPath != "v.md" {
 		t.Fatalf("expected genuine semantic hit to remain, got %+v", sh.GlobalSearchHits)
 	}
 }
@@ -84,18 +84,18 @@ func TestSprint4PaletteReagentLotAndFilenameDisambiguation(t *testing.T) {
 	sh.PaletteMode = "files"
 	sh.PaletteQuery = "HUVEC 测定"
 	sh.Experiments = []ExperimentItem{
-		{ID: "e1", Folder: "Fig4", Title: "HUVEC 测定", FilePath: "Fig4/huvec.asterml", FileName: "huvec.asterml", Date: "2026-12-20", Stage: StageDraft},
-		{ID: "e2", Folder: "Fig4", Title: "HUVEC 测定", FilePath: "Fig4/huvec 2.asterml", FileName: "huvec 2.asterml", Date: "2026-12-20", Stage: StageDraft},
+		{ID: "e1", Folder: "Fig4", Title: "HUVEC 测定", FilePath: "Fig4/huvec.md", FileName: "huvec.md", Date: "2026-12-20", Stage: StageDraft},
+		{ID: "e2", Folder: "Fig4", Title: "HUVEC 测定", FilePath: "Fig4/huvec 2.md", FileName: "huvec 2.md", Date: "2026-12-20", Stage: StageDraft},
 	}
 	entries = sh.buildPaletteEntries()
 	if len(entries) < 2 {
 		t.Fatalf("expected both duplicate experiments, got %+v", entries)
 	}
-	if !strings.Contains(entries[0].subtitle, "huvec.asterml") && !strings.Contains(entries[1].subtitle, "huvec.asterml") {
-		t.Fatalf("expected huvec.asterml disambiguator in subtitles, got %q / %q", entries[0].subtitle, entries[1].subtitle)
+	if !strings.Contains(entries[0].subtitle, "huvec.md") && !strings.Contains(entries[1].subtitle, "huvec.md") {
+		t.Fatalf("expected huvec.md disambiguator in subtitles, got %q / %q", entries[0].subtitle, entries[1].subtitle)
 	}
-	if !strings.Contains(entries[0].subtitle, "huvec 2.asterml") && !strings.Contains(entries[1].subtitle, "huvec 2.asterml") {
-		t.Fatalf("expected huvec 2.asterml disambiguator in subtitles, got %q / %q", entries[0].subtitle, entries[1].subtitle)
+	if !strings.Contains(entries[0].subtitle, "huvec 2.md") && !strings.Contains(entries[1].subtitle, "huvec 2.md") {
+		t.Fatalf("expected huvec 2.md disambiguator in subtitles, got %q / %q", entries[0].subtitle, entries[1].subtitle)
 	}
 }
 
@@ -188,11 +188,11 @@ func TestSprint4FileTreeLabelsConflictHideAndFolderDeleteConfirm(t *testing.T) {
 	if got := treeFolderDisplayName(&vault.TreeNode{Name: "assets", IsDir: true, IsSystem: true}); got != "图片与附件" {
 		t.Fatalf("expected 图片与附件, got %q", got)
 	}
-	if !isSyncConflictNode(&vault.TreeNode{Name: "exp.sync-conflict-devB-20261224.asterml", IsDir: false}) {
+	if !isSyncConflictNode(&vault.TreeNode{Name: "exp.sync-conflict-devB-20261224.md", IsDir: false}) {
 		t.Fatalf("expected sync-conflict file to be hidden")
 	}
-	if isSyncConflictNode(&vault.TreeNode{Name: "exp.asterml", IsDir: false}) {
-		t.Fatalf("normal .asterml file must not be hidden")
+	if isSyncConflictNode(&vault.TreeNode{Name: "exp.md", IsDir: false}) {
+		t.Fatalf("normal .md file must not be hidden")
 	}
 
 	var deleted []string
@@ -203,8 +203,8 @@ func TestSprint4FileTreeLabelsConflictHideAndFolderDeleteConfirm(t *testing.T) {
 			IsDir: true,
 			Children: []*vault.TreeNode{
 				{Name: "Fig4", RelPath: "Fig4", IsDir: true, Children: []*vault.TreeNode{
-					{Name: "a.asterml", RelPath: "Fig4/a.asterml"},
-					{Name: "a.sync-conflict-peer-1.asterml", RelPath: "Fig4/a.sync-conflict-peer-1.asterml"},
+					{Name: "a.md", RelPath: "Fig4/a.md"},
+					{Name: "a.sync-conflict-peer-1.md", RelPath: "Fig4/a.sync-conflict-peer-1.md"},
 				}},
 				{Name: "templates", RelPath: "templates", IsDir: true, IsSystem: true},
 				{Name: "assets", RelPath: "assets", IsDir: true, IsSystem: true},
@@ -223,7 +223,7 @@ func TestSprint4FileTreeLabelsConflictHideAndFolderDeleteConfirm(t *testing.T) {
 	if !tt.HasText("实验模板") || !tt.HasText("图片与附件") {
 		t.Fatalf("expected localized folder labels in tree, got %v", tt.Texts())
 	}
-	if tt.HasText("a.sync-conflict-peer-1.asterml") {
+	if tt.HasText("a.sync-conflict-peer-1.md") {
 		t.Fatalf("expected sync-conflict file hidden from tree, got %v", tt.Texts())
 	}
 	if got := sh.selectedTreeFolder(); got != "Fig4" {

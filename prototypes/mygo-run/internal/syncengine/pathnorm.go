@@ -290,9 +290,9 @@ func IsAssetPath(rel string) bool {
 	return strings.HasPrefix(lower, AssetsDirName+"/") && !strings.HasPrefix(lower, OriginalsDirRel+"/")
 }
 
-// IsAsterMLPath reports whether rel is an `.asterml` document.
+// IsAsterMLPath reports whether rel is a canonical `.md` scientific notebook document.
 func IsAsterMLPath(rel string) bool {
-	return strings.HasSuffix(strings.ToLower(rel), ".asterml")
+	return strings.HasSuffix(strings.ToLower(rel), ".md")
 }
 
 // IsConflictCopyPath reports whether rel is already a generated `.sync-conflict-` artifact.

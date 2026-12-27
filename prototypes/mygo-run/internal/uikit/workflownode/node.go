@@ -10,6 +10,8 @@ import (
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"asterlab-mygo-prototype/internal/theme"
 )
 
 type NodeKind string
@@ -67,6 +69,7 @@ func View(props NodeProps, scale float32, onClick func()) ui.Element {
 		scale = 1
 	}
 	t := c.Theme()
+	tok := theme.GetTokens(t)
 	border := s.Palette.Border
 	tagColor := s.Palette.TextMuted
 	iconColor := s.Palette.Text
@@ -83,7 +86,7 @@ func View(props NodeProps, scale float32, onClick func()) ui.Element {
 	radius := float32(14) * scale
 	card := ui.Box().Style(s.Width(CardWidth*scale), s.Height(CardHeight*scale)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(t.Space(3)*scale, t.Space(3)*scale), s.Gap(t.Space(1.5)*scale), s.Radius(radius), s.Background(s.Palette.
-			Surface), s.BorderWidth(1.5), s.BorderColor(border), s.Shadow(s.BoxShadow{X: 0, Y: t.Space(.5), Blur: t.Space(3), Spread: 0, Color: s.RGBA(0, 0, 0, .05)})).
+			Surface), s.BorderWidth(1.5), s.BorderColor(border), s.Shadow(s.BoxShadow{X: 0, Y: t.Space(.5), Blur: t.Space(3), Spread: 0, Color: tok.ShadowAmbient})).
 			Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center)).Children(func() {
 					ui.Text(tagText(props)).Style(s.FontSize(t.Rem(.76)*scale), s.TextColor(tagColor), s.SingleLine(true))

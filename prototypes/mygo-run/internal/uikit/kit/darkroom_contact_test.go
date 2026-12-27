@@ -322,6 +322,88 @@ func TestDarkroomLightboxFormatBadgeSingleInstance(t *testing.T) {
 	}
 }
 
+func TestDarkroomLightboxReactiveZoomShortcutsAndPanReset(t *testing.T) {
+	open := true
+	st := DarkroomLightboxState{Zoom: 1.0}
+	var renderedZooms []float32
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		tok := theme.GetTokens(c.Theme())
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			DarkroomLightbox(tok, &open, &st, DarkroomLightboxProps{
+				Key:          "reactive-zoom-lb",
+				Title:        "Fig2_Zoom_Test.png",
+				HeroMatchKey: "fig2-zoom",
+				FormatBadge:  "PNG",
+				RenderImage: func(zoom float32) {
+					renderedZooms = append(renderedZooms, zoom)
+					ui.Textf("RENDER-ZOOM-%.1f", zoom).Style(s.FontSize(float32(tok.TextData)), s.TextColor(tok.DarkroomText))
+				},
+			})
+		})
+	}, 900, 640)
+	defer tt.Close()
+
+	tt.Frame()
+	if !tt.HasText("RENDER-ZOOM-1.0") || !tt.HasText("100%") {
+		t.Fatalf("expected initial 1.0x render, texts=%v zooms=%v", tt.Texts(), renderedZooms)
+	}
+
+	// Click '+' zoom-in pill -> RenderImage MUST reactively re-render with 1.5x!
+	if err := tt.Click("放大"); err != nil {
+		t.Fatalf("click 放大: %v", err)
+	}
+	tt.Frame()
+	if st.Zoom != 1.5 || !tt.HasText("RENDER-ZOOM-1.5") || !tt.HasText("150%") {
+		t.Fatalf("expected reactive 1.5x after 放大 click, st.Zoom=%.2f texts=%v zooms=%v", st.Zoom, tt.Texts(), renderedZooms)
+	}
+
+	// Keyboard '=' (KeyEqual) zooms in to 2.0x; Shift+'=' ('+') zooms in to 2.5x.
+	tt.Key(0, ui.KeyEqual)
+	tt.Frame()
+	if st.Zoom != 2.0 || !tt.HasText("RENDER-ZOOM-2.0") {
+		t.Fatalf("expected '=' shortcut to zoom to 2.0x, st.Zoom=%.2f texts=%v", st.Zoom, tt.Texts())
+	}
+	tt.Key(ui.Shift, ui.KeyEqual)
+	tt.Frame()
+	if st.Zoom != 2.5 || !tt.HasText("RENDER-ZOOM-2.5") {
+		t.Fatalf("expected '+' (Shift+=) shortcut to zoom to 2.5x, st.Zoom=%.2f texts=%v", st.Zoom, tt.Texts())
+	}
+
+	// Keyboard '-' (KeyMinus) zooms out to 2.0x.
+	tt.Key(0, ui.KeyMinus)
+	tt.Frame()
+	if st.Zoom != 2.0 || !tt.HasText("RENDER-ZOOM-2.0") {
+		t.Fatalf("expected '-' shortcut to zoom out to 2.0x, st.Zoom=%.2f texts=%v", st.Zoom, tt.Texts())
+	}
+
+	// While zoomed (2.0x), dragging pans instead of dismissing!
+	tt.Press(ui.Point{X: 450, Y: 300}, 0)
+	tt.MoveTo(ui.Point{X: 520, Y: 480})
+	tt.Frame()
+	tt.Release(ui.Point{X: 520, Y: 480})
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if !open {
+		t.Fatalf("expected swipe-to-dismiss to stay disabled while zoomed at 2.0x")
+	}
+	if st.PanOffset.X == 0 && st.PanOffset.Y == 0 {
+		t.Fatalf("expected pan offset to update on drag while zoomed, got %+v", st.PanOffset)
+	}
+
+	// Keyboard '0' resets zoom back to 1.0x AND resets pan offset to (0, 0).
+	tt.Key(0, ui.Key0)
+	tt.Frame()
+	if st.Zoom != 1.0 || !tt.HasText("RENDER-ZOOM-1.0") || !tt.HasText("100%") {
+		t.Fatalf("expected '0' shortcut to reset zoom to 1.0x, st.Zoom=%.2f texts=%v", st.Zoom, tt.Texts())
+	}
+	if st.PanOffset != (ui.Point{}) {
+		t.Fatalf("expected '0' shortcut to reset PanOffset to zero, got %+v", st.PanOffset)
+	}
+}
+
 func makeThreePanelTestImage(t *testing.T, w, h int) ui.ImageSource {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))

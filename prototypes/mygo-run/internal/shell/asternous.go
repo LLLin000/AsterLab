@@ -20,6 +20,7 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
 
+	"github.com/LLLin000/AsterCore/vizui/chatfence"
 	asternous "github.com/LLLin000/AsterNous"
 	"github.com/LLLin000/AsterNous/pkg/host"
 	"github.com/LLLin000/AsterNous/pkg/source"
@@ -381,8 +382,29 @@ func (s *Shell) SyncNousContext() {
 	}
 }
 
+// IsInAppPreviewDocPath reports whether raw refers to a non-note table/document
+// (.csv, .tsv, .pdf) that AsterLab opens inside its built-in read-only preview tab
+// when located inside the active Vault.
+func IsInAppPreviewDocPath(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	if idx := strings.IndexAny(trimmed, "?#"); idx >= 0 {
+		trimmed = trimmed[:idx]
+	}
+	switch strings.ToLower(filepath.Ext(trimmed)) {
+	case ".csv", ".tsv", ".pdf":
+		return true
+	default:
+		return false
+	}
+}
+
 // IsMediaArtifactPath classifies a path/URI by file extension into raster/SVG
-// image media vs external document/table media (never opened as .asterml).
+// image media vs external HTML media (never opened in the note editor).
+// Vault-relative .csv/.tsv/.pdf files are intentionally NOT marked as external
+// media here so they open inside AsterLab's built-in read-only preview tab.
 func IsMediaArtifactPath(raw string) (ext string, isImage bool, isMedia bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -395,7 +417,7 @@ func IsMediaArtifactPath(raw string) (ext string, isImage bool, isMedia bool) {
 	switch ext {
 	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg":
 		return ext, true, true
-	case ".pdf", ".html", ".htm", ".csv", ".tsv":
+	case ".html", ".htm":
 		return ext, false, true
 	default:
 		return ext, false, false
@@ -420,7 +442,7 @@ func (s *Shell) ensureNousMediaLightboxState() *nousMediaLightboxState {
 }
 
 // OpenNousMediaLightbox opens a local image artifact (.png/.jpg/.jpeg/.webp/.gif/.svg)
-// inside AsterLab's native DarkroomLightbox overlay without ever opening it in the .asterml editor.
+// inside AsterLab's native DarkroomLightbox overlay without ever opening it in the .md editor.
 func (s *Shell) OpenNousMediaLightbox(absPath string) error {
 	if s == nil {
 		return nil
@@ -588,9 +610,9 @@ func (s *Shell) BindNousSelection(selection string, openDrawer bool) {
 	}
 }
 
-// SendFileToNous attaches `@vault://file/<relPath>` into the AsterNous composer draft
-// idempotently and opens the docked AsterNous drawer so the user can analyze any note,
-// CSV/TSV dataset, image, or PDF right away.
+// SendFileToNous attaches a canonical vault:// reference chip (`@[label](vault://<relPath>)`
+// backed by DraftRefTokens) into the AsterNous composer draft idempotently and opens the
+// docked AsterNous drawer so the user can analyze any note, CSV/TSV dataset, image, or PDF.
 func (s *Shell) SendFileToNous(relPath string) {
 	if s == nil {
 		return
@@ -600,14 +622,33 @@ func (s *Shell) SendFileToNous(relPath string) {
 	if norm == "" {
 		return
 	}
-	token := "@vault://file/" + norm
+	label := filepath.Base(norm)
+	uri := "vault://" + norm
+	cand := nousui.ReferenceCandidate{
+		Kind:     "vault",
+		Label:    label,
+		Subtitle: norm,
+		URI:      uri,
+	}
 	store := s.ensureNousStore()
-	curInput := strings.TrimSpace(store.Input.Peek())
-	switch {
-	case curInput == "":
-		store.SetComposerDraft(token + " 请帮我分析这份文件：")
-	case !strings.Contains(curInput, token):
-		store.SetComposerDraft(token + "\n" + curInput)
+	alreadyAttached := false
+	if store.DraftRefTokens != nil {
+		for _, ref := range store.DraftRefTokens.Peek() {
+			if ref.URI == uri {
+				alreadyAttached = true
+				break
+			}
+		}
+	}
+	if !alreadyAttached {
+		wasEmpty := strings.TrimSpace(store.Input.Peek()) == ""
+		store.InsertAtReference(cand)
+		if wasEmpty {
+			store.SetComposerDraft(strings.TrimRight(store.Input.Peek(), " ") + " 请帮我分析这份文件：")
+		}
+		if store.ActiveSessionID != nil {
+			store.SaveSessionDraft(store.ActiveSessionID.Peek(), store.Input.Peek())
+		}
 	}
 	s.SyncNousContext()
 	s.RightOpen = true
@@ -1128,7 +1169,7 @@ func (s *Shell) resolveNousPinTarget(rawTarget string) (kind, target, subTarget 
 				if rel == "" {
 					return vault.PinKindURI, raw, ""
 				}
-				if strings.HasSuffix(strings.ToLower(rel), ".asterml") {
+				if vault.IsNoteFileName(rel) {
 					return vault.PinKindFile, rel, ""
 				}
 				return vault.PinKindFolder, rel, ""
@@ -1166,7 +1207,7 @@ func (s *Shell) resolveNousPinTarget(rawTarget string) (kind, target, subTarget 
 		return vault.PinKindBox, "pantry", strings.TrimSpace(raw[4:])
 	}
 	cleanRel := strings.Trim(filepath.ToSlash(raw), "/")
-	if strings.HasSuffix(strings.ToLower(cleanRel), ".asterml") {
+	if vault.IsNoteFileName(cleanRel) {
 		return vault.PinKindFile, cleanRel, ""
 	}
 	for _, f := range s.VaultFolders {
@@ -1484,6 +1525,7 @@ func (s *Shell) ensureNousStoreRef() *nousui.ChatStore {
 	s.nousStore.RootOverlayMounted = true
 	s.nousStore.HideSessionHeader = true
 	s.nousStore.OnRequestCloseHostSettings = s.CloseSettings
+	s.nousStore.OnOpenSettings = s.openNousSettings
 	s.nousStore.VaultRoot = strings.TrimSpace(s.VaultPathInput)
 	draftPath := s.nousDraftStoragePath()
 	s.nousStore.DraftStoragePath = draftPath
@@ -1621,15 +1663,46 @@ func (s *Shell) ensureNousDockedSettings() *ui.Signal[bool] {
 	return s.nousDockedSettings
 }
 
+// openNousSettings opens AsterLab's docked or floating AsterNous settings view
+// (wired to nousui.ChatStore.OnOpenSettings so `/settings` works in Drawer, TabChat, and floating panel).
+func (s *Shell) openNousSettings() {
+	if s == nil {
+		return
+	}
+	if s.nousOpen != nil && s.nousOpen.Peek() {
+		if st := s.ActiveNousStore(); st != nil && st.ActiveTab != nil {
+			st.ActiveTab.Set(1)
+		}
+		s.Invalidate()
+		return
+	}
+	s.ensureNousDockedSettings().Set(true)
+	if tab := s.ActiveTab(); tab == nil || tab.Kind != TabChat {
+		s.RightOpen = true
+		s.RightTab = 3
+	}
+	s.Invalidate()
+}
+
 // saveNousSettings persists write-only secrets via cross-platform mygo.Secrets
 // (deleting them when cleared), applies updated model/provider/key settings to
 // all managed AsterNous sessions immediately, and reports status via toast.
 func (s *Shell) saveNousSettings(st nousui.SettingsState) {
+	s.saveNousSettingsForStore(nil, st)
+}
+
+func (s *Shell) saveNousSettingsForStore(targetStore *nousui.ChatStore, st nousui.SettingsState) {
 	if s == nil {
 		return
 	}
 	ctrl := s.ensureNous()
-	store := s.ensureNousStore()
+	store := targetStore
+	if store == nil {
+		store = s.ensureNousStore()
+	}
+	if store == nil {
+		return
+	}
 
 	apiKey := strings.TrimSpace(store.APIKey())
 	exaKey := strings.TrimSpace(store.ExaKey())
@@ -1658,21 +1731,28 @@ func (s *Shell) saveNousSettings(st nousui.SettingsState) {
 		st.ExaKeyMasked = ""
 	}
 
+	applyKeys := func(dst *nousui.ChatStore) {
+		if dst == nil {
+			return
+		}
+		if apiKey != "" {
+			dst.SetAPIKey(apiKey)
+		} else {
+			dst.ClearAPIKey()
+		}
+		if exaKey != "" {
+			dst.SetExaKey(exaKey)
+		} else {
+			dst.ClearExaKey()
+		}
+	}
+	applyKeys(s.nousStore)
 	if s.nousMgr != nil {
 		for _, ms := range s.nousMgr.AllSessions() {
 			if ms == nil || ms.Store == nil {
 				continue
 			}
-			if apiKey != "" {
-				ms.Store.SetAPIKey(apiKey)
-			} else {
-				ms.Store.ClearAPIKey()
-			}
-			if exaKey != "" {
-				ms.Store.SetExaKey(exaKey)
-			} else {
-				ms.Store.ClearExaKey()
-			}
+			applyKeys(ms.Store)
 		}
 	}
 
@@ -1687,6 +1767,12 @@ func (s *Shell) saveNousSettings(st nousui.SettingsState) {
 		return
 	}
 	s.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "AsterNous 助手配置已保存"})
+}
+
+func (s *Shell) nousSaveSettingsForStore(targetStore *nousui.ChatStore) func(nousui.SettingsState) {
+	return func(st nousui.SettingsState) {
+		s.saveNousSettingsForStore(targetStore, st)
+	}
 }
 
 func (s *Shell) nousSaveSettings(_ *nousadapter.LiveController) func(nousui.SettingsState) {
@@ -1760,8 +1846,9 @@ func (s *Shell) resolveLocalMediaPath(rawPath string) string {
 	return filepath.Clean(trimmed)
 }
 
-// OpenMediaArtifact opens a media artifact (.png/.jpg/.webp/.gif/.svg in native
-// DarkroomLightbox, or .pdf/.html/.csv/.tsv via OS opener), NEVER in the .asterml editor.
+// OpenMediaArtifact opens image artifacts (.png/.jpg/.webp/.gif/.svg) in native
+// DarkroomLightbox, vault-relative .csv/.tsv/.pdf files in AsterLab's built-in
+// read-only preview tab, and external/non-previewable files via the OS opener.
 func (s *Shell) OpenMediaArtifact(rawPath string) error {
 	if s == nil {
 		return nil
@@ -1777,6 +1864,23 @@ func (s *Shell) OpenMediaArtifact(rawPath string) error {
 	_, isImg, isMedia := IsMediaArtifactPath(absPath)
 	if isImg {
 		return s.OpenNousMediaLightbox(absPath)
+	}
+	if IsInAppPreviewDocPath(absPath) {
+		if vp := strings.TrimSpace(s.VaultPathInput); vp != "" {
+			if rel, err := filepath.Rel(vp, absPath); err == nil && !strings.HasPrefix(rel, "..") && rel != "." {
+				if _, err := os.Stat(absPath); err != nil {
+					return fmt.Errorf("未找到文件：%s", filepath.Base(absPath))
+				}
+				relSlash := filepath.ToSlash(rel)
+				s.OpenFileInPane(s.ActivePaneID, relSlash, filepath.Base(relSlash), s.DefaultFileOpenMode(), false)
+				s.Invalidate()
+				return nil
+			}
+		}
+		if _, err := os.Stat(absPath); err != nil {
+			return fmt.Errorf("未找到文件：%s", filepath.Base(absPath))
+		}
+		return mygo.Shell.OpenPath(absPath)
 	}
 	if isMedia {
 		if _, err := os.Stat(absPath); err != nil {
@@ -1932,6 +2036,10 @@ func (s *Shell) nousChatCallbacksForSession(ms *nousui.ManagedSession, allowExpa
 		}
 		return nil
 	}
+	var scrollOffset *ui.Signal[float32]
+	if target := resolveSession(); target != nil {
+		scrollOffset = target.ScrollOffset
+	}
 	cb := nousui.ChatCallbacks{
 		OnSend: func(prompt string) {
 			s.sendOnManagedSession(resolveSession(), prompt)
@@ -1977,7 +2085,7 @@ func (s *Shell) nousChatCallbacksForSession(ms *nousui.ManagedSession, allowExpa
 				targetStore = target.Store
 			}
 			st := nousui.ApplyModelPreset(targetStore.Settings.Peek(), modelID)
-			s.saveNousSettings(st)
+			s.saveNousSettingsForStore(targetStore, st)
 		},
 		OnNewSession: func() {
 			if mgr := s.ensureNousMgr(); mgr != nil {
@@ -1995,6 +2103,7 @@ func (s *Shell) nousChatCallbacksForSession(ms *nousui.ManagedSession, allowExpa
 		},
 		OnQueryReferences: s.queryNousReferences,
 		OnExportMarkdown:  s.onNousExportMarkdown,
+		OnOpenSettings:    s.openNousSettings,
 		OnInsertAsterML: func(aml string) {
 			if err := s.ensureNous().InsertAsterML(aml); err != nil {
 				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
@@ -2007,9 +2116,10 @@ func (s *Shell) nousChatCallbacksForSession(ms *nousui.ManagedSession, allowExpa
 			}
 			return true
 		},
-		OnZoomSVG: s.onNousZoomSVG,
-		OnAct:     s.onNousAct,
-		StaticOrb: s.nousStaticOrb,
+		OnZoomSVG:    s.onNousZoomSVG,
+		OnAct:        s.onNousAct,
+		ScrollOffset: scrollOffset,
+		StaticOrb:    s.nousStaticOrb,
 	}
 	if allowExpand {
 		cb.OnExpandSessionTab = s.expandNousSessionToTab
@@ -2067,7 +2177,7 @@ func (s *Shell) renderDockedAsterNousBody() {
 	).Children(func() {
 		ui.Show(inSettings, func() {
 			store := s.ensureNousStore()
-			nousui.RenderSettings(store, true, s.saveNousSettings)
+			nousui.RenderSettings(store, true, s.nousSaveSettingsForStore(store))
 		}, func() {
 			if mgr != nil {
 				nousui.RenderSessionTabBar(tok.Tokens, mgr, s.nousChatCallbacksForSession(nil, allowExpand))
@@ -2083,8 +2193,13 @@ func (s *Shell) renderDockedAsterNousBody() {
 						if ms != nil && ms.Store != nil {
 							store = ms.Store
 							store.HideSessionHeader = true
+							store.OnOpenSettings = s.openNousSettings
+							store.ScrollOffset = ms.ScrollOffset
 						} else {
 							store = s.ensureNousStore()
+							if store != nil {
+								store.OnOpenSettings = s.openNousSettings
+							}
 						}
 						nousui.RenderChat(store, s.nousChatCallbacksForSession(ms, allowExpand))
 					})
@@ -2092,6 +2207,9 @@ func (s *Shell) renderDockedAsterNousBody() {
 				return
 			}
 			store := s.ensureNousStore()
+			if store != nil {
+				store.OnOpenSettings = s.openNousSettings
+			}
 			nousui.RenderChat(store, s.nousChatCallbacksForSession(nil, allowExpand))
 		})
 	})
@@ -2140,6 +2258,14 @@ func (s *Shell) nousRootChatCallbacks() nousui.ChatCallbacks {
 	return s.nousChatCallbacksForSession(nil, !s.PeekMobileLayout())
 }
 
+func nousSVGPlateColors(darkTok theme.Tokens, svgSrc string) (bg, border style.Color) {
+	if chatfence.NeedsLightBackdrop(svgSrc, true) {
+		lightTok := theme.LightTokens()
+		return lightTok.Canvas, lightTok.Line2
+	}
+	return darkTok.DarkroomSurface, darkTok.DarkroomBorder
+}
+
 func (s *Shell) renderNousMediaLightbox() {
 	st, ok := nousMediaLightboxStates.get(s)
 	if !ok || st == nil || !st.open || strings.TrimSpace(st.filePath) == "" {
@@ -2149,7 +2275,7 @@ func (s *Shell) renderNousMediaLightbox() {
 	if c == nil {
 		return
 	}
-	tok := ui.Untrack(func() theme.Tokens { return theme.GetTokens(c.Theme()) })
+	tok := theme.DarkTokens()
 	filePath := st.filePath
 	kit.DarkroomLightbox(tok, &st.open, &st.lightbox, kit.DarkroomLightboxProps{
 		Key:         "nous-chat-media-lightbox",
@@ -2197,14 +2323,15 @@ func (s *Shell) renderNousMediaLightbox() {
 					})
 					return
 				}
+				plateBg, plateBorder := nousSVGPlateColors(tok, st.svgSource)
 				ui.Row().Style(
 					style.Justify(style.Center),
 					style.Align(style.Center),
 					style.Padding(float32(tok.Spacing16)),
 					style.Radius(float32(tok.PanelRadius)),
-					style.Background(tok.DarkroomSurface),
+					style.Background(plateBg),
 					style.BorderWidth(1),
-					style.BorderColor(tok.DarkroomBorder),
+					style.BorderColor(plateBorder),
 					style.Overflow(style.Clip),
 				).Children(func() {
 					ui.Image(parsed).Fit(ui.Contain).Style(
@@ -2265,7 +2392,7 @@ func (s *Shell) renderNousZoomSVGLightbox() {
 	if c == nil {
 		return
 	}
-	tok := ui.Untrack(func() theme.Tokens { return theme.GetTokens(c.Theme()) })
+	tok := theme.DarkTokens()
 	src := st.source
 	kit.DarkroomLightbox(tok, &st.open, &st.lightbox, kit.DarkroomLightboxProps{
 		Key:         "nous-chat-svg-lightbox",
@@ -2300,14 +2427,15 @@ func (s *Shell) renderNousZoomSVGLightbox() {
 			if sz.Height > 0 {
 				baseH = min(float32(540), max(float32(240), sz.Height*0.62))
 			}
+			plateBg, plateBorder := nousSVGPlateColors(tok, src)
 			ui.Row().Style(
 				style.Justify(style.Center),
 				style.Align(style.Center),
 				style.Padding(float32(tok.Spacing16)),
 				style.Radius(float32(tok.PanelRadius)),
-				style.Background(tok.DarkroomSurface),
+				style.Background(plateBg),
 				style.BorderWidth(1),
-				style.BorderColor(tok.DarkroomBorder),
+				style.BorderColor(plateBorder),
 				style.Overflow(style.Clip),
 			).Children(func() {
 				ui.Image(parsed).Fit(ui.Contain).Style(

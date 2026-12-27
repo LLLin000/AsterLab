@@ -2062,8 +2062,18 @@ func (a *app) renderModeLabRunStrip(relPath, curSource string, runs []*asterdoc.
 			)
 			strip.Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					docCompleted := false
 					if len(runs) == 0 {
-						ui.Text("尚未启动执行").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
+						if env, err := asterdoc.ParseEnvelope(curSource); err == nil && strings.EqualFold(strings.TrimSpace(env.Frontmatter.Stage), "completed") {
+							docCompleted = true
+						}
+					}
+					if len(runs) == 0 {
+						if docCompleted {
+							ui.Text("实验已完成").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.SuccessText))
+						} else {
+							ui.Text("尚未启动执行").Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
+						}
 					} else {
 						var runOpts []runSegOption
 						for _, r := range runs {
@@ -2090,10 +2100,14 @@ func (a *app) renderModeLabRunStrip(relPath, curSource string, runs []*asterdoc.
 						)
 					} else {
 						startLabel := "开始执行"
+						btnVariant := components.ButtonPrimary
 						if len(runs) > 0 {
 							startLabel = "启动新执行"
+						} else if docCompleted {
+							startLabel = "重新执行"
+							btnVariant = components.ButtonSecondary
 						}
-						startBtn := components.Button(startLabel, components.ButtonPrimary)
+						startBtn := components.Button(startLabel, btnVariant)
 						theme.ApplyTactilePress(startBtn)
 						startBtn.OnClick(func() {
 							a.startNewRunForDesign(relPath, curSource)
@@ -6719,7 +6733,7 @@ func (a *app) exportActiveDocByFormat(format string) error {
 	}
 	tab := a.shell.ActiveTab()
 	if tab == nil || tab.Kind != shell.TabFile || strings.TrimSpace(tab.FilePath) == "" {
-		return errors.New("请先打开一份 .asterml 实验文档再导出")
+		return errors.New("请先打开一份 .md 实验笔记再导出")
 	}
 	ld, err := a.docStore.Open(tab.FilePath)
 	if err != nil {

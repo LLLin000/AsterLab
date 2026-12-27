@@ -16,7 +16,7 @@ func TestVaultIndexSearchFullTextIncludesRunRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rel := "Organoid/drug_screen.asterml"
+	rel := "Organoid/drug_screen.md"
 	src := `---
 asterml: "2.1"
 title: 类器官联合药筛

@@ -161,12 +161,12 @@ func TestToolWritebackTargetPreviewConfirmAndFailureRetry(t *testing.T) {
 		ListWritebackTargets: func() []WritebackDocOption {
 			return []WritebackDocOption{
 				{
-					RelPath: "ProjA/exp-1.asterml",
+					RelPath: "ProjA/exp-1.md",
 					Title:   "细胞活力实验 1",
 					Steps:   []WritebackStepOption{{ID: "step-01", Title: "01 配液"}},
 				},
 				{
-					RelPath: "ProjB/exp-2.asterml",
+					RelPath: "ProjB/exp-2.md",
 					Title:   "抑菌圈测定 2",
 					Steps:   []WritebackStepOption{{ID: "step-02", Title: "02 排板"}},
 				},
@@ -192,7 +192,7 @@ func TestToolWritebackTargetPreviewConfirmAndFailureRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.SetWritebackTarget(ToolWritebackTarget{
-		DocumentPath: "ProjA/exp-1.asterml",
+		DocumentPath: "ProjA/exp-1.md",
 		StepID:       "step-01",
 		AnchorID:     "plate-plan",
 		Mode:         WritebackModeUpdate,
@@ -204,7 +204,7 @@ func TestToolWritebackTargetPreviewConfirmAndFailureRetry(t *testing.T) {
 	if len(committed) != 0 {
 		t.Fatalf("must not write before explicit confirm")
 	}
-	if !strings.Contains(w.PendingWriteback.Summary, "ProjA/exp-1.asterml") || w.PendingWriteback.Target.AnchorID != "plate-plan" {
+	if !strings.Contains(w.PendingWriteback.Summary, "ProjA/exp-1.md") || w.PendingWriteback.Target.AnchorID != "plate-plan" {
 		t.Fatalf("unexpected preview summary/target: %+v", w.PendingWriteback)
 	}
 
@@ -223,7 +223,7 @@ func TestToolWritebackTargetPreviewConfirmAndFailureRetry(t *testing.T) {
 	if w.WritebackConfirmOpen || w.PendingWriteback != nil || len(committed) != 1 || len(toasts) != 1 {
 		t.Fatalf("expected clean commit after retry: open=%v committed=%d toasts=%d", w.WritebackConfirmOpen, len(committed), len(toasts))
 	}
-	if committed[0].Target.DocumentPath != "ProjA/exp-1.asterml" || committed[0].Target.Mode != WritebackModeUpdate {
+	if committed[0].Target.DocumentPath != "ProjA/exp-1.md" || committed[0].Target.Mode != WritebackModeUpdate {
 		t.Fatalf("unexpected committed target: %+v", committed[0].Target)
 	}
 
@@ -259,7 +259,7 @@ func TestToolWritebackTargetPreviewConfirmAndFailureRetry(t *testing.T) {
 	if len(committed) != 2 {
 		t.Fatalf("expected 2nd commit after UI doc selection and confirm, got %d", len(committed))
 	}
-	if committed[1].Target.DocumentPath != "ProjB/exp-2.asterml" || committed[1].Target.StepID != "step-02" || committed[1].Target.Mode != WritebackModeInsert {
+	if committed[1].Target.DocumentPath != "ProjB/exp-2.md" || committed[1].Target.StepID != "step-02" || committed[1].Target.Mode != WritebackModeInsert {
 		t.Fatalf("unexpected UI-selected writeback target: %+v", committed[1].Target)
 	}
 
@@ -276,15 +276,15 @@ func TestToolWritebackTargetPreviewConfirmAndFailureRetry(t *testing.T) {
 
 func TestToolWritebackTargetHashReloadAndClearSemantics(t *testing.T) {
 	liveHashes := map[string]string{
-		"ProjA/exp-1.asterml": "sha256:hash-a-v1",
-		"ProjB/exp-2.asterml": "sha256:hash-b-v1",
+		"ProjA/exp-1.md": "sha256:hash-a-v1",
+		"ProjB/exp-2.md": "sha256:hash-b-v1",
 	}
 	failConflict := true
 	w := New(Callbacks{
 		ListWritebackTargets: func() []WritebackDocOption {
 			return []WritebackDocOption{
-				{RelPath: "ProjA/exp-1.asterml", Title: "实验 A", DocHash: liveHashes["ProjA/exp-1.asterml"], Steps: []WritebackStepOption{{ID: "step-1", Title: "01"}}},
-				{RelPath: "ProjB/exp-2.asterml", Title: "实验 B", DocHash: liveHashes["ProjB/exp-2.asterml"], Steps: []WritebackStepOption{{ID: "step-2", Title: "02"}}},
+				{RelPath: "ProjA/exp-1.md", Title: "实验 A", DocHash: liveHashes["ProjA/exp-1.md"], Steps: []WritebackStepOption{{ID: "step-1", Title: "01"}}},
+				{RelPath: "ProjB/exp-2.md", Title: "实验 B", DocHash: liveHashes["ProjB/exp-2.md"], Steps: []WritebackStepOption{{ID: "step-2", Title: "02"}}},
 			}
 		},
 		LookupWritebackDocHash: func(docPath string) string {
@@ -302,7 +302,7 @@ func TestToolWritebackTargetHashReloadAndClearSemantics(t *testing.T) {
 	})
 
 	w.SetWritebackTarget(ToolWritebackTarget{
-		DocumentPath:    "ProjA/exp-1.asterml",
+		DocumentPath:    "ProjA/exp-1.md",
 		StepID:          "step-1",
 		AnchorID:        "blk-1",
 		Mode:            WritebackModeUpdate,
@@ -315,7 +315,7 @@ func TestToolWritebackTargetHashReloadAndClearSemantics(t *testing.T) {
 	}
 
 	// Simulate concurrent edit on A and failed ConfirmWriteback -> PendingWriteback retained & error surfaced.
-	liveHashes["ProjA/exp-1.asterml"] = "sha256:hash-a-v2"
+	liveHashes["ProjA/exp-1.md"] = "sha256:hash-a-v2"
 	if err := w.ConfirmWriteback(); err == nil {
 		t.Fatal("expected concurrent conflict error")
 	}
@@ -344,7 +344,7 @@ func TestToolWritebackTargetHashReloadAndClearSemantics(t *testing.T) {
 
 	// Switching target doc clears old TargetKind/TargetSchema and loads new doc hash.
 	w.SetWritebackTarget(ToolWritebackTarget{
-		DocumentPath:    "ProjA/exp-1.asterml",
+		DocumentPath:    "ProjA/exp-1.md",
 		StepID:          "step-1",
 		AnchorID:        "blk-1",
 		Mode:            WritebackModeUpdate,
@@ -352,7 +352,7 @@ func TestToolWritebackTargetHashReloadAndClearSemantics(t *testing.T) {
 		TargetKind:      "plate",
 		TargetSchema:    1,
 	})
-	w.SelectWritebackTargetDoc("ProjB/exp-2.asterml", "step-2", "", WritebackModeInsert)
+	w.SelectWritebackTargetDoc("ProjB/exp-2.md", "step-2", "", WritebackModeInsert)
 	if w.WritebackTarget.ExpectedDocHash != "sha256:hash-b-v1" || w.WritebackTarget.TargetKind != "" || w.WritebackTarget.TargetSchema != 0 {
 		t.Fatalf("expected doc switch to refresh hash and clear stale kind/schema, got %+v", w.WritebackTarget)
 	}

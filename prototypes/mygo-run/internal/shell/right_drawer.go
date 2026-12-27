@@ -21,6 +21,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/asterdoc"
 	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -920,7 +921,7 @@ func (s *Shell) renderDrawerPantrySummary(tok theme.Tokens) {
 				if i > 0 {
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 				}
-				renderDrawerPantryAlertRow(tok, fmt.Sprintf("rd-pexp-%d", i), it, tok.Danger)
+				s.renderDrawerPantryAlertRow(tok, fmt.Sprintf("rd-pexp-%d", i), it, tok.Danger)
 			}
 		})
 	}
@@ -931,7 +932,7 @@ func (s *Shell) renderDrawerPantrySummary(tok theme.Tokens) {
 				if i > 0 {
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 				}
-				renderDrawerPantryAlertRow(tok, fmt.Sprintf("rd-plow-%d", i), it, tok.Warning)
+				s.renderDrawerPantryAlertRow(tok, fmt.Sprintf("rd-plow-%d", i), it, tok.Warning)
 			}
 		})
 	}
@@ -944,8 +945,9 @@ func renderDrawerStatTile(tok theme.Tokens, label, val string, accent style.Colo
 	})
 }
 
-func renderDrawerPantryAlertRow(tok theme.Tokens, key string, it QuickPantryItem, tone style.Color) {
-	ui.Row().Key(key).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+func (s *Shell) renderDrawerPantryAlertRow(tok theme.Tokens, key string, it QuickPantryItem, tone style.Color) {
+	row := ui.Row().Key(key).Label(it.Name).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0), style.Align(style.Center), style.Gap(float32(tok.Spacing8)))
+	row.Children(func() {
 		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tone), style.NoShrink(true))
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 			ui.Text(it.Name).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
@@ -962,6 +964,22 @@ func renderDrawerPantryAlertRow(tok theme.Tokens, key string, it QuickPantryItem
 			}
 		})
 	})
+	if it.ID != "" && (s.OnLocatePantry != nil || s.OnDeductPantryItem != nil) {
+		kit.ContextMenu(row, tok, func(m *kit.Menu) {
+			if s.OnLocatePantry != nil {
+				m.Item("去储藏室定位").OnClick(func() {
+					s.OnLocatePantry(it.ID)
+					s.Invalidate()
+				})
+			}
+			if s.OnDeductPantryItem != nil {
+				m.Item("领用 1 份").OnClick(func() {
+					s.OnDeductPantryItem(it.ID)
+					s.Invalidate()
+				})
+			}
+		})
+	}
 }
 
 func (s *Shell) docLinksItemCount() int {
@@ -1138,6 +1156,40 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 		visible = append(visible, item)
 	}
 
+	// Resolve live step completion state so Design & Run modes both reflect completed steps
+	// with filled done checkmarks (geo.StatusDone) matching Home.
+	activeDocCompleted := false
+	dayStepStatusByID := map[string]string{}
+	if tab := s.ActiveTab(); tab != nil && tab.Kind == TabFile && tab.FilePath != "" {
+		normTab := strings.Trim(strings.ReplaceAll(strings.TrimSpace(tab.FilePath), "\\", "/"), "/")
+		for _, exp := range s.Experiments {
+			if exp.IsDerivedStep {
+				continue
+			}
+			if strings.Trim(strings.ReplaceAll(strings.TrimSpace(exp.FilePath), "\\", "/"), "/") == normTab {
+				if exp.Stage == StageCompleted {
+					activeDocCompleted = true
+				}
+				for _, st := range exp.DaySteps {
+					if st.StepID != "" {
+						dayStepStatusByID[st.StepID] = strings.ToLower(strings.TrimSpace(st.Status))
+					}
+				}
+				break
+			}
+		}
+	}
+	outlineChecksByID := map[string][2]int{}
+	if s.NousDocSource != nil {
+		if src := s.NousDocSource(); strings.TrimSpace(src) != "" {
+			for _, on := range asterdoc.CachedParseDocumentOutline(src, nil) {
+				if on != nil && on.IsStep && on.ID != "" {
+					outlineChecksByID[on.ID] = [2]int{on.ChecksDone, on.ChecksTotal}
+				}
+			}
+		}
+	}
+
 	for idx, item := range visible {
 		item := item
 		isFirst := idx == 0
@@ -1168,6 +1220,17 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade}),
 		).Label("跳至 " + item.Title)
 		theme.ApplyTactilePress(btn)
+		stepDone := false
+		stepChecks := outlineChecksByID[item.ID]
+		if item.IsStep {
+			if st := dayStepStatusByID[item.ID]; st == "done" || st == "completed" {
+				stepDone = true
+			} else if stepChecks[1] > 0 && stepChecks[0] >= stepChecks[1] {
+				stepDone = true
+			} else if activeDocCompleted && stepChecks[1] == 0 {
+				stepDone = true
+			}
+		}
 		btn.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				// Vertical hairline step rail aligned behind each status glyph
@@ -1182,7 +1245,7 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 							p.Line(cx, cy+8, cx, r.Y+r.H+4, 1, tok.HairlineDivider)
 						}
 					})
-					renderOutlineItemGlyph(tok, item)
+					renderOutlineItemGlyph(tok, item, stepDone, stepChecks[0], stepChecks[1])
 				})
 				if item.IsStep && item.Number != "" {
 					numCol := tok.TextMuted
@@ -1213,9 +1276,9 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 	}
 }
 
-func renderOutlineItemGlyph(tok theme.Tokens, item OutlineItem) {
+func renderOutlineItemGlyph(tok theme.Tokens, item OutlineItem, stepDone bool, checksDone, checksTotal int) {
 	meta := strings.TrimSpace(item.Meta)
-	if meta == "✓" {
+	if meta == "✓" || strings.EqualFold(meta, "done") || strings.EqualFold(meta, "completed") || meta == "已完成" {
 		geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(13), geo.WithStatusLabel("已完成"))
 		return
 	}
@@ -1244,6 +1307,18 @@ func renderOutlineItemGlyph(tok theme.Tokens, item OutlineItem) {
 				return
 			}
 		}
+	}
+	if stepDone {
+		geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(13), geo.WithStatusLabel("已完成"))
+		return
+	}
+	if checksTotal > 0 && checksDone > 0 {
+		geo.ProgressRing(tok.Tokens, float32(checksDone)/float32(checksTotal),
+			geo.WithProgressStyle(geo.StylePie),
+			geo.WithProgressSize(13),
+			geo.WithProgressLabel(fmt.Sprintf("%d/%d", checksDone, checksTotal)),
+		)
+		return
 	}
 	if item.Active {
 		geo.ProgressRing(tok.Tokens, 0.55,
@@ -1917,6 +1992,7 @@ func (s *Shell) renderDrawerLinksAndDiagnostics(tok theme.Tokens) {
 
 		// 2. 反向链接（仅存在引用时显示，零空状态占屏）
 		if len(s.CurrentBacklinks) > 0 {
+			c := ui.Current()
 			if hasSection {
 				ui.Divider()
 			}
@@ -1964,6 +2040,36 @@ func (s *Shell) renderDrawerLinksAndDiagnostics(tok theme.Tokens) {
 						s.Invalidate()
 					}
 				})
+				if ref.SourceRel != "" {
+					title := firstNonEmptyStr(ref.SourceTitle, ref.SourceRel)
+					kit.ContextMenu(row, tok, func(m *kit.Menu) {
+						m.Item("在新标签页打开").OnClick(func() {
+							openMode := s.DefaultFileOpenMode()
+							if s.PeekMobileLayout() {
+								openMode = s.mobileDefaultOpenModeForPath(ref.SourceRel)
+							}
+							s.OpenFileInPane(s.ActivePaneID, ref.SourceRel, title, openMode, true)
+							s.Invalidate()
+						})
+						m.Item("向右分屏打开").OnClick(func() {
+							openMode := s.DefaultFileOpenMode()
+							if s.PeekMobileLayout() {
+								openMode = s.mobileDefaultOpenModeForPath(ref.SourceRel)
+							}
+							s.SplitPaneWithTab(s.ActivePaneID, WorkspaceTab{
+								Kind: TabFile, Title: title, FilePath: ref.SourceRel, Mode: openMode,
+							}, "right")
+							s.Invalidate()
+						})
+						if wiki := noteWikiLinkText(ref.SourceRel); wiki != "" {
+							m.Item("复制双链 [[...]]").OnClick(func() {
+								s.writeClipboard(c, wiki)
+								s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制双链"})
+								s.Invalidate()
+							})
+						}
+					})
+				}
 			}
 		}
 	})
