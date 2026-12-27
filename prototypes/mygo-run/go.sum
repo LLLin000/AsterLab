@@ -1,3 +1,7 @@
+github.com/LLLin000/AsterLink v0.1.0 h1:aMu+L4YUnYINq/No6cvNQAV/gvSKcTa5kNUzbMfzLAA=
+github.com/LLLin000/AsterLink v0.1.0/go.mod h1:S/TXfkeoozcRTPS8gADWeBHHSrqYeERM04l5bewDyLo=
+github.com/LLLin000/PaperForge-Desktop/plugin v0.0.0-20261227133318-047363282454 h1:CMxMwybVDWlDNWxL3PmZQgndfDHVh/kPfMqqjk3nVDg=
+github.com/LLLin000/PaperForge-Desktop/plugin v0.0.0-20261227133318-047363282454/go.mod h1:YdxSXNy+/1h0YxBVNIXA6UWeCERnl5+pKUlZy0eTwd4=
 github.com/Masterminds/semver/v3 v3.5.0 h1:kQceYJfbupGfZOKZQg0kou0DgAKhzDg2NZPAwZ/2OOE=
 github.com/Masterminds/semver/v3 v3.5.0/go.mod h1:4V+yj/TJE1HU9XfppCwVMZq3I84lprf4nC11bSS5beM=
 github.com/airbrake/gobrake v3.6.1+incompatible/go.mod h1:wM4gu3Cn0W0K7GUuVWnlXZU11AGBXMILnrdOU8Kn00o=

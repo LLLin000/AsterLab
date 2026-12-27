@@ -418,6 +418,9 @@ func (a *app) handleWorkspaceURI(rawURI string) error {
 	case "source":
 		return a.handleSourceURI(u)
 	default:
+		if handled, err := a.handlePluginURIWithErr(raw); handled {
+			return err
+		}
 		return fmt.Errorf("不支持的工作区链接协议：%s", raw)
 	}
 }

@@ -33,6 +33,7 @@ import (
 	"asterlab-mygo-prototype/modules/runs"
 	asternous "github.com/LLLin000/AsterNous"
 	nousui "github.com/LLLin000/AsterNous/ui"
+	"github.com/LLLin000/AsterLab/pluginsdk"
 )
 
 type Page int
@@ -451,9 +452,15 @@ type Shell struct {
 	middleHeld   map[string]bool
 
 	// Right companion drawer (Outline + Calc/Timers, collapsed by default)
-	RightOpen        bool
-	RightTab         int
-	RightCalc        RightCalcState
+	RightOpen                bool
+	RightTab                 int
+	ActiveRightPluginID      string
+	PluginRegistry           *pluginsdk.Registry
+	selectedSettingsPluginID string
+	pluginPermExpanded       map[string]bool
+	pluginRevSig             *ui.Signal[uint64]
+	pluginUnsub              func()
+	RightCalc                RightCalcState
 	BenchTimer       BenchTimerState
 	PantryItems      []QuickPantryItem
 	OutlineSteps     []OutlineItem
@@ -2866,7 +2873,7 @@ func (s *Shell) renderDropZoneOverlay(tok theme.Tokens, paneID, zone string) {
 }
 
 func (s *Shell) desktopRightDrawerWidth(_ theme.Tokens, winW float32) float32 {
-	if s.RightTab == 3 {
+	if s.RightTab == 3 || s.RightTab == RightTabPlugin {
 		if winW > 0 && winW < 1100 {
 			return 300
 		}
@@ -2886,7 +2893,7 @@ func (s *Shell) ensureLeftSidebarWidthSignal() *ui.Signal[float32] {
 }
 
 func (s *Shell) ensureRightDrawerWidthSignal() (*ui.Signal[float32], float32) {
-	if s.RightTab == 3 {
+	if s.RightTab == 3 || s.RightTab == RightTabPlugin {
 		if s.rightNousW == nil {
 			s.rightNousW = ui.NewSignal(float32(360))
 		}

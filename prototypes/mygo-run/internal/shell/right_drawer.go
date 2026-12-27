@@ -29,8 +29,13 @@ import (
 )
 
 func (s *Shell) ensureRightDrawerDefaults() {
-	if s.RightTab < 0 || s.RightTab > RightTabInspector {
+	if s.RightTab < 0 || s.RightTab > RightTabPlugin {
 		s.RightTab = 0
+	}
+	if s.RightTab == RightTabPlugin {
+		if _, ok := s.activePluginSidebar(); !ok {
+			s.RightTab = 0
+		}
 	}
 	if !s.RightCalc.Initialized {
 		s.RightCalc.Initialized = true
@@ -355,6 +360,31 @@ func (s *Shell) rightDrawerHeader() {
 	c := ui.Current()
 	tok := ui.Untrack(func() theme.Tokens { return theme.GetTokens(c.Theme()) })
 	s.ensureRightDrawerDefaults()
+	if s.RightTab == RightTabPlugin {
+		if ent, ok := s.activePluginSidebar(); ok {
+			ico := ent.Provider.SidebarIcon()
+			if ico == nil {
+				ico = lucide.Puzzle()
+			}
+			title := strings.TrimSpace(ent.Provider.SidebarTitle())
+			if title == "" {
+				title = ent.Manifest.Name
+			}
+			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+				kit.IconBox(tok, ico, tok.Text)
+				ui.Text(title).Style(
+					style.FontSize(float32(tok.TextBody)),
+					style.FontWeight(style.Semibold),
+					style.TextColor(tok.Text),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+					style.MinWidth(0),
+					style.Grow(1),
+				).TooltipTruncated()
+			})
+			return
+		}
+	}
 	if s.RightTab == RightTabInspector {
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			kit.IconBox(tok, lucide.SlidersHorizontal(), tok.Text)
@@ -438,7 +468,7 @@ func (s *Shell) rightDrawer() {
 			}),
 		)
 		drawerCol.Children(func() {
-			if s.PeekMobileLayout() && s.RightTab != 3 && s.RightTab != RightTabInspector && len(shortLabels) > 1 {
+			if s.PeekMobileLayout() && s.RightTab != 3 && s.RightTab != RightTabInspector && s.RightTab != RightTabPlugin && len(shortLabels) > 1 {
 				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12))).Children(func() {
 					tabSig := s.intSignal(fmt.Sprintf("rd-tab-ctx-%d", ctx), s.RightTab, nil)
 					opts := make([]craft.SharedPillOption[int], len(shortLabels))
@@ -466,6 +496,10 @@ func (s *Shell) rightDrawer() {
 
 func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 	s.ensureRightDrawerDefaults()
+	if s.RightTab == RightTabPlugin {
+		s.renderPluginSidebarBody(tok)
+		return
+	}
 	if s.RightTab == 3 {
 		ui.Column().Key("rd-body-nous").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), theme.LiquidDrawerTransition()).Children(func() {
 			s.renderDockedAsterNousBody()
@@ -702,6 +736,69 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 					s.autoCollapseOppositeForNarrowDesktop(true)
 				}
 				s.Invalidate()
+			})
+
+			// Enabled plugin sidebar rail icons (strictly 0 extra buttons when all plugins are dormant).
+			revSig := s.ensurePluginRevSig()
+			ui.Dynamic(func() {
+				_ = revSig.Get()
+				if s.PluginRegistry == nil {
+					return
+				}
+				pluginSidebars := s.PluginRegistry.EnabledSidebarProviders()
+				if len(pluginSidebars) == 0 {
+					return
+				}
+				ui.Box().Style(style.Width(float32(tok.Spacing20)), style.Height(1), style.Background(tok.BorderSubtle))
+				for _, ent := range pluginSidebars {
+					ent := ent
+					pActive := s.RightOpen && s.RightTab == RightTabPlugin && s.ActiveRightPluginID == ent.ID
+					pBg := style.Transparent
+					pFg := tok.TextMuted
+					var pBorderW float32
+					pBorderCol := style.Transparent
+					if pActive {
+						pBg = tok.Surface
+						pBorderW = 1
+						pBorderCol = tok.BorderSubtle
+						pFg = tok.Text
+					}
+					ico := ent.Provider.SidebarIcon()
+					if ico == nil {
+						ico = lucide.Puzzle()
+					}
+					title := firstNonEmptyStr(ent.Provider.SidebarTitle(), ent.Manifest.Name)
+					pBtn := ui.ButtonBase().Key("right-rail-plugin-"+ent.ID).
+						Style(
+							style.Width(btnDim),
+							style.Height(btnDim),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							style.Background(pBg),
+							style.BorderWidth(pBorderW),
+							style.BorderColor(pBorderCol),
+							style.Cursor(style.CursorPointer),
+							style.When(!pActive, style.Hover(style.Background(tok.GhostHover))),
+							theme.LiquidSurfaceTransition(),
+						).Label(title)
+					components.Tooltip(pBtn, title)
+					pBtn.Children(func() {
+						kit.IconBox(tok, ico, pFg)
+					})
+					pBtn.OnClick(func() {
+						if s.RightOpen && s.RightTab == RightTabPlugin && s.ActiveRightPluginID == ent.ID {
+							s.RightOpen = false
+						} else {
+							s.RightOpen = true
+							s.RightTab = RightTabPlugin
+							s.ActiveRightPluginID = ent.ID
+							s.ensureNousOpen().Set(false)
+							s.autoCollapseOppositeForNarrowDesktop(true)
+						}
+						s.Invalidate()
+					})
+				}
 			})
 			_ = nousui.RenderChat // ensure package usage stays linked if needed
 		})

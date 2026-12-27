@@ -35,6 +35,7 @@ const (
 	palettePantry
 	paletteAction
 	paletteExternalLookup
+	palettePluginItem
 )
 
 var paletteSwitcherTabs = []struct{ key, lbl string }{
@@ -90,7 +91,7 @@ func cyclePaletteSwitcherMode(cur string, delta int) string {
 }
 
 func pivotGreaterPrefix(mode, q string) (string, string, bool) {
-	if !isPaletteSwitcherMode(mode) {
+	if isPaletteCommandMode(mode) {
 		return mode, q, false
 	}
 	trimmedLeft := strings.TrimLeft(q, " ")
@@ -102,6 +103,9 @@ func pivotGreaterPrefix(mode, q string) (string, string, bool) {
 }
 
 func palettePlaceholder(s *Shell, mode string) string {
+	if p := s.pluginPlaceholderForMode(mode); p != "" {
+		return p
+	}
 	switch mode {
 	case "files":
 		return "搜索实验文档（输入 > 切换命令）…"
@@ -118,6 +122,9 @@ func palettePlaceholder(s *Shell, mode string) string {
 	case "theme":
 		return "选择外观主题（默认、暖纸、冷灰、深色、纯黑）…"
 	default:
+		if s != nil && s.PluginRegistry != nil && len(s.PluginRegistry.EnabledSearchProviders()) > 0 {
+			return "搜索实验文件、试剂、动物笼卡、文献或粘贴 DOI…"
+		}
 		return "搜索实验文件、试剂货号或动物笼卡…"
 	}
 }
@@ -194,8 +201,12 @@ type paletteEntry struct {
 	cageID       string
 	pantryID     string
 	lookupQ      string
+	customGroup  string
+	customBadge  string
+	keepOpen     bool
 	exp          *ExperimentItem
 	runAct       func()
+	runActSplit  func(split bool)
 	stepTexts    []string
 	bodyTexts    []string
 	ftTitle      *PreparedFuzzyText
@@ -291,15 +302,21 @@ type paletteListRow struct {
 }
 
 func buildPaletteListRows(entries []paletteEntry) []paletteListRow {
-	rows := make([]paletteListRow, 0, len(entries)+3)
+	rows := make([]paletteListRow, 0, len(entries)+4)
 	var lastKind paletteEntryKind = 255
+	lastGroup := ""
 	for i, entry := range entries {
-		if entry.kind != lastKind {
+		hdr := paletteGroupLabel(entry.kind)
+		if entry.customGroup != "" {
+			hdr = entry.customGroup
+		}
+		if entry.kind != lastKind || hdr != lastGroup {
 			lastKind = entry.kind
+			lastGroup = hdr
 			rows = append(rows, paletteListRow{
 				isHeader: true,
-				header:   paletteGroupLabel(entry.kind),
-				key:      fmt.Sprintf("hdr-%d", entry.kind),
+				header:   hdr,
+				key:      fmt.Sprintf("hdr-%d-%s", entry.kind, hdr),
 			})
 		}
 		rows = append(rows, paletteListRow{
@@ -386,8 +403,10 @@ func (s *Shell) renderCommandPalette() {
 		initKey = initEntries[cur].key
 	}
 	chosenKeySig := ui.NewSignal(initKey)
+	pluginRevSig := s.ensurePluginRevSig()
 	shownRowsMemo := ui.NewMemoFunc(func() []paletteListRow {
 		_ = tplRefreshSig.Get()
+		_ = pluginRevSig.Get()
 		s.PaletteQuery = qSig.Get()
 		s.PaletteMode = modeSig.Get()
 		_, rows := s.buildPaletteEntriesAndRows()
@@ -491,7 +510,7 @@ func (s *Shell) renderCommandPalette() {
 				style.Padding(float32(tok.Spacing24)),
 			)
 			dlgLabel := "命令面板"
-			if isPaletteSwitcherMode(modeSig.Peek()) {
+			if s.isPaletteSwitcherMode(modeSig.Peek()) {
 				dlgLabel = "快速切换"
 			}
 			panelShadow := style.Shadow(
@@ -552,10 +571,10 @@ func (s *Shell) renderCommandPalette() {
 				stepCursor(-8)
 			})
 			cycleSwitcher := func(delta int) {
-				if !isPaletteSwitcherMode(s.PaletteMode) {
+				if !s.isPaletteSwitcherMode(s.PaletteMode) {
 					return
 				}
-				nextMode := cyclePaletteSwitcherMode(s.PaletteMode, delta)
+				nextMode := s.cyclePaletteSwitcherMode(s.PaletteMode, delta)
 				s.PaletteMode = nextMode
 				modeSig.Set(nextMode)
 				s.PaletteCursor = 0
@@ -698,16 +717,17 @@ func (s *Shell) renderCommandPalette() {
 					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 					inp = ui.TextInputBase(qSig)
 					inpLabel := "命令面板"
-					if isPaletteSwitcherMode(modeSig.Peek()) {
+					if s.isPaletteSwitcherMode(modeSig.Peek()) {
 						inpLabel = "快速切换"
 					}
 					inp.Label(inpLabel).Role(ui.RoleComboBox)
 					inp.AutoComplete(ui.AutoCompleteList).HasPopup(ui.PopupListBox)
 					inp.Placeholder(palettePlaceholder(s, modeSig.Peek())).Style(style.Width(style.Fill), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.PlaceholderColor(tok.TextPlaceholder), style.Padding(float32(tok.Spacing4)*0.5, 0), style.Grow(1), style.MinWidth(0))
 					ui.Effect(func() {
+						_ = pluginRevSig.Get()
 						m := modeSig.Get()
 						inp.Placeholder(palettePlaceholder(s, m))
-						if isPaletteSwitcherMode(m) {
+						if s.isPaletteSwitcherMode(m) {
 							inp.Label("快速切换")
 							panel.Label("快速切换")
 						} else {
@@ -741,7 +761,7 @@ func (s *Shell) renderCommandPalette() {
 							}
 							return false
 						}
-						if k.Key == ui.KeyTab && isPaletteSwitcherMode(s.PaletteMode) {
+						if k.Key == ui.KeyTab && s.isPaletteSwitcherMode(s.PaletteMode) {
 							if k.Mods&ui.Shift != 0 {
 								cycleSwitcher(-1)
 							} else {
@@ -785,75 +805,82 @@ func (s *Shell) renderCommandPalette() {
 					inp.AutoFocus()
 				})
 
-				// Ctrl+O Quick Switcher ONLY: 4 recessed pills (全部 | 文件 | 试剂库 | 动物房).
+				// Ctrl+O Quick Switcher ONLY: recessed pills (全部 | 文件 | 试剂库 | 动物房 [+ enabled plugin tabs]).
 				// Ctrl+P / Ctrl+K commands mode and templates sub-view show NO recessed tab bar.
-				ui.Show(func() bool { return isPaletteSwitcherMode(modeSig.Get()) }, func() {
+				ui.Show(func() bool {
+					_ = pluginRevSig.Get()
+					return s.isPaletteSwitcherMode(modeSig.Get())
+				}, func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-						modeTrack := ui.Row().Style(style.Align(style.Center), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(2), style.NoShrink(true))
-						theme.ApplyRecessedWell(modeTrack, tok)
-						modeTrack.Children(func() {
-							pillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
-							if tok.Dark {
-								pillShadow = style.Shadow(
-									style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
-									style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
-								)
-							}
-							for _, m := range paletteSwitcherTabs {
-								m := m
-								isSel := func() bool { return modeSig.Get() == m.key }
-								chip := ui.ButtonBase().Key("pal-mode-"+m.key).Label(m.lbl).
-									Style(
-										style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-										style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-										style.BorderWidth(0),
-										style.Background(style.Transparent),
-										style.When(func() bool { return !isSel() }, style.Hover(style.Background(tok.GhostHover))),
-										ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-										style.NoShrink(true),
-									).OnClick(func() {
-									s.PaletteMode = m.key
-									modeSig.Set(m.key)
-									s.PaletteCursor = 0
-									cursorSig.Set(0)
-									if !isExternalLookupMode(m.key) {
-										s.resetExternalLookupState()
-									}
-									if inp != nil {
-										inp.Focus()
-									}
-								})
-								theme.ApplyTactilePress(chip)
-								chip.Children(func() {
-									ui.Box().IgnoreInput(true).Style(
-										style.Position(style.Absolute),
-										style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-									).Children(func() {
-										ui.Show(isSel, func() {
-											ui.Box().IgnoreInput(true).Style(
-												style.Position(style.Absolute),
-												style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-												style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-												style.Background(tok.Surface),
-												style.BorderWidth(0),
-												pillShadow,
-												theme.SharedPillTransition("pal-mode-pill"),
-											)
-										})
-									})
-									ui.Text(m.lbl).Style(
-										style.FontSize(float32(tok.TextMeta)),
-										style.TextColor(func() style.Color {
-											if isSel() {
-												return tok.Text
-											}
-											return tok.TextMuted
-										}),
-										style.When(isSel, style.FontWeight(style.Medium)),
-										style.SingleLine(true),
+						ui.Dynamic(func() {
+							_ = pluginRevSig.Get()
+							tabs := s.paletteSwitcherTabsList()
+							modeTrack := ui.Row().Style(style.Align(style.Center), style.Padding(float32(tok.Spacing4)*0.5), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(2), style.NoShrink(true))
+							theme.ApplyRecessedWell(modeTrack, tok)
+							modeTrack.Children(func() {
+								pillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
+								if tok.Dark {
+									pillShadow = style.Shadow(
+										style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+										style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
 									)
-								})
-							}
+								}
+								for _, m := range tabs {
+									m := m
+									isSel := func() bool { return modeSig.Get() == m.key }
+									chip := ui.ButtonBase().Key("pal-mode-"+m.key).Label(m.lbl).
+										Style(
+											style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+											style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+											style.BorderWidth(0),
+											style.Background(style.Transparent),
+											style.When(func() bool { return !isSel() }, style.Hover(style.Background(tok.GhostHover))),
+											ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+											style.NoShrink(true),
+										).OnClick(func() {
+										s.PaletteMode = m.key
+										modeSig.Set(m.key)
+										s.PaletteCursor = 0
+										cursorSig.Set(0)
+										if !isExternalLookupMode(m.key) {
+											s.resetExternalLookupState()
+										}
+										if inp != nil {
+											inp.Focus()
+										}
+									})
+									theme.ApplyTactilePress(chip)
+									chip.Children(func() {
+										ui.Box().IgnoreInput(true).Style(
+											style.Position(style.Absolute),
+											style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+										).Children(func() {
+											ui.Show(isSel, func() {
+												ui.Box().IgnoreInput(true).Style(
+													style.Position(style.Absolute),
+													style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
+													style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+													style.Background(tok.Surface),
+													style.BorderWidth(0),
+													pillShadow,
+													theme.SharedPillTransition("pal-mode-pill"),
+												)
+											})
+										})
+										ui.Text(m.lbl).Style(
+											style.FontSize(float32(tok.TextMeta)),
+											style.TextColor(func() style.Color {
+												if isSel() {
+													return tok.Text
+												}
+												return tok.TextMuted
+											}),
+											style.When(isSel, style.FontWeight(style.Medium)),
+											style.SingleLine(true),
+										)
+									})
+								}
+							})
 						})
 					})
 				})
@@ -913,7 +940,7 @@ func (s *Shell) renderCommandPalette() {
 					emptyTitle := "未找到匹配命令"
 					emptyHint := "尝试输入命令名称或清空搜索。"
 					emptyShortcuts := []string{"Ctrl", "P"}
-					if isPaletteSwitcherMode(curMode) {
+					if s.isPaletteSwitcherMode(curMode) {
 						emptyTitle = "未找到匹配文件、试剂或笼卡"
 						emptyHint = "尝试输入实验名称、货号、试剂位置或直接清空搜索。"
 						emptyShortcuts = []string{"Ctrl", "O"}
@@ -1450,18 +1477,25 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 				})
 			})
 
-			ui.Show(func() bool { return isPaletteSwitcherMode(modeSig.Get()) }, func() {
-				modeTrack := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(t.Space(1)/2), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(t.Space(1)))
-				theme.ApplyRecessedWell(modeTrack, tok)
-				modeTrack.Children(func() {
-					pillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
-					if tok.Dark {
-						pillShadow = style.Shadow(
-							style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
-							style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
-						)
-					}
-					for _, m := range paletteSwitcherTabs {
+			mbPluginRevSig := s.ensurePluginRevSig()
+			ui.Show(func() bool {
+				_ = mbPluginRevSig.Get()
+				return s.isPaletteSwitcherMode(modeSig.Get())
+			}, func() {
+				ui.Dynamic(func() {
+					_ = mbPluginRevSig.Get()
+					tabs := s.paletteSwitcherTabsList()
+					modeTrack := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(t.Space(1)/2), style.Radius(float32(tok.ControlRadius)), style.BorderWidth(0), style.Gap(t.Space(1)))
+					theme.ApplyRecessedWell(modeTrack, tok)
+					modeTrack.Children(func() {
+						pillShadow := style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient})
+						if tok.Dark {
+							pillShadow = style.Shadow(
+								style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+								style.BoxShadow{Y: 1, Blur: 2, Color: tok.ShadowAmbient},
+							)
+						}
+						for _, m := range tabs {
 						m := m
 						isSel := func() bool { return modeSig.Get() == m.key }
 						chip := ui.ButtonBase().Key("mb-pal-mode-"+m.key).Label(m.lbl).
@@ -1514,8 +1548,9 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 								style.When(isSel, style.FontWeight(style.Medium)),
 								style.SingleLine(true),
 							)
-						})
-					}
+							})
+						}
+					})
 				})
 			})
 		})
@@ -1684,6 +1719,9 @@ func paletteSwitcherKindBadge(k paletteEntryKind) string {
 }
 
 func paletteSwitcherEntryBadge(e paletteEntry) string {
+	if e.customBadge != "" {
+		return e.customBadge
+	}
 	if e.kind == paletteAsset {
 		switch e.assetKind {
 		case vault.FileKindImage:
@@ -1737,6 +1775,8 @@ func paletteGroupLabel(k paletteEntryKind) string {
 		return "储藏室试剂"
 	case paletteExternalLookup:
 		return "外部档案"
+	case palettePluginItem:
+		return "插件结果"
 	default:
 		return "快捷命令"
 	}
@@ -1795,6 +1835,8 @@ func paletteEntryIcon(e paletteEntry) *ui.SVG {
 		return lucide.Package()
 	case paletteExternalLookup:
 		return lucide.Globe()
+	case palettePluginItem:
+		return lucide.Puzzle()
 	default:
 		return lucide.Terminal()
 	}
@@ -1893,6 +1935,15 @@ func (s *Shell) executePaletteEntry(entry paletteEntry, split bool) {
 	case paletteExternalLookup:
 		s.triggerExternalReagentLookup(entry.lookupQ)
 		return
+	case palettePluginItem:
+		if !entry.keepOpen {
+			s.PaletteOpen = false
+		}
+		if entry.runActSplit != nil {
+			entry.runActSplit(split)
+		} else if entry.runAct != nil {
+			entry.runAct()
+		}
 	}
 	s.Invalidate()
 }
@@ -2047,6 +2098,7 @@ func filterAndRankPaletteEntries(items []paletteEntry, terms []paletteQueryTerm)
 type paletteBaseCacheKey struct {
 	mode             string
 	dataRevision     uint64
+	pluginRev        uint64
 	expCount         int
 	fileCount        int
 	pantryCount      int
@@ -2379,9 +2431,14 @@ func (s *Shell) paletteCacheKey() paletteBaseCacheKey {
 		firstCmdID = s.PaletteCommands[0].ID
 		lastCmdID = s.PaletteCommands[cmdCount-1].ID
 	}
+	var pluginRev uint64
+	if s.PluginRegistry != nil {
+		pluginRev = s.PluginRegistry.Revision()
+	}
 	return paletteBaseCacheKey{
 		mode:             s.PaletteMode,
 		dataRevision:     s.DataRevision,
+		pluginRev:        pluginRev,
 		expCount:         expCount,
 		fileCount:        fileCount,
 		pantryCount:      len(s.PantryItems),
@@ -2764,7 +2821,7 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 		}
 	case "vivarium":
 		out = append(out, filterAndRankPaletteEntries(base.cages, terms)...)
-	default: // "" (Ctrl+O 全部：严禁混入动作命令)
+	case "": // Ctrl+O 全部：实验文件/试剂/动物房优先，插件文献分区严格后置且受 AllModeLimit 限流
 		out = append(out, filterAndRankPaletteEntries(base.exps, terms)...)
 		out = append(out, filterAndRankPaletteEntries(base.assets, terms)...)
 		out = append(out, filterAndRankPaletteEntries(base.cages, terms)...)
@@ -2778,6 +2835,13 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 				icon:    lucide.Globe(),
 				lookupQ: rawQ,
 			})
+		}
+		if plugHits := s.buildPluginPaletteEntries("", rawQ); len(plugHits) > 0 {
+			out = append(out, plugHits...)
+		}
+	default: // Enabled plugin search tab (e.g. "papers")
+		if plugHits := s.buildPluginPaletteEntries(s.PaletteMode, rawQ); len(plugHits) > 0 {
+			out = append(out, plugHits...)
 		}
 	}
 	rows := buildPaletteListRows(out)
@@ -3198,6 +3262,25 @@ func (s *Shell) buildPaletteActionsWithSearchExtras() ([]paletteEntry, []palette
 			icon:     lucide.Images(),
 			runAct:   func() { s.OnOpenLabGallery() },
 		})
+	}
+	if s.PluginRegistry != nil {
+		for _, pc := range s.PluginRegistry.EnabledCommands() {
+			pc := pc
+			ico := pc.Command.Icon
+			if ico == nil {
+				ico = lucide.Puzzle()
+			}
+			actions = append(actions, paletteEntry{
+				kind:     paletteAction,
+				key:      "plug-cmd-" + pc.PluginID + "-" + pc.Command.ID,
+				title:    pc.Command.Title,
+				subtitle: pc.Command.Subtitle,
+				keywords: pc.PluginName + " " + pc.PluginID + " " + pc.Command.ID + " 插件 plugin",
+				shortcut: pc.Command.Shortcut,
+				icon:     ico,
+				runAct:   pc.Command.OnRun,
+			})
+		}
 	}
 	actions = append(actions, secondaryHostActions...)
 

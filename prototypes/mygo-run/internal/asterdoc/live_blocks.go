@@ -403,21 +403,52 @@ func renderRichBlockInlineLine(tok theme.Tokens, line string, fontSize float32, 
 			case "link":
 				if onOpenLink != nil && sp.Href != "" {
 					href := sp.Href
-					lnk := ui.ButtonBase().Label(sp.Text).Style(
-						style.Padding(0, float32(tok.Spacing4)*0.5),
-						style.Radius(float32(tok.ControlRadius)*0.5),
-						style.Hover(style.Background(tok.AccentSoftBg)),
-					).OnClick(func() {
-						onOpenLink(href)
-					})
-					lnk.Children(func() {
-						ui.Text(txt).Style(
-							style.FontSize(fontSize),
-							style.TextColor(tok.Accent),
-							style.Underline(true),
-							style.LineHeight(1.55),
-						)
-					})
+					if isPluginLinkScheme(href) {
+						isPaper := strings.HasPrefix(strings.ToLower(href), "paper://")
+						lnk := ui.ButtonBase().Label(sp.Text).Style(
+							style.Padding(0, float32(tok.Spacing8)*0.75),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(tok.AccentSoftBg),
+							style.Hover(style.Background(tok.AccentSoftBg)),
+						).OnClick(func() {
+							onOpenLink(href)
+						})
+						lnk.Children(func() {
+							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+								ic := lucide.Link2()
+								if isPaper {
+									ic = lucide.BookOpen()
+								}
+								ui.Icon(ic).Style(
+									style.Width(float32(tok.TextMeta)),
+									style.Height(float32(tok.TextMeta)),
+									style.TextColor(tok.Accent),
+								)
+								ui.Text(txt).Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.FontWeight(style.Medium),
+									style.TextColor(tok.Accent),
+									style.SingleLine(true),
+								)
+							})
+						})
+					} else {
+						lnk := ui.ButtonBase().Label(sp.Text).Style(
+							style.Padding(0, float32(tok.Spacing4)*0.5),
+							style.Radius(float32(tok.ControlRadius)*0.5),
+							style.Hover(style.Background(tok.AccentSoftBg)),
+						).OnClick(func() {
+							onOpenLink(href)
+						})
+						lnk.Children(func() {
+							ui.Text(txt).Style(
+								style.FontSize(fontSize),
+								style.TextColor(tok.Accent),
+								style.Underline(true),
+								style.LineHeight(1.55),
+							)
+						})
+					}
 				} else {
 					ui.Text(txt).Style(
 						style.FontSize(fontSize),
@@ -464,6 +495,18 @@ func (v *View) renderProseWithRichBlocks(
 	chunks := splitProseIntoRichBlocks(norm)
 	if len(chunks) == 0 {
 		return
+	}
+	var openRichLink func(string)
+	if v.OnOpenPluginURI != nil || v.OnOpenVaultLink != nil {
+		openRichLink = func(href string) {
+			if isPluginLinkScheme(href) && v.OnOpenPluginURI != nil {
+				v.OnOpenPluginURI(href)
+				return
+			}
+			if v.OnOpenVaultLink != nil {
+				v.OnOpenVaultLink(href)
+			}
+		}
 	}
 	curFull := norm
 	ui.Column().Key("rich-blk-wrap:" + key).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -645,7 +688,7 @@ func (v *View) renderProseWithRichBlocks(
 								})
 								if ch.CustomTitle != "" {
 									ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-										renderRichBlockInlineLine(tok, ch.CustomTitle, float32(tok.TextProse), tok.Text, false, v.OnOpenVaultLink)
+										renderRichBlockInlineLine(tok, ch.CustomTitle, float32(tok.TextProse), tok.Text, false, openRichLink)
 									})
 								}
 							})
@@ -659,7 +702,7 @@ func (v *View) renderProseWithRichBlocks(
 								if strings.TrimSpace(bl) == "" {
 									continue
 								}
-								renderRichBlockInlineLine(tok, bl, float32(tok.TextProse), textCol, false, v.OnOpenVaultLink)
+								renderRichBlockInlineLine(tok, bl, float32(tok.TextProse), textCol, false, openRichLink)
 							}
 						}
 					})
@@ -740,7 +783,7 @@ func (v *View) renderProseWithRichBlocks(
 								textCol = tok.TextMuted
 							}
 							textWrap.Children(func() {
-								renderRichBlockInlineLine(tok, it.Body, float32(tok.TextProse), textCol, it.Checked, v.OnOpenVaultLink)
+								renderRichBlockInlineLine(tok, it.Body, float32(tok.TextProse), textCol, it.Checked, openRichLink)
 							})
 						})
 					}

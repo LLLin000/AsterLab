@@ -117,3 +117,24 @@ Agent 对 AsterLab 的读写与操控严格收敛为**正交三分协议**，与
    - `AsterLab/prototypes/mygo-run/internal/nousadapter` 通过统一 `WorkspaceBus` 调度各域 `DomainAdapter`，并以契约测试强校验与 `DefaultActionRegistry()` 67/67 动作对齐。
    - 所有读写与变更直连 AsterLab 唯一真实存储：camelCase `.asterlab/pantry.jsonl`（含嵌套 `meta`、`box`、`vivarium`）、`bench_timer.json`、`.asterlab/gallery_meta.json`、`.asterlab/config.json` 与纯 `.md` 文档；**严禁另建任何影子存储文件**（禁止 `calendar-notes.jsonl`、`krt.jsonl`、`vault-prefs.json`、`bench-timer.json`）。
 
+---
+
+## 7. 原生插件协议与扩展槽（`AsterPlugin v1`）
+
+为支撑官方可选工作台与未来第三方科研插件市场，AsterLab 将插件宿主契约收口为独立公开 Go 子模块 **`github.com/LLLin000/AsterLab/pluginsdk`**（`ProtocolVersion = "1.0"`，零 `internal/` 依赖），并与 JSON-RPC 2.0 / `AsterLink` v1 进程协议对齐：
+
+1. **清单、最小权限与碰撞保护**：
+   - 每个插件通过声明式 `Manifest`（进程外插件为 `~/.asterlab/plugins/<id>/plugin.json`）声明反域名 `ID`、SemVer、运行时类型（`native_go` / `stdio_rpc` / `asterlink`）、13 项最小权限枚举（`Permission`）与贡献点（侧栏、设置页、`Ctrl+O` 检索分区、命令面板、自定义 URI 协议）。
+   - `ValidateManifest` 硬拦截保留内置协议（`http`/`https`/`file`/`asterlab`/`vault`/`pantry`/`vivarium`/`calendar`/`gallery`/`krt`/`run`/`timer`/`ui`/`cfg`/`doi`/`pmid`/`pmc`/`rrid`/`source`）与保留 `Ctrl+O` 标签键（`all`/`files`/`pantry`/`vivarium`/`commands`）。
+   - `NewScopedHost` 对未声明权限或越权打开其他插件侧栏返回 `ErrPermissionDenied`；`Registry` 所有 UI 渲染、检索、URI 路由与健康检查均带 `Safe*` Panic 隔离，单个插件故障绝不拖垮主工作区。
+2. **默认休眠零开销铁律（`DormantByDefault`）**：
+   - 未启用插件严格做到**零子进程、零后台 goroutine、零右侧轨多余图标、零 `Ctrl+O` 多余分区标签**；点击未启用插件所属 URI（如 `paper://`）仅弹出克制轻提示引导前往「设置 → 插件」，绝不静默拉起子进程。
+3. **5 大宿主扩展槽与数据隔离**：
+   - **右侧轨与右侧抽屉（`RightTabPlugin`）**：启用后动态出现图标，360px 有界容器内渲染插件侧栏，同步继承主窗口亮/暗/暖纸/暗房主题。
+   - **设置 → 扩展 / 插件（`plugins`）**：统一展示插件元信息、`AsterPlugin v1.0` 协议徽章、诚实健康灯（零假绿）、可展开中文权限清单、启停开关与有界滚动插件设置区。
+   - **零语法 `Ctrl+O` 分区检索与 `Ctrl+P` 命令**：`全部` 模式下严格按 `文件 → 附件 → 动物房 → 试剂库 → 插件分区（默认限 3 条 + 溢出跳转行防淹没） → 正文与批注片段 → 在线检索` 隔断；切换到插件专属标签（如 `文献`）可全量检索并触发 DOI 等高优动作卡片。
+   - **外部纯 Markdown 标签页（`TabExternalFile`）**：供插件打开宿主 Vault 之外的独立 `.md` 笔记（如 `~/.paperforge/notes/<citekey>.md`），支持活文档编辑与原子写回原路径，**绝不污染 AsterLab Vault 文件树与索引**；仅在用户主动触发“复制到工作区”时将 `.md` 写入当前课题目录、图表写入 `<课题>/data/`。
+   - **自定义 URI 路由与模型角色复用**：活文档编辑器（非活动行点击胶囊 + `Ctrl+Hover/Click` 轻提示）与 AsterNous `handleWorkspaceURI` 统一分发自定义协议（如 `paper://doc/<citekey>/page/<n>` 与 `paper://<citekey>?p=<n>&annot=<id>`）；宿主通过 `ResolveModelRole("ocr"|"translate"|"fast")` 与 `TranslateText` 诚实复用 AsterNous 已配置模型（纯文本模型对 `ocr` 绝不假绿）。
+4. **首个一等官方插件**：`com.asterlab.paperforge`（`internal/plugins/paperforge_adapter.go`）直接嵌入公开子模块 `github.com/LLLin000/PaperForge-Desktop/plugin`，对接 Rust `paperforge-core 0.1.0`（数据独立存于 `~/.paperforge`）。
+
+

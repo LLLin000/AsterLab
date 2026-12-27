@@ -161,6 +161,7 @@ type View struct {
 	VaultCompletionTargets  []string
 	PantryCompletionItems   []PantryMentionItem
 	OnOpenVaultLink         func(relPath string)
+	OnOpenPluginURI         func(rawURI string) bool
 	OnExecuteSlash          func(item SlashCommandItem, stepID string, insertOffset int)
 	OnDocUndo               func() bool
 	OnDocRedo               func() bool

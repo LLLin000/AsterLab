@@ -779,6 +779,10 @@ func (a *app) loadCachedFilePreview(relPath string) shell.FilePreviewData {
 }
 
 func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab) {
+	if tab.Kind == shell.TabExternalFile {
+		a.renderExternalMarkdownTab(pane, tab)
+		return
+	}
 	c := ui.Current()
 	tok := theme.GetTokens(ui.Untrack(c.Theme))
 	if a.vault == nil || a.docStore == nil {
@@ -1881,6 +1885,9 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				}
 			}
 			a.openVaultFileInActivePane(resolved, "")
+		}
+		v.OnOpenPluginURI = func(rawURI string) bool {
+			return a.handlePluginURI(rawURI)
 		}
 		v.OnToggleMode = func() {
 			if tab.Mode == shell.ModeLab {

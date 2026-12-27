@@ -420,8 +420,9 @@ func (v *View) segmentDepHash(segText string, docOffset int) uint64 {
 }
 
 const (
-	inlineCueWikiLink inlineCueKind = inlineCueLegacyDilution + 1
-	inlineCueCage     inlineCueKind = inlineCueLegacyDilution + 2
+	inlineCueWikiLink  inlineCueKind = inlineCueLegacyDilution + 1
+	inlineCueCage      inlineCueKind = inlineCueLegacyDilution + 2
+	inlineCuePluginURI inlineCueKind = inlineCueLegacyDilution + 3
 )
 
 var (
@@ -436,12 +437,27 @@ var (
 	reMDCode          = regexp.MustCompile("`([^`\r\n]+?)`")
 	reMDStrike        = regexp.MustCompile(`~~([^~\r\n]+?)~~`)
 	reMDInlineMention = regexp.MustCompile(`\[@([^\]\r\n]+)\]\((asterlab://(?:pantry\?code|vivarium\?cage)=[^)\r\n]+|#[A-Za-z0-9_.:-]+)\)`)
+	reMDPluginLink    = regexp.MustCompile(`\[([^\]\r\n]+)\]\(([a-zA-Z][a-zA-Z0-9+.-]{1,31}://[^)\s\r\n]+)\)`)
 	reMDFootnoteRef   = regexp.MustCompile(`\[\^([^\s\]\r\n]+)\]`)
 	reMDDisplayMath   = regexp.MustCompile(`^\s*\$\$(.+?)\$\$\s*$`)
 	reMDInlineMath    = regexp.MustCompile(`\$([^\$\r\n]+?)\$`)
 	rePlainSciPower     = regexp.MustCompile(`\b(?:10|[a-zA-Z]{1,3})\^(?:\{[+-]?[0-9a-zA-Z]+\}|[+-]?[0-9]+)`)
 	reAtomicNumberToken = regexp.MustCompile(`\d+(?:[.,]\d+)+`)
 )
+
+func isPluginLinkScheme(href string) bool {
+	idx := strings.Index(href, "://")
+	if idx <= 0 {
+		return false
+	}
+	scheme := strings.ToLower(strings.TrimSpace(href[:idx]))
+	switch scheme {
+	case "", "http", "https", "file", "mailto", "asterlab":
+		return false
+	default:
+		return true
+	}
+}
 
 func liveEditorTheme(t *ui.Theme, tok theme.Tokens) *editor.Theme {
 	ct := editor.DefaultTheme(t)
@@ -590,6 +606,7 @@ type liveCalloutHooks struct {
 	setOpenDilution     func(key, tokenStr string)
 	renderDilutionPop   func(anchor ui.Element, popKey, tokenStr string, globalStart, globalEnd int)
 	onToggleHeadingRole func(absLineStart int, asStep bool)
+	onOpenPluginURI     func(rawURI string) bool
 }
 
 // ComputeLivePreviewDecorations builds MyGo editor LineStyles, Replacements, and Diagnostics
@@ -1658,6 +1675,77 @@ func computeLivePreviewDecorationsCore(
 				}
 			}
 			}
+			// Plugin URI links (e.g. `[p.4](paper://doc/smith2025/page/4)` or `[p.4](paper://smith2025?p=4&annot=a1)`):
+			// render cleanly as restrained interactive badges on non-active lines while preserving raw Markdown on active line.
+			if strings.Contains(lineText, "](") && strings.Contains(lineText, "://") {
+				for _, m := range reMDPluginLink.FindAllStringSubmatchIndex(lineText, -1) {
+					if inCodeSpan(m[0]) {
+						continue
+					}
+					overlaps := false
+					for _, occ := range occupiedRanges {
+						if m[0] < occ[1] && m[1] > occ[0] {
+							overlaps = true
+							break
+						}
+					}
+					if overlaps {
+						continue
+					}
+					rawLabel := strings.TrimSpace(lineText[m[2]:m[3]])
+					href := strings.TrimSpace(lineText[m[4]:m[5]])
+					if rawLabel == "" || !isPluginLinkScheme(href) {
+						continue
+					}
+					occupiedRanges = append(occupiedRanges, [2]int{m[0], m[1]})
+					if calloutHooks != nil && calloutHooks.onOpenPluginURI != nil {
+						hrefCapture := href
+						labelCapture := rawLabel
+						onOpen := calloutHooks.onOpenPluginURI
+						isPaper := strings.HasPrefix(strings.ToLower(href), "paper://")
+						tip := "打开插件链接：" + href
+						if isPaper {
+							tip = "文献原文回跳：" + labelCapture
+						}
+						chipW := estimateInlinePillWidth(labelCapture, float32(tok.TextMeta), true)
+						repls = append(repls, editor.Replacement{
+							Start:       lineStart + m[0],
+							End:         lineStart + m[1],
+							Width:       chipW,
+							Interactive: true,
+							Label:       labelCapture,
+							Content: func(e ui.Element, r editor.Replacement) {
+								e.Children(func() {
+									ui.Row().Style(style.Align(style.Center)).Children(func() {
+										pill := ui.ButtonBase().
+											Style(style.Padding(0, float32(tok.Spacing8)*0.75), style.Radius(float32(tok.ControlRadius)), style.Background(tok.AccentSoftBg), style.BorderWidth(0)).
+											KeepFocus().Label(labelCapture)
+										pill.Children(func() {
+											ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+												ic := lucide.Link2()
+												if isPaper {
+													ic = lucide.BookOpen()
+												}
+												ui.Icon(ic).Style(style.Width(float32(tok.TextMeta)), style.Height(float32(tok.TextMeta)), style.TextColor(tok.Accent))
+												ui.Text(labelCapture).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true))
+											})
+										})
+										components.Tooltip(pill, tip)
+										pill.OnClick(func() {
+											onOpen(hrefCapture)
+										})
+									})
+								})
+							},
+						})
+					} else {
+						repls = append(repls,
+							editor.Replacement{Start: lineStart + m[0], End: lineStart + m[2]},
+							editor.Replacement{Start: lineStart + m[3], End: lineStart + m[1]},
+						)
+					}
+				}
+			}
 			// Live Inline Committed Legacy Dilution / Molarity Tokens (`@Akt-Ab [1:1000 · 5 mL → 5 μL + 4.995 mL]`)
 			// Smoothly folded into pure plain text (zero box, zero dot, zero click hijack);
 			// Ctrl+Hover shows the above-line whisper bar and Ctrl+Click opens the recipe card.
@@ -2663,6 +2751,13 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				return
 			}
 		}
+		if cue.Kind == inlineCuePluginURI {
+			if v.OnOpenPluginURI != nil && cue.PantryCode != "" {
+				st.ClosePopup()
+				v.OnOpenPluginURI(cue.PantryCode)
+				return
+			}
+		}
 		cardKey := fmt.Sprintf("%s:%d:%d", key, cue.LineIdx, cue.Start)
 		pantryNow := v.pantrySnapshotsForInlineCalc()
 		st.ShowPopup(cue.Start, func(panel ui.Element) {
@@ -3495,6 +3590,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			onToggleHeadingRole: func(absLineStart int, asStep bool) {
 				v.ToggleHeadingRoleAtLine(absLineStart, asStep)
 			},
+			onOpenPluginURI: v.OnOpenPluginURI,
 		}
 		styles, repls, diags, inlays := computeLivePreviewDecorationsCore(
 			bufText,
@@ -3913,7 +4009,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						} else if rc, okR := st.Rect(cue.Start); okR {
 							leftX = rc.X
 						}
-						if cue.Kind == inlineCueWikiLink || cue.Kind == inlineCueCage {
+						if cue.Kind == inlineCueWikiLink || cue.Kind == inlineCueCage || cue.Kind == inlineCuePluginURI {
 							renderLinkOrCageCueWhisperBar(tok, fmt.Sprintf("%s:%d:%d", key, cue.LineIdx, cue.Start), cue, v.LookupVivariumCage, lineTop, leftX)
 						} else {
 							renderInlineCueWhisperBar(tok, fmt.Sprintf("%s:%d:%d", key, cue.LineIdx, cue.Start), cue, pantrySnaps, lineTop, leftX)
@@ -5614,7 +5710,7 @@ func collectLinkAndCageSemanticCues(buf string, activeLine int, focused bool) []
 			}
 			continue
 		}
-		if !strings.Contains(lineText, "[[") && !strings.Contains(lineText, "[@") {
+		if !strings.Contains(lineText, "[[") && !strings.Contains(lineText, "[@") && !strings.Contains(lineText, "://") {
 			continue
 		}
 		isActive := focused && lineIdx == activeLine
@@ -5703,6 +5799,34 @@ func collectLinkAndCageSemanticCues(buf string, activeLine int, focused bool) []
 				LegacyToken: rawLabel,
 			})
 		}
+		if strings.Contains(lineText, "](") && strings.Contains(lineText, "://") {
+			for _, m := range reMDPluginLink.FindAllStringSubmatchIndex(lineText, -1) {
+				if inCodeSpan(m[0]) {
+					continue
+				}
+				rawLabel := strings.TrimSpace(lineText[m[2]:m[3]])
+				href := strings.TrimSpace(lineText[m[4]:m[5]])
+				if rawLabel == "" || !isPluginLinkScheme(href) {
+					continue
+				}
+				vStart, vEnd := -1, -1
+				if isActive {
+					vStart, vEnd = lineStart+m[0], lineStart+m[1]
+				}
+				out = append(out, inlineSemanticCue{
+					Kind:        inlineCuePluginURI,
+					LineIdx:     lineIdx,
+					Start:       lineStart + m[0],
+					End:         lineStart + m[1],
+					VisualStart: vStart,
+					VisualEnd:   vEnd,
+					Severity:    "ok",
+					ReagentName: rawLabel,
+					PantryCode:  href,
+					LegacyToken: href,
+				})
+			}
+		}
 	}
 	return out
 }
@@ -5724,6 +5848,16 @@ func renderLinkOrCageCueWhisperBar(
 			return
 		}
 		text = fmt.Sprintf("双链笔记 · %s · %s+点击打开", label, mod)
+	case inlineCuePluginURI:
+		label := firstNonEmpty(cue.ReagentName, cue.PantryCode)
+		if label == "" {
+			return
+		}
+		if strings.HasPrefix(strings.ToLower(cue.PantryCode), "paper://") {
+			text = fmt.Sprintf("文献回跳 · %s · %s+点击打开原文", label, mod)
+		} else {
+			text = fmt.Sprintf("插件链接 · %s · %s+点击打开", label, mod)
+		}
 	case inlineCueCage:
 		var briefParts []string
 		if lookupCage != nil {

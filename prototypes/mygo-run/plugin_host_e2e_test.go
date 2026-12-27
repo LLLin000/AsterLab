@@ -1,0 +1,619 @@
+package main
+
+import (
+	"context"
+	"image/png"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/LLLin000/AsterLab/pluginsdk"
+	pfplugin "github.com/LLLin000/PaperForge-Desktop/plugin"
+	"github.com/egoist/mygo/ui"
+
+	"asterlab-mygo-prototype/internal/asterdoc"
+	appplugins "asterlab-mygo-prototype/internal/plugins"
+	"asterlab-mygo-prototype/internal/shell"
+	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/modules/runs"
+)
+
+func savePluginShot(t *testing.T, dir, name string, tt *ui.Tester) {
+	t.Helper()
+	if strings.TrimSpace(dir) == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", dir, err)
+	}
+	f, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatalf("create shot %s: %v", name, err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatalf("encode shot %s: %v", name, err)
+	}
+}
+
+func countFilesRecursive(t *testing.T, root string) int {
+	t.Helper()
+	n := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".asterlab") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		n++
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	return n
+}
+
+func locateLivePaperForgeBinary() string {
+	candidates := []string{
+		strings.TrimSpace(os.Getenv("PAPERFORGE_CORE_BIN")),
+		"/tmp/zhouchen-bin/paperforge-core",
+	}
+	for _, c := range candidates {
+		if c == "" {
+			continue
+		}
+		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
+			return c
+		}
+	}
+	return ""
+}
+
+// TestPluginHostLiveRustPaperForgeEndToEnd exercises the full AsterLab <->
+// AsterPlugin v1 <-> PaperForge-Desktop/plugin <-> real Rust `paperforge-core 0.1.0`
+// loop end-to-end, verifying dormant-by-default isolation, live Rust SQLite +
+// Markdown annotation sync, Ctrl+O zero-syntax partitioning, external Markdown
+// tabs with zero Vault pollution, paper:// URI routing, and clean disable teardown.
+func TestPluginHostLiveRustPaperForgeEndToEnd(t *testing.T) {
+	shotDir := strings.TrimSpace(os.Getenv("ASTERLAB_PLUGIN_SHOT_DIR"))
+	coreBin := locateLivePaperForgeBinary()
+	if coreBin != "" {
+		t.Setenv("PAPERFORGE_CORE_BIN", coreBin)
+	}
+
+	asterVault := filepath.Join(t.TempDir(), "AsterLabVault")
+	pfVault := filepath.Join(t.TempDir(), "PaperForgeVault")
+
+	// Seed realistic scientific Vault content BEFORE launching app.
+	projDir := filepath.Join(asterVault, "GelMA-水凝胶")
+	if err := os.MkdirAll(filepath.Join(projDir, "data"), 0o755); err != nil {
+		t.Fatalf("mkdir proj: %v", err)
+	}
+	expRel := "GelMA-水凝胶/EXP-01-GelMA成骨分化.md"
+	expSrc := `---
+title: GelMA 水凝胶成骨分化测试
+date: "2026-12-27"
+start_time: "09:00"
+duration: "3d"
+stage: planned
+---
+
+# GelMA 水凝胶成骨分化测试
+
+对比快速松弛与慢速松弛 GelMA 水凝胶在 7 天培养周期内的 ALP 活性与矿化表现。
+
+<step id="s1" day="0" at="09:00" duration="45m" mode="hands_on">
+## 配制 5% GelMA 前体液
+
+- [ ] 称量 0.5 g GelMA 冻干粉溶于 10 mL PBS（含 0.25% LAP 光引发剂）
+- [ ] 37°C 避光水浴溶解 20 min，0.22 µm 滤膜除菌
+</step>
+
+<step id="s2" day="0" at="10:00" duration="30m" mode="wait">
+## 紫外交联与细胞包封
+
+- [ ] 405 nm 蓝光交联 30 s，接种 BMSCs（1×10^6 cells/mL）
+</step>
+`
+	if err := os.WriteFile(filepath.Join(asterVault, filepath.FromSlash(expRel)), []byte(expSrc), 0o644); err != nil {
+		t.Fatalf("write exp note: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "data", "od450_gelma.csv"), []byte("group,od450\nfast_relax,1.42\nslow_relax,0.68\n"), 0o644); err != nil {
+		t.Fatalf("write csv: %v", err)
+	}
+
+	a, sh := newWiredFSMTestApp(t, asterVault)
+	// Seed a real Pantry item so Ctrl+O All mode exercises File + Pantry + Papers partitioning.
+	if a.tools != nil {
+		a.tools.Pantry.Items = append(a.tools.Pantry.Items, runs.PantryItem{
+			ID:        "PN-GELMA-01",
+			Name:      "GelMA 甲基丙烯酰化明胶 (DS 60%)",
+			LabelCode: "GELMA-60",
+			Location:  "-20°C 冰箱 A 层",
+			Status:    "opened",
+		})
+		sh.PantryItems = append(sh.PantryItems, shell.QuickPantryItem{
+			ID:       "PN-GELMA-01",
+			Name:     "GelMA 甲基丙烯酰化明胶 (DS 60%)",
+			Location: "-20°C 冰箱 A 层",
+			Status:   "opened",
+		})
+	}
+	a.initPluginHost(appplugins.PaperForgeOptions{VaultDir: pfVault})
+	defer a.closePluginHost()
+	a.openVaultFileInActivePane(expRel, "GelMA 水凝胶成骨分化测试")
+
+	// 1. Dormant-by-default invariants: 0 processes, 0 sidebar icons, 0 Ctrl+O extra tabs.
+	if a.paperForgePlugin.Enabled() {
+		t.Fatalf("expected PaperForge plugin dormant by default")
+	}
+	if a.paperForgePlugin.Store().Runtime.Client() != nil {
+		t.Fatalf("expected nil CoreClient when plugin is dormant (0 child processes)")
+	}
+	if got := len(a.plugins.EnabledSidebarProviders()); got != 0 {
+		t.Fatalf("expected 0 enabled sidebar providers when dormant, got %d", got)
+	}
+	if got := len(a.plugins.EnabledSearchProviders()); got != 0 {
+		t.Fatalf("expected 0 enabled search providers when dormant, got %d", got)
+	}
+	// Calling paper:// while dormant must be intercepted honestly without starting core.
+	if !a.handlePluginURI("paper://smith2025gel?p=4") {
+		t.Fatalf("expected registered-but-disabled paper:// URI to be handled with friendly toast")
+	}
+	if a.paperForgePlugin.Store().Runtime.Client() != nil {
+		t.Fatalf("disabled paper:// click must NOT spawn paperforge-core")
+	}
+
+	mountDesktop := func(dark bool) *ui.Tester {
+		if dark {
+			sh.ThemeSource = "dark"
+			sh.ThemePreset = theme.PresetDarkroom
+		} else {
+			sh.ThemeSource = "light"
+			sh.ThemePreset = theme.PresetPaper
+		}
+		return ui.NewTesterWith(func() {
+			c := ui.Current()
+			if dark {
+				c.SetTheme(theme.DarkTheme())
+			} else {
+				c.SetTheme(theme.LightTheme())
+			}
+			sh.EnsureTabs()
+			sh.SyncThemeLook()
+			sh.RenderSplitView()
+		}, 1360, 860, ui.TesterOptions{Dark: dark})
+	}
+
+	settleFrame := func(tt *ui.Tester) {
+		tt.Frame()
+		tt.Advance(350 * time.Millisecond)
+		tt.Frame()
+	}
+
+	ttDormant := mountDesktop(false)
+	settleFrame(ttDormant)
+	if ttDormant.HasText("PaperForge 文献") {
+		t.Fatalf("dormant PaperForge must not surface in desktop shell chrome")
+	}
+	if u := ttDormant.Untracked(); len(u) != 0 {
+		t.Logf("note: dormant desktop untracked=%d (%v)", len(u), u)
+	}
+	savePluginShot(t, shotDir, "01_dormant_clean_desktop_light.png", ttDormant)
+
+	// Verify Ctrl+O dormant has ONLY 4 core tabs (no 文献 tab).
+	sh.OpenPaletteWith("", "GelMA")
+	settleFrame(ttDormant)
+	if ttDormant.HasText("文献") {
+		t.Fatalf("dormant PaperForge must not inject 文献 tab into Ctrl+O")
+	}
+	sh.ClosePalette()
+	settleFrame(ttDormant)
+
+	// 2. Settings -> 插件 before install.
+	sh.OpenSettingsCategory("plugins")
+	settleFrame(ttDormant)
+	if !ttDormant.HasText("PaperForge 文献工作台") || !ttDormant.HasText("AsterPlugin v1.0") {
+		t.Fatalf("Settings -> 插件 missing plugin metadata or protocol badge: %v", ttDormant.Texts())
+	}
+	if !ttDormant.HasText("安装并启用") {
+		t.Fatalf("expected PaperForge uninstalled card with 安装并启用 CTA")
+	}
+	savePluginShot(t, shotDir, "02_settings_plugins_uninstalled_light.png", ttDormant)
+
+	// 3. Enable PaperForge + real Rust `paperforge-core 0.1.0` round-trip.
+	if err := a.plugins.SetEnabled(appplugins.PaperForgePluginID, true); err != nil {
+		t.Fatalf("SetEnabled(true): %v", err)
+	}
+	if !a.paperForgePlugin.Enabled() {
+		t.Fatalf("expected PaperForge enabled after SetEnabled(true)")
+	}
+	pfStore := a.paperForgePlugin.Store()
+
+	var realNotePath string
+	var realAnnotID string
+	if coreBin != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+
+		cl := pfStore.Runtime.Client()
+		if cl == nil || !cl.Available() {
+			t.Fatalf("expected live CoreClient available for %s", coreBin)
+		}
+		ver, err := cl.Ping(ctx)
+		if err != nil || strings.TrimSpace(ver) == "" {
+			t.Fatalf("paperforge-core Ping failed: ver=%q err=%v", ver, err)
+		}
+
+		// Dual-source folders: local collection + nested sub-collection + Zotero read-only shelf.
+		rootCol, err := cl.CreateFolderWithMeta(ctx, "水凝胶支架", "", "amber", "local", "")
+		if err != nil {
+			t.Fatalf("CreateFolderWithMeta(local root): %v", err)
+		}
+		subCol, err := cl.CreateFolderWithMeta(ctx, "应力松弛", rootCol.ID, "sage", "local", "")
+		if err != nil {
+			t.Fatalf("CreateFolderWithMeta(local sub): %v", err)
+		}
+		zotShelf, err := cl.CreateFolderWithMeta(ctx, "Biomaterials · Zotero", "", "", "zotero", "ZCOL_BIO_01")
+		if err != nil {
+			t.Fatalf("CreateFolderWithMeta(zotero): %v", err)
+		}
+
+		// Upsert 4 GelMA papers so Ctrl+O All mode proves cap-to-3 + overflow row!
+		seedPapers := []pfplugin.Paper{
+			{
+				ID:          "PF_LIVE_1",
+				CiteKey:     "smith2025gel",
+				Title:       "Fast-Relaxing GelMA Hydrogels Accelerate Osteogenic Differentiation",
+				FirstAuthor: "Smith",
+				Year:        2025,
+				Journal:     "Nature Materials",
+				DOI:         "10.1038/s41563-025-02104-x",
+				Abstract:    "Viscoelastic GelMA matrices with tunable stress relaxation accelerate MSC osteogenesis.",
+				SourceKind:  "zotero",
+				Starred:     true,
+			},
+			{
+				ID:          "PF_LIVE_2",
+				CiteKey:     "chen2024visco",
+				Title:       "Stress Relaxation in Injectable GelMA Bioinks Regulates Matrix Deposition",
+				FirstAuthor: "Chen",
+				Year:        2024,
+				Journal:     "Biomaterials",
+				DOI:         "10.1016/j.biomaterials.2024.122510",
+				Abstract:    "GelMA hydrogel viscoelasticity governs chondrogenic and osteogenic lineage commitment.",
+				SourceKind:  "local",
+			},
+			{
+				ID:          "PF_LIVE_3",
+				CiteKey:     "wang2025osteogen",
+				Title:       "LAP Photoinitiator Concentration Effects on GelMA Crosslinking Kinetics",
+				FirstAuthor: "Wang",
+				Year:        2025,
+				Journal:     "Acta Biomaterialia",
+				DOI:         "10.1016/j.actbio.2025.01.018",
+				Abstract:    "Quantitative 405 nm photopolymerization kinetics of GelMA hydrogels.",
+				SourceKind:  "local",
+			},
+			{
+				ID:          "PF_LIVE_4",
+				CiteKey:     "li2024gelma",
+				Title:       "Dynamic GelMA Microgels for Bone Defect Regeneration In Vivo",
+				FirstAuthor: "Li",
+				Year:        2024,
+				Journal:     "Advanced Functional Materials",
+				DOI:         "10.1002/adfm.202409123",
+				Abstract:    "Injectable GelMA microgels promote vascularized bone regeneration.",
+				SourceKind:  "zotero",
+			},
+		}
+		ids := make([]string, 0, len(seedPapers))
+		for _, sp := range seedPapers {
+			saved, uErr := cl.UpsertPaper(ctx, sp)
+			if uErr != nil {
+				t.Fatalf("UpsertPaper(%s): %v", sp.CiteKey, uErr)
+			}
+			ids = append(ids, saved.ID)
+		}
+		if err := cl.AssignPapers(ctx, subCol.ID, ids[:2]); err != nil {
+			t.Fatalf("AssignPapers(subCol): %v", err)
+		}
+		if err := cl.AssignPapers(ctx, rootCol.ID, ids[2:]); err != nil {
+			t.Fatalf("AssignPapers(rootCol): %v", err)
+		}
+		if err := cl.AssignPapers(ctx, zotShelf.ID, []string{ids[0], ids[3]}); err != nil {
+			t.Fatalf("AssignPapers(zotShelf): %v", err)
+		}
+
+		// Create real annotation -> Rust core writes pure Markdown note to <pfVault>/notes/smith2025gel.md with paper:// backlink!
+		ann, err := cl.AnnotationUpsert(ctx, pfplugin.Annotation{
+			PaperID:     "PF_LIVE_1",
+			Page:        4,
+			Kind:        "translation",
+			Color:       "amber",
+			Quote:       "Fast-relaxing GelMA hydrogels elevated ALP activity 2.8-fold at day 7.",
+			Translation: "快速松弛 GelMA 水凝胶在第 7 天使碱性磷酸酶（ALP）活性提升 2.8 倍。",
+			Comment:     "固定初始弹性模量（15 kPa）后的关键对照结论，直接支撑本课题 EXP-01。",
+		})
+		if err != nil {
+			t.Fatalf("AnnotationUpsert: %v", err)
+		}
+		realAnnotID = ann.ID
+
+		noteResp, err := cl.NoteGet(ctx, "PF_LIVE_1")
+		if err != nil || !noteResp.Exists {
+			t.Fatalf("NoteGet(PF_LIVE_1) failed: resp=%+v err=%v", noteResp, err)
+		}
+		realNotePath = noteResp.Path
+		if !strings.Contains(noteResp.Content, "paper://smith2025gel?p=4&annot="+realAnnotID) {
+			t.Fatalf("expected paper:// backlink in Rust-generated Markdown note, got:\n%s", noteResp.Content)
+		}
+
+		if err := a.paperForgePlugin.RefreshFromCoreSafe(ctx); err != nil {
+			t.Fatalf("RefreshFromCoreSafe: %v", err)
+		}
+		if got := len(pfStore.Papers.Peek()); got != 4 {
+			t.Fatalf("expected 4 live papers in store after RefreshFromCoreSafe, got %d", got)
+		}
+	} else {
+		// Fallback offline store seeding when running in an environment without compiled paperforge-core.
+		realNotePath = filepath.Join(pfVault, "notes", "smith2025gel.md")
+		realAnnotID = "an_demo_1"
+		_ = os.MkdirAll(filepath.Dir(realNotePath), 0o755)
+		_ = os.WriteFile(realNotePath, []byte("# smith2025gel\n\n> Fast-relaxing GelMA hydrogels elevated ALP activity 2.8-fold. [p.4](paper://smith2025gel?p=4&annot=an_demo_1)\n"), 0o644)
+	}
+
+	// Render Settings -> 插件 after enabling.
+	ttInstalled := mountDesktop(false)
+	settleFrame(ttInstalled)
+	if !ttInstalled.HasText("核心已连接") && !ttInstalled.HasText("已就绪") {
+		t.Fatalf("expected honest live status in Settings -> 插件, got texts: %v", ttInstalled.Texts())
+	}
+	savePluginShot(t, shotDir, "03_settings_plugins_installed_light.png", ttInstalled)
+
+	// Close Settings, open PaperForge 360px right drawer in Light & Dark themes.
+	sh.CloseSettings()
+	if err := sh.OpenPluginSidebar(appplugins.PaperForgePluginID); err != nil {
+		t.Fatalf("OpenPluginSidebar: %v", err)
+	}
+	ttSidebarLight := mountDesktop(false)
+	settleFrame(ttSidebarLight)
+	if coreBin != "" && !ttSidebarLight.HasText("Fast-Relaxing GelMA Hydrogels") {
+		t.Fatalf("expected live Rust paper in PaperForge right drawer")
+	}
+	savePluginShot(t, shotDir, "04_right_drawer_paperforge_light.png", ttSidebarLight)
+
+	ttSidebarDark := mountDesktop(true)
+	settleFrame(ttSidebarDark)
+	savePluginShot(t, shotDir, "05_right_drawer_paperforge_dark.png", ttSidebarDark)
+
+	// 4. Ctrl+O zero-syntax partitioned search (All mode: Vault/Pantry first, Papers capped at 3 + overflow).
+	sh.OpenPaletteWith("", "GelMA")
+	ttCtrlO := mountDesktop(false)
+	settleFrame(ttCtrlO)
+	if !ttCtrlO.HasText("文献") {
+		t.Fatalf("enabled PaperForge must add 文献 tab to Ctrl+O")
+	}
+	if coreBin != "" {
+		if !ttCtrlO.HasText("查看全部 4 篇匹配文献 →") {
+			t.Fatalf("expected All-mode 3-item cap overflow row for 4 matching GelMA papers, texts=%v", ttCtrlO.Texts())
+		}
+		if !ttCtrlO.HasText("正文与批注片段") {
+			t.Fatalf("expected evidence section 正文与批注片段 in Ctrl+O")
+		}
+	}
+	savePluginShot(t, shotDir, "06_ctrlo_partitioned_papers_light.png", ttCtrlO)
+
+	// DOI priority detection in dedicated papers tab.
+	sh.OpenPaletteWith("papers", "10.1038/s41563-025-02104-x")
+	settleFrame(ttCtrlO)
+	if !ttCtrlO.HasText("一键抓取并入库 DOI") {
+		t.Fatalf("expected DOI priority section when pasting DOI in Ctrl+O, texts=%v", ttCtrlO.Texts())
+	}
+	sh.ClosePalette()
+
+	// 5. Citation insertion into Vault note (Design mode succeeds; Lab mode honestly refuses).
+	if err := a.insertTextIntoActiveEditor("[@smith2025gel]"); err != nil {
+		t.Fatalf("insertTextIntoActiveEditor in Design mode failed: %v", err)
+	}
+	ldAfter, err := a.docStore.Open(expRel)
+	if err != nil {
+		t.Fatalf("re-open exp note: %v", err)
+	}
+	if !strings.Contains(ldAfter.Source, "[@smith2025gel]") {
+		t.Fatalf("expected citation inserted into Vault Markdown note, got:\n%s", ldAfter.Source)
+	}
+	if tab := sh.ActiveTab(); tab != nil {
+		tab.Mode = shell.ModeLab
+		if err := a.insertTextIntoActiveEditor("[@chen2024visco]"); err == nil {
+			t.Fatalf("expected honest error when inserting citation in LabMode")
+		}
+		tab.Mode = shell.ModeEdit
+	}
+
+	// 6. External Markdown tab (TabExternalFile) + zero Vault pollution + paper:// URI click routing.
+	vaultFilesBefore := countFilesRecursive(t, asterVault)
+	if err := a.openExternalMarkdownTab(realNotePath); err != nil {
+		t.Fatalf("openExternalMarkdownTab(%s): %v", realNotePath, err)
+	}
+	activeTab := sh.ActiveTab()
+	if activeTab == nil || activeTab.Kind != shell.TabExternalFile || activeTab.FilePath != realNotePath {
+		t.Fatalf("expected active TabExternalFile for %s, got %+v", realNotePath, activeTab)
+	}
+
+	ttExtNote := mountDesktop(false)
+	settleFrame(ttExtNote)
+	if !ttExtNote.HasText("外部笔记") || !ttExtNote.HasText("smith2025gel.md") {
+		t.Fatalf("expected external note tab header & badge rendered cleanly")
+	}
+	savePluginShot(t, shotDir, "07_external_paper_note_tab_light.png", ttExtNote)
+
+	// Edit & save external Markdown note -> persists to <pfVault>/notes/smith2025gel.md with ZERO Vault files added.
+	origNoteBytes, err := os.ReadFile(realNotePath)
+	if err != nil {
+		t.Fatalf("read external note: %v", err)
+	}
+	updatedNote := string(origNoteBytes) + "\n- 已复核第 4 页 ALP 数据，与本组 EXP-01 趋势一致。\n"
+	if err := a.commitExternalMarkdownEdit(realNotePath, updatedNote); err != nil {
+		t.Fatalf("commitExternalMarkdownEdit: %v", err)
+	}
+	afterNoteBytes, err := os.ReadFile(realNotePath)
+	if err != nil {
+		t.Fatalf("re-read external note: %v", err)
+	}
+	if !strings.Contains(string(afterNoteBytes), "已复核第 4 页 ALP 数据") {
+		t.Fatalf("expected external note edits saved atomically to ~/.paperforge/notes")
+	}
+	if vaultFilesAfter := countFilesRecursive(t, asterVault); vaultFilesAfter != vaultFilesBefore {
+		t.Fatalf("external Markdown tab polluted AsterLab Vault! before=%d after=%d", vaultFilesBefore, vaultFilesAfter)
+	}
+
+	// Route paper:// URI via REAL mouse click on the Rust-generated blockquote `[p.4](paper://...)` badge,
+	// AND via handleWorkspaceURI (AsterNous chat click).
+	if coreBin != "" {
+		if err := ttExtNote.Click("p.4"); err != nil {
+			t.Fatalf("expected live blockquote p.4 badge to be clickable in external Markdown tab: %v", err)
+		}
+		settleFrame(ttExtNote)
+		if gotID := pfStore.ReaderActiveID.Peek(); gotID != "PF_LIVE_1" {
+			t.Fatalf("expected ReaderActiveID=PF_LIVE_1 after clicking blockquote p.4 badge, got %q", gotID)
+		}
+		if gotPage := pfStore.ReaderPage.Peek(); gotPage != 4 {
+			t.Fatalf("expected ReaderPage=4 after clicking blockquote p.4 badge, got %d", gotPage)
+		}
+
+		canonicalURI := "paper://doc/chen2024visco/page/2"
+		if err := a.handleWorkspaceURI(canonicalURI); err != nil {
+			t.Fatalf("handleWorkspaceURI(%s) failed: %v", canonicalURI, err)
+		}
+		if gotID := pfStore.ReaderActiveID.Peek(); gotID != "PF_LIVE_2" || pfStore.ReaderPage.Peek() != 2 {
+			t.Fatalf("expected ReaderActiveID=PF_LIVE_2 page=2 after canonical URI, got id=%q page=%d", pfStore.ReaderActiveID.Peek(), pfStore.ReaderPage.Peek())
+		}
+		_ = realAnnotID
+	}
+
+	// Mobile 402x874 Settings -> 插件 visual verification.
+	sh.OpenSettingsCategory("plugins")
+	ttMobile := ui.NewTesterWith(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		sh.EnsureTabs()
+		sh.SyncThemeLook()
+		sh.RenderSplitView()
+	}, 402, 874, ui.TesterOptions{Dark: false})
+	settleFrame(ttMobile)
+	savePluginShot(t, shotDir, "08_mobile_settings_plugins_light.png", ttMobile)
+	sh.CloseSettings()
+
+	// 7. Disable cleanup: stops child process cleanly and collapses right plugin tab.
+	if err := a.plugins.SetEnabled(appplugins.PaperForgePluginID, false); err != nil {
+		t.Fatalf("SetEnabled(false): %v", err)
+	}
+	ttAfterDisable := mountDesktop(false)
+	settleFrame(ttAfterDisable)
+	if a.paperForgePlugin.Enabled() {
+		t.Fatalf("expected PaperForge disabled after SetEnabled(false)")
+	}
+	if cl := pfStore.Runtime.Client(); cl != nil && cl.Running() {
+		t.Fatalf("expected paperforge-core child process stopped on disable")
+	}
+	if len(a.plugins.EnabledSidebarProviders()) != 0 {
+		t.Fatalf("expected 0 enabled sidebar providers after disable")
+	}
+	if sh.RightTab == shell.RightTabPlugin {
+		t.Fatalf("expected right drawer to fall back from RightTabPlugin after disable")
+	}
+}
+
+// TestPluginHostEditorPaperURILinksAndWorkspaceCopy verifies Live Markdown preview
+// rendering of `[label](paper://...)` links and explicit user-triggered copy into
+// `<project>/data/` vs `<project>/`.
+func TestPluginHostEditorPaperURILinksAndWorkspaceCopy(t *testing.T) {
+	asterVault := filepath.Join(t.TempDir(), "AsterCopyVault")
+	if err := os.MkdirAll(filepath.Join(asterVault, "ExoGel"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	noteRel := "ExoGel/notes.md"
+	noteSrc := "# ExoGel 文献记录\n\n关键结论见 [Smith 2025 · p.4](paper://smith2025gel?p=4&annot=a1)。\n"
+	if err := os.WriteFile(filepath.Join(asterVault, filepath.FromSlash(noteRel)), []byte(noteSrc), 0o644); err != nil {
+		t.Fatalf("write note: %v", err)
+	}
+
+	a, _ := newWiredFSMTestApp(t, asterVault)
+	a.initPluginHost(appplugins.PaperForgeOptions{VaultDir: t.TempDir()})
+	defer a.closePluginHost()
+	a.openVaultFileInActivePane(noteRel, "ExoGel 文献记录")
+
+	// 1. Live Markdown View renders clickable plugin URI badge on non-active line.
+	var clickedURI string
+	doc, err := asterdoc.Parse(noteSrc)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	v := &asterdoc.View{
+		Registry:    asterdoc.BuiltinRegistry(),
+		Doc:         doc,
+		UnifiedLive: true,
+		Mode:        asterdoc.ModeDesign,
+		BaseDir:     asterVault,
+		OnOpenPluginURI: func(rawURI string) bool {
+			clickedURI = rawURI
+			return true
+		},
+	}
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		v.Render()
+	}, 720, 320, ui.TesterOptions{Dark: false})
+	tt.Frame()
+	if !tt.HasText("Smith 2025 · p.4") {
+		t.Fatalf("expected clickable plugin URI badge text in Live Markdown Preview, texts=%v", tt.Texts())
+	}
+	if err := tt.Click("Smith 2025 · p.4"); err != nil {
+		t.Fatalf("expected plugin URI badge to be clickable: %v", err)
+	}
+	tt.Frame()
+	if clickedURI != "paper://smith2025gel?p=4&annot=a1" {
+		t.Fatalf("expected clicked plugin URI paper://smith2025gel?p=4&annot=a1, got %q", clickedURI)
+	}
+
+	// 2. CopyToWorkspaceData routes images into <project>/data/ and .md into <project>/.
+	extDir := t.TempDir()
+	figSrc := filepath.Join(extDir, "fig3a.png")
+	mdSrc := filepath.Join(extDir, "smith2025gel.md")
+	_ = os.WriteFile(figSrc, []byte("fake-png-bytes"), 0o644)
+	_ = os.WriteFile(mdSrc, []byte("# Copied Note\n"), 0o644)
+
+	figRel, err := a.copyFileToWorkspaceData(figSrc, "fig3a.png")
+	if err != nil {
+		t.Fatalf("copyFileToWorkspaceData(png): %v", err)
+	}
+	if figRel != "ExoGel/data/fig3a.png" {
+		t.Fatalf("expected figure copied to ExoGel/data/fig3a.png, got %q", figRel)
+	}
+	mdRel, err := a.copyFileToWorkspaceData(mdSrc, "smith2025gel.md")
+	if err != nil {
+		t.Fatalf("copyFileToWorkspaceData(md): %v", err)
+	}
+	if mdRel != "ExoGel/smith2025gel.md" {
+		t.Fatalf("expected markdown copied to ExoGel/smith2025gel.md, got %q", mdRel)
+	}
+
+	// 3. Protocol sanity: registry contains PaperForge with valid AsterPlugin v1 manifest.
+	p, ok := a.plugins.Get(appplugins.PaperForgePluginID)
+	if !ok || p == nil {
+		t.Fatalf("expected PaperForge registered in PluginRegistry")
+	}
+	if err := pluginsdk.ValidateManifest(p.Manifest()); err != nil {
+		t.Fatalf("PaperForge manifest invalid: %v", err)
+	}
+}

@@ -39,6 +39,7 @@ const (
 	TabWorkbench               // 4 (global singleton, compatible alias with TabPantry)
 	TabGallery                 // 5 (global singleton, closable)
 	TabChat                    // 6 (expanded AsterNous session tab, closable)
+	TabExternalFile            // 7 (closable external absolute .md file, e.g. ~/.paperforge/notes/<citekey>.md)
 	// Legacy aliases preserved for backward test/caller compatibility.
 	TabExperiment = TabFile
 	TabTools      = TabPantry
@@ -209,12 +210,13 @@ type BenchTimerState struct {
 
 // WorkspacePersistState serializes the Obsidian pane tree and sidebar visibility into `.asterlab/workspace.json`.
 type WorkspacePersistState struct {
-	RootPane      *PaneNode `json:"rootPane,omitempty"`
-	ActivePaneID  string    `json:"activePaneId,omitempty"`
-	LeftCollapsed bool      `json:"leftCollapsed,omitempty"`
-	RightOpen     bool      `json:"rightOpen,omitempty"`
-	RightTab      int       `json:"rightTab,omitempty"`
-	CalendarMode  int       `json:"calendarMode,omitempty"`
+	RootPane            *PaneNode `json:"rootPane,omitempty"`
+	ActivePaneID        string    `json:"activePaneId,omitempty"`
+	LeftCollapsed       bool      `json:"leftCollapsed,omitempty"`
+	RightOpen           bool      `json:"rightOpen,omitempty"`
+	RightTab            int       `json:"rightTab,omitempty"`
+	ActiveRightPluginID string    `json:"activeRightPluginId,omitempty"`
+	CalendarMode        int       `json:"calendarMode,omitempty"`
 }
 
 const (
@@ -1345,6 +1347,54 @@ func (s *Shell) OpenChatTab(sessionID string) {
 	s.SwitchTabInPane(pane.ID, tid, true)
 }
 
+func externalFileTabID(absPath string) string {
+	return "ext:" + filepath.ToSlash(filepath.Clean(strings.TrimSpace(absPath)))
+}
+
+// OpenExternalFileTab opens or focuses a closable TabExternalFile bound to an
+// absolute `.md` file outside the Vault (e.g. `~/.paperforge/notes/<citekey>.md`),
+// keeping the user's Vault directory completely clean.
+func (s *Shell) OpenExternalFileTab(absPath, title string) {
+	if s == nil {
+		return
+	}
+	clean := filepath.Clean(strings.TrimSpace(absPath))
+	if clean == "" || clean == "." {
+		return
+	}
+	s.EnsureTabs()
+	tid := externalFileTabID(clean)
+	lbl := strings.TrimSpace(title)
+	if lbl == "" {
+		lbl = filepath.Base(clean)
+	}
+	if pane := findPaneWithTab(s.RootPane, tid); pane != nil {
+		for i := range pane.Tabs {
+			if pane.Tabs[i].ID == tid {
+				pane.Tabs[i].Title = lbl
+				pane.Tabs[i].FilePath = clean
+				break
+			}
+		}
+		s.SwitchTabInPane(pane.ID, tid, true)
+		return
+	}
+	pane := s.ActivePane()
+	if pane == nil {
+		return
+	}
+	et := WorkspaceTab{
+		ID:       tid,
+		Kind:     TabExternalFile,
+		Title:    lbl,
+		FilePath: clean,
+		Mode:     ModeEdit,
+		Pinned:   false,
+	}
+	pane.Tabs = append(pane.Tabs, et)
+	s.SwitchTabInPane(pane.ID, tid, true)
+}
+
 // OpenFileInPane opens a vault `.md` file inside paneID (focusing an existing tab for that
 // file in the same pane unless forceNewTab is true). Two different panes CAN open the same file!
 func (s *Shell) OpenFileInPane(paneID, filePath, title string, mode ViewMode, forceNewTab bool) {
@@ -1967,10 +2017,10 @@ func (s *Shell) ToggleRightDrawer() {
 }
 
 // SetRightDrawer opens the Right Companion Drawer on a specific tab
-// (0 = 文档导览, 1 = 速算与计时, 3 = AsterNous AI, 4 = 模块详情).
+// (0 = 文档导览, 1 = 速算与计时, 3 = AsterNous AI, 4 = 模块详情, 5 = 插件侧边栏).
 func (s *Shell) SetRightDrawer(open bool, toolTab int) {
 	s.RightOpen = open
-	if toolTab >= 0 && toolTab <= RightTabInspector {
+	if toolTab >= 0 && toolTab <= RightTabPlugin {
 		s.RightTab = toolTab
 	}
 	if s.RightOpen {
@@ -1982,12 +2032,13 @@ func (s *Shell) SetRightDrawer(open bool, toolTab int) {
 // ExportPersistState captures the pane tree and UI layout for `.asterlab/workspace.json`.
 func (s *Shell) ExportPersistState() WorkspacePersistState {
 	return WorkspacePersistState{
-		RootPane:      s.RootPane,
-		ActivePaneID:  s.ActivePaneID,
-		LeftCollapsed: !s.LeftExpanded(),
-		RightOpen:     s.RightOpen,
-		RightTab:      s.RightTab,
-		CalendarMode:  s.CalendarMode,
+		RootPane:            s.RootPane,
+		ActivePaneID:        s.ActivePaneID,
+		LeftCollapsed:       !s.LeftExpanded(),
+		RightOpen:           s.RightOpen,
+		RightTab:            s.RightTab,
+		ActiveRightPluginID: s.ActiveRightPluginID,
+		CalendarMode:        s.CalendarMode,
 	}
 }
 
@@ -2060,8 +2111,15 @@ func (s *Shell) RestorePersistState(st WorkspacePersistState) bool {
 		s.ActivePaneID = st.ActivePaneID
 	}
 	s.RightOpen = st.RightOpen
-	if st.RightTab >= 0 && st.RightTab <= RightTabInspector {
+	s.ActiveRightPluginID = st.ActiveRightPluginID
+	if st.RightTab >= 0 && st.RightTab <= RightTabPlugin {
 		s.RightTab = st.RightTab
+	}
+	if s.RightTab == RightTabPlugin {
+		if _, ok := s.activePluginSidebar(); !ok {
+			s.RightTab = 0
+			s.ActiveRightPluginID = ""
+		}
 	}
 	if st.CalendarMode >= 0 && st.CalendarMode <= 2 {
 		s.CalendarMode = st.CalendarMode
@@ -2135,6 +2193,11 @@ func fmtTabTooltip(t WorkspaceTab) string {
 		return "科研图库"
 	case TabChat:
 		return "AsterNous 对话 · " + firstNonEmptyStr(t.Title, "新对话")
+	case TabExternalFile:
+		if t.FilePath != "" {
+			return "外部笔记 · " + t.FilePath
+		}
+		return firstNonEmptyStr(t.Title, "外部笔记")
 	case TabFile:
 		modeLabel := "编辑"
 		switch t.Mode {

@@ -2472,10 +2472,25 @@ func (s *Shell) renderMobileRightUnderlay(
 	s.ensureRightDrawerDefaults()
 	ctx := s.activeDrawerContext()
 	specs := s.drawerTabSpecsForContext(ctx)
-	if s.RightTab < 0 || s.RightTab >= len(specs) {
-		s.RightTab = 0
+	var activeSpec rightDrawerTabSpec
+	if s.RightTab == RightTabPlugin {
+		if ent, ok := s.activePluginSidebar(); ok {
+			ico := ent.Provider.SidebarIcon()
+			if ico == nil {
+				ico = lucide.Puzzle()
+			}
+			title := firstNonEmptyStr(ent.Provider.SidebarTitle(), ent.Manifest.Name)
+			activeSpec = rightDrawerTabSpec{short: title, title: title, icon: ico}
+		} else {
+			s.RightTab = 0
+		}
 	}
-	activeSpec := specs[s.RightTab]
+	if s.RightTab != RightTabPlugin {
+		if s.RightTab < 0 || s.RightTab >= len(specs) {
+			s.RightTab = 0
+		}
+		activeSpec = specs[s.RightTab]
+	}
 
 	underlay := ui.Column().Key("mb-underlay-right").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(0), style.Width(sheetMaxW), style.Background(tok.Surface), style.BorderWidth(0, 0, 0, 1), style.BorderColor(tok.BorderSubtle), style.Overflow(style.Clip))
 
@@ -2581,6 +2596,50 @@ func (s *Shell) renderMobileRightUnderlay(
 								extra.rightSwitcherOpen = false
 								s.Invalidate()
 							})
+						}
+						if s.PluginRegistry != nil {
+							for _, ent := range s.PluginRegistry.EnabledSidebarProviders() {
+								ent := ent
+								selected := s.RightTab == RightTabPlugin && s.ActiveRightPluginID == ent.ID
+								rowBg := style.Transparent
+								fg := tok.Text
+								if selected {
+									rowBg = tok.SelectedRow
+								}
+								ico := ent.Provider.SidebarIcon()
+								if ico == nil {
+									ico = lucide.Puzzle()
+								}
+								title := firstNonEmptyStr(ent.Provider.SidebarTitle(), ent.Manifest.Name)
+								rowBtn := ui.ButtonBase().Key("mb-right-opt-plugin-"+ent.ID).
+									Style(style.Width(style.Fill), style.MinHeight(float32(tok.Spacing32)+float32(tok.Spacing8)), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(tok.InnerDialogRadius(tok.Spacing8)), style.Background(rowBg), style.Justify(style.Start)).
+									Label(title)
+								theme.ApplyTactilePress(rowBtn)
+								rowBtn.Children(func() {
+									ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+										ui.Icon(ico).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(fg))
+										ui.Text(title).Style(
+											style.FontSize(float32(tok.TextBody)),
+											style.FontWeight(style.Medium),
+											style.TextColor(fg),
+											style.SingleLine(true),
+											style.Ellipsis("…"),
+											style.Grow(1),
+											style.MinWidth(0),
+										)
+										if selected {
+											ui.Icon(lucide.Check()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent))
+										}
+									})
+								})
+								rowBtn.OnClick(func() {
+									mygo.Haptics.Selection()
+									s.RightTab = RightTabPlugin
+									s.ActiveRightPluginID = ent.ID
+									extra.rightSwitcherOpen = false
+									s.Invalidate()
+								})
+							}
 						}
 					})
 				}
@@ -3295,6 +3354,8 @@ func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *Pan
 											sub = "实验暗房与科研图库"
 										case TabChat:
 											sub = "AsterNous 科研对话"
+										case TabExternalFile:
+											sub = "外部笔记 · " + filepath.Base(t.FilePath)
 										case TabFile:
 											modeLbl := "编辑态"
 											if t.Mode == ModeRead {

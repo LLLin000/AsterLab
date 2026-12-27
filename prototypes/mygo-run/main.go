@@ -10,6 +10,7 @@ import (
 	"asterlab-mygo-prototype/internal/diag"
 	"asterlab-mygo-prototype/internal/notebook"
 	"asterlab-mygo-prototype/internal/notebook/record"
+	appplugins "asterlab-mygo-prototype/internal/plugins"
 	"asterlab-mygo-prototype/internal/protocol"
 	"asterlab-mygo-prototype/internal/recovery"
 	"asterlab-mygo-prototype/internal/resultgrid"
@@ -56,6 +57,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/richtext"
+	"github.com/LLLin000/AsterLab/pluginsdk"
 	"github.com/LLLin000/AsterNous/pkg/source"
 	"github.com/LLLin000/AsterUI/components"
 )
@@ -338,6 +340,11 @@ type app struct {
 	reagentLookup         *source.ReagentLookupService
 	reagentLookupCache    string
 	externalLookupOffline bool
+
+	// AsterPlugin v1 host registry, first-class optional plugins, and external Markdown tabs (e.g. ~/.paperforge/notes/*.md)
+	plugins          *pluginsdk.Registry
+	paperForgePlugin *appplugins.PaperForgePlugin
+	extDocs          map[string]*externalMDState
 }
 
 func (a *app) pool() *kit.SignalPool {
@@ -6414,6 +6421,7 @@ func main() {
 	}
 	a.wireHomeAndWorkbenchCallbacks()
 	a.shell.SetNousReagentLookupProvider(a.ensureReagentLookupService)
+	a.initPluginHost()
 
 	// runui workspace.
 	cb := runui.Callbacks{
@@ -6931,6 +6939,8 @@ func (a *app) flushStateOnQuit() {
 			}
 		}
 	}
+	a.flushExternalMarkdownDocs()
+	a.closePluginHost()
 	if a.vaultIndex != nil {
 		_ = a.vaultIndex.FlushCache()
 	}

@@ -2756,7 +2756,7 @@ func (s *Shell) renderNousRootOverlays() {
 }
 
 func (s *Shell) renderFloatingAsterNous() {
-	if s.RightOpen && (s.RightTab == 3 || s.RightTab == RightTabInspector) {
+	if s.RightOpen && (s.RightTab == 3 || s.RightTab == RightTabInspector || s.RightTab == RightTabPlugin) {
 		return
 	}
 	// Desktop always provides the docked AsterNous button in the right rail;

@@ -334,6 +334,12 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 					})
 					return
 				}
+				if !searching && selIdx >= 0 && selIdx < len(categories) && categories[selIdx].ID == "plugins" {
+					ui.Box().Key("settings-body-plugins").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+						s.renderPluginsSettingsBody(tok, false)
+					})
+					return
+				}
 
 				scrollPadV := float32(tok.Spacing12)
 				scrollPadH := float32(tok.Spacing16)
@@ -1095,6 +1101,18 @@ func (s *Shell) renderMobileSettingsResultsList(
 			style.Padding(0, rightSafe, bottomSafe, leftSafe),
 		).Children(func() {
 			nousui.RenderSettings(s.ensureNousStore(), true, s.saveNousSettings)
+		})
+		return
+	}
+	if !searching && selected >= 0 && selected < len(cats) && cats[selected].ID == "plugins" {
+		ui.Box().Key("mb-set-plugins").Style(
+			style.Width(style.Fill),
+			style.Grow(1),
+			style.Basis(0),
+			style.MinHeight(0),
+			style.Padding(0, rightSafe, bottomSafe, leftSafe),
+		).Children(func() {
+			s.renderPluginsSettingsBody(tok, true)
 		})
 		return
 	}
@@ -2646,12 +2664,15 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 		},
 	}
 
+	pluginsCat := s.buildPluginsSettingsCategory(tok)
+
 	cats := []settingsCategory{
 		vaultCat,
 		syncCat,
 		appearanceCat,
 		editorCat,
 		asternousCat,
+		pluginsCat,
 	}
 	if !isMobile {
 		cats = append(cats, hotkeysCat)
