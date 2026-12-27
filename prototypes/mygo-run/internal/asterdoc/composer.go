@@ -177,6 +177,16 @@ func InsertNewHeadingStepInSource(source string, insertOffset int, title string)
 	if pos < bodyStart {
 		pos = bodyStart
 	}
+	// Never nest a sibling `<step>` inside an existing paired `<step>...</step>` block
+	// or split a `</step>` delimiter line: advance insertion cleanly after `</step>`.
+	if tree != nil {
+		if ow := StepOwnerAtOffset(tree, pos); ow != nil && ow.IsStepTag && ow.CloseTagEnd > pos && ow.CloseTagEnd <= len(source) {
+			pos = ow.CloseTagEnd
+			for pos < len(source) && (source[pos] == '\r' || source[pos] == '\n') {
+				pos++
+			}
+		}
+	}
 	prefix := source[:pos]
 	suffix := source[pos:]
 	var b strings.Builder
@@ -189,11 +199,10 @@ func InsertNewHeadingStepInSource(source string, insertOffset int, title string)
 		}
 	}
 	b.WriteString(stepBlock)
-	b.WriteString("\n")
-	if len(suffix) > 0 && !strings.HasPrefix(suffix, "\n") {
-		b.WriteString("\n")
-	}
-	b.WriteString(suffix)
+	// Always leave a trailing blank prose line below `</step>` so clicking below
+	// the newly inserted step lands on normal Markdown prose instead of `</step>`.
+	b.WriteString("\n\n")
+	b.WriteString(strings.TrimLeft(suffix, "\r\n"))
 	next := b.String()
 	if _, vErr := Parse(next); vErr != nil {
 		return source, 0, vErr

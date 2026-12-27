@@ -615,7 +615,7 @@ func (a *app) renderRunStepGroupedSelector(tok theme.Tokens, relPath string, run
 			dayStats[d] = st
 		}
 		st.total++
-		if op.Status == asterdoc.RunOpCompleted || op.Status == asterdoc.RunOpSkipped {
+		if eff := asterdoc.EffectiveRunOperationStatus(*op); eff == asterdoc.RunOpCompleted || eff == asterdoc.RunOpSkipped {
 			st.done++
 		}
 	}
@@ -668,7 +668,7 @@ func (a *app) renderRunStepGroupedSelector(tok theme.Tokens, relPath string, run
 			totalAll := len(run.Operations)
 			doneAll := 0
 			for i := range run.Operations {
-				if run.Operations[i].Status == asterdoc.RunOpCompleted || run.Operations[i].Status == asterdoc.RunOpSkipped {
+				if eff := asterdoc.EffectiveRunOperationStatus(run.Operations[i]); eff == asterdoc.RunOpCompleted || eff == asterdoc.RunOpSkipped {
 					doneAll++
 				}
 			}
@@ -868,9 +868,10 @@ func (a *app) renderRunStepGroupedSelector(tok theme.Tokens, relPath string, run
 						for _, op := range grp.ops {
 							op := op
 							isActive := activeOp != nil && op.OperationID == activeOp.OperationID
+							effSt := asterdoc.EffectiveRunOperationStatus(*op)
 							statusBorder := tok.Border
 							statusFg := tok.TextMuted
-							switch op.Status {
+							switch effSt {
 							case asterdoc.RunOpCompleted:
 								statusBorder = tok.Success.Alpha(0.35)
 								statusFg = tok.SuccessText
@@ -927,7 +928,7 @@ func (a *app) renderRunStepGroupedSelector(tok theme.Tokens, relPath string, run
 									fw = style.Semibold
 								}
 								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-									renderRunOpStatusGlyph(tok, op.Status)
+									renderRunOpStatusGlyph(tok, effSt)
 									ui.Text(chipLabel).Style(
 										style.FontSize(float32(tok.TextData)),
 										style.FontWeight(fw),
@@ -1402,8 +1403,9 @@ func (a *app) renderMobilePocketBenchNav(tok theme.Tokens, relPath string, run *
 											)
 										}
 										isCur := activeOp != nil && opItem.OperationID == activeOp.OperationID
+										effItemSt := asterdoc.EffectiveRunOperationStatus(*opItem)
 										glyphState := geo.StatusPlanned
-										switch opItem.Status {
+										switch effItemSt {
 										case asterdoc.RunOpCompleted:
 											glyphState = geo.StatusDone
 										case asterdoc.RunOpSkipped:
@@ -1423,12 +1425,12 @@ func (a *app) renderMobilePocketBenchNav(tok theme.Tokens, relPath string, run *
 										if opItem.DayOffset != nil {
 											sub = fmt.Sprintf("D%d", *opItem.DayOffset)
 										}
-										if opItem.Status == asterdoc.RunOpCompleted {
+										if effItemSt == asterdoc.RunOpCompleted {
 											if sub != "" {
 												sub += " · "
 											}
 											sub += "已完成"
-										} else if opItem.Status == asterdoc.RunOpSkipped {
+										} else if effItemSt == asterdoc.RunOpSkipped {
 											if sub != "" {
 												sub += " · "
 											}
@@ -1865,7 +1867,7 @@ func (a *app) completeRunAndSyncStage(relPath string, run *asterdoc.ScientificRu
 		return false
 	}
 	if err := a.vault.SaveRun(run); err != nil {
-		a.setRunError(relPath, fmt.Sprintf("保存 Run 状态失败：%v", err))
+		a.setRunError(relPath, fmt.Sprintf("保存执行状态失败：%v", err))
 		bumpRunConsoleRev(run.RunID)
 		a.invalidateUI()
 		return false
@@ -1961,7 +1963,7 @@ func (a *app) saveUpdatedRun(relPath string, run *asterdoc.ScientificRun) bool {
 		return false
 	}
 	if err := a.vault.SaveRun(run); err != nil {
-		a.setRunError(relPath, fmt.Sprintf("保存 Run 状态失败：%v", err))
+		a.setRunError(relPath, fmt.Sprintf("保存执行状态失败：%v", err))
 		bumpRunConsoleRev(run.RunID)
 		a.invalidateUI()
 		return false
@@ -2147,7 +2149,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 
 	allOpsFinished := len(run.Operations) > 0
 	for i := range run.Operations {
-		if run.Operations[i].Status != asterdoc.RunOpCompleted && run.Operations[i].Status != asterdoc.RunOpSkipped {
+		if eff := asterdoc.EffectiveRunOperationStatus(run.Operations[i]); eff != asterdoc.RunOpCompleted && eff != asterdoc.RunOpSkipped {
 			allOpsFinished = false
 			break
 		}
@@ -2158,7 +2160,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 	mobileRun := runHeatmapMobile()
 	unfinishedCount := 0
 	for i := range run.Operations {
-		if run.Operations[i].Status != asterdoc.RunOpCompleted && run.Operations[i].Status != asterdoc.RunOpSkipped {
+		if eff := asterdoc.EffectiveRunOperationStatus(run.Operations[i]); eff != asterdoc.RunOpCompleted && eff != asterdoc.RunOpSkipped {
 			unfinishedCount++
 		}
 	}
@@ -2172,7 +2174,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 	if currentActiveOp == nil && len(run.Operations) > 0 {
 		currentActiveOp = &run.Operations[0]
 	}
-	isFinalActiveOp := allOpsFinished || (currentActiveOp != nil && currentActiveOp.Status != asterdoc.RunOpCompleted && currentActiveOp.Status != asterdoc.RunOpSkipped && unfinishedCount <= 1)
+	isFinalActiveOp := allOpsFinished || (currentActiveOp != nil && asterdoc.EffectiveRunOperationStatus(*currentActiveOp) != asterdoc.RunOpCompleted && currentActiveOp.Status != asterdoc.RunOpSkipped && unfinishedCount <= 1)
 	bottomOwnsCompleteCTA := mobileRun && len(run.Operations) > 0 && isFinalActiveOp && run.Status == asterdoc.RunStatusRunning
 
 	var otherRunningTimer *asterdoc.RunOperationRecord
@@ -2631,10 +2633,11 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 
 				// 3. Active Operation Detail Card
 				activeProj := asterdoc.ProjectRunOperation(*activeOp)
+				effActiveSt := asterdoc.EffectiveRunOperationStatus(*activeOp)
 				opDisplayHdr := formatRunStepHeader(activeOp.StepNumber, firstNonEmptyRun(activeOp.Title, activeOp.StepTitle))
 				ui.Row().Key("run-op-detail:"+activeOp.OperationID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Text(opDisplayHdr).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
-					kit.Badge(runOpStatusLabel(activeOp.Status), runOpStatusTone(activeOp.Status))
+					kit.Badge(runOpStatusLabel(effActiveSt), runOpStatusTone(effActiveSt))
 					if activeOp.ContainerTitle != "" {
 						kit.Badge("容器 "+activeOp.ContainerTitle, components.BadgeNeutral)
 					} else if activeOp.ContainerID != "" {
@@ -2672,11 +2675,12 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 						style.Background(tok.Elevated.Alpha(0.65)),
 						style.Gap(float32(tok.Spacing4)),
 					).Children(func() {
-						ui.Text(stepBody).Style(
-							style.FontSize(float32(tok.TextBody)),
-							style.TextColor(tok.Text),
-							style.LineHeight(1.55),
-						)
+						for _, ln := range strings.Split(stepBody, "\n") {
+							if strings.TrimSpace(ln) == "" {
+								continue
+							}
+							renderRunInlineMarkdownLine(tok, ln, float32(tok.TextBody), tok.Text, 1.55)
+						}
 					})
 				}
 
@@ -2686,13 +2690,14 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 						for idx := range activeOp.CheckItems {
 							chk := activeOp.CheckItems[idx]
+							plainChk := asterdoc.PlainTextFromInlineMarkdown(chk.Text)
 							if mobileRun {
 								if idx > 0 {
 									ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 								}
 								rowBtn := ui.ButtonBase().
 									Key("run-chk:"+run.RunID+":"+activeOp.OperationID+":"+chk.ID).
-									Label(chk.Text).
+									Label(plainChk).
 									Style(
 										style.Width(style.Fill),
 										style.MinHeight(float32(tok.Spacing48)),
@@ -2714,13 +2719,9 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 									if chk.Checked {
 										lblCol = tok.TextMuted
 									}
-									ui.Text(chk.Text).Style(
-										style.Grow(1),
-										style.MinWidth(0),
-										style.FontSize(float32(tok.TextBody)+1),
-										style.LineHeight(1.42),
-										style.TextColor(lblCol),
-									)
+									ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+										renderRunInlineMarkdownLine(tok, chk.Text, float32(tok.TextBody)+1, lblCol, 1.42)
+									})
 									if chk.Required {
 										ui.Box().Label("必检项").Style(
 											style.Width(6),
@@ -2742,13 +2743,13 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 								})
 								continue
 							}
-							label := chk.Text
+							labelRaw := chk.Text
 							if chk.Required {
-								label += " *"
+								labelRaw += " *"
 							}
+							labelPlain := asterdoc.PlainTextFromInlineMarkdown(labelRaw)
 							chkSig := ui.NewSignal(chk.Checked)
-							cb := components.Checkbox(chkSig, label).Key("run-chk:" + run.RunID + ":" + activeOp.OperationID + ":" + chk.ID)
-							cb.OnChange(func() {
+							onToggle := func() {
 								if err := asterdoc.ToggleRunChecklistItem(run, activeOp.OperationID, chk.ID, time.Now()); err != nil {
 									chkSig.Set(chk.Checked)
 									a.setRunError(relPath, err.Error())
@@ -2756,7 +2757,30 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 									return
 								}
 								a.saveUpdatedRun(relPath, run)
-							})
+							}
+							if labelPlain == labelRaw {
+								cb := components.Checkbox(chkSig, labelPlain).Key("run-chk:" + run.RunID + ":" + activeOp.OperationID + ":" + chk.ID)
+								cb.OnChange(onToggle)
+							} else {
+								lblCol := tok.Text
+								if chk.Checked {
+									lblCol = tok.TextMuted
+								}
+								ui.Row().Key("run-chk-row:"+run.RunID+":"+activeOp.OperationID+":"+chk.ID).Style(
+									style.Width(style.Fill),
+									style.Align(style.Center),
+									style.Gap(float32(tok.Spacing8)),
+								).Children(func() {
+									cb := components.Checkbox(chkSig, "").Key("run-chk:" + run.RunID + ":" + activeOp.OperationID + ":" + chk.ID).Label(labelPlain)
+									cb.OnChange(onToggle)
+									ui.Box().Style(style.Grow(1), style.MinWidth(0), style.Cursor(style.CursorPointer)).OnClick(func() {
+										chkSig.Set(!chkSig.Peek())
+										onToggle()
+									}).Children(func() {
+										renderRunInlineMarkdownLine(tok, labelRaw, float32(tok.TextData), lblCol, 1.45)
+									})
+								})
+							}
 						}
 					})
 				}
@@ -2764,6 +2788,10 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 				if activeOp.Kind == "timer" && activeOp.Timer != nil && activeOp.Wave5 == nil && activeOp.Wave6 == nil {
 					a.renderWave3RunTimerTimeline(relPath, run, activeOp)
 					a.renderRunLiveTimerPanel(tok, relPath, run, activeOp, liveTickSig, mobileRun)
+				} else if activeOp.Kind == "step" && activeOp.Wave5 == nil && activeOp.Wave6 == nil {
+					if stepTimer := asterdoc.EnsureStepDurationTimer(frozenSource, activeOp); stepTimer != nil && stepTimer.PlannedSec > 0 {
+						a.renderRunStepCountdownCapsule(tok, relPath, run, activeOp, liveTickSig, mobileRun)
+					}
 				}
 
 				if activeOp.Kind == "data_table" && activeOp.Wave5 == nil && activeOp.Wave6 == nil {
@@ -2907,7 +2935,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 									a.saveUpdatedRun(relPath, run)
 								})
 							} else {
-								components.Button("写入本 Run 数据集", components.ButtonSecondary).OnClick(func() {
+								components.Button("写入本次执行数据集", components.ButtonSecondary).OnClick(func() {
 									if a.rejectIfSealedForRun(relPath) {
 										return
 									}
@@ -3804,7 +3832,13 @@ func (a *app) renderRunStepRefStrip(tok theme.Tokens, relPath string, run *aster
 								ui.Text(sp.Title).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(txtCol))
 							}
 							if sp.Body != "" {
-								ui.Text(sp.Body).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+								cleanedRefBody := asterdoc.CleanStepBodyForRun(sp.Body, sp.Title)
+								for _, ln := range strings.Split(cleanedRefBody, "\n") {
+									if strings.TrimSpace(ln) == "" {
+										continue
+									}
+									renderRunInlineMarkdownLine(tok, ln, float32(tok.TextMeta), tok.TextMuted, 1.45)
+								}
 							}
 						})
 					})
@@ -3898,6 +3932,240 @@ func (a *app) renderRunStepRefStrip(tok theme.Tokens, relPath string, run *aster
 				}
 			})
 		})
+	})
+}
+
+func renderRunInlineMarkdownLine(tok theme.Tokens, text string, fontSize float32, textColor style.Color, lineHeight float32) {
+	spans := asterdoc.ParseRunInlineMarkdownSpans(text)
+	if len(spans) == 0 {
+		return
+	}
+	if len(spans) == 1 && spans[0].Kind == "plain" {
+		ui.Text(spans[0].Text).Style(
+			style.FontSize(fontSize),
+			style.TextColor(textColor),
+			style.LineHeight(lineHeight),
+		)
+		return
+	}
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Wrap(true),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing4)*0.5),
+	).Children(func() {
+		for _, sp := range spans {
+			switch sp.Kind {
+			case "code":
+				ui.Text(sp.Text).Style(
+					style.FontSize(fontSize-1),
+					style.FontFeatures("tnum"),
+					style.TextColor(tok.Text),
+					style.Background(tok.CodeBg),
+					style.Padding(0, float32(tok.Spacing4)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.LineHeight(lineHeight),
+				)
+			case "bold":
+				ui.Text(sp.Text).Style(
+					style.FontSize(fontSize),
+					style.FontWeight(style.Semibold),
+					style.TextColor(textColor),
+					style.LineHeight(lineHeight),
+				)
+			case "italic":
+				ui.Text(sp.Text).Style(
+					style.FontSize(fontSize),
+					style.Italic(true),
+					style.TextColor(textColor),
+					style.LineHeight(lineHeight),
+				)
+			case "link":
+				ui.Text(sp.Text).Style(
+					style.FontSize(fontSize),
+					style.TextColor(tok.Accent),
+					style.LineHeight(lineHeight),
+				)
+			case "math":
+				ui.Text(sp.Text).Style(
+					style.FontSize(fontSize),
+					style.FontFeatures("tnum"),
+					style.TextColor(textColor),
+					style.LineHeight(lineHeight),
+				)
+			default:
+				ui.Text(sp.Text).Style(
+					style.FontSize(fontSize),
+					style.TextColor(textColor),
+					style.LineHeight(lineHeight),
+				)
+			}
+		}
+	})
+}
+
+func (a *app) renderRunStepCountdownCapsule(tok theme.Tokens, relPath string, run *asterdoc.ScientificRun, op *asterdoc.RunOperationRecord, liveTickSig *ui.Signal[time.Time], mobileRun bool) {
+	if op == nil || op.Timer == nil || op.Timer.PlannedSec <= 0 {
+		return
+	}
+	tr := op.Timer
+	baseKey := run.RunID + ":" + op.OperationID
+	plannedLbl := asterdoc.FormatTimerPlannedLabel(tr.PlannedSec)
+	isWait := strings.EqualFold(strings.TrimSpace(tr.ActionKind), "wait")
+	isRunning := tr.Status == "running"
+	isPaused := tr.Status == "paused"
+	isDone := tr.Status == "completed"
+	readOnly := run.Status != asterdoc.RunStatusRunning || op.Status == asterdoc.RunOpCompleted
+
+	startVerb := fmt.Sprintf("开始 %s 计时", plannedLbl)
+	if isWait {
+		startVerb = fmt.Sprintf("开始 %s 孵育计时", plannedLbl)
+	}
+	btnMinH := float32(tok.Spacing32)
+	if mobileRun {
+		btnMinH = float32(tok.Spacing32 + tok.Spacing8)
+	}
+
+	ui.Row().Key("run-step-timer-capsule:"+baseKey).Style(
+		style.Width(style.Fill),
+		style.Wrap(true),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing8)),
+		style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+		style.Radius(float32(tok.ControlRadius)),
+		style.Background(tok.Elevated),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+	).Children(func() {
+		if !isRunning && !isPaused && !isDone {
+			startBtn := ui.ButtonBase().Key("run-step-timer-start:"+baseKey).Label(startVerb).Disabled(readOnly).Style(
+				style.MinHeight(btnMinH),
+				style.Padding(0, float32(tok.Spacing12)),
+				style.Radius(float32(tok.PillRadius)),
+				style.Background(tok.AccentSoftBg),
+				style.BorderWidth(1),
+				style.BorderColor(tok.Accent.Alpha(0.35)),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.Gap(float32(tok.Spacing4)),
+				style.Cursor(style.CursorPointer),
+				style.NoShrink(true),
+			)
+			theme.ApplyTactilePress(startBtn)
+			startBtn.Children(func() {
+				kit.IconBox(tok, lucide.Timer(), tok.Accent)
+				ui.Text(startVerb).Style(
+					style.FontSize(float32(tok.TextData)),
+					style.FontWeight(style.Medium),
+					style.TextColor(tok.Accent),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+				)
+			})
+			startBtn.OnClick(func() {
+				if a.rejectIfSealedForRun(relPath) {
+					return
+				}
+				if err := asterdoc.StartRunTimer(run, op.OperationID, time.Now()); err != nil {
+					a.setRunError(relPath, err.Error())
+					a.invalidateUI()
+					return
+				}
+				a.saveUpdatedRun(relPath, run)
+			})
+			if isWait {
+				ui.Text("等待孵育 · 可后台倒计时").Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+				)
+			} else {
+				ui.Text("预计时长 "+plannedLbl).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontFeatures("tnum"),
+					style.TextColor(tok.TextMuted),
+				)
+			}
+			return
+		}
+
+		if isDone {
+			kit.IconBox(tok, lucide.Check(), tok.SuccessText)
+			doneTxt := fmt.Sprintf("已完成计时（计划 %s）", plannedLbl)
+			if tr.ActualSec != nil && *tr.ActualSec > 0 {
+				doneTxt = fmt.Sprintf("已完成计时 · 实测 %s（计划 %s）", asterdoc.FormatTimerClockHMS(*tr.ActualSec), plannedLbl)
+			}
+			ui.Text(doneTxt).Style(
+				style.FontSize(float32(tok.TextData)),
+				style.FontWeight(style.Medium),
+				style.FontFeatures("tnum"),
+				style.TextColor(tok.SuccessText),
+			)
+			return
+		}
+
+		// Running or Paused: live countdown + Pause/Resume + Complete
+		kit.IconBox(tok, lucide.Timer(), tok.Accent)
+		ui.Dynamic(func() {
+			nowTick := time.Now()
+			if liveTickSig != nil {
+				nowTick = liveTickSig.Get()
+			}
+			elapsed := asterdoc.RunTimerElapsedSec(tr, nowTick)
+			clockTxt, over := formatRunTimerClockText(tr, elapsed)
+			clockCol := tok.Accent
+			if over {
+				clockCol = tok.WarningText
+			} else if isPaused {
+				clockCol = tok.TextMuted
+			}
+			ui.Text(clockTxt).Style(
+				style.FontSize(float32(tok.TextSection)),
+				style.FontWeight(style.Semibold),
+				style.FontFeatures("tnum"),
+				style.TextColor(clockCol),
+				style.SingleLine(true),
+			)
+		})
+		ui.Text("目标 "+plannedLbl).Style(
+			style.FontSize(float32(tok.TextMeta)),
+			style.FontFeatures("tnum"),
+			style.TextColor(tok.TextMuted),
+		)
+		ui.Spacer()
+		if !readOnly {
+			toggleLbl := "暂停"
+			if isPaused {
+				toggleLbl = "继续"
+			}
+			components.Button(toggleLbl, components.ButtonSecondary).Key("run-step-timer-toggle:" + baseKey).Style(style.MinHeight(btnMinH)).OnClick(func() {
+				if a.rejectIfSealedForRun(relPath) {
+					return
+				}
+				var err error
+				if isRunning {
+					err = asterdoc.PauseRunTimer(run, op.OperationID, time.Now())
+				} else {
+					err = asterdoc.StartRunTimer(run, op.OperationID, time.Now())
+				}
+				if err != nil {
+					a.setRunError(relPath, err.Error())
+					a.invalidateUI()
+					return
+				}
+				a.saveUpdatedRun(relPath, run)
+			})
+			components.Button("结束计时", components.ButtonGhost).Key("run-step-timer-done:" + baseKey).Style(style.MinHeight(btnMinH)).OnClick(func() {
+				if a.rejectIfSealedForRun(relPath) {
+					return
+				}
+				if err := asterdoc.CompleteRunTimer(run, op.OperationID, time.Now()); err != nil {
+					a.setRunError(relPath, err.Error())
+					a.invalidateUI()
+					return
+				}
+				a.saveUpdatedRun(relPath, run)
+			})
+		}
 	})
 }
 
@@ -6141,7 +6409,7 @@ func renderRunDeviationsSection(tok theme.Tokens, deviations []asterdoc.RunDevia
 		return
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
-		ui.Textf("本 Run 现场观察与偏离记录（%d 条）", len(deviations)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
+		ui.Textf("本次执行现场观察与偏离记录（%d 条）", len(deviations)).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 		for _, dev := range deviations {
 			dev := dev
 			tag := "偏离"
@@ -6216,7 +6484,7 @@ func formatRunExportReportMarkdown(selRun *asterdoc.ScientificRun) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "## 执行实测与偏差报告（第 %d 次执行）\n\n", selRun.RunNumber)
-	fmt.Fprintf(&b, "- Run ID：%s\n", selRun.RunID)
+	fmt.Fprintf(&b, "- 执行编号：%s\n", selRun.RunID)
 	fmt.Fprintf(&b, "- 执行状态：%s（%s）\n", runStatusShortLabel(selRun.Status), selRun.Status)
 	if selRun.DesignSnapshotSHA != "" {
 		fmt.Fprintf(&b, "- 冻结快照 SHA-256：%s\n", selRun.DesignSnapshotSHA)
@@ -6412,7 +6680,7 @@ func formatRunExportReportMarkdown(selRun *asterdoc.ScientificRun) string {
 	}
 
 	if len(selRun.Analyses) > 0 {
-		b.WriteString("\n### Run 统计分析汇总\n")
+		b.WriteString("\n### 本次执行统计分析汇总\n")
 		for _, rec := range selRun.Analyses {
 			if rec.CCK8 != nil {
 				for _, g := range rec.CCK8.Groups {

@@ -428,7 +428,21 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 		renderRailItem("tree", lucide.FolderTree(), "实验文件树", treeActive, treeCol, func() {
 			if !s.LeftExpanded() {
 				s.SetLeftExpanded(true)
+				return
 			}
+			if cur := s.ActiveTab(); cur != nil && cur.Kind == TabFile {
+				return
+			}
+			if pane := s.ActivePane(); pane != nil {
+				for _, t := range pane.Tabs {
+					if t.Kind == TabFile {
+						s.SwitchTabInPane(pane.ID, t.ID, true)
+						return
+					}
+				}
+			}
+			s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "请先新建或打开一份实验笔记"})
+			s.Invalidate()
 		})
 
 		// Calendar Home
@@ -737,7 +751,7 @@ func (s *Shell) renderPinnedNotesSection(tok theme.Tokens, query string) {
 		})
 		for _, pr := range rows {
 			pr := pr
-			selected := s.SelectedTreePath == pr.rel || (!pr.node.IsDir && activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == pr.rel)
+			selected := s.isTreeRowSelected(pr.rel, pr.node.IsDir, activeTab)
 			bg := style.Transparent
 			if selected {
 				bg = tok.SelectedRow
@@ -1369,7 +1383,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 		}
 	}
 	activeTab := s.ActiveTab()
-	selected := s.SelectedTreePath == node.RelPath || (activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == node.RelPath)
+	selected := s.isTreeRowSelected(node.RelPath, false, activeTab)
 
 	icon := iconForTreeNode(node)
 
@@ -1415,11 +1429,11 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			if selected {
 				icoCol = tok.Text
 			}
-			ui.Icon(icon).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(icoCol))
-			ui.Text(displayName).Style(
+			ui.Icon(icon).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(icoCol), style.NoShrink(true))
+			nameEl := renderSinglePassFilename(displayName, isAsset, 0,
 				style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text),
-				style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
-			).TooltipTruncated()
+			)
+			nameEl.Style(style.Grow(1), style.MinWidth(0))
 			if entry != nil && !isTemplate && !isAsset {
 				status := strings.ToLower(strings.TrimSpace(entry.Status))
 				todayYMD := s.resolvedToday().Format("2006-01-02")
@@ -1454,14 +1468,15 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 		return false
 	})
 	row.OnShortcut(0, ui.KeyF2, func() {
-		if s.SelectedTreePath == node.RelPath || (activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == node.RelPath) {
+		if s.isTreeRowSelected(node.RelPath, false, activeTab) {
 			s.renamingRelPath = node.RelPath
 			s.renameDraft = node.Name
+			s.renameSelectedRel = ""
 			s.Invalidate()
 		}
 	})
 	row.OnShortcut(0, ui.KeyDelete, func() {
-		if (s.SelectedTreePath == node.RelPath || (activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == node.RelPath)) && s.OnVaultDelete != nil {
+		if s.isTreeRowSelected(node.RelPath, false, activeTab) && s.OnVaultDelete != nil {
 			s.OnVaultDelete(node.RelPath)
 			s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已移入回收站"})
 			s.Invalidate()
@@ -1543,7 +1558,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				}
 			})
 			if !isTemplate {
-				m.Item("存为模板").Disabled(s.OnVaultSaveTemplate == nil).OnClick(func() {
+				m.Item("另存为模板").Disabled(s.OnVaultSaveTemplate == nil).OnClick(func() {
 					if s.OnVaultSaveTemplate != nil {
 						s.OnVaultSaveTemplate(entry.RelPath)
 						s.Invalidate()
@@ -1628,6 +1643,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 		m.Item("重命名").Shortcut("F2").OnClick(func() {
 			s.renamingRelPath = node.RelPath
 			s.renameDraft = node.Name
+			s.renameSelectedRel = ""
 			s.Invalidate()
 		})
 		m.Item("在资源管理器中显示").Disabled(s.OnRevealInExplorer == nil).OnClick(func() {
@@ -1643,6 +1659,23 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			}
 		})
 	})
+}
+
+func (s *Shell) isTreeRowSelected(rel string, isDir bool, activeTab *WorkspaceTab) bool {
+	if rel == "" {
+		return false
+	}
+	if s.SelectedTreePath != "" {
+		return s.SelectedTreePath == rel
+	}
+	return !isDir && activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == rel
+}
+
+func renamePreselectRuneLen(name string) int {
+	if stem, _, ok := splitPreservedFilenameExt(name); ok {
+		return len([]rune(stem))
+	}
+	return len([]rune(name))
 }
 
 func (s *Shell) findHomePin(kind, target string) (HomePinItem, bool) {
@@ -1700,6 +1733,7 @@ func (s *Shell) renderInlineTreeRename(tok theme.Tokens, relPath, origName strin
 		}
 		next := strings.TrimSpace(s.renameDraft)
 		s.renamingRelPath = ""
+		s.renameSelectedRel = ""
 		if next != "" && next != origName && s.OnVaultRename != nil {
 			s.OnVaultRename(relPath, next)
 		}
@@ -1710,15 +1744,27 @@ func (s *Shell) renderInlineTreeRename(tok theme.Tokens, relPath, origName strin
 			return
 		}
 		s.renamingRelPath = ""
+		s.renameSelectedRel = ""
 		s.Invalidate()
 	}
 	ui.Row().Key("rename-"+relPath).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8))).Children(func() {
 		tb := components.TextBox(renameSig, components.TextBoxOptions{})
 		tb.AutoFocus()
-		tb.OnFocus(func(focused bool) {
-			if !focused {
-				commitRename()
+		selectStemOnce := func() {
+			if s.renameSelectedRel != relPath {
+				s.renameSelectedRel = relPath
+				tb.SetTextSelection(0, renamePreselectRuneLen(s.renameDraft))
 			}
+		}
+		selectStemOnce()
+		tb.OnFocus(func(focused bool) {
+			if focused {
+				if s.renameSelectedRel != relPath {
+					selectStemOnce()
+				}
+				return
+			}
+			commitRename()
 		})
 		tb.OnTextKey(func(k ui.TextKey) bool {
 			if k.Key == ui.KeyEnter && k.Mods == 0 {
@@ -1762,6 +1808,15 @@ func (s *Shell) renderVaultDialogs() {
 	newFolderOpenSig := pool.Bool("vault-new-folder-open", &s.newFolderDialogOpen)
 	newFolderNameSig := pool.String("vault-new-folder-name", &s.newFolderName)
 
+	nfTitle := "新建项目文件夹"
+	nfFieldLabel := "项目或课题名称"
+	nfPlaceholder := "输入项目或课题名称"
+	if parent := strings.Trim(strings.ReplaceAll(strings.TrimSpace(s.newFolderParent), "\\", "/"), "/"); parent != "" {
+		nfTitle = "在「" + parent + "」下新建子文件夹"
+		nfFieldLabel = "子文件夹名称"
+		nfPlaceholder = "输入子文件夹名称"
+	}
+
 	nfNudge := s.nudgeAnim("vault-new-folder")
 	closeNewFolder := func() {
 		s.newFolderDialogOpen = false
@@ -1798,7 +1853,7 @@ func (s *Shell) renderVaultDialogs() {
 					style.Background(tok.Surface),
 				).Children(func() {
 					components.Button("取消", components.ButtonGhost).Key("mb-nf-cancel").Style(style.MinHeight(t.Space(11)), style.Shrink(0)).OnClick(closeNewFolder)
-					ui.Text("新建项目文件夹").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+					ui.Text(nfTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 					components.Button("创建", components.ButtonPrimary).Key("mb-nf-create").Style(style.MinHeight(t.Space(11)), style.Shrink(0)).OnClick(func() {
 						submit()
 					})
@@ -1809,8 +1864,8 @@ func (s *Shell) renderVaultDialogs() {
 					style.Padding(t.Space(4), t.Space(4)+sa.Right, t.Space(6)+sa.Bottom, t.Space(4)+sa.Left),
 					style.Gap(t.Space(2)),
 				).Children(func() {
-					ui.Text("项目或课题名称").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
-					tb := components.TextBox(newFolderNameSig, components.TextBoxOptions{Placeholder: "输入项目或课题名称"})
+					ui.Text(nfFieldLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.TextMuted))
+					tb := components.TextBox(newFolderNameSig, components.TextBoxOptions{Placeholder: nfPlaceholder})
 					tb.AutoFocus()
 					tb.OnTextKey(func(k ui.TextKey) bool {
 						if k.Key == ui.KeyEnter && k.Mods == 0 {
@@ -1837,8 +1892,8 @@ func (s *Shell) renderVaultDialogs() {
 			panel.OnShortcut(0, ui.KeyEscape, closeNewFolder)
 			panel.OverlayShortcut(0, ui.KeyEscape, closeNewFolder)
 			panel.Style(style.Width(float32(tok.Spacing48)*7.5), style.Gap(float32(tok.Spacing12)), theme.NudgePose(nfNudge), theme.LiquidDialogTransition()).Children(func() {
-				ui.Text("新建项目文件夹").Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-				tb := components.TextBox(newFolderNameSig, components.TextBoxOptions{Placeholder: "输入项目或课题名称"})
+				ui.Text(nfTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
+				tb := components.TextBox(newFolderNameSig, components.TextBoxOptions{Placeholder: nfPlaceholder})
 				tb.AutoFocus()
 				tb.OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEnter && k.Mods == 0 {

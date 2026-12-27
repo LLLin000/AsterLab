@@ -550,7 +550,8 @@ func ExtractStepBodyProse(frozenSource, stepID, stepNumber string, excludeLines 
 		}
 	}
 	segment := src[target.LineEnd:scopeEnd]
-	lines := strings.Split(segment, "\n")
+	cleaned := CleanStepBodyForRun(segment, target.Title)
+	lines := strings.Split(cleaned, "\n")
 	inFence := false
 	fenceTicks := 0
 	var out []string
@@ -582,12 +583,12 @@ func ExtractStepBodyProse(frozenSource, stepID, stepNumber string, excludeLines 
 		if reMDTask.MatchString(ln) {
 			continue
 		}
-		if excluded[trimmed] {
+		if excluded[trimmed] || excluded[PlainTextFromInlineMarkdown(trimmed)] {
 			continue
 		}
 		if strings.HasPrefix(trimmed, ">") {
 			inner := strings.TrimSpace(strings.TrimPrefix(trimmed, ">"))
-			if inner == "" || strings.HasPrefix(inner, "[!") || excluded[inner] {
+			if inner == "" || strings.HasPrefix(inner, "[!") || excluded[inner] || excluded[PlainTextFromInlineMarkdown(inner)] {
 				continue
 			}
 			out = append(out, inner)
@@ -599,5 +600,221 @@ func ExtractStepBodyProse(frozenSource, stepID, stepNumber string, excludeLines 
 		out = out[:len(out)-1]
 	}
 	return strings.Join(out, "\n")
+}
+
+func isStepDelimiterTagLine(trimmed string) bool {
+	low := strings.ToLower(strings.TrimSpace(trimmed))
+	if low == "</step>" {
+		return true
+	}
+	if strings.HasPrefix(low, "<step") && strings.HasSuffix(low, ">") && !strings.Contains(low, "</step>") {
+		if low == "<step>" {
+			return true
+		}
+		if len(low) > len("<step") {
+			next := low[len("<step")]
+			if next == ' ' || next == '\t' || next == '/' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func stripTrailingCloseStepTag(line string) string {
+	trimmedRight := strings.TrimRight(line, " \t")
+	low := strings.ToLower(trimmedRight)
+	if strings.HasSuffix(low, "</step>") {
+		return strings.TrimRight(trimmedRight[:len(trimmedRight)-len("</step>")], " \t")
+	}
+	return line
+}
+
+func normalizeHeadingTitleForDedup(s string) string {
+	clean := coreasterdoc.StripHeadingAsterComment(s)
+	clean = StripDuplicateStepNumbering(clean)
+	return strings.ToLower(strings.TrimSpace(clean))
+}
+
+// CleanStepBodyForRun is the single shared Run-mode step body cleaner used by both
+// Desktop and Mobile Run views. It strips `<step ...>` / `</step>` delimiter tags
+// completely and removes a duplicate leading Markdown heading (`### <stepTitle>`)
+// that is already shown in the Run step card header.
+func CleanStepBodyForRun(rawBody, stepTitle string) string {
+	norm := strings.ReplaceAll(rawBody, "\r\n", "\n")
+	if strings.TrimSpace(norm) == "" {
+		return ""
+	}
+	wantTitle := normalizeHeadingTitleForDedup(stepTitle)
+	lines := strings.Split(norm, "\n")
+	inFence := false
+	fenceTicks := 0
+	seenFirstContent := false
+	var out []string
+	for _, raw := range lines {
+		ln := strings.TrimRight(raw, "\r")
+		trimmed := strings.TrimSpace(ln)
+		if !inFence {
+			if tk := countLeadingBackticks(trimmed); tk >= 3 {
+				inFence = true
+				fenceTicks = tk
+				seenFirstContent = true
+				out = append(out, ln)
+				continue
+			}
+		} else {
+			if isClosingBacktickFence(trimmed, fenceTicks) {
+				inFence = false
+				fenceTicks = 0
+			}
+			out = append(out, ln)
+			continue
+		}
+		if isStepDelimiterTagLine(trimmed) {
+			continue
+		}
+		ln = stripTrailingCloseStepTag(ln)
+		trimmed = strings.TrimSpace(ln)
+		if trimmed == "" {
+			if len(out) > 0 && out[len(out)-1] != "" {
+				out = append(out, "")
+			}
+			continue
+		}
+		if !seenFirstContent {
+			seenFirstContent = true
+			if strings.HasPrefix(trimmed, "#") {
+				hashes := 0
+				for hashes < len(trimmed) && hashes < 6 && trimmed[hashes] == '#' {
+					hashes++
+				}
+				if hashes > 0 && hashes < len(trimmed) && (trimmed[hashes] == ' ' || trimmed[hashes] == '\t') {
+					headingText := strings.TrimSpace(trimmed[hashes:])
+					normHead := normalizeHeadingTitleForDedup(headingText)
+					if normHead != "" && (wantTitle == "" || normHead == wantTitle || strings.HasSuffix(wantTitle, normHead) || strings.HasSuffix(normHead, wantTitle)) {
+						continue
+					}
+				}
+			}
+		}
+		out = append(out, ln)
+	}
+	for len(out) > 0 && out[0] == "" {
+		out = out[1:]
+	}
+	for len(out) > 0 && out[len(out)-1] == "" {
+		out = out[:len(out)-1]
+	}
+	return strings.Join(out, "\n")
+}
+
+// RunInlineSpan represents one parsed inline Markdown segment for Run UI rendering.
+type RunInlineSpan struct {
+	Kind string // "plain" | "code" | "bold" | "italic" | "link" | "math"
+	Text string
+	Href string
+}
+
+// ParseRunInlineMarkdownSpans parses inline code (`...`), bold (**...**), italic (*...*),
+// Markdown/wiki links ([label](url) / [[target|alias]]), and inline LaTeX ($...$) into spans.
+func ParseRunInlineMarkdownSpans(line string) []RunInlineSpan {
+	if line == "" {
+		return nil
+	}
+	var spans []RunInlineSpan
+	var plain strings.Builder
+	flushPlain := func() {
+		if plain.Len() > 0 {
+			spans = append(spans, RunInlineSpan{Kind: "plain", Text: plain.String()})
+			plain.Reset()
+		}
+	}
+	for i := 0; i < len(line); {
+		switch {
+		case line[i] == '`':
+			if end := strings.IndexByte(line[i+1:], '`'); end > 0 {
+				flushPlain()
+				spans = append(spans, RunInlineSpan{Kind: "code", Text: line[i+1 : i+1+end]})
+				i += end + 2
+				continue
+			}
+		case strings.HasPrefix(line[i:], "**"):
+			if end := strings.Index(line[i+2:], "**"); end > 0 {
+				flushPlain()
+				spans = append(spans, RunInlineSpan{Kind: "bold", Text: line[i+2 : i+2+end]})
+				i += end + 4
+				continue
+			}
+		case line[i] == '$' && (i+1 >= len(line) || line[i+1] != '$'):
+			if end := strings.IndexByte(line[i+1:], '$'); end > 0 {
+				inner := line[i+1 : i+1+end]
+				if looksLikeInlineLatex(inner) {
+					pretty := formatLatexInlinePretty(inner)
+					if pretty == "" {
+						pretty = strings.TrimSpace(inner)
+					}
+					flushPlain()
+					spans = append(spans, RunInlineSpan{Kind: "math", Text: pretty})
+					i += end + 2
+					continue
+				}
+			}
+		case strings.HasPrefix(line[i:], "[["):
+			if end := strings.Index(line[i+2:], "]]"); end > 0 {
+				raw := line[i+2 : i+2+end]
+				label := raw
+				href := raw
+				if bar := strings.IndexByte(raw, '|'); bar >= 0 {
+					href = strings.TrimSpace(raw[:bar])
+					label = strings.TrimSpace(raw[bar+1:])
+				}
+				if label != "" {
+					flushPlain()
+					spans = append(spans, RunInlineSpan{Kind: "link", Text: label, Href: href})
+					i += end + 4
+					continue
+				}
+			}
+		case line[i] == '[':
+			if closeBr := strings.IndexByte(line[i+1:], ']'); closeBr > 0 {
+				afterBr := i + 1 + closeBr + 1
+				if afterBr < len(line) && line[afterBr] == '(' {
+					if closePar := strings.IndexByte(line[afterBr+1:], ')'); closePar > 0 {
+						label := line[i+1 : i+1+closeBr]
+						href := line[afterBr+1 : afterBr+1+closePar]
+						flushPlain()
+						spans = append(spans, RunInlineSpan{Kind: "link", Text: label, Href: href})
+						i = afterBr + 1 + closePar + 1
+						continue
+					}
+				}
+			}
+		case line[i] == '*' && (i+1 < len(line) && line[i+1] != ' ' && line[i+1] != '*'):
+			if end := strings.IndexByte(line[i+1:], '*'); end > 0 {
+				flushPlain()
+				spans = append(spans, RunInlineSpan{Kind: "italic", Text: line[i+1 : i+1+end]})
+				i += end + 2
+				continue
+			}
+		}
+		plain.WriteByte(line[i])
+		i++
+	}
+	flushPlain()
+	return spans
+}
+
+// PlainTextFromInlineMarkdown returns a clean human-readable string with raw Markdown
+// syntax tokens (backticks, bold/italic markers, link URLs) stripped.
+func PlainTextFromInlineMarkdown(line string) string {
+	spans := ParseRunInlineMarkdownSpans(line)
+	if len(spans) == 0 {
+		return line
+	}
+	var sb strings.Builder
+	for _, sp := range spans {
+		sb.WriteString(sp.Text)
+	}
+	return sb.String()
 }
 

@@ -14,7 +14,7 @@ func TestSettingsThemeSwitchingRestoresLightPolarityOnSystemMode(t *testing.T) {
 	sh := &Shell{
 		TodayDate:         "2026-12-27",
 		VaultSettingsOpen: true,
-		ThemeSource:       "system",
+		ThemeSource:       "dark",
 		ThemePreset:       theme.PresetPaper,
 		LiquidGlass:       true,
 		SettingsView:      SettingsState{Category: "appearance"},
@@ -32,7 +32,7 @@ func TestSettingsThemeSwitchingRestoresLightPolarityOnSystemMode(t *testing.T) {
 		return ctx != nil && ctx.Theme() != nil && ctx.Theme().Dark
 	}
 
-	// 1. Switch preset to 纯黑 (PresetDarkroom) under system mode -> forces Dark=true.
+	// 1. Under dark mode, switch preset to 纯黑 (PresetDarkroom) -> Dark=true.
 	if err := tt.Click("纯黑"); err != nil {
 		t.Fatalf("click 纯黑 preset: %v", err)
 	}
@@ -41,13 +41,13 @@ func TestSettingsThemeSwitchingRestoresLightPolarityOnSystemMode(t *testing.T) {
 		t.Fatalf("expected PresetDarkroom active with dark=true, got preset=%q dark=%v", sh.ThemePreset, curDark())
 	}
 
-	// 2. Switch preset back to 默认 (PresetPaper) under system mode on a Light OS -> must restore Light polarity!
-	if err := tt.Click("默认"); err != nil {
-		t.Fatalf("click 默认 preset: %v", err)
-	}
+	// 2. Switch ThemeSource to system on a Light OS -> must auto-fallback from PresetDarkroom and restore Light polarity!
+	sh.ThemeSource = "system"
+	sh.SyncThemeLook()
+	sh.Invalidate()
 	tt.Frame()
-	if sh.ThemePreset != theme.PresetPaper || curDark() {
-		t.Fatalf("expected switching 纯黑 -> 默认 on Light OS (system mode) to restore dark=false, got preset=%q dark=%v", sh.ThemePreset, curDark())
+	if sh.ThemePreset == theme.PresetDarkroom || curDark() {
+		t.Fatalf("expected switching 纯黑 -> system on Light OS to auto-fallback to light preset with dark=false, got preset=%q dark=%v", sh.ThemePreset, curDark())
 	}
 }
 

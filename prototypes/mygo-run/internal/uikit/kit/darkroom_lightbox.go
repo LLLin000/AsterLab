@@ -83,28 +83,77 @@ func computeLightboxDismissMetrics(dragY, winH float32) (dismissThreshold, scrim
 	return dismissThreshold, scrimAlpha, dragScale
 }
 
-func computeLightboxPanBounds(zoom, vw, vh float32) (maxPanX, maxPanY float32) {
+func lightboxImageIntrinsicSize(img ui.ImageSource) (w, h float32) {
+	switch src := img.(type) {
+	case *ui.Bitmap:
+		if src != nil {
+			bw, bh := src.Size()
+			return float32(bw), float32(bh)
+		}
+	case *ui.SVG:
+		if src != nil {
+			return src.Size()
+		}
+	}
+	return 0, 0
+}
+
+func computeLightboxFittedSize(img ui.ImageSource, vw, vh, pad float32) (fitW, fitH float32) {
+	maxW := float32(840)
+	maxH := float32(560)
+	if vw > 0 {
+		maxW = max(float32(120), vw-pad)
+	}
+	if vh > 0 {
+		maxH = max(float32(120), vh*0.72)
+	}
+	iw, ih := lightboxImageIntrinsicSize(img)
+	if iw > 0 && ih > 0 {
+		scale := min(maxW/iw, maxH/ih)
+		return iw * scale, ih * scale
+	}
+	return maxW, maxH
+}
+
+func computeLightboxPanBounds(zoom, vw, vh, contentW, contentH float32, allowSmallFallback bool) (maxPanX, maxPanY float32) {
 	if zoom <= 1.01 {
 		return 0, 0
 	}
-	baseW := float32(840)
-	baseH := float32(560)
-	if vw > 0 {
-		baseW = vw
+	if vw <= 0 {
+		vw = 840
 	}
-	if vh > 0 {
-		baseH = vh * 0.78
+	if vh <= 0 {
+		vh = 560
 	}
-	maxPanX = max(float32(120), baseW*(zoom-1.0)*0.5)
-	maxPanY = max(float32(120), baseH*(zoom-1.0)*0.5)
+	if contentW > 0 && contentH > 0 {
+		if overX := (contentW - vw) * 0.5; overX > 0 {
+			maxPanX = overX
+		}
+		if overY := (contentH - vh) * 0.5; overY > 0 {
+			maxPanY = overY
+		}
+		if maxPanX == 0 && maxPanY == 0 && allowSmallFallback {
+			maxPanX = min(vw*0.25, contentW*(zoom-1.0)*0.5)
+			maxPanY = min(vh*0.25, contentH*(zoom-1.0)*0.5)
+		}
+		return maxPanX, maxPanY
+	}
+	scaledW := max(float32(120), vw-32) * zoom
+	scaledH := max(float32(120), vh*0.72) * zoom
+	if overX := (scaledW - vw) * 0.5; overX > 0 {
+		maxPanX = overX
+	}
+	if overY := (scaledH - vh) * 0.5; overY > 0 {
+		maxPanY = overY
+	}
 	return maxPanX, maxPanY
 }
 
-func clampLightboxPan(pt ui.Point, zoom, vw, vh float32) ui.Point {
+func clampLightboxPan(pt ui.Point, zoom, vw, vh, contentW, contentH float32, allowSmallFallback bool) ui.Point {
 	if zoom <= 1.01 {
 		return ui.Point{}
 	}
-	mx, my := computeLightboxPanBounds(zoom, vw, vh)
+	mx, my := computeLightboxPanBounds(zoom, vw, vh, contentW, contentH, allowSmallFallback)
 	return ui.Point{
 		X: min(mx, max(-mx, pt.X)),
 		Y: min(my, max(-my, pt.Y)),
@@ -138,7 +187,7 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 	}
 
 	ui.Overlay(func() {
-		root := ui.Themed(theme.DarkTheme()).Key(rootKey).Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent)).Modal()
+		root := ui.Themed(theme.DarkTheme()).Key(rootKey).Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent), s.Overflow(s.Clip)).Modal()
 		if st == nil {
 			st = &DarkroomLightboxState{Zoom: lightboxMinZoom}
 		}
@@ -158,6 +207,7 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 		st.lastImageKey = imgKey
 		if st.Zoom <= 1.01 {
 			st.PanOffset = ui.Point{}
+			st.DragOffset = ui.Point{}
 		}
 
 		sz := c.Size().Peek()
@@ -167,11 +217,35 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 		topSafe, rightSafe, bottomSafe, leftSafe := ins.Top, ins.Right, ins.Bottom, ins.Left
 		dismissThreshold, _, _ := computeLightboxDismissMetrics(0, vh)
 
+		fitW, fitH := computeLightboxFittedSize(props.Image, vw, vh, float32(tok.Spacing32))
+		var heroEl ui.Element
+		scaledContentSize := func(zoom float32) (float32, float32, bool) {
+			if props.RenderImage != nil {
+				if heroEl.Valid() {
+					b := heroEl.LayoutBounds()
+					if b.W > 0 && b.H > 0 {
+						return b.W, b.H, true
+					}
+				}
+				return 0, 0, true
+			}
+			if props.Image != nil {
+				return fitW * zoom, fitH * zoom, false
+			}
+			return 0, 0, false
+		}
+
+		initCW, initCH, initFallback := scaledContentSize(st.Zoom)
+		initPan := clampLightboxPan(st.PanOffset, st.Zoom, vw, vh, initCW, initCH, initFallback)
+		if st.Zoom <= 1.01 {
+			initPan = ui.Point{}
+		}
 		zoomSig := ui.NewSignal(st.Zoom)
-		panSig := ui.NewSignal(clampLightboxPan(st.PanOffset, st.Zoom, vw, vh))
+		panSig := ui.NewSignal(initPan)
 		chromeHiddenSig := ui.NewSignal(st.ChromeHidden)
-		dragSig := ui.NewSignal(st.DragOffset)
-		dragShownSig := ui.NewSignal(st.DragOffset)
+		dragSig := ui.NewSignal(initPan)
+		dragShownSig := ui.NewSignal(initPan)
+		draggingSig := ui.NewSignal(false)
 
 		ui.Watch(dragSig.Get, func(cur, _ ui.Point) {
 			st.DragOffset = cur
@@ -195,7 +269,8 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 				dragSig.Set(ui.Point{})
 				dragShownSig.Set(ui.Point{})
 			} else {
-				clamped := clampLightboxPan(panSig.Peek(), next, vw, vh)
+				cw, ch, fb := scaledContentSize(next)
+				clamped := clampLightboxPan(panSig.Peek(), next, vw, vh, cw, ch, fb)
 				st.PanOffset = clamped
 				st.DragOffset = clamped
 				panSig.Set(clamped)
@@ -234,14 +309,20 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 		if props.OnPrev != nil {
 			ui.Shortcut(0, ui.KeyLeft, func() {
 				st.PanOffset = ui.Point{}
+				st.DragOffset = ui.Point{}
 				panSig.Set(ui.Point{})
+				dragSig.Set(ui.Point{})
+				dragShownSig.Set(ui.Point{})
 				props.OnPrev()
 			})
 		}
 		if props.OnNext != nil {
 			ui.Shortcut(0, ui.KeyRight, func() {
 				st.PanOffset = ui.Point{}
+				st.DragOffset = ui.Point{}
 				panSig.Set(ui.Point{})
+				dragSig.Set(ui.Point{})
+				dragShownSig.Set(ui.Point{})
 				props.OnNext()
 			})
 		}
@@ -258,7 +339,7 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 				s.Width(s.Fill),
 				s.Height(s.Fill),
 				s.Background(func() s.Color {
-					if zoomSig.Get() > 1.01 {
+					if zoomSig.Get() > 1.01 || !draggingSig.Get() {
 						return tok.DarkroomCanvas
 					}
 					_, scrimAlpha, _ := computeLightboxDismissMetrics(dragShownSig.Get().Y, vh)
@@ -276,7 +357,8 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 				s.Justify(s.Center),
 			).Label("暗房画布")
 			stage.Draggable(dragSig, ui.DraggableOptions{
-				Shown: dragShownSig,
+				Dragging: draggingSig,
+				Shown:    dragShownSig,
 				Snap: func(projected ui.Point) ui.Point {
 					curZoom := zoomSig.Peek()
 					if curZoom <= 1.01 {
@@ -284,9 +366,12 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 							closeLightbox()
 							return ui.Point{Y: dismissThreshold + float32(tok.Spacing48)*3}
 						}
+						st.PanOffset = ui.Point{}
+						panSig.Set(ui.Point{})
 						return ui.Point{}
 					}
-					clamped := clampLightboxPan(projected, curZoom, vw, vh)
+					cw, ch, fb := scaledContentSize(curZoom)
+					clamped := clampLightboxPan(projected, curZoom, vw, vh, cw, ch, fb)
 					st.PanOffset = clamped
 					panSig.Set(clamped)
 					return clamped
@@ -331,43 +416,36 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 				hero := ui.Column().Key("lb-hero").Style(
 					s.Align(s.Center),
 					s.Justify(s.Center),
-					s.Overflow(s.Clip),
+					s.NoShrink(true),
 					tr,
 					s.Scale(func() float32 {
-						if zoomSig.Get() > 1.01 {
+						if zoomSig.Get() > 1.01 || !draggingSig.Get() {
 							return 1.0
 						}
 						_, _, dragScale := computeLightboxDismissMetrics(dragShownSig.Get().Y, vh)
 						return dragScale
 					}),
 				)
+				heroEl = hero
 				hero.Children(func() {
 					if props.RenderImage != nil {
 						ui.Dynamic(func() {
 							props.RenderImage(zoomSig.Get())
 						})
 					} else if props.Image != nil {
-								maxW := float32(840)
-								maxH := float32(560)
-								if vw > 0 {
-									maxW = vw - float32(tok.Spacing32)
-								}
-								if vh > 0 {
-									maxH = vh * 0.72
-								}
-								imgSrc := props.Image
-								ui.Image(func() ui.ImageSource { return imgSrc }).
-									Fit(ui.Contain).Style(
-									s.Width(func() s.Length { return s.Px(maxW * zoomSig.Get()) }),
-									s.Height(func() s.Length { return s.Px(maxH * zoomSig.Get()) }),
-									s.Radius(float32(tok.ControlRadius)),
-								)
-							} else {
-								ui.Column().Style(s.Width(float32(tok.Spacing48)*6), s.Height(float32(tok.Spacing48)*4), s.Align(s.Center), s.Justify(s.Center), s.Radius(float32(tok.PanelRadius)), s.Background(tok.DarkroomSurface), s.BorderWidth(1), s.BorderColor(tok.DarkroomBorder), s.Gap(float32(tok.Spacing8))).Children(func() {
-									ui.Icon(lucide.Image()).Style(s.Width(float32(tok.IconLg)), s.Height(float32(tok.IconLg)), s.TextColor(tok.DarkroomMuted))
-									ui.Text("暂无可预览图像").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DarkroomMuted))
-								})
-							}
+						imgSrc := props.Image
+						ui.Image(func() ui.ImageSource { return imgSrc }).
+							Fit(ui.Contain).Style(
+							s.Width(func() s.Length { return s.Px(fitW * zoomSig.Get()) }),
+							s.Height(func() s.Length { return s.Px(fitH * zoomSig.Get()) }),
+							s.Radius(float32(tok.ControlRadius)),
+						)
+					} else {
+						ui.Column().Style(s.Width(float32(tok.Spacing48)*6), s.Height(float32(tok.Spacing48)*4), s.Align(s.Center), s.Justify(s.Center), s.Radius(float32(tok.PanelRadius)), s.Background(tok.DarkroomSurface), s.BorderWidth(1), s.BorderColor(tok.DarkroomBorder), s.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Icon(lucide.Image()).Style(s.Width(float32(tok.IconLg)), s.Height(float32(tok.IconLg)), s.TextColor(tok.DarkroomMuted))
+							ui.Text("暂无可预览图像").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.DarkroomMuted))
+						})
+					}
 				})
 			})
 
@@ -378,7 +456,19 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 					s.Padding(topSafe+float32(tok.Spacing12), rightSafe+float32(tok.Spacing16), float32(tok.Spacing12), leftSafe+float32(tok.Spacing16)),
 					s.Align(s.Center),
 					s.Gap(float32(tok.Spacing8)),
-					s.Background(tok.DarkroomCanvas.Alpha(0.76)),
+					s.Background(func() s.Color {
+						if zoomSig.Get() > 1.01 {
+							return tok.DarkroomCanvas.Alpha(0.96)
+						}
+						return tok.DarkroomCanvas.Alpha(0.88)
+					}),
+					s.BorderWidth(0, 0, 1, 0),
+					s.BorderColor(func() s.Color {
+						if zoomSig.Get() > 1.01 {
+							return tok.DarkroomBorder
+						}
+						return s.Transparent
+					}),
 				)
 				topBar.Children(func() {
 					ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {

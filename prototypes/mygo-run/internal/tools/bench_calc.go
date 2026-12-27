@@ -82,13 +82,13 @@ func defaultBenchCalcState() BenchCalcState {
 		WellCount:     "12",
 		VolPerWellUL:  "500",
 		CellExcessPct: "15",
-		MMTitle:       "RT-qPCR SYBR 预混体系 (20 uL)",
+		MMTitle:       "RT-qPCR SYBR 预混体系 (20 µL)",
 		MMReactions:   "24",
 		MMExcessPct:   "15",
 		MMComponents: []MasterMixComponent{
 			{Name: "2× SYBR Green Premix", PerWellUL: "10"},
-			{Name: "正向引物 (10 uM)", PerWellUL: "0.8"},
-			{Name: "反向引物 (10 uM)", PerWellUL: "0.8"},
+			{Name: "正向引物 (10 µM)", PerWellUL: "0.8"},
+			{Name: "反向引物 (10 µM)", PerWellUL: "0.8"},
 			{Name: "无核酸酶水", PerWellUL: "6.4"},
 			{Name: "cDNA 模板（每孔单独加）", PerWellUL: "2.0", IsTemplate: true},
 		},
@@ -298,16 +298,16 @@ func ComputeMasterMix(reactions, excessPct float64, comps []MasterMixComponent) 
 
 func formatScaledVolume(valML float64) string {
 	if valML < 0.1 {
-		return fmt.Sprintf("%.2f uL (%.4f mL)", valML*1000.0, valML)
+		return fmt.Sprintf("%.2f µL (%.4f mL)", valML*1000.0, valML)
 	}
-	return fmt.Sprintf("%.3f mL (%.1f uL)", valML, valML*1000.0)
+	return fmt.Sprintf("%.3f mL (%.1f µL)", valML, valML*1000.0)
 }
 
 func benchUnitSelect(w *Workspace, key string, ptr *string, opts []string, width float32, onChange func()) {
 	sig := w.pool().String(key, ptr)
 	selectOpts := make([]components.SelectOption[string], len(opts))
 	for i, o := range opts {
-		selectOpts[i] = components.SelectOption[string]{Value: o, Label: o}
+		selectOpts[i] = components.SelectOption[string]{Value: o, Label: normalizeDisplayMicroUnits(o)}
 	}
 	ui.Watch(sig.Get, func(cur, _ string) {
 		*ptr = cur
@@ -403,9 +403,9 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 				if massMg >= 1000 {
 					massStr = fmt.Sprintf("%.3f g (%.1f mg)", massMg/1000.0, massMg)
 				} else if massMg < 1 {
-					massStr = fmt.Sprintf("%.3f mg (%.1f ug)", massMg, massMg*1000.0)
+					massStr = fmt.Sprintf("%.3f mg (%.1f µg)", massMg, massMg*1000.0)
 				}
-				ui.Textf("精确称取 %s → 溶于 %s %s 定容（m = C·V·MW）", massStr, st.MolVol, st.MolVolUnit).
+				ui.Textf("精确称取 %s → 溶于 %s %s 定容（m = C·V·MW）", massStr, st.MolVol, normalizeDisplayMicroUnits(st.MolVolUnit)).
 					Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 				_ = volML
 			}, "插入配液表到设计", func() {
@@ -496,7 +496,8 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 				if vUnit == "mL" {
 					v1UL = v1 * 1000.0
 				}
-				ui.Textf("吸取母液：%.4g %s（%.2f uL） · 补加稀释液：%.4g %s", v1, vUnit, v1UL, dilVol, vUnit).
+				dispVUnit := normalizeDisplayMicroUnits(vUnit)
+				ui.Textf("吸取母液：%.4g %s（%.2f µL） · 补加稀释液：%.4g %s", v1, dispVUnit, v1UL, dilVol, dispVUnit).
 					Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 			}, "插入稀释计算器到设计", func() {
 				w.insertBlockToDesign(map[string]any{
@@ -557,7 +558,7 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 				})
 			})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2.2), style.Gap(float32(tok.Spacing4))).Children(func() {
-				ui.Text("每孔体系 (uL)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				ui.Text("每孔体系 (µL)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 				components.TextBox(vpwSig).OnChange(func() {
 					st.VolPerWellUL = vpwSig.Peek()
 					bumpRes()
@@ -649,7 +650,7 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 					})
 				})
 				ui.Box().Style(style.Width(float32(tok.Spacing48) * 2.2)).Children(func() {
-					components.TextBox(rowPerWellSig, components.TextBoxOptions{Placeholder: "单孔 uL"}).OnChange(func() {
+					components.TextBox(rowPerWellSig, components.TextBoxOptions{Placeholder: "单孔 µL"}).OnChange(func() {
 						row.PerWellUL = rowPerWellSig.Peek()
 						bumpRes()
 					})
@@ -670,12 +671,12 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 			mmRows, mixTotal, singleTot, err := ComputeMasterMix(nVal, exVal, st.MMComponents)
 			renderBenchResultBox(tok, err, "", func() {
 				ui.Column().Style(style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Textf("MasterMix 总配制量：%.2f uL（单管 %.1f uL · 已含 %.0f%% 余量）", mixTotal, singleTot, exVal).
+					ui.Textf("MasterMix 总配制量：%.2f µL（单管 %.1f µL · 已含 %.0f%% 余量）", mixTotal, singleTot, exVal).
 						Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
 					for _, r := range mmRows {
-						line := fmt.Sprintf("· %s：%.2f uL（每孔 %.2f uL）", r.Name, r.TotalUL, r.PerWellUL)
+						line := fmt.Sprintf("· %s：%.2f µL（每孔 %.2f µL）", r.Name, r.TotalUL, r.PerWellUL)
 						if r.IsTemplate {
-							line = fmt.Sprintf("· %s：每孔单独加入 %.2f uL（不预混）", r.Name, r.PerWellUL)
+							line = fmt.Sprintf("· %s：每孔单独加入 %.2f µL（不预混）", r.Name, r.PerWellUL)
 						}
 						ui.Text(line).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"))
 					}

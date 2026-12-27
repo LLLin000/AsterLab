@@ -930,6 +930,7 @@ func (a *app) syncPantrySnapshotToShell() {
 	defer func() {
 		a.syncCalendarEventsToShell()
 		a.shell.BumpDataRevision()
+		a.shell.Invalidate()
 	}()
 	if a.tools == nil {
 		a.shell.PantryItems = nil
@@ -958,7 +959,7 @@ func (a *app) syncPantrySnapshotToShell() {
 			ID:            p.ID,
 			Name:          p.Name,
 			Location:      loc,
-			Status:        p.Status,
+			Status:        a.tools.EffectivePantryItemStatus(p, meta),
 			ExpiresOn:     expiresOn,
 			LotNumber:     strings.TrimSpace(meta.LotNo),
 			CatalogNumber: strings.TrimSpace(meta.CatalogNo),
@@ -1074,6 +1075,7 @@ func (a *app) openVaultIntentInActivePane(intent shell.OpenExperimentIntent) {
 		mode = shell.ModeSource
 	}
 	a.shell.OpenFileInPane(paneID, relPath, title, mode, false)
+	a.shell.CurrentDocRelPath = relPath
 
 	// Ensure an already-open tab in another mode transitions to the explicitly requested mode.
 	if intent.Mode != shell.OpenModeDefault {
@@ -1130,9 +1132,25 @@ func (a *app) previewExperimentReschedule(relPath, newDateYMD, newStartHHMM stri
 	return strings.Join(lines, "\n")
 }
 
+const errReadOnlyPreviewInsertMsg = "当前为只读数据预览，无法插入 Markdown 内容"
+
+func (a *app) guardEditableMarkdownNote(relPath string, notifyToast bool) error {
+	if !vault.IsNoteFileName(relPath) {
+		if notifyToast && a != nil && a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: errReadOnlyPreviewInsertMsg})
+			a.shell.Invalidate()
+		}
+		return errors.New(errReadOnlyPreviewInsertMsg)
+	}
+	return nil
+}
+
 func (a *app) commitDocumentEdit(relPath, nextSource string, takeEditSnapshot bool) error {
 	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
 		return nil
+	}
+	if err := a.guardEditableMarkdownNote(relPath, true); err != nil {
+		return err
 	}
 	if a.isDocumentSealed(relPath) {
 		err := errors.New("当前实验记录已电子签章锁定（记录已锁定），只读状态下不可修改")
@@ -2017,23 +2035,66 @@ func (a *app) syncOpenLiveViewsForFile(relPath string, ld *vault.LiveDocument) {
 	}
 }
 
+func (a *app) flushLiveEditorsUnder(relPath string) {
+	if a == nil || a.docStore == nil || len(a.liveEditors) == 0 || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	norm := normalizeVaultRelPath(relPath)
+	type pendingBuf struct {
+		key  string
+		rel  string
+		text string
+	}
+	var dirty []pendingBuf
+	for k, ed := range a.liveEditors {
+		if ed == nil || ed.Buffer == nil || ed.ReadOnly {
+			continue
+		}
+		extracted, ok := extractRelPathFromPipeKey(k)
+		if !ok {
+			extracted = k
+		}
+		extracted = normalizeVaultRelPath(extracted)
+		if _, match := remapRelPathOrPrefix(extracted, norm, norm); !match {
+			continue
+		}
+		if !vault.IsNoteFileName(extracted) {
+			continue
+		}
+		bufText := strings.ReplaceAll(ed.Buffer.String(), "\r\n", "\n")
+		if synced, ok := a.liveEditorSynced[k]; ok && synced == bufText {
+			continue
+		}
+		dirty = append(dirty, pendingBuf{key: k, rel: extracted, text: bufText})
+	}
+	for _, item := range dirty {
+		ld, err := a.docStore.Open(item.rel)
+		if err != nil || ld == nil {
+			continue
+		}
+		if strings.ReplaceAll(ld.Source, "\r\n", "\n") != item.text {
+			ld.ApplySourceDraft(item.text)
+		}
+		if err := ld.Flush(); err == nil {
+			a.clearEmergencyDraft(item.rel)
+			if a.liveEditorSynced == nil {
+				a.liveEditorSynced = map[string]string{}
+			}
+			a.liveEditorSynced[item.key] = item.text
+			if a.vaultIndex != nil {
+				a.vaultIndex.UpsertSource(item.rel, ld.Source)
+			}
+			a.syncOpenLiveViewsForFile(item.rel, ld)
+		}
+	}
+}
+
 func (a *app) flushDirtyDocsUnder(relPath string) {
 	if a == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
 		return
 	}
-	norm := normalizeVaultRelPath(relPath)
-	var toFlush []*vault.LiveDocument
-	for k, ld := range a.docStore.Docs {
-		if ld == nil {
-			continue
-		}
-		if _, ok := remapRelPathOrPrefix(k, norm, norm); ok {
-			toFlush = append(toFlush, ld)
-		}
-	}
-	for _, ld := range toFlush {
-		_ = ld.Flush()
-	}
+	a.flushLiveEditorsUnder(relPath)
+	a.docStore.FlushUnder(relPath)
 }
 
 func (a *app) reloadOpenDocsChangedOnDiskAfterVaultRewrite() {
@@ -2083,18 +2144,9 @@ func (a *app) migrateDocPathStateWithTitle(oldRel, newRel, newTitle string) {
 	}
 	a.clearEmergencyDraft(oldRel)
 	if a.docStore != nil {
-		var nested []string
-		for k := range a.docStore.Docs {
-			if strings.HasPrefix(normalizeVaultRelPath(k), oldRel+"/") {
-				nested = append(nested, k)
-			}
-		}
-		a.docStore.RenameKey(oldRel, newRel)
-		for _, k := range nested {
+		migrated := a.docStore.RenamePrefix(oldRel, newRel)
+		for _, k := range migrated {
 			a.clearEmergencyDraft(k)
-			if nk, ok := remapRelPathOrPrefix(k, oldRel, newRel); ok {
-				a.docStore.RenameKey(k, nk)
-			}
 		}
 	}
 	migratePipePathKeys(a.liveTitleDrafts, oldRel, newRel)
@@ -2143,6 +2195,13 @@ func (a *app) migrateDocPathStateWithTitle(oldRel, newRel, newTitle string) {
 			delete(a.prevViewSelectedGroupSet, k)
 		}
 	}
+	// Clear cached select expectations referencing the renamed folder/path so pooled selects re-sync cleanly.
+	for k, v := range a.selectExpected {
+		if _, ok := remapRelPathOrPrefix(v, oldRel, newRel); ok {
+			delete(a.selectExpected, k)
+			delete(a.selectSyncing, k)
+		}
+	}
 	if nk, ok := remapRelPathOrPrefix(a.prevActiveFilePath, oldRel, newRel); ok {
 		a.prevActiveFilePath = nk
 	}
@@ -2170,9 +2229,22 @@ func (a *app) migrateDocPathStateWithTitle(oldRel, newRel, newTitle string) {
 		if nk, ok := remapRelPathOrPrefix(a.shell.CurrentDocRelPath, oldRel, newRel); ok {
 			a.shell.CurrentDocRelPath = nk
 		}
+		if a.vault != nil {
+			a.shell.PinnedNotes = append([]string(nil), a.vault.Config.PinnedNotes...)
+		}
 		a.shell.SyncFileRename(oldRel, newRel, newTitle)
 	}
 	a.lastCompanionKey = ""
+}
+
+func (a *app) syncVaultDiskSignatureAfterLocalOp() {
+	if a == nil || a.vault == nil || strings.TrimSpace(a.vault.Root) == "" {
+		return
+	}
+	if a.vaultWatcher != nil {
+		a.vaultWatcher.SyncSnapshot()
+	}
+	a.lastVaultSig, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
 }
 
 func (a *app) renameVaultPath(relPath, newName string) {
@@ -2205,6 +2277,7 @@ func (a *app) renameVaultPath(relPath, newName string) {
 	}
 	a.refreshVaultTreeAndCalendar()
 	a.saveVaultWorkspace()
+	a.syncVaultDiskSignatureAfterLocalOp()
 	a.invalidateUI()
 }
 
@@ -2212,7 +2285,7 @@ func (a *app) moveVaultFile(srcRel, destFolderRel string) {
 	if a.vault == nil || srcRel == "" {
 		return
 	}
-	// Flush any dirty in-memory LiveDocuments (file or folder children) before moving.
+	// Flush any dirty in-memory LiveDocuments & Source Mode buffers (file or folder children) before moving.
 	a.flushDirtyDocsUnder(srcRel)
 	newRel, err := a.vault.Move(srcRel, destFolderRel)
 	if err != nil {
@@ -2234,6 +2307,7 @@ func (a *app) moveVaultFile(srcRel, destFolderRel string) {
 	}
 	a.refreshVaultTreeAndCalendar()
 	a.saveVaultWorkspace()
+	a.syncVaultDiskSignatureAfterLocalOp()
 	a.invalidateUI()
 }
 
@@ -2242,6 +2316,10 @@ func (a *app) deleteVaultFile(relPath string) {
 		return
 	}
 	normRel := normalizeVaultRelPath(relPath)
+	// Stop all pending debounce timers BEFORE touching disk so no background write can race or resurrect.
+	if a.docStore != nil {
+		a.docStore.CancelDraftTimersUnder(normRel)
+	}
 	if _, err := a.vault.Trash(normRel); err != nil {
 		msg := fmt.Sprintf("移入回收站失败：%v", err)
 		a.syncErr = msg
@@ -2252,15 +2330,8 @@ func (a *app) deleteVaultFile(relPath string) {
 	}
 	a.clearEmergencyDraft(normRel)
 	if a.docStore != nil {
-		var toEvict []string
-		for k := range a.docStore.Docs {
-			if _, ok := remapRelPathOrPrefix(k, normRel, normRel); ok {
-				toEvict = append(toEvict, k)
-			}
-		}
-		for _, k := range toEvict {
+		for _, k := range a.docStore.CancelAndEvictUnder(normRel) {
 			a.clearEmergencyDraft(k)
-			a.docStore.Evict(k)
 		}
 	}
 	if len(a.vault.Config.PinnedNotes) > 0 {
@@ -2314,6 +2385,7 @@ func (a *app) deleteVaultFile(relPath string) {
 	a.lastCompanionKey = ""
 	a.refreshVaultTreeAndCalendar()
 	a.saveVaultWorkspace()
+	a.syncVaultDiskSignatureAfterLocalOp()
 	a.invalidateUI()
 }
 
@@ -3224,6 +3296,10 @@ func (a *app) wireHomeAndWorkbenchCallbacks() {
 	a.shell.SetNousZoomSVGHandler(a.handleNousZoomSVG)
 	a.shell.SetNousWorkspaceBridge(a.nousWorkspaceBridge())
 	a.shell.OnActivateTab = func(tab shell.WorkspaceTab) {
+		if a.prevActiveTabKind == shell.TabFile && a.prevActiveFilePath != "" &&
+			(tab.Kind != shell.TabFile || normalizeVaultRelPath(tab.FilePath) != normalizeVaultRelPath(a.prevActiveFilePath)) {
+			a.flushLiveEditorsUnder(a.prevActiveFilePath)
+		}
 		if a.tools != nil && a.writebackBoundFromTab && a.tools.HasExplicitWritebackTarget() &&
 			!a.isFileOpenInAnyPane(a.tools.WritebackTarget.DocumentPath) {
 			a.tools.ClearWritebackTarget()
@@ -4147,6 +4223,9 @@ func (a *app) writebackToTarget(target tools.ToolWritebackTarget, preview tools.
 	if docPath == "" {
 		return fmt.Errorf("请先选择目标实验文档")
 	}
+	if err := a.guardEditableMarkdownNote(docPath, true); err != nil {
+		return err
+	}
 	if a.writebackBoundFromTab && a.tools != nil && a.tools.WritebackTarget.DocumentPath == docPath && !a.isFileOpenInAnyPane(docPath) {
 		return fmt.Errorf("目标实验文档标签页已关闭，请重新打开或在弹窗中重新选择目标文档")
 	}
@@ -4969,6 +5048,9 @@ func (a *app) commitNousInsertSource(rel, next string) error {
 	if a == nil || a.docStore == nil || strings.TrimSpace(rel) == "" {
 		return fmt.Errorf("请先打开一个实验文档再插入内容")
 	}
+	if err := a.guardEditableMarkdownNote(rel, true); err != nil {
+		return err
+	}
 	modeLab, sealed := a.isPathInModeLabOrLocked(rel)
 	if sealed {
 		return errors.New("当前实验记录已电子签章锁定（记录已锁定），只读状态下禁止 AI 插入")
@@ -5020,6 +5102,9 @@ func (a *app) insertNousAsterML(asterml string) error {
 	if rel == "" {
 		return fmt.Errorf("请先打开一个实验文档再插入内容")
 	}
+	if err := a.guardEditableMarkdownNote(rel, true); err != nil {
+		return err
+	}
 	block := strings.TrimSpace(asterml)
 	if block == "" {
 		return nil
@@ -5068,6 +5153,10 @@ func (a *app) confirmPendingNousInsert() error {
 	}
 	req := a.pendingNousInsert
 	a.pendingNousInsert = nil
+	if err := a.guardEditableMarkdownNote(req.RelPath, true); err != nil {
+		a.invalidateUI()
+		return err
+	}
 	ld, err := a.docStore.Open(req.RelPath)
 	if err != nil {
 		a.invalidateUI()
@@ -5076,7 +5165,7 @@ func (a *app) confirmPendingNousInsert() error {
 	_, _ = ld.ReloadIfExternalChanged()
 	next := appendAsterMLBlockToSource(ld.Source, req.Markdown)
 	err = a.commitNousInsertSource(req.RelPath, next)
-	if err != nil && a.shell != nil {
+	if err != nil && err.Error() != errReadOnlyPreviewInsertMsg && a.shell != nil {
 		a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
 	}
 	a.invalidateUI()
@@ -5110,7 +5199,7 @@ func (a *app) applyNousCommittedOnUI(newSource string) {
 		return
 	}
 	rel := a.activeDocRelPath()
-	if rel != "" {
+	if rel != "" && vault.IsNoteFileName(rel) {
 		_, sealed := a.isPathInModeLabOrLocked(rel)
 		if !sealed {
 			if ld, err := a.docStore.Open(rel); err == nil && ld != nil {

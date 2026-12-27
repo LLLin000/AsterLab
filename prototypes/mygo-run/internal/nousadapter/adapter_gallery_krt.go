@@ -824,6 +824,13 @@ func (g *galleryAdapter) Commit(_ context.Context, prepared *host.WorkspaceEditP
 		}
 		snippet := fmt.Sprintf("```asterlab\nkind: figure\nid: fig-%s\nschema: 1\nsrc: %s\ncaption: %s\n```\n", slugID("img", ids[0]), relAsset, caption)
 		if g.a.p.OnInsertAsterML != nil {
+			targetPath := g.a.p.path()
+			if targetPath != "" && !isEditableMarkdownNotePath(targetPath) {
+				return nil, fmt.Errorf("%w (%s)", ErrReadOnlyNonNoteTarget, filepath.Base(targetPath))
+			}
+			if g.a.p.Path != nil && strings.TrimSpace(targetPath) == "" {
+				return nil, ErrReadOnlyNonNoteTarget
+			}
 			if err := g.a.p.OnInsertAsterML(snippet); err != nil {
 				return nil, err
 			}

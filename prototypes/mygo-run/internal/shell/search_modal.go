@@ -184,7 +184,7 @@ func (s *Shell) refreshGlobalSearch() {
 			}
 		}
 		if allMatch {
-			snip := firstNonEmptyStr(exp.Summary, string(exp.Stage))
+			snip := firstNonEmptyStr(exp.Summary, StageLabel(exp.Stage))
 			if snip != "" {
 				snip = centerSearchSnippet(snip, q, 60)
 			}
@@ -553,7 +553,7 @@ func (s *Shell) renderGlobalSearchModal() {
 								style.Gap(float32(tok.Spacing8)),
 							)
 							ui.Icon(lucide.FileText()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent), style.NoShrink(true))
-							ui.Text(kit.MiddleTruncate(r.title, 40)).Style(
+							ui.Text(r.title).Style(
 								style.FontSize(float32(tok.TextData)),
 								style.FontWeight(style.Semibold),
 								style.TextColor(tok.Text),
@@ -736,7 +736,7 @@ func (s *Shell) renderMobileGlobalSearchPage(tok theme.Tokens, _ []vault.SearchH
 										kit.IconBox(tok, lucide.FileText(), tok.Accent)
 										ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-												ui.Text(kit.MiddleTruncate(firstNonEmptyStr(hit.Title, hit.RelPath), 28)).
+												ui.Text(firstNonEmptyStr(hit.Title, hit.RelPath)).
 													Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 												if hit.Date != "" {
 													ui.Text(hit.Date).

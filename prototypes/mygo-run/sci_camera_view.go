@@ -2434,6 +2434,7 @@ func (a *app) closeLabGalleryState(closeCam bool) {
 	if closeCam {
 		a.closeSciCamera()
 	}
+	a.invalidateUI()
 }
 
 func labItemProjectFolder(it scicamera.GalleryItem) string {
@@ -2583,7 +2584,7 @@ func (a *app) attachGalleryTileContextMenu(el ui.Element, tok theme.Tokens, it s
 			a.pushLabGalleryToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制路径", Duration: 3 * time.Second})
 			a.invalidateUI()
 		})
-		m.Item("发给 AsterNous").Icon(lucide.Sparkles()).Disabled(rel == "" || a.shell == nil).OnClick(func() {
+		m.Item("发给 AsterNous 分析").Icon(lucide.Sparkles()).Disabled(rel == "" || a.shell == nil).OnClick(func() {
 			if a.shell != nil && rel != "" {
 				a.shell.SendFileToNous(rel)
 			}
@@ -2684,10 +2685,8 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 	vw := c.Size().Peek().Width
 	isCompact := asOverlay && (vw == 0 || vw < 680)
 	cols := 4
-	maxHeaderRunes := 44
 	if isCompact {
 		cols = 3
-		maxHeaderRunes = 26
 	}
 
 	bucketItems := make([]scicamera.GalleryItem, 0, len(g.items))
@@ -2752,7 +2751,7 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 				batches = append(batches, labBatchSection{
 					ID:      bKey,
 					BatchID: groupLabel,
-					Title:   kit.MiddleTruncate(dateYMD+" · "+groupLabel, maxHeaderRunes),
+					Title:   dateYMD + " · " + groupLabel,
 				})
 			}
 			if it.RawAbs != "" {
@@ -2943,7 +2942,17 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 							closeLabel = "完成"
 						}
 						clsBtn := ui.ButtonBase().Key("gal-close").
-							Style(style.Height(float32(tok.ButtonHeight)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.Hover(style.Background(elevatedBg)), style.Align(style.Center), style.Justify(style.Center)).
+							Style(
+								style.Height(float32(tok.ButtonHeight)),
+								style.MinWidth(float32(tok.Spacing32)),
+								style.Padding(0, float32(tok.Spacing8)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(style.Transparent),
+								style.Hover(style.Background(elevatedBg)),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								style.NoShrink(true),
+							).
 							Label(closeLabel).
 							OnClick(func() {
 								mygo.Haptics.Selection()
@@ -3192,8 +3201,9 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 										style.TextColor(textCol),
 										style.SingleLine(true),
 										style.Ellipsis("…"),
+										style.Shrink(1),
 										style.MinWidth(0),
-									)
+									).TooltipTruncated()
 									ui.Textf("%d 组", len(batch.Stacks)).Style(
 										style.FontSize(float32(tok.TextMeta)),
 										style.FontFeatures("tnum"),
@@ -3211,6 +3221,7 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 												style.Background(style.Transparent),
 												style.Hover(style.Background(elevatedBg)),
 												style.Align(style.Center),
+												style.NoShrink(true),
 											).
 											Label("导出本批").
 											OnClick(func() {
@@ -3967,7 +3978,7 @@ func (a *app) renderBurstStackStrip(tok theme.Tokens, darkChrome bool, g *labGal
 			style.Gap(float32(tok.Spacing8)),
 		).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-			label := "样品连拍 · " + kit.MiddleTruncate(stack.SampleKey, 24)
+			label := "样品连拍 · " + stack.SampleKey
 			ui.Text(label).Style(
 				style.FontSize(float32(tok.TextMeta)),
 				style.FontWeight(style.Bold),

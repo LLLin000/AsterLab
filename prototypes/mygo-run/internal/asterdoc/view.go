@@ -214,6 +214,7 @@ type View struct {
 	lastFocusedLiveKey      string
 	lastActiveTailKey       string
 	pendingFocusLiveKey     string
+	pendingFocusCursorEnd   bool
 	pendingInjectSlash      bool
 	labBlankNotes           map[string]bool
 	obsComposerStep         string
@@ -287,6 +288,7 @@ type View struct {
 	stepDayPopErr           map[string]string
 	stepDurPopErr           map[string]string
 	editingGFMTableKey      string
+	editingRichBlockKey     string
 	gfmTableScrolls         map[string]*ui.ScrollState
 	editingChecklistItemKey string
 	gridPointerDown     bool
@@ -1063,6 +1065,8 @@ func (v *View) renderUnifiedLiveDocument() {
 					}
 					editStart := displayStart
 					editEnd := seg.End
+					inStepScope := vs.isStepHeader || vs.stepNode != nil || StepOwnerAtOffset(stepTree, editStart) != nil
+					isDocTail := isLastVisual && !inStepScope
 					if vs.isStepHeader {
 						// Step header line: trim leading & trailing newlines so it sits as a crisp 1-line header
 						for strings.HasPrefix(displayText, "\r\n") {
@@ -1094,7 +1098,7 @@ func (v *View) renderUnifiedLiveDocument() {
 								displayText = displayText[1:]
 							}
 						}
-						if !isLastVisual {
+						if !isDocTail {
 							for strings.HasSuffix(displayText, "\r\n") || strings.HasSuffix(displayText, "\n") {
 								if strings.HasSuffix(displayText, "\r\n") {
 									editEnd -= 2
@@ -1110,7 +1114,7 @@ func (v *View) renderUnifiedLiveDocument() {
 						editStart = seg.End
 						editEnd = seg.End
 					}
-					if isLastVisual && fnDoc != nil && fnDoc.TrailingDefStart >= 0 && editEnd > fnDoc.TrailingDefStart {
+					if isDocTail && fnDoc != nil && fnDoc.TrailingDefStart >= 0 && editEnd > fnDoc.TrailingDefStart {
 						editEnd = fnDoc.TrailingDefStart
 						for editEnd > editStart && (src[editEnd-1] == '\n' || src[editEnd-1] == '\r') {
 							editEnd--
@@ -1137,7 +1141,7 @@ func (v *View) renderUnifiedLiveDocument() {
 						v.labBlankNotes[segKey] = true
 					}
 					if trimmed == "" && !isBlankDoc {
-						if !(isLastVisual && editableDesign) {
+						if !(isDocTail && editableDesign) {
 							return
 						}
 					}
@@ -1152,12 +1156,12 @@ func (v *View) renderUnifiedLiveDocument() {
 					placeholder := ""
 					if editableDesign && isBlankDoc {
 						placeholder = "开始自由记录实验笔记，或在空行首输入 / 插入孔板、分组、参数表、步骤…"
-					} else if editableDesign && isLastVisual && trimmed == "" {
+					} else if editableDesign && isDocTail && trimmed == "" {
 						placeholder = "继续输入文字，或敲 / 插入科研组件…"
 					} else if labWritable && v.labBlankNotes[segKey] && trimmed == "" {
 						placeholder = "实验现场补记区：记录观察现象、偏离说明或直接粘贴照片…"
 					}
-					if isLastVisual && !isReadOnly {
+					if isDocTail && !isReadOnly {
 						renderedTrailingEditableProse = true
 					}
 					makeSpanCommit := func(start, end int) func(string) string {
@@ -1168,6 +1172,19 @@ func (v *View) renderUnifiedLiveDocument() {
 							}
 							if curEnd < len(v.Doc.Source) && strings.HasPrefix(v.Doc.Source[curEnd:], "[^") && nextText != "" && !strings.HasSuffix(nextText, "\n") {
 								nextText += "\n\n"
+							}
+							// Atomic `<step>` / `</step>` delimiter line guard: NEVER concatenate user prose onto a
+							// closing `</step>` or opening `<step ...>` tag line (e.g. `09:30</step>` or `/step</step>`).
+							if curEnd < len(v.Doc.Source) {
+								afterTrim := strings.ToLower(strings.TrimLeft(v.Doc.Source[curEnd:], " \t"))
+								if strings.HasPrefix(afterTrim, "</step>") || strings.HasPrefix(afterTrim, "<step>") || strings.HasPrefix(afterTrim, "<step ") {
+									if nextText != "" && !strings.HasSuffix(nextText, "\n") {
+										nextText += "\n"
+									}
+								}
+							}
+							if guarded, changed := GuardStepTagLineBoundary(nextText); changed {
+								nextText = guarded
 							}
 							if nextSrc, err := ReplaceByteRange(v.Doc.Source, curStart, curEnd, nextText); err == nil {
 								curEnd = curStart + len(nextText)
@@ -1193,7 +1210,7 @@ func (v *View) renderUnifiedLiveDocument() {
 								!v.ReadOnly,
 								placeholder,
 								"",
-								isLastVisual && ci == len(chunks)-1,
+								isDocTail && ci == len(chunks)-1,
 								makeSpanCommit(ch.start, ch.end),
 								nil,
 							)
@@ -1233,7 +1250,7 @@ func (v *View) renderUnifiedLiveDocument() {
 								!v.ReadOnly,
 								placeholder,
 								"",
-								isLastVisual,
+								isDocTail,
 								makeSpanCommit(editStart, editEnd),
 								nil,
 							)
@@ -1459,13 +1476,19 @@ func (v *View) renderUnifiedLiveDocument() {
 							hasPopOpen := v.openDayOffsetStepID == sn.ID || v.openStepDurModeID == sn.ID || v.openTimerStepID == sn.ID
 							needsHoverPills := !v.MobileCompact && (!hasSched || (sn.IsStepTag && !hasDurMode) || (!sn.IsStepTag && !hasActiveTimer))
 
-							// 1. Z1 single-axis step header row: zero-footprint left fold chevron (hovered/collapsed only)
-							//    + flush-left baseline-locked number & heading + on-demand/hover right-side schedule/duration capsules.
+							// 1. Z1 single-axis step header row on desktop (>=520px); on mobile/narrow (<520px),
+							//    stack cleanly onto 2 rows (full-width title on row 1, pills/status on row 2).
+							stackStepHdr := v.MobileCompact || (colW > 0 && colW < 520)
 							hdrStepID := sn.ID
 							cRow := ui.Current()
-							hdrRow := ui.Row().Key("step-hdr-row:"+sn.ID).
-								Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).
-								Group().
+							hdrContainerAttrs := []style.Attr{style.Width(style.Fill), style.Gap(float32(tok.Spacing4))}
+							var hdrRow ui.Element
+							if stackStepHdr {
+								hdrRow = ui.Column().Key("step-hdr-row:" + sn.ID).Style(hdrContainerAttrs...)
+							} else {
+								hdrRow = ui.Row().Key("step-hdr-row:" + sn.ID).Style(append(hdrContainerAttrs, style.Align(style.Center))...)
+							}
+							hdrRow.Group().
 								OnHover(func(in bool) {
 									next := ""
 									if in {
@@ -1496,9 +1519,9 @@ func (v *View) renderUnifiedLiveDocument() {
 								snMode := sn.Mode
 								buildStepMenu = func(m *asterMenu) {
 									m.Item("设定天次 / 时间 / 时长").OnClick(func() {
-										if v.openDayOffsetStepID == stepID {
+										if v.openDayOffsetStepID == stepID || v.openStepDurModeID == stepID {
 											v.openDayOffsetStepID = ""
-											v.openStepDurModeID = stepID
+											v.openStepDurModeID = ""
 										} else {
 											v.openDayOffsetStepID = stepID
 											v.openStepDurModeID = ""
@@ -1553,44 +1576,61 @@ func (v *View) renderUnifiedLiveDocument() {
 								}
 								asterContextMenu(hdrRow, buildStepMenu)
 							}
-							hdrRow.Children(func() {
-								if hasBody {
-									chev := lucide.ChevronDown()
-									if collapsed {
-										chev = lucide.ChevronRight()
-									}
-									foldOpacity := float32(0)
-									if collapsed || isRowHovered {
-										foldOpacity = 1
-									}
-									foldBtn := ui.ButtonBase().Key("step-fold-btn:"+sn.ID).
-										Style(
-											style.Position(style.Absolute),
-											style.Left(-float32(tok.Spacing20)),
-											style.Top(0),
-											style.Bottom(0),
-											style.Width(float32(tok.Spacing20)),
-											style.Radius(float32(tok.ControlRadius)),
-											style.Align(style.Center),
-											style.Justify(style.Center),
-											style.Opacity(foldOpacity),
-											style.GroupHover(style.Opacity(1)),
-											style.Hover(style.Background(tok.Elevated)),
-											ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true, Opacity: true}),
-										).
-										Label("折叠步骤 " + sn.Title)
-									theme.ApplyTactilePress(foldBtn)
-									foldBtn.Children(func() {
-										ui.Icon(chev).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
-									})
-									foldBtn.OnClick(func() {
-										v.stepCollapsed[sn.ID] = !collapsed
-										v.activeFocusStepID = sn.ID
-										v.markManualStepCollapse()
-										collapsed = !collapsed
-										v.invalidate()
-									})
+
+							renderFoldBtn := func(inlineFold bool) {
+								if !hasBody {
+									return
 								}
+								chev := lucide.ChevronDown()
+								if collapsed {
+									chev = lucide.ChevronRight()
+								}
+								foldOpacity := float32(0)
+								if collapsed || isRowHovered || inlineFold {
+									foldOpacity = 1
+								}
+								foldAttrs := []style.Attr{
+									style.Width(float32(tok.Spacing20)),
+									style.Height(float32(tok.Spacing20)),
+									style.Radius(float32(tok.ControlRadius)),
+									style.Align(style.Center),
+									style.Justify(style.Center),
+									style.Opacity(foldOpacity),
+									style.Hover(style.Background(tok.Elevated)),
+									style.NoShrink(true),
+									ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true, Opacity: true}),
+								}
+								if !inlineFold {
+									foldAttrs = []style.Attr{
+										style.Position(style.Absolute),
+										style.Left(-float32(tok.Spacing20)),
+										style.Top(0),
+										style.Bottom(0),
+										style.Width(float32(tok.Spacing20)),
+										style.Radius(float32(tok.ControlRadius)),
+										style.Align(style.Center),
+										style.Justify(style.Center),
+										style.Opacity(foldOpacity),
+										style.GroupHover(style.Opacity(1)),
+										style.Hover(style.Background(tok.Elevated)),
+										ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade, Colors: true, Opacity: true}),
+									}
+								}
+								foldBtn := ui.ButtonBase().Key("step-fold-btn:"+sn.ID).Style(foldAttrs...).Label("折叠步骤 " + sn.Title)
+								theme.ApplyTactilePress(foldBtn)
+								foldBtn.Children(func() {
+									ui.Icon(chev).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+								})
+								foldBtn.OnClick(func() {
+									v.stepCollapsed[sn.ID] = !collapsed
+									v.activeFocusStepID = sn.ID
+									v.markManualStepCollapse()
+									collapsed = !collapsed
+									v.invalidate()
+								})
+							}
+
+							renderTitleBox := func() {
 								ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 									if vs.isVirtualStepHeader {
 										titleTxt := strings.TrimSpace(sn.Title)
@@ -1612,9 +1652,16 @@ func (v *View) renderUnifiedLiveDocument() {
 										}
 									}
 								})
-								isDocCompleted := v.Doc != nil && strings.EqualFold(strings.TrimSpace(v.Doc.Frontmatter.Stage), "completed")
-								isStepDone := sn.Status == StepCompleted || (sn.ChecksTotal > 0 && sn.ChecksDone >= sn.ChecksTotal) || isDocCompleted
-								if (collapsed && !v.MobileCompact && len(badges) > 0) || sn.ChecksTotal > 0 || sn.RunningTimers > 0 || (isStepDone && !(labWritable && v.OnSetStepStatus != nil)) {
+							}
+
+							isDocCompleted := v.Doc != nil && strings.EqualFold(strings.TrimSpace(v.Doc.Frontmatter.Stage), "completed")
+							isStepDone := sn.Status == StepCompleted || (sn.ChecksTotal > 0 && sn.ChecksDone >= sn.ChecksTotal) || isDocCompleted
+							showStatusCluster := (collapsed && !v.MobileCompact && len(badges) > 0) || sn.ChecksTotal > 0 || sn.RunningTimers > 0 || (isStepDone && !(labWritable && v.OnSetStepStatus != nil))
+							showLabCluster := labWritable && (v.OnSetStepStatus != nil || v.OnAppendStepObservation != nil)
+							showGeoCluster := needsHoverPills || hasSched || hasDurMode || hasActiveTimer || hasPopOpen
+
+							renderHeaderPills := func() {
+								if showStatusCluster {
 									ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 										if collapsed && !v.MobileCompact {
 											for bi, b := range badges {
@@ -1659,7 +1706,7 @@ func (v *View) renderUnifiedLiveDocument() {
 										}
 									})
 								}
-								if labWritable && (v.OnSetStepStatus != nil || v.OnAppendStepObservation != nil) {
+								if showLabCluster {
 									ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 										if v.OnSetStepStatus != nil {
 											isDone := isStepDone
@@ -1670,16 +1717,25 @@ func (v *View) renderUnifiedLiveDocument() {
 												glyph = geo.StatusDone
 											}
 											stAttrs := []style.Attr{
+												style.Height(float32(tok.Spacing24)),
 												style.Padding(0, float32(tok.Spacing8)),
-												style.Radius(float32(tok.ControlRadius)),
-												style.Background(style.Transparent),
+												style.Radius(float32(tok.PillRadius)),
+												style.Background(tok.Elevated.Alpha(0.65)),
 												style.BorderWidth(0),
+												style.Align(style.Center),
+												style.Justify(style.Center),
 												style.Hover(style.Background(tok.GhostHover)),
 												ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 											}
-											if v.MobileCompact {
-												minTap := float32(tok.Spacing48 - tok.Spacing4)
-												stAttrs = append(stAttrs, style.MinHeight(minTap), style.Padding(0, float32(tok.Spacing12)), style.Align(style.Center), style.Justify(style.Center))
+											if !stackStepHdr {
+												stAttrs = []style.Attr{
+													style.Padding(0, float32(tok.Spacing8)),
+													style.Radius(float32(tok.ControlRadius)),
+													style.Background(style.Transparent),
+													style.BorderWidth(0),
+													style.Hover(style.Background(tok.GhostHover)),
+													ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+												}
 											}
 											stBtn := ui.ButtonBase().Key("step-done-btn:"+sn.ID).
 												Style(stAttrs...).Label(lbl)
@@ -1714,9 +1770,8 @@ func (v *View) renderUnifiedLiveDocument() {
 												style.Hover(style.Background(tok.GhostHover)),
 												ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 											}
-											if v.MobileCompact {
-												minTap := float32(tok.Spacing48 - tok.Spacing4)
-												obsAttrs = append(obsAttrs, style.MinHeight(minTap), style.Padding(0, float32(tok.Spacing12)), style.Align(style.Center), style.Justify(style.Center))
+											if stackStepHdr {
+												obsAttrs = append(obsAttrs, style.Height(float32(tok.Spacing24)), style.Radius(float32(tok.PillRadius)), style.Align(style.Center), style.Justify(style.Center))
 											}
 											obsBtn := ui.ButtonBase().Key("step-obs-btn:"+sn.ID).
 												Style(obsAttrs...).Label("+ 观察")
@@ -1757,13 +1812,30 @@ func (v *View) renderUnifiedLiveDocument() {
 										v.renderStepHeaderGeometricPills(tok, sn, !v.ReadOnly)
 									})
 								}
+							}
+
+							hdrRow.Children(func() {
+								if stackStepHdr {
+									// Row 1: full-width step title (with inline fold toggle so nothing clips off left edge)
+									ui.Row().Key("step-hdr-title-row:"+sn.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+										renderFoldBtn(true)
+										renderTitleBox()
+									})
+									// Row 2: wrapping pills strip (`2/2`, `已完成`, `+ 观察`, `D0`, `1h`)
+									if showStatusCluster || showLabCluster || showGeoCluster {
+										ui.Row().Key("step-hdr-meta-row:"+sn.ID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+											renderHeaderPills()
+										})
+									}
+								} else {
+									renderFoldBtn(false)
+									renderTitleBox()
+									renderHeaderPills()
+								}
 							})
 
-							if v.openDayOffsetStepID == sn.ID {
-								v.renderStepDayOffsetPopover(tok, sn)
-							}
-							if v.openStepDurModeID == sn.ID {
-								v.renderStepDurModePopover(tok, sn)
+							if v.openDayOffsetStepID == sn.ID || v.openStepDurModeID == sn.ID {
+								v.renderStepSchedulePopover(tok, sn)
 							}
 							if v.openTimerStepID == sn.ID {
 								v.renderCyclicTimerPopover(tok, sn)
@@ -2019,6 +2091,11 @@ func (v *View) renderUnifiedLiveDocument() {
 							sep = ""
 						} else if !strings.HasSuffix(v.Doc.Source, "\n") {
 							sep = "\n\n"
+						} else if strings.HasSuffix(strings.ToLower(strings.TrimRight(v.Doc.Source, " \t\r\n")), "</step>") {
+							sep = "\n"
+						}
+						if guarded, changed := GuardStepTagLineBoundary(nextText); changed {
+							nextText = guarded
 						}
 						tailCommitted = true
 						tailSpanStart = len(v.Doc.Source) + len(sep)

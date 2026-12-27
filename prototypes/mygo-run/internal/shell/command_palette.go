@@ -3,10 +3,13 @@ package shell
 import (
 	"cmp"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
@@ -18,12 +21,15 @@ import (
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
+	"asterlab-mygo-prototype/internal/uikit/labsticker"
+	"asterlab-mygo-prototype/internal/vault"
 )
 
 type paletteEntryKind uint8
 
 const (
 	paletteExperiment paletteEntryKind = iota
+	paletteAsset
 	paletteTemplate
 	paletteCage
 	palettePantry
@@ -174,24 +180,31 @@ func (s *Shell) triggerExternalReagentLookup(query string) {
 }
 
 type paletteEntry struct {
-	kind       paletteEntryKind
-	key        string
-	title      string
-	subtitle   string
-	keywords   string
-	shortcut   string
-	icon       *ui.SVG
-	tplPath    string
-	cageID     string
-	pantryID   string
-	lookupQ    string
-	exp        *ExperimentItem
-	runAct     func()
-	ftTitle    *PreparedFuzzyText
-	ftKW       *PreparedFuzzyText
-	ftKWPinyin *PreparedFuzzyText
-	ftSub      *PreparedFuzzyText
-	pyMask     uint64
+	kind         paletteEntryKind
+	key          string
+	title        string
+	subtitle     string
+	keywords     string
+	shortcut     string
+	icon         *ui.SVG
+	tplPath      string
+	assetPath    string
+	assetAbsPath string
+	assetKind    string
+	cageID       string
+	pantryID     string
+	lookupQ      string
+	exp          *ExperimentItem
+	runAct       func()
+	stepTexts    []string
+	bodyTexts    []string
+	ftTitle      *PreparedFuzzyText
+	ftKW         *PreparedFuzzyText
+	ftKWPinyin   *PreparedFuzzyText
+	ftSub        *PreparedFuzzyText
+	ftSteps      []*PreparedFuzzyText
+	ftBody       []*PreparedFuzzyText
+	pyMask       uint64
 }
 
 func stripNoteExtsForPinyin(s string) string {
@@ -223,6 +236,30 @@ func preparePaletteEntry(e *paletteEntry) {
 	e.pyMask = e.ftTitle.PinyinMask | e.ftKW.PinyinMask | e.ftSub.PinyinMask
 	if e.ftKWPinyin != nil {
 		e.pyMask |= e.ftKWPinyin.PinyinMask
+	}
+	if len(e.stepTexts) > 0 {
+		e.ftSteps = make([]*PreparedFuzzyText, 0, len(e.stepTexts))
+		for _, st := range e.stepTexts {
+			if trimmed := strings.TrimSpace(st); trimmed != "" {
+				p := GetPreparedFuzzyText(trimmed)
+				e.ftSteps = append(e.ftSteps, p)
+				e.pyMask |= p.PinyinMask
+			}
+		}
+	} else {
+		e.ftSteps = nil
+	}
+	if len(e.bodyTexts) > 0 {
+		e.ftBody = make([]*PreparedFuzzyText, 0, len(e.bodyTexts))
+		for _, bt := range e.bodyTexts {
+			if trimmed := strings.TrimSpace(bt); trimmed != "" {
+				p := GetPreparedFuzzyText(trimmed)
+				e.ftBody = append(e.ftBody, p)
+				e.pyMask |= p.PinyinMask
+			}
+		}
+	} else {
+		e.ftBody = nil
 	}
 }
 
@@ -378,9 +415,9 @@ func (s *Shell) renderCommandPalette() {
 
 	ui.Box().Key("command-palette-dlg").Children(func() {
 		ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
-			scrimCol := tok.Scrim.Alpha(0.43) // ~0.12 alpha in light mode
+			scrimCol := tok.Scrim.Alpha(0.55)
 			if tok.Dark {
-				scrimCol = tok.Scrim.Alpha(0.68) // ~0.38 alpha in dark mode
+				scrimCol = tok.Scrim.Alpha(0.76)
 			}
 			backdrop.Style(
 				theme.MobileOverlayFadeTransition(),
@@ -412,9 +449,13 @@ func (s *Shell) renderCommandPalette() {
 				panelShadow,
 				theme.LiquidDialogTransition(),
 			)
-			theme.ApplyPanelGlass(panel, tok, 0.32)
+			kit.ApplyElevation(panel, tok, kit.ElevationModal)
 			if !tok.LiquidGlass {
-				panel.Style(style.Background(tok.Surface.Alpha(0.86)))
+				panelBg := tok.Surface.Alpha(0.96)
+				if tok.Dark {
+					panelBg = tok.Surface
+				}
+				panel.Style(style.Background(panelBg))
 			}
 			panel.OnShortcut(0, ui.KeyDown, func() { stepCursor(1) })
 			panel.OnShortcut(0, ui.KeyUp, func() { stepCursor(-1) })
@@ -861,7 +902,7 @@ func (s *Shell) renderCommandPalette() {
 						}
 
 						// Ctrl+O Quick Switcher: compact single-line left/right row.
-						if badge := paletteSwitcherKindBadge(entry.kind); badge != "" {
+						if badge := paletteSwitcherEntryBadge(entry); badge != "" {
 							ui.Text(badge).Style(
 								style.FontSize(float32(tok.TextMeta)),
 								style.TextColor(tok.TextMuted),
@@ -906,7 +947,7 @@ func (s *Shell) renderCommandPalette() {
 								style.NoShrink(true),
 							)
 						}
-						if entry.kind == paletteExperiment && entry.exp != nil {
+						if (entry.kind == paletteExperiment && entry.exp != nil) || (entry.kind == paletteAsset && entry.assetPath != "" && entry.assetKind != vault.FileKindImage) {
 							components.IconButton(lucide.Columns2(), "在分屏中打开", components.ButtonGhost).OnClick(func() {
 								s.executePaletteEntry(entry, true)
 								openSig.Set(false)
@@ -1501,6 +1542,8 @@ func paletteSwitcherKindBadge(k paletteEntryKind) string {
 	switch k {
 	case paletteExperiment:
 		return "文件"
+	case paletteAsset:
+		return "数据"
 	case palettePantry:
 		return "试剂"
 	case paletteCage:
@@ -1508,6 +1551,20 @@ func paletteSwitcherKindBadge(k paletteEntryKind) string {
 	default:
 		return ""
 	}
+}
+
+func paletteSwitcherEntryBadge(e paletteEntry) string {
+	if e.kind == paletteAsset {
+		switch e.assetKind {
+		case vault.FileKindImage:
+			return "图片"
+		case vault.FileKindData:
+			return "数据"
+		default:
+			return "附件"
+		}
+	}
+	return paletteSwitcherKindBadge(e.kind)
 }
 
 func paletteSwitcherRightMeta(e paletteEntry) string {
@@ -1540,6 +1597,8 @@ func paletteGroupLabel(k paletteEntryKind) string {
 	switch k {
 	case paletteExperiment:
 		return "笔记 / 实验"
+	case paletteAsset:
+		return "数据与附件"
 	case paletteTemplate:
 		return "实验模板"
 	case paletteCage:
@@ -1589,6 +1648,15 @@ func paletteEntryIcon(e paletteEntry) *ui.SVG {
 			return lucide.FlaskConical()
 		}
 		return lucide.FileText()
+	case paletteAsset:
+		switch e.assetKind {
+		case vault.FileKindImage:
+			return lucide.Image()
+		case vault.FileKindData:
+			return lucide.FileSpreadsheet()
+		default:
+			return lucide.FileText()
+		}
 	case paletteTemplate:
 		return lucide.FileText()
 	case paletteCage:
@@ -1643,6 +1711,29 @@ func (s *Shell) executePaletteEntry(entry paletteEntry, split bool) {
 				s.openExperiment(*entry.exp)
 			}
 		}
+	case paletteAsset:
+		s.PaletteOpen = false
+		if entry.assetPath != "" {
+			s.SelectedTreePath = entry.assetPath
+			if entry.assetKind == vault.FileKindImage {
+				if s.OnOpenImageFile != nil {
+					s.OnOpenImageFile(entry.assetPath)
+				} else if entry.assetAbsPath != "" {
+					_ = s.OpenNousMediaLightbox(entry.assetAbsPath)
+				} else {
+					s.OpenFileInPane(s.ActivePaneID, entry.assetPath, entry.title, s.DefaultFileOpenMode(), false)
+				}
+			} else if split {
+				s.SplitPaneWithTab(s.ActivePaneID, WorkspaceTab{
+					Kind:     TabFile,
+					Title:    entry.title,
+					FilePath: entry.assetPath,
+					Mode:     s.DefaultFileOpenMode(),
+				}, "right")
+			} else {
+				s.OpenFileInPane(s.ActivePaneID, entry.assetPath, entry.title, s.DefaultFileOpenMode(), false)
+			}
+		}
 	case paletteTemplate:
 		s.PaletteOpen = false
 		if s.OnInsertTemplate != nil && entry.tplPath != "" {
@@ -1686,6 +1777,9 @@ func paletteEntryExt(e *paletteEntry) string {
 	if e == nil {
 		return ""
 	}
+	if strings.TrimSpace(e.assetPath) != "" {
+		return strings.ToLower(strings.TrimPrefix(filepath.Ext(e.assetPath), "."))
+	}
 	if e.exp != nil && strings.TrimSpace(e.exp.FilePath) != "" {
 		return strings.ToLower(strings.TrimPrefix(filepath.Ext(e.exp.FilePath), "."))
 	}
@@ -1702,7 +1796,7 @@ func paletteMatchTermOnEntry(e *paletteEntry, t paletteQueryTerm) (int, int, boo
 		}
 		return 0, 0, false
 	}
-	// Single-cycle Bloom bitmask reject across title + keywords + subtitle (literal + pinyin).
+	// Single-cycle Bloom bitmask reject across title + keywords + subtitle + steps + body (literal + pinyin).
 	if t.Mask != 0 && (e.pyMask&t.Mask) != t.Mask {
 		return 0, 0, false
 	}
@@ -1739,6 +1833,22 @@ func paletteMatchTermOnEntry(e *paletteEntry, t paletteQueryTerm) (int, int, boo
 	if sc, ok := FuzzyMatchTermPrepared(e.ftSub, t); ok {
 		if !matched || sc > best {
 			best, matched = sc, true
+		}
+	}
+	for _, st := range e.ftSteps {
+		if sc, ok := FuzzyMatchTermPrepared(st, t); ok && sc >= FuzzyTierPinyinInitials {
+			sc += 200
+			if !matched || sc > best {
+				best, matched = sc, true
+			}
+		}
+	}
+	for _, bt := range e.ftBody {
+		if sc, ok := FuzzyMatchTermPrepared(bt, t); ok && sc >= FuzzyTierPinyinInitials {
+			sc -= 2000
+			if !matched || sc > best {
+				best, matched = sc, true
+			}
 		}
 	}
 	return best, bestPos, matched
@@ -1839,6 +1949,7 @@ type paletteBaseCache struct {
 	key         paletteBaseCacheKey
 	tpls        []paletteEntry
 	exps        []paletteEntry
+	assets      []paletteEntry
 	cages       []paletteEntry
 	pantry      []paletteEntry
 	actions     []paletteEntry
@@ -1858,10 +1969,266 @@ type paletteShellCacheSlot struct {
 	cache paletteBaseCache
 }
 
+type paletteExcerptCacheEntry struct {
+	modUnix int64
+	size    int64
+	steps   []string
+	body    []string
+}
+
 var (
-	paletteCacheMu    sync.Mutex
-	paletteCacheSlots []paletteShellCacheSlot
+	paletteCacheMu     sync.Mutex
+	paletteCacheSlots  []paletteShellCacheSlot
+	paletteExcerptMu   sync.Mutex
+	paletteExcerptMap  = map[string]paletteExcerptCacheEntry{}
 )
+
+// formatAnimalSpeciesLabel translates internal animal species enums (e.g. "mouse_nude",
+// "mouse_c57", "rat_sd") into clean Chinese scientific labels so raw internal identifiers
+// never appear in Quick Switcher or UI surfaces.
+func formatAnimalSpeciesLabel(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	low := strings.ToLower(trimmed)
+	if sp, ok := labsticker.LookupAnimal(labsticker.AnimalSpeciesID(low)); ok && strings.TrimSpace(sp.Title) != "" {
+		return sp.Title
+	}
+	switch low {
+	case "mouse_nude", "nude_mouse", "balbc_nu", "balb_c_nu":
+		return "免疫缺陷裸鼠"
+	case "mouse_c57", "c57", "c57bl6", "c57bl_6", "c57bl6j", "mouse_black":
+		return "C57BL/6 小鼠"
+	case "mouse_balbc", "balbc", "balb_c":
+		return "BALB/c 小鼠"
+	case "mouse_icr", "icr":
+		return "ICR 小鼠"
+	case "mouse_km", "km":
+		return "KM 小鼠"
+	case "mouse_nod_scid", "nod_scid", "ncg", "nsg":
+		return "免疫缺陷小鼠"
+	case "mouse", "mice", "mouse_white":
+		return "实验小鼠"
+	case "rat_sd", "sd_rat":
+		return "SD 大鼠"
+	case "rat_wistar", "wistar_rat":
+		return "Wistar 大鼠"
+	case "rat_shr":
+		return "SHR 大鼠"
+	case "rat", "rats":
+		return "实验大鼠"
+	case "rabbit", "new_zealand_rabbit":
+		return "实验兔"
+	case "beagle", "dog":
+		return "实验犬（比格犬）"
+	case "guinea_pig", "guineapig":
+		return "豚鼠"
+	case "zebrafish", "danio_rerio":
+		return "斑马鱼"
+	case "hamster", "syrian_hamster":
+		return "仓鼠"
+	case "pig", "minipig", "mini_pig":
+		return "小型猪"
+	case "monkey", "macaque", "cynomolgus":
+		return "实验猴"
+	}
+	for _, r := range trimmed {
+		if r > 0x7f {
+			return trimmed
+		}
+	}
+	if strings.Contains(low, "_") {
+		switch {
+		case strings.HasPrefix(low, "mouse_"):
+			return "实验小鼠"
+		case strings.HasPrefix(low, "rat_"):
+			return "实验大鼠"
+		case strings.HasPrefix(low, "rabbit_"):
+			return "实验兔"
+		}
+	}
+	return trimmed
+}
+
+func extractStepTagTitle(line string) string {
+	idx := strings.Index(line, "<step")
+	if idx < 0 {
+		return ""
+	}
+	rest := line[idx:]
+	tIdx := strings.Index(rest, "title=")
+	if tIdx < 0 {
+		return ""
+	}
+	after := rest[tIdx+len("title="):]
+	if len(after) < 2 {
+		return ""
+	}
+	quote := after[0]
+	if quote != '"' && quote != '\'' {
+		return ""
+	}
+	end := strings.IndexByte(after[1:], quote)
+	if end <= 0 {
+		return ""
+	}
+	return strings.TrimSpace(after[1 : 1+end])
+}
+
+func stripMarkdownAndTagsLine(line string) string {
+	var b strings.Builder
+	b.Grow(len(line))
+	inTag := false
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if ch == '<' {
+			inTag = true
+			b.WriteByte(' ')
+			continue
+		}
+		if ch == '>' {
+			inTag = false
+			b.WriteByte(' ')
+			continue
+		}
+		if inTag {
+			continue
+		}
+		switch ch {
+		case '#', '*', '`', '|', '[', ']', '~':
+			b.WriteByte(' ')
+		default:
+			b.WriteByte(ch)
+		}
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+func cachedPaletteDocChunks(absPath string, modTime time.Time, size int64) ([]string, []string) {
+	if strings.TrimSpace(absPath) == "" {
+		return nil, nil
+	}
+	modUnix := modTime.UnixNano()
+	if modUnix == 0 && size == 0 {
+		if info, err := os.Stat(absPath); err == nil && !info.IsDir() {
+			modUnix = info.ModTime().UnixNano()
+			size = info.Size()
+		} else {
+			return nil, nil
+		}
+	}
+	paletteExcerptMu.Lock()
+	if ent, ok := paletteExcerptMap[absPath]; ok && ent.modUnix == modUnix && ent.size == size {
+		paletteExcerptMu.Unlock()
+		return ent.steps, ent.body
+	}
+	paletteExcerptMu.Unlock()
+
+	f, err := os.Open(absPath)
+	if err != nil {
+		return nil, nil
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(f, 16*1024))
+	_ = f.Close()
+	if readErr != nil || len(raw) == 0 {
+		return nil, nil
+	}
+
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	startLine := 0
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
+		for i := 1; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) == "---" {
+				startLine = i + 1
+				break
+			}
+		}
+	}
+
+	var steps []string
+	var body []string
+	seenStep := map[string]bool{}
+	var curBody strings.Builder
+	curRunes := 0
+	flushBody := func() {
+		if curBody.Len() == 0 || len(body) >= 16 {
+			curBody.Reset()
+			curRunes = 0
+			return
+		}
+		chunk := strings.TrimSpace(curBody.String())
+		if chunk != "" {
+			body = append(body, chunk)
+		}
+		curBody.Reset()
+		curRunes = 0
+	}
+
+	inFence := false
+	for _, rawLine := range lines[startLine:] {
+		trimmed := strings.TrimSpace(rawLine)
+		if strings.HasPrefix(trimmed, "```") {
+			inFence = !inFence
+			continue
+		}
+		if inFence || trimmed == "" {
+			continue
+		}
+		if stTitle := extractStepTagTitle(trimmed); stTitle != "" && !seenStep[stTitle] && len(steps) < 24 {
+			seenStep[stTitle] = true
+			steps = append(steps, stTitle)
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			h := strings.TrimSpace(strings.TrimLeft(trimmed, "#"))
+			h = stripMarkdownAndTagsLine(h)
+			if h != "" && !seenStep[h] && len(steps) < 24 {
+				seenStep[h] = true
+				steps = append(steps, h)
+			}
+			continue
+		}
+		cleaned := stripMarkdownAndTagsLine(trimmed)
+		if cleaned == "" {
+			continue
+		}
+		rc := len([]rune(cleaned))
+		if curRunes > 0 && curRunes+1+rc > 96 {
+			flushBody()
+		}
+		if len(body) >= 16 {
+			continue
+		}
+		if curRunes > 0 {
+			curBody.WriteByte(' ')
+			curRunes++
+		}
+		if rc > 96 {
+			runes := []rune(cleaned)
+			curBody.WriteString(string(runes[:96]))
+			curRunes += 96
+			flushBody()
+		} else {
+			curBody.WriteString(cleaned)
+			curRunes += rc
+		}
+	}
+	flushBody()
+
+	paletteExcerptMu.Lock()
+	if len(paletteExcerptMap) >= 256 {
+		paletteExcerptMap = map[string]paletteExcerptCacheEntry{}
+	}
+	paletteExcerptMap[absPath] = paletteExcerptCacheEntry{
+		modUnix: modUnix,
+		size:    size,
+		steps:   steps,
+		body:    body,
+	}
+	paletteExcerptMu.Unlock()
+	return steps, body
+}
 
 func (s *Shell) paletteCacheKey() paletteBaseCacheKey {
 	expCount := len(s.Experiments)
@@ -1980,6 +2347,12 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 			includeExport := s.PaletteMode == "export"
 			includeTheme := s.PaletteMode == "theme"
 			if includeExps {
+				vfByRel := make(map[string]vault.FileEntry, len(s.VaultFiles))
+				for _, vf := range s.VaultFiles {
+					if norm := normalizeTabRelPath(vf.RelPath); norm != "" {
+						vfByRel[norm] = vf
+					}
+				}
 				// 1. Experiments (disambiguate duplicate titles in the same folder with filename)
 				resolved := s.resolvedExperiments()
 				dupCount := make(map[string]int, len(resolved))
@@ -2007,19 +2380,129 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 					if dupCount[dupKey] > 1 && fileName != "" {
 						sub += " · " + fileName
 					}
-					kw := strings.TrimSpace(strings.Join([]string{fileName, exp.FilePath, exp.Folder}, " "))
+					kwParts := []string{fileName, exp.FilePath, exp.Folder}
+					var stepTexts []string
+					seenStep := map[string]bool{}
+					addStep := func(v string) {
+						v = strings.TrimSpace(v)
+						if v != "" && !seenStep[v] {
+							seenStep[v] = true
+							stepTexts = append(stepTexts, v)
+						}
+					}
+					addStep(exp.StepTitle)
+					for _, ds := range exp.DaySteps {
+						addStep(ds.Title)
+					}
+					var bodyTexts []string
+					normRel := normalizeTabRelPath(exp.FilePath)
+					var absPath string
+					var modTime time.Time
+					var fileSize int64
+					if vf, ok := vfByRel[normRel]; ok {
+						if len(vf.Tags) > 0 {
+							kwParts = append(kwParts, vf.Tags...)
+						}
+						absPath = vf.AbsPath
+						modTime = vf.ModTime
+						fileSize = vf.Size
+					} else if normRel != "" && strings.TrimSpace(s.VaultPathInput) != "" {
+						absPath = filepath.Join(strings.TrimSpace(s.VaultPathInput), filepath.FromSlash(normRel))
+					}
+					if absPath != "" {
+						diskSteps, diskBody := cachedPaletteDocChunks(absPath, modTime, fileSize)
+						for _, ds := range diskSteps {
+							addStep(ds)
+						}
+						bodyTexts = diskBody
+					}
+					kw := strings.TrimSpace(strings.Join(kwParts, " "))
 					exps = append(exps, paletteEntry{
-						kind:     paletteExperiment,
-						key:      "exp-" + exp.ID,
-						title:    exp.Title,
-						subtitle: sub,
-						keywords: kw,
-						icon:     s.noteIconForExperiment(exp),
-						exp:      &exp,
+						kind:      paletteExperiment,
+						key:       "exp-" + exp.ID,
+						title:     exp.Title,
+						subtitle:  sub,
+						keywords:  kw,
+						icon:      s.noteIconForExperiment(exp),
+						exp:       &exp,
+						stepTexts: stepTexts,
+						bodyTexts: bodyTexts,
 					})
 				}
 				preparePaletteEntries(exps)
 				base.exps = exps
+
+				// 1b. Project data/ & media assets (.csv, .tsv, .png, .jpg, .pdf, etc.)
+				var assets []paletteEntry
+				seenAsset := map[string]bool{}
+				addAsset := func(relPath, absPath, name, folder, fileKind string) {
+					norm := normalizeTabRelPath(relPath)
+					if norm == "" || seenAsset[norm] {
+						return
+					}
+					seenAsset[norm] = true
+					baseName := strings.TrimSpace(name)
+					if baseName == "" {
+						baseName = filepath.Base(norm)
+					}
+					dir := strings.TrimSpace(folder)
+					if dir == "" {
+						d := filepath.Dir(norm)
+						if d != "." && d != "/" {
+							dir = filepath.ToSlash(d)
+						}
+					}
+					kind := strings.TrimSpace(fileKind)
+					if kind == "" {
+						kind = vault.ClassifyFileKind(norm)
+					}
+					ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(norm), "."))
+					spacedName := strings.ReplaceAll(strings.ReplaceAll(baseName, "_", " "), "-", " ")
+					sub := dir
+					if sub == "" {
+						sub = norm
+					}
+					kw := strings.TrimSpace(strings.Join([]string{baseName, spacedName, norm, dir, ext}, " "))
+					assets = append(assets, paletteEntry{
+						kind:         paletteAsset,
+						key:          "asset-" + norm,
+						title:        baseName,
+						subtitle:     sub,
+						keywords:     kw,
+						icon:         s.iconForFilePath(norm),
+						assetPath:    norm,
+						assetAbsPath: absPath,
+						assetKind:    kind,
+					})
+				}
+				for _, vf := range s.VaultFiles {
+					if vf.IsAsset || !vault.IsNoteFileName(vf.RelPath) {
+						addAsset(vf.RelPath, vf.AbsPath, vf.Name, vf.Folder, vf.FileKind)
+					}
+				}
+				if s.VaultTree != nil {
+					var walkAssets func(n *vault.TreeNode)
+					walkAssets = func(n *vault.TreeNode) {
+						if n == nil {
+							return
+						}
+						if !n.IsDir && n.RelPath != "" && ((n.Entry != nil && n.Entry.IsAsset) || !vault.IsNoteFileName(n.RelPath)) {
+							folder := ""
+							kind := ""
+							if n.Entry != nil {
+								folder = n.Entry.Folder
+								kind = n.Entry.FileKind
+							}
+							addAsset(n.RelPath, n.AbsPath, n.Name, folder, kind)
+						}
+						for _, ch := range n.Children {
+							walkAssets(ch)
+						}
+					}
+					walkAssets(s.VaultTree)
+				}
+				preparePaletteEntries(assets)
+				base.assets = assets
 			}
 			if includeCages {
 				// 2b. Vivarium cages (index Code, Strain, Species, Project/IACUC, Location)
@@ -2036,12 +2519,17 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 					if title == "" {
 						title = cg.ID
 					}
+					spLabel := formatAnimalSpeciesLabel(cg.Species)
 					var subParts []string
-					if sp := strings.TrimSpace(cg.Species); sp != "" {
-						subParts = append(subParts, sp)
+					if spLabel != "" {
+						subParts = append(subParts, spLabel)
 					}
 					if cg.Count > 0 {
-						subParts = append(subParts, fmt.Sprintf("%d 只", cg.Count))
+						unit := "只"
+						if strings.EqualFold(strings.TrimSpace(cg.Species), string(labsticker.AnimalZebrafish)) {
+							unit = "尾"
+						}
+						subParts = append(subParts, fmt.Sprintf("%d %s", cg.Count, unit))
 					}
 					if loc := strings.TrimSpace(cg.Location); loc != "" {
 						subParts = append(subParts, loc)
@@ -2049,7 +2537,7 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 					if proj := strings.TrimSpace(cg.Project); proj != "" {
 						subParts = append(subParts, proj)
 					}
-					kw := strings.TrimSpace(strings.Join([]string{cg.ID, cg.Code, cg.Strain, cg.Species, cg.Project, cg.Location}, " "))
+					kw := strings.TrimSpace(strings.Join([]string{cg.ID, cg.Code, cg.Strain, spLabel, cg.Species, cg.Project, cg.Location}, " "))
 					cages = append(cages, paletteEntry{
 						kind:     paletteCage,
 						key:      "cage-" + cg.ID,
@@ -2131,6 +2619,7 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 		}
 	case "files":
 		out = append(out, filterAndRankPaletteEntries(base.exps, terms)...)
+		out = append(out, filterAndRankPaletteEntries(base.assets, terms)...)
 	case "pantry":
 		pantryHits := filterAndRankPaletteEntries(base.pantry, terms)
 		out = append(out, pantryHits...)
@@ -2147,6 +2636,7 @@ func (s *Shell) buildPaletteEntriesAndRows() ([]paletteEntry, []paletteListRow) 
 		out = append(out, filterAndRankPaletteEntries(base.cages, terms)...)
 	default: // "" (Ctrl+O 全部：严禁混入动作命令)
 		out = append(out, filterAndRankPaletteEntries(base.exps, terms)...)
+		out = append(out, filterAndRankPaletteEntries(base.assets, terms)...)
 		out = append(out, filterAndRankPaletteEntries(base.cages, terms)...)
 		pantryHits := filterAndRankPaletteEntries(base.pantry, terms)
 		out = append(out, pantryHits...)
@@ -2213,23 +2703,36 @@ func effectivePaletteCommandGroup(cmd PaletteCommand) string {
 func (s *Shell) applyQuickTheme(source, preset string) {
 	if source != "" {
 		s.ThemeSource = source
-		if s.window != nil || s.desktopWin != nil || s.mobileWin != nil {
-			switch source {
-			case "light":
-				mygo.Theme.SetSource(mygo.ThemeLight)
-			case "dark":
-				mygo.Theme.SetSource(mygo.ThemeDark)
-			default:
-				mygo.Theme.SetSource(mygo.ThemeSystem)
-			}
+		switch source {
+		case "light":
+			s.setNativeThemeSourceSafe(mygo.ThemeLight)
+		case "dark":
+			s.setNativeThemeSourceSafe(mygo.ThemeDark)
+		default:
+			s.setNativeThemeSourceSafe(mygo.ThemeSystem)
 		}
 	}
 	if preset != "" {
+		if preset != theme.PresetDarkroom {
+			s.rememberLightPreset(preset)
+		}
 		s.ThemePreset = preset
+	}
+	if s.ThemeSource == "light" && s.ThemePreset == theme.PresetDarkroom {
+		s.ThemePreset = s.fallbackLightPreset()
 	}
 	s.cachedTheme = nil
 	s.cachedThemeKey = ""
 	if c := currentUIContext(); c != nil {
+		if (s.ThemeSource == "" || s.ThemeSource == "system") && s.ThemePreset == theme.PresetDarkroom {
+			c.SetThemes(
+				theme.PaletteFor(s.fallbackLightPreset(), false, s.LiquidGlass),
+				theme.PaletteFor(theme.PresetDarkroom, true, s.LiquidGlass),
+			)
+			if !peekTheme(c).Dark {
+				s.ThemePreset = s.fallbackLightPreset()
+			}
+		}
 		if (s.ThemeSource == "" || s.ThemeSource == "system") && s.ThemePreset != theme.PresetDarkroom {
 			theme.SetActiveLook(s.ThemePreset, s.LiquidGlass)
 			tokens.ApplyThemes(c)
@@ -2243,7 +2746,7 @@ func (s *Shell) applyQuickTheme(source, preset string) {
 			case "dark":
 				wantDark = true
 			}
-			if s.ThemePreset == theme.PresetDarkroom {
+			if s.ThemePreset == theme.PresetDarkroom && s.ThemeSource != "light" {
 				wantDark = true
 			}
 			c.SetTheme(theme.PaletteFor(s.ThemePreset, wantDark, s.LiquidGlass))

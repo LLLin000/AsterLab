@@ -376,9 +376,74 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 	maxTotal := 18
 
 	var out []nousui.ReferenceCandidate
+	seenURIs := make(map[string]bool)
 	appendCapped := func(items []nousui.ReferenceCandidate, capN int) {
-		for i := 0; i < len(items) && i < capN && len(out) < maxTotal; i++ {
+		added := 0
+		for i := 0; i < len(items) && added < capN && len(out) < maxTotal; i++ {
+			uriKey := strings.ToLower(strings.TrimSpace(items[i].URI))
+			if uriKey != "" {
+				if seenURIs[uriKey] {
+					continue
+				}
+				seenURIs[uriKey] = true
+			}
 			out = append(out, items[i])
+			added++
+		}
+	}
+
+	normVaultRel := func(raw string) string {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			return ""
+		}
+		p = filepath.ToSlash(filepath.Clean(p))
+		p = strings.TrimPrefix(p, "./")
+		p = strings.TrimLeft(p, "/")
+		return strings.ToLower(p)
+	}
+	isImageRelPath := func(rel string) bool {
+		switch strings.ToLower(filepath.Ext(strings.TrimSpace(rel))) {
+		case ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp", ".gif":
+			return true
+		}
+		return false
+	}
+
+	galleryRelSet := make(map[string]bool)
+	galleryBaseSet := make(map[string]bool)
+	vaultRoot := strings.TrimSpace(s.VaultPathInput)
+	recordGalleryPath := func(raw string) {
+		n := normVaultRel(raw)
+		if n == "" || n == "." {
+			return
+		}
+		galleryRelSet[n] = true
+		if base := strings.ToLower(strings.TrimSpace(filepath.Base(n))); base != "" && base != "." {
+			galleryBaseSet[base] = true
+			if stem := strings.ToLower(strings.TrimSpace(fileStem(base))); stem != "" {
+				galleryBaseSet[stem] = true
+			}
+		}
+	}
+	for _, it := range galleryItems {
+		if id := strings.ToLower(strings.TrimSpace(it.LabPhotoID)); id != "" {
+			galleryBaseSet[id] = true
+		}
+		recordGalleryPath(it.RelPath)
+		recordGalleryPath(it.PreviewRel)
+		recordGalleryPath(it.RawRel)
+		if vaultRoot != "" {
+			if it.PreviewAbs != "" {
+				if rel, err := filepath.Rel(vaultRoot, it.PreviewAbs); err == nil && !strings.HasPrefix(rel, "..") {
+					recordGalleryPath(rel)
+				}
+			}
+			if it.RawAbs != "" {
+				if rel, err := filepath.Rel(vaultRoot, it.RawAbs); err == nil && !strings.HasPrefix(rel, "..") {
+					recordGalleryPath(rel)
+				}
+			}
 		}
 	}
 
@@ -397,6 +462,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 	// 1. vault / file -> vault://<relpath> (notes + data/ CSV/PNG/PDF assets)
 	if include("vault", "file") {
 		var vaultCands []nousui.ReferenceCandidate
+		seenVaultRel := make(map[string]bool)
 		for _, f := range s.VaultFiles {
 			if f.IsTemplate {
 				continue
@@ -404,6 +470,20 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 			rel := strings.TrimLeft(filepath.ToSlash(strings.TrimSpace(f.RelPath)), "/")
 			if rel == "" {
 				continue
+			}
+			relKey := normVaultRel(rel)
+			if seenVaultRel[relKey] {
+				continue
+			}
+			seenVaultRel[relKey] = true
+			// In unscoped global `@`, deduplicate image assets that are already
+			// surfaced under `实验图库` (gallery) so the same figure never appears twice.
+			if sc == "" && len(galleryItems) > 0 && isImageRelPath(rel) {
+				baseKey := strings.ToLower(strings.TrimSpace(filepath.Base(rel)))
+				stemKey := strings.ToLower(strings.TrimSpace(fileStem(rel)))
+				if galleryRelSet[relKey] || galleryBaseSet[baseKey] || galleryBaseSet[stemKey] {
+					continue
+				}
 			}
 			fallbackName := fileStem(rel)
 			if f.IsAsset {
@@ -588,7 +668,11 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 			if id == "" {
 				continue
 			}
-			label := firstNonEmptyStr(it.Meta.Experiment.SampleKey, it.Meta.Experiment.SlotLabel, it.Meta.Experiment.Channel, id)
+			relBase := ""
+			if strings.TrimSpace(it.RelPath) != "" {
+				relBase = filepath.Base(it.RelPath)
+			}
+			label := firstNonEmptyStr(it.Meta.Experiment.SampleKey, it.Meta.Experiment.SlotLabel, it.Meta.Experiment.Channel, relBase, id)
 			bucketZH := "暗房"
 			if it.EffectiveBucket() == scicamera.BucketBooth {
 				bucketZH = "拍摄台"
@@ -599,7 +683,7 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 			}
 			sub := strings.Join(nonEmptyStrs(bucketZH, it.Meta.Experiment.Channel, capturedDate, id), " · ")
 			uri := "gallery://photo/" + id
-			if !nousRefMatches(qTrim, label, sub, id, it.ExperimentPath, it.Meta.Experiment.ExperimentID, uri) {
+			if !nousRefMatches(qTrim, label, sub, id, it.RelPath, it.PreviewRel, it.RawRel, it.ExperimentPath, it.Meta.Experiment.ExperimentID, uri) {
 				continue
 			}
 			galCands = append(galCands, nousui.ReferenceCandidate{
@@ -892,6 +976,9 @@ func (s *Shell) renderWorkspaceChatTab(tok theme.Tokens, tab WorkspaceTab) {
 				dockBtn := components.IconButton(lucide.PanelRight(), "停靠到右侧栏", components.ButtonGhost).OnClick(func() {
 					if mgr != nil {
 						mgr.OpenOrActivateSession(sid)
+					}
+					if store != nil {
+						store.RequestScrollToBottom()
 					}
 					if pane := findPaneWithTab(s.RootPane, tab.ID); pane != nil {
 						s.CloseTabInPane(pane.ID, tab.ID)

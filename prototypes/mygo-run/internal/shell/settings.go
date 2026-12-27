@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/LLLin000/AsterUI/components"
@@ -1239,20 +1240,36 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 
 	applyThemeChoice := func(choice string) {
 		s.ThemeSource = choice
-		s.SyncThemeLook()
+		s.cachedTheme = nil
+		s.cachedThemeKey = ""
 		switch choice {
 		case "light":
+			if s.ThemePreset == theme.PresetDarkroom {
+				s.ThemePreset = s.fallbackLightPreset()
+			}
+			s.SyncThemeLook()
 			setNativeThemeSource(mygo.ThemeLight)
 			if c != nil {
 				c.SetTheme(theme.PaletteFor(s.ThemePreset, false, s.LiquidGlass))
 			}
 		case "dark":
+			s.SyncThemeLook()
 			setNativeThemeSource(mygo.ThemeDark)
 			if c != nil {
 				c.SetTheme(theme.PaletteFor(s.ThemePreset, true, s.LiquidGlass))
 			}
 		default:
 			setNativeThemeSource(mygo.ThemeSystem)
+			if c != nil && s.ThemePreset == theme.PresetDarkroom {
+				c.SetThemes(
+					theme.PaletteFor(s.fallbackLightPreset(), false, s.LiquidGlass),
+					theme.PaletteFor(theme.PresetDarkroom, true, s.LiquidGlass),
+				)
+				if !peekTheme(c).Dark {
+					s.ThemePreset = s.fallbackLightPreset()
+				}
+			}
+			s.SyncThemeLook()
 			if c != nil {
 				tokens.ApplyThemes(c)
 			}
@@ -1294,13 +1311,6 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 													}
 													s.Invalidate()
 												}
-											})
-										}
-										if s.OnSwitchVaultPath != nil {
-											components.Button("切换", components.ButtonSecondary).OnClick(func() {
-												s.OnSwitchVaultPath(strings.TrimSpace(s.VaultPathInput))
-												s.VaultSettingsOpen = false
-												s.Invalidate()
 											})
 										}
 										components.Button("切换 / 新建实验库", components.ButtonOutline).OnClick(func() {
@@ -1534,7 +1544,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 									ui.Row().Key("trash-it-"+it.TrashName).Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(float32(tok.Spacing8), 0), style.Gap(float32(tok.Spacing8))).Children(func() {
 										ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 											ui.Text(it.OrigRel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
-											ui.Text(it.DeletedAt.Format("2006-01-02 15:04")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+											ui.Text(it.DeletedAt.Local().Format("2006-01-02 15:04")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 										})
 										components.Button("还原", components.ButtonSecondary).OnClick(func() {
 											if s.OnVaultRestoreTrash != nil {
@@ -1795,11 +1805,14 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 								{theme.PresetDarkroom, "纯黑", "纯黑背景", "纯黑背景"},
 							}
 							renderPresetTile := func(pr presetSpec) {
-								active := s.ThemePreset == pr.Value
+								disabled := pr.Value == theme.PresetDarkroom && !tok.Dark
+								active := !disabled && s.ThemePreset == pr.Value
 								pt := theme.TokensFor(pr.Value, tok.Dark, tok.LiquidGlass)
 								desc := pr.LightDesc
 								if tok.Dark {
 									desc = pr.DarkDesc
+								} else if disabled {
+									desc = "纯黑背景（深色可用）"
 								}
 								bg := tok.Surface
 								borderCol := tok.BorderSubtle
@@ -1808,26 +1821,39 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 									bg = tok.SelectedRow
 									borderCol = tok.Accent
 								}
+								tileAttrs := []style.Attr{
+									style.Width(style.Fill),
+									style.MinWidth(0),
+									style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+									style.Radius(float32(tok.ControlRadius)),
+									style.Background(bg),
+									style.BorderWidth(borderW),
+									style.BorderColor(borderCol),
+									style.Justify(style.Start),
+									style.Align(style.Center),
+									style.When(!active && !disabled, style.Hover(style.Background(tok.GhostHover))),
+									ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+								}
+								if disabled {
+									tileAttrs = append(tileAttrs, style.Opacity(0.45))
+								}
 								tile := ui.ButtonBase().Key("set-preset-"+pr.Value).
 									Role(ui.RoleRadio).
 									Label(pr.Label).
 									Checked(active).
-									Style(
-										style.Width(style.Fill),
-										style.MinWidth(0),
-										style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-										style.Radius(float32(tok.ControlRadius)),
-										style.Background(bg),
-										style.BorderWidth(borderW),
-										style.BorderColor(borderCol),
-										style.Justify(style.Start),
-										style.Align(style.Center),
-										style.When(!active, style.Hover(style.Background(tok.GhostHover))),
-										ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
-									).
+									Disabled(disabled).
+									Style(tileAttrs...).
 									OnClick(func() {
+										if disabled {
+											return
+										}
 										if s.ThemePreset != pr.Value {
+											if pr.Value != theme.PresetDarkroom {
+												s.rememberLightPreset(pr.Value)
+											}
 											s.ThemePreset = pr.Value
+											s.cachedTheme = nil
+											s.cachedThemeKey = ""
 											s.SyncThemeLook()
 											if c != nil {
 												switch {
@@ -1846,6 +1872,9 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 											s.Invalidate()
 										}
 									})
+								if disabled {
+									components.Tooltip(tile, "切换到深色模式后可使用纯黑配色")
+								}
 								theme.ApplyTactilePress(tile)
 								kit.ApplyFocusRing(tile, tok)
 								tile.Children(func() {
@@ -2962,11 +2991,11 @@ func (s *Shell) buildLANSyncSettingsGroup(tok theme.Tokens, isMobile bool) setti
 							}
 							name := firstNonEmptyStr(peer.DeviceName, peer.DeviceID)
 							var metaParts []string
-							if strings.TrimSpace(peer.PairedAt) != "" {
-								metaParts = append(metaParts, "配对 "+peer.PairedAt)
+							if v := formatLocalSettingsTimestamp(peer.PairedAt); v != "" {
+								metaParts = append(metaParts, "配对 "+v)
 							}
-							if strings.TrimSpace(peer.LastSyncAt) != "" {
-								metaParts = append(metaParts, "同步 "+peer.LastSyncAt)
+							if v := formatLocalSettingsTimestamp(peer.LastSyncAt); v != "" {
+								metaParts = append(metaParts, "同步 "+v)
 							}
 							ui.Row().Key("sync-lan-peer-"+peer.DeviceID).Style(
 								style.Width(style.Fill),
@@ -3805,3 +3834,17 @@ func (s *Shell) buildSyncSettingsCategory(tok theme.Tokens) settingsCategory {
 		Groups:  groups,
 	}
 }
+
+func formatLocalSettingsTimestamp(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if ts, err := time.Parse(layout, trimmed); err == nil {
+			return ts.Local().Format("2006-01-02 15:04")
+		}
+	}
+	return trimmed
+}
+

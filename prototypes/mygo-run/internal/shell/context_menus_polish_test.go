@@ -96,13 +96,13 @@ func TestContextMenusPolish_HomeAgendaAndPins(t *testing.T) {
 	}, 1280, 860, ui.TesterOptions{})
 	tt.Frame()
 
-	// 1. 今日安排 row context menu: 打开笔记 / 进入执行 / 顺延到明天
+	// 1. 今日安排 row context menu: 打开笔记 / 进入执行 / 整篇实验顺延到明天
 	// Note: "加样孵育" is rendered exclusively inside the 今日安排 row (the resume card joins it with "· 今日 · 待定时").
 	if err := tt.RightClick("加样孵育"); err != nil {
 		t.Fatalf("RightClick today agenda row: %v", err)
 	}
 	tt.Frame()
-	for _, want := range []string{"打开笔记", "进入执行", "顺延到明天"} {
+	for _, want := range []string{"打开笔记", "进入执行", "整篇实验顺延到明天"} {
 		if !menuContains(tt, want) {
 			t.Fatalf("expected agenda menu item %q, menu=%v texts=%v", want, tt.Menu(), tt.Texts())
 		}
@@ -116,12 +116,12 @@ func TestContextMenusPolish_HomeAgendaAndPins(t *testing.T) {
 		t.Fatalf("RightClick today agenda row (2nd): %v", err)
 	}
 	tt.Frame()
-	clickMenuItem(t, tt, "顺延到明天")
+	clickMenuItem(t, tt, "整篇实验顺延到明天")
 	if reschedRel != "ExoGel/elisa_run.md" || reschedDate != "2026-12-28" || reschedTime != "" {
 		t.Fatalf("expected reschedule to 2026-12-28, got (%q, %q, %q)", reschedRel, reschedDate, reschedTime)
 	}
-	if !tt.HasText("已顺延至明天") {
-		t.Fatalf("expected toast 已顺延至明天, texts=%v", tt.Texts())
+	if !tt.HasText("整篇实验已顺延至明天") {
+		t.Fatalf("expected toast 整篇实验已顺延至明天, texts=%v", tt.Texts())
 	}
 
 	// 2. Folder home pin context menu: 在此课题新建笔记 / 在文件树中定位 / 取消固定主页

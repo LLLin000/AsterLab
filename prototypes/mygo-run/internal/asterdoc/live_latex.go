@@ -24,6 +24,7 @@ var (
 	reLatexSupOne   = regexp.MustCompile(`\^([0-9+\-n])`)
 	reLatexSubOne   = regexp.MustCompile(`_([0-9+\-a-zA-Z])`)
 	reLatexSpaces   = regexp.MustCompile(`[ \t]{2,}`)
+	reLatexOpCmd = regexp.MustCompile(`\\(limsup|liminf|arcsin|arccos|arctan|sinh|cosh|tanh|min|max|log|ln|exp|sin|cos|tan|cot|sec|csc|lim|sup|inf|arg|det|deg|gcd|Pr|bmod|pmod|mod)([^a-zA-Z]|$)`)
 )
 
 // looksLikeInlineLatex guards `$...$` against accidental currency spans like "$10 to $20".
@@ -60,6 +61,7 @@ func normalizeLatexCommands(expr string) string {
 			break
 		}
 	}
+	s = reLatexOpCmd.ReplaceAllString(s, "$1$2")
 	s = latexSymbolReplacer.Replace(s)
 	s = reLatexSpaces.ReplaceAllString(s, " ")
 	return strings.TrimSpace(s)
@@ -90,6 +92,8 @@ func formatLatexInlinePretty(expr string) string {
 		sub := reLatexSubOne.FindStringSubmatch(m)
 		return toUnicodeSubscriptFull(sub[1])
 	})
+	s = strings.ReplaceAll(s, `\{`, "{")
+	s = strings.ReplaceAll(s, `\}`, "}")
 	return strings.Join(strings.Fields(s), " ")
 }
 
@@ -105,6 +109,8 @@ var latexSymbolReplacer = strings.NewReplacer(
 	`\cdot`, "·",
 	`\div`, "÷",
 	`\approx`, "≈",
+	`\simeq`, "≃",
+	`\cong`, "≅",
 	`\sim`, "~",
 	`\pm`, "±",
 	`\mp`, "∓",
@@ -116,10 +122,17 @@ var latexSymbolReplacer = strings.NewReplacer(
 	`\ne`, "≠",
 	`\equiv`, "≡",
 	`\propto`, "∝",
+	`\ll`, "≪",
+	`\gg`, "≫",
 	`\leftrightarrow`, "↔",
 	`\rightarrow`, "→",
 	`\leftarrow`, "←",
 	`\Rightarrow`, "⇒",
+	`\implies`, "⇒",
+	`\iff`, "⇔",
+	`\mapsto`, "↦",
+	`\uparrow`, "↑",
+	`\downarrow`, "↓",
 	`\to`, "→",
 	`\infty`, "∞",
 	`\partial`, "∂",
@@ -130,17 +143,39 @@ var latexSymbolReplacer = strings.NewReplacer(
 	`\ldots`, "…",
 	`\cdots`, "⋯",
 	`\dots`, "…",
+	`\subseteq`, "⊆",
+	`\supseteq`, "⊇",
+	`\subset`, "⊂",
+	`\supset`, "⊃",
+	`\notin`, "∉",
+	`\in`, "∈",
+	`\forall`, "∀",
+	`\exists`, "∃",
+	`\emptyset`, "∅",
+	`\varnothing`, "∅",
+	`\cup`, "∪",
+	`\cap`, "∩",
+	`\langle`, "⟨",
+	`\rangle`, "⟩",
 	`\varepsilon`, "ε",
 	`\epsilon`, "ε",
+	`\vartheta`, "ϑ",
 	`\varphi`, "φ",
 	`\phi`, "φ",
+	`\varrho`, "ϱ",
+	`\varsigma`, "ς",
+	`\varpi`, "ϖ",
+	`\upsilon`, "υ",
+	`\Upsilon`, "Υ",
 	`\psi`, "ψ",
 	`\chi`, "χ",
 	`\tau`, "τ",
 	`\eta`, "η",
+	`\iota`, "ι",
 	`\kappa`, "κ",
 	`\nu`, "ν",
 	`\xi`, "ξ",
+	`\Xi`, "Ξ",
 	`\zeta`, "ζ",
 	`\alpha`, "α",
 	`\beta`, "β",
@@ -164,6 +199,8 @@ var latexSymbolReplacer = strings.NewReplacer(
 	`\Omega`, "Ω",
 	`\degree`, "°",
 	`\circ`, "°",
+	`\ell`, "ℓ",
+	`\hbar`, "ℏ",
 	`\%`, "%",
 	`\_`, "_",
 	`\qquad`, "  ",
@@ -361,61 +398,136 @@ func parseRichScriptRuns(expr string) []scriptRun {
 		i += sz
 	}
 	flushNormal()
+	for i := range runs {
+		runs[i].Text = strings.ReplaceAll(strings.ReplaceAll(runs[i].Text, `\{`, "{"), `\}`, "}")
+	}
 	return runs
 }
 
 // estimateProportionalTextWidth computes a realistic pixel advance for scientific inline text
-// (avoiding treating symbols like ≈, –, °, µ as full-width CJK ideographs).
+// (avoiding treating symbols like ≈, –, °, µ as full-width CJK ideographs and avoiding
+// overestimating Latin/numeric glyphs that caused trailing whitespace after inline math).
 func estimateProportionalTextWidth(s string, fontSize float32) float32 {
 	var w float32
 	for _, r := range s {
 		switch {
 		case r == ' ':
-			w += fontSize * 0.28
+			w += fontSize * 0.30
 		case r == '.' || r == ',' || r == ':' || r == ';' || r == '!' || r == '\'' || r == 'i' || r == 'l' || r == 'I' || r == '|' || r == '·':
-			w += fontSize * 0.36
-		case r == '(' || r == ')' || r == '[' || r == ']' || r == '/' || r == '-' || r == '°' || r == 't' || r == 'f' || r == 'r' || r == 'j':
-			w += fontSize * 0.45
-		case r == '–' || r == '−' || r == '+' || r == '=' || r == '~' || r == '≈' || r == '±' || r == '×' || r == '≤' || r == '≥' || r == '≠' || r == '÷':
+			w += fontSize * 0.34
+		case r == '(' || r == ')' || r == '[' || r == ']' || r == '{' || r == '}' || r == '/' || r == '-' || r == '°' || r == 't' || r == 'f' || r == 'r' || r == 'j':
+			w += fontSize * 0.42
+		case (r >= '⁰' && r <= '⁹') || r == '⁺' || r == '⁻' || r == 'ⁿ' || (r >= '₀' && r <= '₉') || r == 'ₐ' || r == 'ₑ' || r == 'ᵢ' || r == 'ₙ' || r == 'ₒ' || r == 'ᵣ' || r == 'ₜ' || r == 'ₓ':
+			w += fontSize * 0.50
+		case r == 'm' || r == 'w':
+			w += fontSize * 0.88
+		case r == 'M' || r == 'W':
+			w += fontSize * 0.96
+		case r == '–' || r == '−' || r == '+' || r == '=' || r == '~' || r == '≈' || r == '±' || r == '×' || r == '≤' || r == '≥' || r == '≠' || r == '÷' || r == '→' || r == '←' || r == '↔':
 			w += fontSize * 0.68
 		case (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z'):
-			w += fontSize * 0.66
+			w += fontSize * 0.62
 		case r >= 'A' && r <= 'Z':
-			w += fontSize * 0.78
+			w += fontSize * 0.74
 		case unicode.Is(unicode.Han, r) || (r >= 0x3000 && r <= 0x303F) || (r >= 0xFF00 && r <= 0xFFEF):
-			w += fontSize * 1.04
+			w += fontSize * 1.02
 		default:
 			// Greek letters, math symbols, Latin extended, etc.
-			w += fontSize * 0.68
+			w += fontSize * 0.66
 		}
 	}
 	return w
 }
 
-func measureInlineTextSpanWidth(text string, fontSize float32, _ bool) float32 {
+func measureInlineTextSpanWidth(text string, fontSize float32, italic bool) float32 {
 	if text == "" {
 		return 0
 	}
-	return estimateProportionalTextWidth(text, fontSize)
+	w := estimateProportionalTextWidth(text, fontSize)
+	if italic {
+		w *= 1.05
+	}
+	return w
+}
+
+func measureMathNodeWidth(node MathNode, baseSize float32) float32 {
+	if node == nil {
+		return 0
+	}
+	if baseSize < 11 {
+		baseSize = 11
+	}
+	switch x := node.(type) {
+	case MathNum:
+		return measureInlineTextSpanWidth(x.Raw, baseSize, false)
+	case MathIdent:
+		w := measureInlineTextSpanWidth(x.Display, baseSize, true)
+		if x.Sub != "" {
+			w += measureInlineTextSpanWidth(x.Sub, maxFloat32(10, baseSize*0.66), false) + 1
+		}
+		return w
+	case MathUnary:
+		return measureInlineTextSpanWidth("−", baseSize, false) + 1 + measureMathNodeWidth(x.Expr, baseSize)
+	case MathParen:
+		return measureInlineTextSpanWidth("()", baseSize*1.08, false) + 4 + measureMathNodeWidth(x.Inner, baseSize)
+	case MathBinOp:
+		return measureMathNodeWidth(x.Left, baseSize) + measureMathNodeWidth(x.Right, baseSize) + baseSize*0.62 + 8
+	case MathFrac:
+		subSz := maxFloat32(11, baseSize*0.86)
+		nw := measureMathNodeWidth(x.Num, subSz)
+		dw := measureMathNodeWidth(x.Den, subSz)
+		return maxFloat32(nw, dw) + 12
+	case MathSup:
+		return measureMathNodeWidth(x.Base, baseSize) + measureMathNodeWidth(x.Exp, maxFloat32(10, baseSize*0.66)) + 1
+	case MathSub:
+		return measureMathNodeWidth(x.Base, baseSize) + measureMathNodeWidth(x.Sub, maxFloat32(10, baseSize*0.66)) + 1
+	case MathSqrt:
+		return baseSize*0.65 + 4 + measureMathNodeWidth(x.Arg, baseSize*0.95)
+	case MathFunc:
+		w := measureInlineTextSpanWidth(x.Name, baseSize, false)
+		if x.Sub != nil {
+			w += measureMathNodeWidth(x.Sub, maxFloat32(10, baseSize*0.64)) + 1
+		}
+		return w + 2 + measureMathNodeWidth(x.Arg, baseSize)
+	default:
+		return 0
+	}
 }
 
 // measureInlineLatexWidth returns a snug pixel width for an inline `$...$` replacement slot
-// so rendered math never clips and never leaves a giant trailing blank gap before punctuation.
+// measured from the rendered Unicode string (never the raw LaTeX source length) so rendered
+// math never clips and never leaves a giant trailing blank gap before punctuation.
 func measureInlineLatexWidth(tok theme.Tokens, expr, pretty string, use2D bool, baseSize float32) float32 {
-	padX := float32(tok.Spacing8) + 6
+	var parsed MathNode
 	if use2D {
-		w := measureInlineTextSpanWidth(pretty, baseSize, true) + padX
-		if strings.Contains(expr, `\frac`) || strings.Contains(expr, `\dfrac`) {
-			w += float32(tok.Spacing8)
+		if n, err := ParseLatexMath(expr); err == nil {
+			parsed = n
 		}
-		if w < float32(tok.Spacing24) {
-			w = float32(tok.Spacing24)
+	}
+	return measureInlineLatexNodeWidth(tok, expr, pretty, parsed, use2D, baseSize)
+}
+
+func measureInlineLatexNodeWidth(tok theme.Tokens, expr, pretty string, parsedNode MathNode, use2D bool, baseSize float32) float32 {
+	padX := float32(tok.Spacing8) + 2
+	if use2D {
+		var w float32
+		if parsedNode != nil {
+			w = measureMathNodeWidth(parsedNode, baseSize) + padX
+		} else {
+			w = measureInlineTextSpanWidth(pretty, baseSize, true) + padX
+		}
+		if w < float32(tok.Spacing20) {
+			w = float32(tok.Spacing20)
 		}
 		return w
 	}
 	runs := parseRichScriptRuns(expr)
 	if len(runs) == 0 {
-		return float32(tok.Spacing24)
+		w := measureInlineTextSpanWidth(pretty, baseSize, true) + padX
+		if w < float32(tok.Spacing20) {
+			w = float32(tok.Spacing20)
+		}
+		return w
 	}
 	scriptSize := baseSize * 0.72
 	if scriptSize < 10 {
@@ -424,9 +536,9 @@ func measureInlineLatexWidth(tok theme.Tokens, expr, pretty string, use2D bool, 
 	var total float32
 	for _, r := range runs {
 		if r.Kind == scriptSup || r.Kind == scriptSub {
-			total += measureInlineTextSpanWidth(r.Text, scriptSize, false) + 2
+			total += measureInlineTextSpanWidth(r.Text, scriptSize, false) + 1
 		} else {
-			total += measureInlineTextSpanWidth(r.Text, baseSize, true) + 1
+			total += measureInlineTextSpanWidth(r.Text, baseSize, true)
 		}
 	}
 	w := total + padX

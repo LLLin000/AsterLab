@@ -3,6 +3,7 @@ package vault
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,7 @@ type LiveDocument struct {
 	LastSave    time.Time
 	DiskMtime   time.Time
 	Dirty       bool
+	evicted     bool
 
 	undoStack      []string
 	redoStack      []string
@@ -102,6 +104,35 @@ func firstBlockParseErr(blkErrs []asterdoc.BlockParseError) error {
 	return errors.New(blkErrs[0].Message)
 }
 
+func normalizeDocRelKey(rel string) string {
+	return strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rel)), "./")
+}
+
+func docKeyMatchesOrUnder(key, target string) bool {
+	nk := normalizeDocRelKey(key)
+	nt := normalizeDocRelKey(target)
+	if nk == "" || nt == "" {
+		return false
+	}
+	return nk == nt || strings.HasPrefix(nk, nt+"/")
+}
+
+func remapDocKeyPrefix(key, oldRel, newRel string) (string, bool) {
+	nk := normalizeDocRelKey(key)
+	no := normalizeDocRelKey(oldRel)
+	nn := normalizeDocRelKey(newRel)
+	if nk == "" || no == "" || nn == "" {
+		return key, false
+	}
+	if nk == no {
+		return nn, true
+	}
+	if strings.HasPrefix(nk, no+"/") {
+		return nn + nk[len(no):], true
+	}
+	return key, false
+}
+
 // RenameKey updates a cached LiveDocument's path key after rename or move.
 func (s *DocStore) RenameKey(oldRel, newRel string) {
 	if s == nil || s.Vault == nil || oldRel == newRel {
@@ -112,6 +143,10 @@ func (s *DocStore) RenameKey(oldRel, newRel string) {
 	if ld, ok := s.Docs[oldRel]; ok {
 		delete(s.Docs, oldRel)
 		ld.mu.Lock()
+		if ld.draftTimer != nil {
+			ld.draftTimer.Stop()
+			ld.draftTimer = nil
+		}
 		ld.RelPath = newRel
 		ld.AbsPath = s.Vault.AbsPath(newRel)
 		ld.mu.Unlock()
@@ -119,14 +154,127 @@ func (s *DocStore) RenameKey(oldRel, newRel string) {
 	}
 }
 
-// Evict removes a document from cache (e.g., on delete).
+// RenamePrefix atomically updates all cached LiveDocuments matching oldRel or any
+// descendant under oldRel+"/" to newRel, canceling any pending debounce timers
+// that could otherwise race against the old path. Returns all old keys migrated.
+func (s *DocStore) RenamePrefix(oldRel, newRel string) []string {
+	if s == nil || s.Vault == nil {
+		return nil
+	}
+	no := normalizeDocRelKey(oldRel)
+	nn := normalizeDocRelKey(newRel)
+	if no == "" || nn == "" || no == nn {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	type moveEntry struct {
+		oldKey string
+		newKey string
+		ld     *LiveDocument
+	}
+	var moves []moveEntry
+	for k, ld := range s.Docs {
+		if nk, ok := remapDocKeyPrefix(k, no, nn); ok {
+			moves = append(moves, moveEntry{oldKey: k, newKey: nk, ld: ld})
+		}
+	}
+	migrated := make([]string, 0, len(moves))
+	for _, mv := range moves {
+		delete(s.Docs, mv.oldKey)
+		if mv.ld != nil {
+			mv.ld.mu.Lock()
+			if mv.ld.draftTimer != nil {
+				mv.ld.draftTimer.Stop()
+				mv.ld.draftTimer = nil
+			}
+			mv.ld.RelPath = mv.newKey
+			mv.ld.AbsPath = s.Vault.AbsPath(mv.newKey)
+			mv.ld.mu.Unlock()
+			s.Docs[mv.newKey] = mv.ld
+		}
+		migrated = append(migrated, mv.oldKey)
+	}
+	return migrated
+}
+
+// FlushUnder cancels pending debounce timers and flushes every dirty LiveDocument
+// matching relPath or any child under relPath+"/". Call BEFORE disk rename/move.
+func (s *DocStore) FlushUnder(relPath string) {
+	if s == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	s.mu.Lock()
+	var targets []*LiveDocument
+	for k, ld := range s.Docs {
+		if ld != nil && docKeyMatchesOrUnder(k, relPath) {
+			targets = append(targets, ld)
+		}
+	}
+	s.mu.Unlock()
+	for _, ld := range targets {
+		_ = ld.Flush()
+	}
+}
+
+// CancelDraftTimersUnder stops any pending background debounce write timers for
+// relPath and all descendants without flushing or evicting yet.
+func (s *DocStore) CancelDraftTimersUnder(relPath string) {
+	if s == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	s.mu.Lock()
+	var targets []*LiveDocument
+	for k, ld := range s.Docs {
+		if ld != nil && docKeyMatchesOrUnder(k, relPath) {
+			targets = append(targets, ld)
+		}
+	}
+	s.mu.Unlock()
+	for _, ld := range targets {
+		ld.CancelDraftTimer()
+	}
+}
+
+// CancelAndEvictUnder atomically stops debounce timers, detaches, and evicts all
+// LiveDocuments matching relPath or any child under relPath+"/", preventing any
+// zombie timer from resurrecting a trashed file or folder.
+func (s *DocStore) CancelAndEvictUnder(relPath string) []string {
+	if s == nil || strings.TrimSpace(relPath) == "" {
+		return nil
+	}
+	s.mu.Lock()
+	var keys []string
+	var targets []*LiveDocument
+	for k, ld := range s.Docs {
+		if docKeyMatchesOrUnder(k, relPath) {
+			keys = append(keys, k)
+			if ld != nil {
+				targets = append(targets, ld)
+			}
+			delete(s.Docs, k)
+		}
+	}
+	s.mu.Unlock()
+	for _, ld := range targets {
+		ld.Detach()
+	}
+	return keys
+}
+
+// Evict removes a document from cache (e.g., on delete) and detaches it so no
+// pending debounce timer can ever write back to its former disk location.
 func (s *DocStore) Evict(relPath string) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
+	ld := s.Docs[relPath]
 	delete(s.Docs, relPath)
 	s.mu.Unlock()
+	if ld != nil {
+		ld.Detach()
+	}
 }
 
 // ReloadAllExternalChanged checks every cached LiveDocument against disk and
@@ -179,6 +327,9 @@ func (s *DocStore) ReloadAllExternalChangedRespectingDirty() []string {
 func (ld *LiveDocument) ApplyEdit(nextSource string) error {
 	ld.mu.Lock()
 	defer ld.mu.Unlock()
+	if ld.evicted {
+		return os.ErrNotExist
+	}
 	if nextSource == ld.Source {
 		return nil
 	}
@@ -222,6 +373,9 @@ func (ld *LiveDocument) ApplyEdit(nextSource string) error {
 func (ld *LiveDocument) ApplySourceDraft(nextSource string) {
 	ld.mu.Lock()
 	defer ld.mu.Unlock()
+	if ld.evicted {
+		return
+	}
 	if nextSource == ld.Source {
 		return
 	}
@@ -244,12 +398,15 @@ func (ld *LiveDocument) ApplySourceDraft(nextSource string) {
 }
 
 func (ld *LiveDocument) scheduleDraftFlushLocked() {
+	if ld.evicted {
+		return
+	}
 	if ld.draftTimer == nil {
 		ld.draftTimer = time.AfterFunc(draftWriteDebounceDelay, func() {
 			ld.mu.Lock()
 			defer ld.mu.Unlock()
 			ld.draftTimer = nil
-			if !ld.Dirty || ld.ParseErr != nil || len(ld.BlockErrors) > 0 {
+			if ld.evicted || !ld.Dirty || ld.ParseErr != nil || len(ld.BlockErrors) > 0 {
 				return
 			}
 			_ = ld.writeLocked()
@@ -259,11 +416,44 @@ func (ld *LiveDocument) scheduleDraftFlushLocked() {
 	ld.draftTimer.Reset(draftWriteDebounceDelay)
 }
 
+// CancelDraftTimer stops any pending background debounce write timer without flushing.
+func (ld *LiveDocument) CancelDraftTimer() {
+	if ld == nil {
+		return
+	}
+	ld.mu.Lock()
+	defer ld.mu.Unlock()
+	if ld.draftTimer != nil {
+		ld.draftTimer.Stop()
+		ld.draftTimer = nil
+	}
+}
+
+// Detach permanently disconnects this LiveDocument from disk after deletion/eviction
+// so no lingering timer or stale closure can resurrect the removed file or directory.
+func (ld *LiveDocument) Detach() {
+	if ld == nil {
+		return
+	}
+	ld.mu.Lock()
+	defer ld.mu.Unlock()
+	if ld.draftTimer != nil {
+		ld.draftTimer.Stop()
+		ld.draftTimer = nil
+	}
+	ld.evicted = true
+	ld.Dirty = false
+	ld.AbsPath = ""
+}
+
 // ApplySourceDraftFromHistory syncs a history-restored source snapshot without
 // pushing onto undoStack or clearing redoStack, preventing double-stack ping-pong.
 func (ld *LiveDocument) ApplySourceDraftFromHistory(nextSource string) {
 	ld.mu.Lock()
 	defer ld.mu.Unlock()
+	if ld.evicted {
+		return
+	}
 	ld.lastSourceEdit = time.Time{}
 	if nextSource == ld.Source {
 		return
@@ -296,7 +486,7 @@ func (ld *LiveDocument) CanRedo() bool {
 func (ld *LiveDocument) Undo() bool {
 	ld.mu.Lock()
 	defer ld.mu.Unlock()
-	if len(ld.undoStack) == 0 {
+	if ld.evicted || len(ld.undoStack) == 0 {
 		return false
 	}
 	prev := ld.undoStack[len(ld.undoStack)-1]
@@ -316,7 +506,7 @@ func (ld *LiveDocument) Undo() bool {
 func (ld *LiveDocument) Redo() bool {
 	ld.mu.Lock()
 	defer ld.mu.Unlock()
-	if len(ld.redoStack) == 0 {
+	if ld.evicted || len(ld.redoStack) == 0 {
 		return false
 	}
 	next := ld.redoStack[len(ld.redoStack)-1]
@@ -357,6 +547,9 @@ func (ld *LiveDocument) ReloadIfExternalChangedSafe() (bool, error) {
 func (ld *LiveDocument) reloadIfExternalChanged(skipWhenDirty bool) (bool, error) {
 	ld.mu.Lock()
 	defer ld.mu.Unlock()
+	if ld.evicted || ld.AbsPath == "" {
+		return false, os.ErrNotExist
+	}
 	if skipWhenDirty && ld.Dirty {
 		return false, nil
 	}
@@ -399,6 +592,9 @@ func (ld *LiveDocument) Flush() error {
 		ld.draftTimer.Stop()
 		ld.draftTimer = nil
 	}
+	if ld.evicted {
+		return nil
+	}
 	if !ld.Dirty {
 		return nil
 	}
@@ -421,8 +617,13 @@ func (ld *LiveDocument) writeLocked() error {
 		ld.draftTimer.Stop()
 		ld.draftTimer = nil
 	}
-	if ld.AbsPath == "" {
-		return nil
+	if ld.evicted || ld.AbsPath == "" {
+		return os.ErrNotExist
+	}
+	// Never resurrect a parent directory that was renamed or deleted on disk.
+	parentDir := filepath.Dir(ld.AbsPath)
+	if info, err := os.Stat(parentDir); err != nil || !info.IsDir() {
+		return os.ErrNotExist
 	}
 	if err := asterdoc.WriteFileAtomic(ld.AbsPath, []byte(ld.Source)); err != nil {
 		return err

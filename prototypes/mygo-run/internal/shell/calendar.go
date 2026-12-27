@@ -1694,27 +1694,38 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
 
-		// Animated month grid body
-		gridBody := ui.Column().Key("cal-month-"+gridKey).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(0))
-		if slideX != 0 {
-			gridBody.Style(
-				style.Enter(style.X(slideX), style.Opacity(0)),
-				ui.Animate(&ui.Transition{Animation: theme.MotionFluid, Pose: true, Opacity: true}),
-			)
-		}
-		renderGridBody := func() {
+		// Animated month grid body (created inside its actual parent container so ScrollView wraps it properly)
+		renderGridBody := func(bodyAvailH float32) {
+			gridBody := ui.Column().Key("cal-month-"+gridKey).Style(style.Width(style.Fill), style.Gap(0))
+			if s.PeekMobileLayout() {
+				gridBody.Style(style.Grow(1), style.MinHeight(0))
+			}
+			if slideX != 0 {
+				gridBody.Style(
+					style.Enter(style.X(slideX), style.Opacity(0)),
+					ui.Animate(&ui.Transition{Animation: theme.MotionFluid, Pose: true, Opacity: true}),
+				)
+			}
 			gridBody.Children(func() {
 				availH := c.Size().Peek().Height
-				cellMinH := max(float32(96), float32(tok.Spacing48)*2.0)
-				if s.PeekMobileLayout() {
+				mobileLayout := s.PeekMobileLayout()
+				cellMinH := max(float32(72), float32(tok.Spacing48)*1.5)
+				if mobileLayout {
 					cellMinH = float32(tok.Spacing48) * 0.95
 				} else if compactV || (availH > 0 && availH < 720) {
-					cellMinH = max(float32(72), float32(tok.Spacing48)*1.5)
+					cellMinH = max(float32(64), float32(tok.Spacing48)*1.35)
 				}
 				estCellH := cellMinH
-				if !s.PeekMobileLayout() && availH > 0 {
-					if rowH := (availH - 220) / float32(weeks); rowH > estCellH {
-						estCellH = rowH
+				if !mobileLayout {
+					effectiveBodyH := bodyAvailH
+					if effectiveBodyH <= 0 && availH > 0 {
+						effectiveBodyH = availH - 230
+					}
+					if effectiveBodyH > 0 {
+						rowH := (effectiveBodyH - float32(weeks-1)) / float32(weeks)
+						if rowH > estCellH {
+							estCellH = rowH
+						}
 					}
 				}
 				popSig := s.signalPool().Bool("cal-day-popover", &s.DayPopoverOpen)
@@ -1725,20 +1736,26 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 				for w := 0; w < weeks; w++ {
 					week := gridDays[w*7 : (w+1)*7]
 					if w > 0 {
-						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border), style.NoShrink(true))
 					}
 					var weekTracks [][]monthSpanSeg
-					if !s.PeekMobileLayout() && len(multiDaySpans) > 0 {
+					if !mobileLayout && len(multiDaySpans) > 0 {
 						weekTracks = packMonthWeekSpans(week, multiDaySpans, 2)
 					}
 					spanReserveH := float32(len(weekTracks)) * (spanBarH + spanGap)
 
-					ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(estCellH)).Children(func() {
-						ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(0)).Children(func() {
+					weekRowStyle := []style.Attr{style.Width(style.Fill)}
+					if mobileLayout {
+						weekRowStyle = append(weekRowStyle, style.Grow(1), style.MinHeight(estCellH))
+					} else {
+						weekRowStyle = append(weekRowStyle, style.Height(estCellH), style.NoShrink(true))
+					}
+					ui.Box().Style(weekRowStyle...).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch), style.Gap(0)).Children(func() {
 							for colIdx, day := range week {
 								day := day
 								if colIdx > 0 {
-									ui.Box().Style(style.Height(style.Fill), style.Width(1), style.Background(tok.Border))
+									ui.Box().Style(style.Height(style.Fill), style.AlignSelf(style.Stretch), style.Width(1), style.Background(tok.Border), style.NoShrink(true))
 								}
 								ymd := day.Format("2006-01-02")
 								isToday := ymd == todayYMD
@@ -2149,11 +2166,17 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 			})
 		}
 		if !s.PeekMobileLayout() {
-			ui.ScrollView().Key("cal-month-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-				renderGridBody()
+			scrollEl := ui.ScrollView().Key("cal-month-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+			scrollSize := scrollEl.Size()
+			scrollEl.Children(func() {
+				ui.DynamicOn(func() int {
+					return int(math.Round(float64(scrollSize.Get().Height)))
+				}, func(h int) {
+					renderGridBody(float32(h))
+				})
 			})
 		} else {
-			renderGridBody()
+			renderGridBody(0)
 		}
 	})
 }
@@ -2880,9 +2903,17 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 													if exp.DurationMin > 0 {
 														effDur = exp.DurationMin
 													}
+													handsOnMin, waitMin := weekExperimentActionSummary(exp, ymd)
+													actionSummary := ""
+													if handsOnMin > 0 && waitMin > 0 {
+														actionSummary = fmt.Sprintf("操作 %s · 孵育 %s", formatMinutesCompact(handsOnMin), formatMinutesCompact(waitMin))
+													}
 													tip := exp.Title + "\n" + formatEventClockRange(it.startMin/60.0, effDur)
 													if exp.DayBadge != "" {
 														tip = exp.DayBadge + " · " + tip
+													}
+													if actionSummary != "" {
+														tip += "\n" + actionSummary
 													}
 													if isOverlap {
 														tip += "\n时间段与其他事项重叠"
@@ -2899,14 +2930,22 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 																cardTitle := formatCompactWeekTitle(exp)
 																innerH := blkH - 6 // 2px border + 4px vertical padding
 																estLineH := float32(tok.TextMeta) * 1.45
+																showActionLine := actionSummary != "" && innerH >= estLineH*3.0
+																metaLines := float32(1)
+																if showActionLine {
+																	metaLines = 2
+																}
+																titleAvailH := innerH - estLineH*metaLines - 2
 																maxTitleLines := 1
 																if laneCount == 1 {
-																	titleAvailH := innerH - estLineH - 2
 																	if titleAvailH >= estLineH*3 {
 																		maxTitleLines = 3
-																	} else if titleAvailH >= estLineH*2 {
+																	} else if titleAvailH >= estLineH*1.85 {
 																		maxTitleLines = 2
 																	}
+																} else if titleAvailH >= estLineH*1.85 {
+																	// Allow 2-line title wrapping inside tall parallel overlapping blocks
+																	maxTitleLines = 2
 																}
 																titleAttrs := []style.Attr{
 																	style.FontSize(float32(tok.TextMeta)),
@@ -2927,8 +2966,14 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 																ui.Column().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Justify(style.Start), style.Gap(colGap)).Children(func() {
 																	ui.Text(cardTitle).Style(titleAttrs...)
 																	subMeta := formatEventClockRange(it.startMin/60.0, 0)
-																	if laneCount == 1 && effDur > 0 {
-																		subMeta += " · " + formatMinutesCompact(effDur)
+																	if laneCount == 1 {
+																		if actionSummary != "" && !showActionLine {
+																			subMeta += " · " + actionSummary
+																		} else if effDur > 0 {
+																			subMeta += " · " + formatMinutesCompact(effDur)
+																		}
+																	} else if actionSummary != "" && !showActionLine {
+																		subMeta += " · " + actionSummary
 																	}
 																	ui.Text(subMeta).Style(
 																		style.FontSize(float32(tok.TextMeta)),
@@ -2939,6 +2984,17 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 																		style.Ellipsis("…"),
 																		style.NoShrink(true),
 																	)
+																	if showActionLine {
+																		ui.Text(actionSummary).Style(
+																			style.FontSize(float32(tok.TextMeta)),
+																			style.LineHeight(1.15),
+																			style.TextColor(tok.TextMuted),
+																			style.FontFeatures("tnum"),
+																			style.SingleLine(true),
+																			style.Ellipsis("…"),
+																			style.NoShrink(true),
+																		)
+																	}
 																})
 															} else {
 																// Compact single-line layout for 30m blocks: inline D-prefix keeps title readable even in 2-lane splits
@@ -3100,6 +3156,20 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 			})
 		})
 	})
+}
+
+func weekExperimentActionSummary(exp ExperimentItem, ymd string) (handsOnMin, waitMin int) {
+	for _, st := range exp.DaySteps {
+		if resolveDayStepDateYMD(exp.Date, st) != ymd || !st.HasDuration || st.DurationMin <= 0 {
+			continue
+		}
+		if normalizeStepActionKind(st.ActionKind) == "wait" {
+			waitMin += st.DurationMin
+		} else {
+			handsOnMin += st.DurationMin
+		}
+	}
+	return handsOnMin, waitMin
 }
 
 func renderWeekProportionalAccentBar(tok theme.Tokens, exp ExperimentItem, ymd string, bar style.Color, startMin, endMin float32) {

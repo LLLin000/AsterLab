@@ -515,9 +515,13 @@ type Shell struct {
 	hotkeyConflictAcc         string
 	hotkeyConflictOtherID     string
 	hotkeyConflictOtherAction string
-	ThemePreset           string // aurora | zinc | warm
+	ThemePreset           string // paper | warm | amber | zinc | darkroom
+	lastLightPreset       string
 	LiquidGlass           bool
 	themeLookInited       bool
+	tabScrollGen          map[string]int
+	tabScrollApplied      map[string]string
+	openShellMenus        int
 	ForceMobilePreview    bool
 	MobileDrawer          string // "" | "tree" | "outline"
 	MobilePullAction      string // palette | new_exp | calc | tree
@@ -550,6 +554,7 @@ type Shell struct {
 	folderOpen            map[string]bool
 	renamingRelPath       string
 	renameDraft           string
+	renameSelectedRel     string
 	newFolderDialogOpen   bool
 	newFolderParent       string
 	newFolderName         string
@@ -1583,8 +1588,41 @@ func (s *Shell) currentPageLookKey(c *ui.Context) pageLookKey {
 	}
 }
 
+func isValidLightPreset(preset string) bool {
+	switch preset {
+	case theme.PresetPaper, theme.PresetWarm, theme.PresetAmber, theme.PresetZinc:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Shell) rememberLightPreset(preset string) {
+	if s == nil {
+		return
+	}
+	if isValidLightPreset(preset) {
+		s.lastLightPreset = preset
+	}
+}
+
+func (s *Shell) fallbackLightPreset() string {
+	if s != nil && isValidLightPreset(s.lastLightPreset) {
+		return s.lastLightPreset
+	}
+	return theme.PresetPaper
+}
+
+func (s *Shell) setNativeThemeSourceSafe(src mygo.ThemeSource) {
+	if s != nil && (s.window != nil || s.desktopWin != nil || s.mobileWin != nil) {
+		mygo.Theme.SetSource(src)
+	}
+}
+
 // SyncThemeLook ensures Shell's ThemePreset ("paper" | "warm" | "amber" | "zinc" | "darkroom"),
 // LiquidGlass, TextScale, and ReduceMotion are synced to package theme and installed on c.
+// Switching to Light mode (or system mode resolving to Light) automatically falls back from
+// dark-only PresetDarkroom to the last light preset (or PresetPaper) so polarity never sticks.
 func (s *Shell) SyncThemeLook() theme.Tokens {
 	c := currentUIContext()
 	if !s.themeLookInited {
@@ -1598,6 +1636,12 @@ func (s *Shell) SyncThemeLook() theme.Tokens {
 	}
 	if s.ThemePreset == "" || s.ThemePreset == "aurora" || s.ThemePreset == "obsidian" {
 		s.ThemePreset = theme.PresetPaper
+	}
+	s.rememberLightPreset(s.ThemePreset)
+	if s.ThemeSource == "light" && s.ThemePreset == theme.PresetDarkroom {
+		s.ThemePreset = s.fallbackLightPreset()
+		s.cachedTheme = nil
+		s.cachedThemeKey = ""
 	}
 	theme.SetActiveLook(s.ThemePreset, s.LiquidGlass)
 	theme.SetActiveDensity(s.Density)
@@ -1630,7 +1674,24 @@ func (s *Shell) SyncThemeLook() theme.Tokens {
 		case "light":
 			dark = false
 		}
-		if s.ThemePreset == theme.PresetDarkroom {
+		if isSystem && s.ThemePreset == theme.PresetDarkroom {
+			// Probe true OS polarity via SetThemes(lightFallback, darkroom) so Light OS never stays stuck in OLED black.
+			fallback := s.fallbackLightPreset()
+			c.SetThemes(
+				theme.PaletteFor(fallback, false, s.LiquidGlass),
+				theme.PaletteFor(theme.PresetDarkroom, true, s.LiquidGlass),
+			)
+			cur = peekTheme(c)
+			dark = cur != nil && cur.Dark
+			if !dark {
+				s.ThemePreset = fallback
+				theme.SetActiveLook(s.ThemePreset, s.LiquidGlass)
+				tokens.ApplyThemes(c)
+				cur = peekTheme(c)
+				s.cachedTheme = nil
+				s.cachedThemeKey = ""
+			}
+		} else if s.ThemePreset == theme.PresetDarkroom {
 			dark = true
 		}
 		prefs := ui.Untrack(c.Preferences)
@@ -1638,9 +1699,15 @@ func (s *Shell) SyncThemeLook() theme.Tokens {
 			s.ThemeSource, s.ThemePreset, s.LiquidGlass, s.Density, s.TextScale, s.ReduceMotion,
 			dark, prefs.TextScale, prefs.HighContrast)
 		if s.cachedTheme == nil || s.cachedThemeKey != key {
-			if s.ThemePreset == theme.PresetDarkroom || !isSystem {
+			if !isSystem {
 				s.cachedTheme = theme.PaletteFor(s.ThemePreset, dark, s.LiquidGlass)
 				c.SetTheme(s.cachedTheme)
+			} else if s.ThemePreset == theme.PresetDarkroom {
+				c.SetThemes(
+					theme.PaletteFor(s.fallbackLightPreset(), false, s.LiquidGlass),
+					theme.PaletteFor(theme.PresetDarkroom, true, s.LiquidGlass),
+				)
+				s.cachedTheme = peekTheme(c)
 			} else {
 				tokens.ApplyThemes(c)
 				s.cachedTheme = peekTheme(c)
@@ -1762,8 +1829,19 @@ func (s *Shell) renderPage() {
 				extraRight = rw + float32(tok.Spacing8)
 			}
 		}
+		components.SyncTooltipSuppression(s.hasTooltipBlockingOverlay())
 		components.ToastsWithRightInset(extraRight)
 	})
+}
+
+func (s *Shell) hasTooltipBlockingOverlay() bool {
+	if s == nil {
+		return false
+	}
+	return s.openShellMenus > 0 || s.Layers.HasOpen() || s.VaultSettingsOpen || s.PaletteOpen || s.GlobalSearchOpen ||
+		s.VaultLauncherOpen || s.FeedbackOpen || s.WelcomeOpen || s.TourOpen || s.DayPopoverOpen ||
+		s.newFolderDialogOpen || s.isDeleteFolderDialogOpen() ||
+		s.MobileMenuSheetOpen || s.MobileTabSwitcherOpen || s.MobileNousSheetOpen || s.MobileMaterialsOpen
 }
 
 func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
@@ -2337,6 +2415,9 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 					theme.LiquidSurfaceTransition(),
 				}
 				pill := ui.Row().Key("ptab-" + pane.ID + "-" + tab.ID).Style(pillAttrs...)
+				if active && s.consumeTabScrollReveal(pane.ID, tab.ID) {
+					pill.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+				}
 				buildTabContextMenu := func(m *kit.Menu) {
 					m.Item("关闭").Shortcut("Ctrl+W").Disabled(tab.Pinned || tab.Kind == TabHome).OnClick(func() {
 						s.CloseTabInPane(pane.ID, tab.ID)
@@ -2473,16 +2554,13 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 								if len(pane.Tabs) >= 4 {
 									tabMaxW = float32(tok.Spacing48) * 2.8
 								}
-								dispTitle := kit.MiddleTruncate(tab.Title, 24)
 								tabWeight := style.Medium
 								if active {
 									tabWeight = style.Semibold
 								}
-								ui.Text(dispTitle).Style(
-									style.FontSize(float32(tok.TextData)), style.FontWeight(tabWeight),
-									style.TextColor(targetFg), style.SingleLine(true), style.Ellipsis("…"),
-									style.MaxWidth(tabMaxW), style.MinWidth(0), style.Shrink(1),
-								).TooltipTruncated()
+								renderSinglePassFilename(tab.Title, tab.Kind == TabFile, tabMaxW,
+									style.FontSize(float32(tok.TextData)), style.FontWeight(tabWeight), style.TextColor(targetFg),
+								)
 							}
 							if tab.Pinned {
 								ui.Icon(lucide.Pin()).Style(style.Width(float32(tok.IconSm)*0.85), style.Height(float32(tok.IconSm)*0.85), style.TextColor(tok.TextMuted))
@@ -3439,6 +3517,30 @@ func (s *Shell) shellMenuButton(button ui.Element, build func(m *shellMenu)) {
 		return
 	}
 	openSig := ui.NewSignal(false)
+	menuCounted := false
+	ui.Effect(func() {
+		isOpen := openSig.Get()
+		if isOpen && !menuCounted {
+			menuCounted = true
+			s.openShellMenus++
+			components.SyncTooltipSuppression(s.hasTooltipBlockingOverlay())
+		} else if !isOpen && menuCounted {
+			menuCounted = false
+			if s.openShellMenus > 0 {
+				s.openShellMenus--
+			}
+			components.SyncTooltipSuppression(s.hasTooltipBlockingOverlay())
+		}
+	})
+	ui.OnCleanup(func() {
+		if menuCounted {
+			menuCounted = false
+			if s.openShellMenus > 0 {
+				s.openShellMenus--
+			}
+			components.SyncTooltipSuppression(s.hasTooltipBlockingOverlay())
+		}
+	})
 	isMobile := s.PeekMobileLayout()
 	button.Role(ui.RoleMenuButton)
 	button.OnClick(func() {
@@ -3514,7 +3616,17 @@ func (s *Shell) shellMenuButton(button ui.Element, build func(m *shellMenu)) {
 			style.TextColor(tok.Text),
 			theme.AnchoredPopoverTransition(),
 		)
-		kit.ApplyElevation(panel, tok, kit.ElevationFloating)
+		if tok.Dark {
+			// Keep Dark & OLED menus fully opaque so underlying light body text never bleeds through.
+			panel.Style(
+				style.Background(tok.Surface),
+				style.Radius(float32(tok.DialogRadius)),
+				tokens.TopLitBorder(tok.Tokens, 1),
+				style.Shadow(style.BoxShadow{Y: 10, Blur: 30, Color: tok.ShadowColor}),
+			)
+		} else {
+			kit.ApplyElevation(panel, tok, kit.ElevationFloating)
+		}
 
 		m := &shellMenu{s: s, openSig: openSig, tok: tok}
 		panel.Children(func() {

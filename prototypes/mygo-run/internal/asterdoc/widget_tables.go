@@ -976,8 +976,8 @@ func (v *View) renderUnifiedGroupTable(
 						minMatrixW += float32(tok.Spacing24) + float32(tok.Spacing8)
 					}
 					if cw > 0 && cw < minMatrixW {
-						ui.ScrollView().Key("ugt-mscroll:"+moduleID).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).Children(func() {
-							ui.Column().Style(style.MinWidth(minMatrixW)).Children(renderMatrixTable)
+						ui.ScrollView().Key("ugt-mscroll:"+moduleID).ScrollbarAxes(true, false).KeepScrollbars(true).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MinWidth(0)).Children(func() {
+							ui.Column().Style(style.MinWidth(minMatrixW), style.Padding(0, 0, float32(tok.Spacing8), 0)).Children(renderMatrixTable)
 						})
 					} else {
 						ui.Column().Style(style.Width(style.Fill), style.MinWidth(0)).Children(renderMatrixTable)
@@ -4603,7 +4603,7 @@ func (v *View) renderDataTableMatrix(
 	}
 	renderMatrixHeader()
 	if geom.Columns > 6 && !fitScreen {
-		ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Children(drawGrid)
+		ui.ScrollView().ScrollbarAxes(true, false).KeepScrollbars(true).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Children(drawGrid)
 	} else {
 		drawGrid()
 	}

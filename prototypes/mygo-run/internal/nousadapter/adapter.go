@@ -395,7 +395,23 @@ func (a *adapter) Inspect(uri string) (string, error) {
 	return a.host.Docs.Inspect(uri)
 }
 
+// ErrReadOnlyNonNoteTarget is returned when an insert/edit targets a read-only
+// non-Markdown file (e.g. .csv/.tsv/.pdf/.png) or when no editable .md note is active.
+var ErrReadOnlyNonNoteTarget = fmt.Errorf("当前页为只读文件，请先切换到实验笔记再插入")
+
+// isEditableMarkdownNotePath reports whether path points to an editable .md note.
+func isEditableMarkdownNotePath(path string) bool {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return false
+	}
+	return strings.EqualFold(filepath.Ext(p), ".md")
+}
+
 func (a *adapter) PreviewEdit(expectedHash string, ops []tx.EditOp) (string, error) {
+	if path := a.p.path(); path != "" && !isEditableMarkdownNotePath(path) {
+		return "", fmt.Errorf("%w (%s)", ErrReadOnlyNonNoteTarget, filepath.Base(path))
+	}
 	diskBytes, curHash, hasDisk := a.diskBytesAndHash()
 	if expectedHash != "" {
 		if tx.NormalizeHash(curHash) != tx.NormalizeHash(expectedHash) {
@@ -420,6 +436,9 @@ func (a *adapter) CommitEdit(expectedHash, idempotencyKey string, ops []tx.EditO
 	path := a.p.path()
 	if path == "" {
 		return tx.CommitResult{}, fmt.Errorf("nousadapter: no document path")
+	}
+	if !isEditableMarkdownNotePath(path) {
+		return tx.CommitResult{}, fmt.Errorf("%w (%s)", ErrReadOnlyNonNoteTarget, filepath.Base(path))
 	}
 	if a.hasUnsavedDraft() {
 		return tx.CommitResult{}, fmt.Errorf("%w: save editor buffer before AI commit", tx.ErrUnsavedDraft)

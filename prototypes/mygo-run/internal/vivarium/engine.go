@@ -118,6 +118,19 @@ func DensityLimitForSpecies(species string) int {
 	}
 }
 
+// DefaultGenotypeForSpecies returns the scientifically accurate default genotype for a
+// newly registered animal model (never labeling athymic nude mice BALB/c-nu as WT).
+func DefaultGenotypeForSpecies(species string) string {
+	switch strings.TrimSpace(strings.ToLower(species)) {
+	case "mouse_nude":
+		return "Foxn1^nu/nu"
+	case "mouse_black", "mouse_white", "rat", "rabbit", "guinea_pig", "beagle", "zebrafish":
+		return "WT"
+	default:
+		return ""
+	}
+}
+
 // AssessWelfare computes GB 14925 stocking density alerts plus body-weight decline
 // humane-endpoint triggers (>=15% watch, >=20% humane endpoint review).
 func AssessWelfare(c CageInput) WelfareReport {

@@ -402,6 +402,77 @@ func TestDarkroomLightboxReactiveZoomShortcutsAndPanReset(t *testing.T) {
 	if st.PanOffset != (ui.Point{}) {
 		t.Fatalf("expected '0' shortcut to reset PanOffset to zero, got %+v", st.PanOffset)
 	}
+	if st.DragOffset != (ui.Point{}) {
+		t.Fatalf("expected '0' shortcut to reset DragOffset to zero, got %+v", st.DragOffset)
+	}
+}
+
+func TestDarkroomLightboxPanClampingAndZeroReset(t *testing.T) {
+	img := makeThreePanelTestImage(t, 800, 600)
+	open := true
+	st := DarkroomLightboxState{Zoom: 1.0}
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.DarkTheme())
+		tok := theme.GetTokens(c.Theme())
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			DarkroomLightbox(tok, &open, &st, DarkroomLightboxProps{
+				Key:         "clamp-lb",
+				Title:       "Fig1_Material_and_NIR_Release.png",
+				FormatBadge: "PNG",
+				Image:       img,
+			})
+		})
+	}, 1000, 700)
+	defer tt.Close()
+	tt.Frame()
+
+	// Verify analytical overflow bounds for an 800x600 image inside a 1000x700 viewport at 2.0x.
+	fitW, fitH := computeLightboxFittedSize(img, 1000, 700, 32)
+	maxX, maxY := computeLightboxPanBounds(2.0, 1000, 700, fitW*2.0, fitH*2.0, false)
+	if maxX <= 0 || maxY <= 0 {
+		t.Fatalf("expected positive pan bounds at 2.0x, got maxX=%.1f maxY=%.1f (fit=%.1fx%.1f)", maxX, maxY, fitW, fitH)
+	}
+	// Clamping an extreme drag offset must stay strictly within [-maxX, maxX] x [-maxY, maxY].
+	clamped := clampLightboxPan(ui.Point{X: 900, Y: -900}, 2.0, 1000, 700, fitW*2.0, fitH*2.0, false)
+	if clamped.X != maxX || clamped.Y != -maxY {
+		t.Fatalf("expected extreme drag clamped to (%.1f, %.1f), got %+v", maxX, -maxY, clamped)
+	}
+	// At 1.0x zoom, pan bounds must be strictly zero (no off-center drift).
+	clamped1x := clampLightboxPan(ui.Point{X: 120, Y: -80}, 1.0, 1000, 700, fitW, fitH, false)
+	if clamped1x != (ui.Point{}) {
+		t.Fatalf("expected 1.0x pan clamped to (0,0), got %+v", clamped1x)
+	}
+
+	// Zoom to 2.0x via '+' twice and drag way past edge — resulting PanOffset must stay clamped.
+	tt.Key(0, ui.KeyEqual)
+	tt.Frame()
+	tt.Key(0, ui.KeyEqual)
+	tt.Frame()
+	if st.Zoom != 2.0 {
+		t.Fatalf("expected zoom 2.0x, got %.2f", st.Zoom)
+	}
+
+	tt.Press(ui.Point{X: 500, Y: 350}, 0)
+	tt.MoveTo(ui.Point{X: 980, Y: 680})
+	tt.Frame()
+	tt.Release(ui.Point{X: 980, Y: 680})
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if st.PanOffset.X == 0 && st.PanOffset.Y == 0 {
+		t.Fatalf("expected non-zero pan offset after zoomed drag, got %+v", st.PanOffset)
+	}
+	if st.PanOffset.X > maxX+1 || st.PanOffset.X < -maxX-1 || st.PanOffset.Y > maxY+1 || st.PanOffset.Y < -maxY-1 {
+		t.Fatalf("pan offset %+v exceeded scaled overflow bounds (%.1f, %.1f)", st.PanOffset, maxX, maxY)
+	}
+
+	// Pressing '0' must reset BOTH Zoom to 1.0 and PanOffset/DragOffset to (0, 0).
+	tt.Key(0, ui.Key0)
+	tt.Frame()
+	if st.Zoom != 1.0 || st.PanOffset != (ui.Point{}) || st.DragOffset != (ui.Point{}) {
+		t.Fatalf("expected '0' to reset zoom=1.0 & pan/drag=(0,0), got zoom=%.2f pan=%+v drag=%+v", st.Zoom, st.PanOffset, st.DragOffset)
+	}
 }
 
 func makeThreePanelTestImage(t *testing.T, w, h int) ui.ImageSource {

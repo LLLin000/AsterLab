@@ -114,12 +114,13 @@ var (
 	reMDFootnoteRef   = regexp.MustCompile(`\[\^([^\s\]\r\n]+)\]`)
 	reMDDisplayMath   = regexp.MustCompile(`^\s*\$\$(.+?)\$\$\s*$`)
 	reMDInlineMath    = regexp.MustCompile(`\$([^\$\r\n]+?)\$`)
-	rePlainSciPower   = regexp.MustCompile(`\b(?:10|[a-zA-Z]{1,3})\^(?:\{[+-]?[0-9a-zA-Z]+\}|[+-]?[0-9]+)`)
+	rePlainSciPower     = regexp.MustCompile(`\b(?:10|[a-zA-Z]{1,3})\^(?:\{[+-]?[0-9a-zA-Z]+\}|[+-]?[0-9]+)`)
+	reAtomicNumberToken = regexp.MustCompile(`\d+(?:[.,]\d+)+`)
 )
 
 func liveEditorTheme(t *ui.Theme, tok theme.Tokens) *editor.Theme {
 	ct := editor.DefaultTheme(t)
-	ct.Background = tok.Canvas
+	ct.Background = style.Transparent
 	ct.Text = tok.Text
 	ct.Cursor = tok.Accent
 	ct.Selection = tok.Accent.Alpha(0.22)
@@ -747,9 +748,9 @@ func computeLivePreviewDecorationsFull(
 					prefixEnd = cm[1]
 				}
 				labelW := estimateChipWidth(label, float32(tok.TextMeta))
-				badgeW := labelW + float32(tok.Spacing32) + float32(tok.Spacing12)
+				badgeW := labelW + float32(tok.Spacing24) + float32(tok.Spacing4)
 				if titleTail == "" {
-					badgeW += float32(tok.Spacing8)
+					badgeW += float32(tok.Spacing4)
 				}
 				chevIcon := lucide.ChevronDown()
 				if folded {
@@ -1493,8 +1494,16 @@ func computeLivePreviewDecorationsFull(
 				parsedNode, pErr := ParseLatexMath(expr)
 				// Use 2D RenderMathNode when scimath parses cleanly AND contains no unsupported TeX macros;
 				// otherwise render native raised/lowered superscript/subscript spans (UI-01).
-				use2D := pErr == nil && parsedNode != nil && !strings.Contains(expr, `\approx`) && !strings.Contains(expr, `\text`) && !strings.Contains(expr, `\%`) && !strings.Contains(expr, `\sim`) && !strings.Contains(expr, `\circ`) && !strings.Contains(expr, `\degree`)
-				chipW := measureInlineLatexWidth(tok, expr, pretty, use2D, float32(tok.TextBody)-0.5)
+				use2D := pErr == nil && parsedNode != nil &&
+					!strings.Contains(expr, `\approx`) && !strings.Contains(expr, `\text`) &&
+					!strings.Contains(expr, `\%`) && !strings.Contains(expr, `\sim`) &&
+					!strings.Contains(expr, `\circ`) && !strings.Contains(expr, `\degree`) &&
+					!strings.Contains(expr, `\pm`) && !strings.Contains(expr, `\le`) &&
+					!strings.Contains(expr, `\ge`) && !strings.Contains(expr, `\ne`) &&
+					!strings.Contains(expr, `\infty`) && !strings.Contains(expr, `\to`) &&
+					!strings.Contains(expr, `\right`) && !strings.Contains(expr, `\left`) &&
+					!reLatexOpCmd.MatchString(expr)
+				chipW := measureInlineLatexNodeWidth(tok, expr, pretty, parsedNode, use2D, float32(tok.TextBody)-0.5)
 				repls = append(repls, editor.Replacement{
 					Start: lineStart + m[0],
 					End:   lineStart + m[1],
@@ -1614,6 +1623,80 @@ func computeLivePreviewDecorationsFull(
 										onClickTarget(clickObj, clickSub)
 									}
 								})
+							})
+						})
+					},
+				})
+			}
+		}
+
+		// 5. No mid-number line wrap (`2.04`, `1,000-fold`): wrap decimal/comma-grouped
+		// numeric tokens (`\d[.,]\d`) as atomic inline spans on non-active prose lines so
+		// MyGo soft-wrap never breaks right after `.` or `,` flanked by digits.
+		if !isActive && !reMDHeading.MatchString(lineText) && strings.ContainsAny(lineText, ".,") {
+			codeSpansNum := reMDCode.FindAllStringIndex(lineText, -1)
+			boldSpansNum := reMDBold.FindAllStringSubmatchIndex(lineText, -1)
+			lineEnd := lineStart + len(lineText)
+			for _, nm := range reAtomicNumberToken.FindAllStringIndex(lineText, -1) {
+				absStart := lineStart + nm[0]
+				absEnd := lineStart + nm[1]
+				// Skip inside backtick code spans
+				skip := false
+				for _, cs := range codeSpansNum {
+					if nm[0] < cs[1] && nm[1] > cs[0] {
+						skip = true
+						break
+					}
+				}
+				if skip {
+					continue
+				}
+				// Skip inside Markdown link targets `](...)` or raw URLs
+				before := lineText[:nm[0]]
+				if openURL := strings.LastIndex(before, "]("); openURL >= 0 && strings.IndexByte(before[openURL:], ')') < 0 {
+					continue
+				}
+				// Skip if overlapping any existing replacement on this line
+				for _, er := range repls {
+					if er.End <= lineStart || er.Start >= lineEnd {
+						continue
+					}
+					if absStart < er.End && absEnd > er.Start {
+						skip = true
+						break
+					}
+				}
+				if skip {
+					continue
+				}
+				isBoldNum := false
+				for _, bs := range boldSpansNum {
+					if nm[0] >= bs[2] && nm[1] <= bs[3] {
+						isBoldNum = true
+						break
+					}
+				}
+				numTxt := lineText[nm[0]:nm[1]]
+				numW := measureInlineTextSpanWidth(numTxt, float32(tok.TextProse), false) + 2
+				repls = append(repls, editor.Replacement{
+					Start: absStart,
+					End:   absEnd,
+					Width: numW,
+					Label: numTxt,
+					Content: func(e ui.Element, r editor.Replacement) {
+						e.Children(func() {
+							attrs := []style.Attr{
+								style.FontSize(float32(tok.TextProse)),
+								style.TextColor(tok.Text),
+								style.FontFeatures("tnum"),
+								style.SingleLine(true),
+								style.NoShrink(true),
+							}
+							if isBoldNum {
+								attrs = append(attrs, style.FontWeight(style.Bold))
+							}
+							ui.Row().Style(style.Align(style.Center)).Children(func() {
+								ui.Text(numTxt).Style(attrs...)
 							})
 						})
 					},
@@ -1903,10 +1986,22 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	norm := strings.ReplaceAll(text, "\r\n", "\n")
 	if !strings.HasPrefix(key, "gfm-raw:") &&
 		!strings.HasPrefix(key, "gfm-prose:") &&
+		!strings.HasPrefix(key, "blk-raw:") &&
+		!strings.HasPrefix(key, "blk-prose:") &&
 		!strings.HasPrefix(key, "step-hdr:") &&
 		!(entry != nil && entry.state != nil && entry.state.Focused()) &&
 		hasGFMPipeTable(norm) {
 		v.renderProseWithGFMTables(key, a11yLabel, norm, docOffset, readOnly, allowCheckToggle, placeholder, stepID, isTail, onCommit, onBlur)
+		return
+	}
+	if !strings.HasPrefix(key, "gfm-raw:") &&
+		!strings.HasPrefix(key, "blk-raw:") &&
+		!strings.HasPrefix(key, "blk-prose:") &&
+		!strings.HasPrefix(key, "step-hdr:") &&
+		v.pendingFocusLiveKey != key &&
+		!(entry != nil && entry.state != nil && entry.state.Focused()) &&
+		hasRichBlockInProse(norm) {
+		v.renderProseWithRichBlocks(key, a11yLabel, norm, docOffset, readOnly, allowCheckToggle, placeholder, stepID, isTail, onCommit, onBlur)
 		return
 	}
 	if entry == nil {
@@ -2634,7 +2729,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				v.OnExecuteSlash(slashCmd, stepID, insertAt)
 			} else if v.Doc != nil && v.OnChange != nil && slashCmd.CommandID == "step.create" {
 				insertAt := entry.docOffset + min(slashPos, len(nextClean))
+				prevDoc := v.Doc
 				if nextSrc, _, err := InsertNewHeadingStepInSource(v.Doc.Source, insertAt, ""); err == nil {
+					v.RequestFocusNewStepBody(prevDoc, nextSrc, insertAt)
 					v.OnChange(nextSrc)
 				}
 			}
@@ -2917,15 +3014,35 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			v.OnLocatePantryCode,
 			v.OnOpenVaultLink,
 		)
+		hrTargetW := float32(0)
+		if entry.edEl.Valid() && entry.edEl.Bounds().W > 80 {
+			hrTargetW = entry.edEl.Bounds().W - 4
+		} else if v.currentColW > 80 {
+			hrTargetW = v.currentColW - 4
+			if strings.HasPrefix(key, "prose-flow:") && !strings.HasPrefix(key, "prose-flow:root:") {
+				hrTargetW = max(float32(tok.Spacing48)*4, hrTargetW-float32(tok.Spacing32))
+			}
+		}
 		if isMobileAsterdocViewport(v) {
 			vw := c.Size().Peek().Width
 			maxHR := float32(tok.Spacing48) * 6.5
 			if vw > 0 {
 				maxHR = max(float32(tok.Spacing48)*4, vw-float32(tok.Spacing48)*1.5)
 			}
+			if hrTargetW <= 0 || hrTargetW > maxHR {
+				hrTargetW = maxHR
+			}
 			for i := range repls {
-				if repls[i].Width > maxHR {
+				if repls[i].Label == "分隔线" {
+					repls[i].Width = hrTargetW
+				} else if repls[i].Width > maxHR {
 					repls[i].Width = maxHR
+				}
+			}
+		} else if hrTargetW > 0 {
+			for i := range repls {
+				if repls[i].Label == "分隔线" {
+					repls[i].Width = hrTargetW
 				}
 			}
 		}
@@ -3084,7 +3201,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						v.OnExecuteSlash(slashCmd, stepID, insertAt)
 					} else if v.Doc != nil && v.OnChange != nil && slashCmd.CommandID == "step.create" {
 						insertAt := entry.docOffset + min(slashPos, len(nextClean))
+						prevDoc := v.Doc
 						if nextSrc, _, err := InsertNewHeadingStepInSource(v.Doc.Source, insertAt, ""); err == nil {
+							v.RequestFocusNewStepBody(prevDoc, nextSrc, insertAt)
 							v.OnChange(nextSrc)
 						}
 					}
@@ -3104,6 +3223,16 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						}
 						st.Select(min(curOff+len(guarded)-len(nextBuf), len(guarded)), min(curOff+len(guarded)-len(nextBuf), len(guarded)))
 						nextBuf = guarded
+						entry.lastVersion = ^uint64(0)
+					}
+					if guardedTag, didTagGuard := GuardStepTagLineBoundary(nextBuf); didTagGuard {
+						curOff := st.Cursor()
+						st.Buffer = editor.NewBuffer(guardedTag)
+						if lang := editor.LanguageFor("note.md"); lang != nil {
+							st.Buffer.SetLanguage(lang)
+						}
+						st.Select(min(curOff, len(guardedTag)), min(curOff, len(guardedTag)))
+						nextBuf = guardedTag
 						entry.lastVersion = ^uint64(0)
 					}
 					newlineChanged := strings.Count(nextBuf, "\n") != strings.Count(prevSynced, "\n")
@@ -3306,6 +3435,10 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		if matchesPending {
 			edEl.Focus()
 			v.lastFocusedLiveKey = key
+			if v.pendingFocusCursorEnd && !v.pendingInjectSlash {
+				endOff := len(strings.TrimRight(st.Buffer.String(), "\r\n"))
+				st.Select(endOff, endOff)
+			}
 			if v.pendingInjectSlash && len(v.effectiveSlashItems()) > 0 {
 				if v.MobileCompact {
 					cursor := min(max(0, st.Cursor()), len(st.Buffer.String()))
@@ -3331,6 +3464,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}
 			v.pendingFocusLiveKey = ""
+			v.pendingFocusCursorEnd = false
 			v.pendingInjectSlash = false
 		}
 		// Generous clickable blank canvas zone beneath empty prose / tail editor so clicking below line 1 focuses prose.
@@ -3560,6 +3694,12 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 			panelW = winW - 24
 		}
 	}
+	panelMaxH := float32(tok.Spacing48) * 7.2
+	listMaxH := float32(tok.Spacing48) * 5.8
+	if isSlashMenu && !v.MobileCompact {
+		panelMaxH = float32(tok.Spacing48) * 9.2
+		listMaxH = float32(tok.Spacing48) * 7.5
+	}
 	panel.Style(
 		style.Background(tok.Surface),
 		style.BorderWidth(1),
@@ -3568,7 +3708,7 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 		style.Shadow(style.BoxShadow{X: 0, Y: float32(tok.Spacing8), Blur: float32(tok.Spacing24), Spread: 0, Color: tok.ShadowColor}),
 		style.Padding(float32(tok.Spacing4)),
 		style.Width(panelW),
-		style.MaxHeight(float32(tok.Spacing48)*7.2),
+		style.MaxHeight(panelMaxH),
 	)
 
 	selSig := m.Selected()
@@ -3584,7 +3724,7 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border.Alpha(0.55)), style.Margin(0, 0, float32(tok.Spacing4), 0))
 
 		renderList := func() {
-			ui.ScrollView().Key("slash-rows").Style(style.Width(style.Fill), style.MaxHeight(float32(tok.Spacing48)*5.8)).Children(func() {
+			ui.ScrollView().Key("slash-rows").Style(style.Width(style.Fill), style.MaxHeight(listMaxH)).Children(func() {
 				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
 					for i, it := range items {
 						if i >= 40 {
@@ -3682,6 +3822,11 @@ func (v *View) renderStyledCompletionMenu(panel ui.Element, m *editor.Completion
 					}
 				})
 			})
+			if len(items) > 8 {
+				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8), 0, float32(tok.Spacing8)), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
+					ui.Textf("共 %d 项 · 滚动或 ↑↓ 浏览全部", len(items)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+				})
+			}
 		}
 
 		if !isSlashMenu || v.MobileCompact {
@@ -4107,6 +4252,37 @@ func findWikiTrigger(text string, cursor int) (int, bool) {
 
 var reSlashSentinel = regexp.MustCompile(`__ASTER_SLASH__([^|]+)\|([^|]*)\|(.*?)__`)
 
+func slashItemPriority(si SlashCommandItem) int {
+	switch strings.TrimSpace(si.Slash) {
+	case "/step":
+		return 0
+	case "/plate":
+		return 1
+	case "/group":
+		return 2
+	case "/table":
+		return 3
+	case "/calc":
+		return 4
+	case "/timer":
+		return 5
+	case "/param":
+		return 6
+	case "/image":
+		return 7
+	case "/figure":
+		return 8
+	default:
+		if si.CommandID == "step.create" {
+			return 0
+		}
+		if si.CommandID == "plate.create" {
+			return 1
+		}
+		return 20
+	}
+}
+
 func (v *View) effectiveSlashItems() []SlashCommandItem {
 	hasStep := false
 	for _, si := range v.SlashItems {
@@ -4115,12 +4291,23 @@ func (v *View) effectiveSlashItems() []SlashCommandItem {
 			break
 		}
 	}
-	if hasStep {
-		return v.SlashItems
-	}
 	out := make([]SlashCommandItem, 0, len(v.SlashItems)+1)
-	out = append(out, DefaultStepSlashItem())
+	if !hasStep {
+		out = append(out, DefaultStepSlashItem())
+	}
 	out = append(out, v.SlashItems...)
+	// Stable partition: keep core high-frequency primitives (/step, /plate, /group, /table, /calc, /timer...)
+	// right at the top so 孔板 is never hidden below the fold.
+	for i := 1; i < len(out); i++ {
+		cur := out[i]
+		curP := slashItemPriority(cur)
+		j := i - 1
+		for j >= 0 && slashItemPriority(out[j]) > curP {
+			out[j+1] = out[j]
+			j--
+		}
+		out[j+1] = cur
+	}
 	return out
 }
 
@@ -4500,7 +4687,9 @@ func (v *View) applyMobileSlashSelection(si SlashCommandItem) {
 		return
 	}
 	if v.Doc != nil && v.OnChange != nil && si.CommandID == "step.create" {
+		prevDoc := v.Doc
 		if nextSrc, _, err := InsertNewHeadingStepInSource(v.Doc.Source, insertAt, ""); err == nil {
+			v.RequestFocusNewStepBody(prevDoc, nextSrc, insertAt)
 			v.OnChange(nextSrc)
 		}
 		return

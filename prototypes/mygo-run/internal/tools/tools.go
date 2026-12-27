@@ -285,6 +285,8 @@ type Workspace struct {
 	signals              *kit.SignalPool
 	lastToastedStatus    string
 	lastToastedError     string
+	statusToastEmitted   bool
+	errorToastEmitted    bool
 }
 
 func New(cb Callbacks) *Workspace {
@@ -615,10 +617,8 @@ func (w *Workspace) ExportPantryLabels() {
 	if savedPath != "" {
 		msg = fmt.Sprintf("已导出贴标清单至 %s（%d 项，%d 字节）", savedPath, len(labels.Labels), len(data))
 	}
-	w.Error, w.Status, w.PantryRetry = "", msg, nil
-	if w.Callbacks.OnToast != nil {
-		w.Callbacks.OnToast(kit.Toast{Tone: kit.ToastSuccess, Message: msg})
-	}
+	w.Error, w.PantryRetry = "", nil
+	w.emitToolsToast(kit.ToastSuccess, msg)
 }
 
 func blockInstance(kind blocks.BlockType, props any) (blocks.Instance, error) {
@@ -1075,10 +1075,7 @@ func (w *Workspace) ConfirmWriteback() error {
 	w.WritebackConfirmOpen = false
 	w.WritebackErr = ""
 	w.Error = ""
-	w.Status = "已回写至 " + target.DocumentPath
-	if w.Callbacks.OnToast != nil {
-		w.Callbacks.OnToast(kit.Toast{Tone: kit.ToastSuccess, Message: w.Status})
-	}
+	w.emitToolsToast(kit.ToastSuccess, "已回写至 "+target.DocumentPath)
 	return nil
 }
 
@@ -1517,28 +1514,46 @@ func flushToolsToasts(w *Workspace) {
 		return
 	}
 	if w.Error != "" && w.PantryRetry == nil {
-		if w.Error != w.lastToastedError {
+		if !w.errorToastEmitted && w.Error != w.lastToastedError {
 			msg := w.Error
 			w.lastToastedError = msg
-			c.Post(func() {
-				c.AddToast(ui.Toast{Title: msg, Type: "error"})
-			})
+			if w.Callbacks.OnToast != nil {
+				cb := w.Callbacks.OnToast
+				c.Post(func() {
+					cb(kit.Toast{Tone: kit.ToastDanger, Message: msg})
+				})
+			} else {
+				c.Post(func() {
+					c.AddToast(ui.Toast{Title: msg, Type: "error"})
+				})
+			}
 		}
 		w.Error = ""
+		w.errorToastEmitted = false
 	} else if w.Error == "" {
 		w.lastToastedError = ""
+		w.errorToastEmitted = false
 	}
 	if w.Status != "" && w.PantryExportJSON == "" {
-		if w.Status != w.lastToastedStatus {
+		if !w.statusToastEmitted && w.Status != w.lastToastedStatus {
 			msg := w.Status
 			w.lastToastedStatus = msg
-			c.Post(func() {
-				c.AddToast(ui.Toast{Title: msg, Type: "success"})
-			})
+			if w.Callbacks.OnToast != nil {
+				cb := w.Callbacks.OnToast
+				c.Post(func() {
+					cb(kit.Toast{Tone: kit.ToastSuccess, Message: msg})
+				})
+			} else {
+				c.Post(func() {
+					c.AddToast(ui.Toast{Title: msg, Type: "success"})
+				})
+			}
 		}
 		w.Status = ""
+		w.statusToastEmitted = false
 	} else if w.Status == "" {
 		w.lastToastedStatus = ""
+		w.statusToastEmitted = false
 	}
 }
 
@@ -1578,28 +1593,24 @@ func renderToolsStatusBanner(w *Workspace, tok theme.Tokens) {
 }
 
 func pantryEffectiveStatusKey(item runs.PantryItem, meta PantryItemMeta, asOf time.Time) (statusKey, label string) {
-	if item.Exhausted || item.Status == "exhausted" {
-		return "exhausted", "已用尽"
-	}
-	lc := pantryEffectiveLifecycle(item, meta, asOf)
-	daysRem := lc.DaysRemaining
-	if daysRem == nil && item.DaysRemaining != nil {
-		d := int(*item.DaysRemaining)
-		daysRem = &d
-	}
-	if lc.IsExpired || item.Status == "expired" || (daysRem != nil && *daysRem < 0) {
+	h := evaluatePantryHealth(item, meta, asOf)
+	switch h.Canonical {
+	case "exhausted":
+		if (item.Exhausted || strings.EqualFold(strings.TrimSpace(item.Status), "exhausted")) && !pantryHasQtyTracking(meta) {
+			return "exhausted", "已用尽"
+		}
+		return "exhausted", "已耗尽"
+	case "expired":
 		return "expired", "已过期"
-	}
-	if lc.IsNearExpiry || item.Status == "near_expiry" || (daysRem != nil && *daysRem >= 0 && *daysRem <= 30) {
-		if daysRem != nil && *daysRem == 0 {
+	case "near_expiry":
+		if h.DaysRem != nil && *h.DaysRem == 0 {
 			return "near_expiry", "今日到期"
 		}
 		return "near_expiry", "临期"
+	case "low":
+		return "low", "低库存"
 	}
-	if pantryIsDepleted(item, meta) {
-		return "exhausted", "已耗尽"
-	}
-	if item.OpenedOn != "" || item.Status == "opened" {
+	if strings.TrimSpace(item.OpenedOn) != "" || strings.EqualFold(strings.TrimSpace(item.Status), "opened") {
 		return "opened", "已开封"
 	}
 	return "unopened", "未开封"

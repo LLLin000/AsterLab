@@ -458,7 +458,7 @@ type RunReviewSummary struct {
 // Missing pre-count measurements block only the cell-seeding operation (NOT Run creation).
 func StartScientificRun(designRelPath, designSource string, runNumber int, now time.Time) (*ScientificRun, error) {
 	if strings.TrimSpace(designSource) == "" {
-		return nil, fmt.Errorf("实验设计正文为空，无法启动 Run")
+		return nil, fmt.Errorf("实验设计正文为空，无法开始执行")
 	}
 	if runNumber <= 0 {
 		runNumber = 1
@@ -468,7 +468,7 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 	}
 	frozenDoc, err := Parse(designSource)
 	if err != nil {
-		return nil, fmt.Errorf("实验设计存在语法错误，无法冻结启动 Run：%w", err)
+		return nil, fmt.Errorf("实验设计存在语法错误，无法开始执行：%w", err)
 	}
 	if preErr := validateWave4RunPreflight(frozenDoc); preErr != nil {
 		return nil, preErr
@@ -579,6 +579,21 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 				if title == "" {
 					title = strings.TrimSpace(sn.Title)
 				}
+				var stepTimer *RunTimerRecord
+				if durSec := stepNodeDurationSec(sn); durSec > 0 {
+					ak := strings.TrimSpace(string(sn.Mode))
+					if ak == "" {
+						ak = strings.TrimSpace(string(sn.ActionKind))
+					}
+					if ak == "" {
+						ak = "hands_on"
+					}
+					stepTimer = &RunTimerRecord{
+						PlannedSec: durSec,
+						ActionKind: ak,
+						Status:     "idle",
+					}
+				}
 				ops = append(ops, RunOperationRecord{
 					OperationID: sn.ID,
 					ModuleID:    sn.ID,
@@ -589,6 +604,7 @@ func StartScientificRun(designRelPath, designSource string, runNumber int, now t
 					Title:       title,
 					Kind:        "step",
 					CheckItems:  checks,
+					Timer:       stepTimer,
 					Status:      RunOpPending,
 				})
 				continue
@@ -4308,13 +4324,99 @@ func AppendRunDeviation(run *ScientificRun, opID, kind, content string, now time
 	return nil
 }
 
+// EffectiveRunOperationStatus reconciles checklist completion for pure step operations:
+// when a step has checklist items and all of them are checked, it displays and counts as completed.
+func EffectiveRunOperationStatus(op RunOperationRecord) RunOperationStatus {
+	if op.Status == RunOpCompleted || op.Status == RunOpSkipped || op.Status == RunOpBlocked {
+		return op.Status
+	}
+	if op.Kind == "step" && len(op.CheckItems) > 0 {
+		for _, ci := range op.CheckItems {
+			if !ci.Checked {
+				return op.Status
+			}
+		}
+		return RunOpCompleted
+	}
+	return op.Status
+}
+
+// EnsureStepDurationTimer returns op.Timer if already populated, or lazily initializes it
+// from the frozen design source's `<step duration="..." mode="...">` attributes.
+func EnsureStepDurationTimer(frozenSource string, op *RunOperationRecord) *RunTimerRecord {
+	if op == nil {
+		return nil
+	}
+	if op.Timer != nil && op.Timer.PlannedSec > 0 {
+		return op.Timer
+	}
+	if strings.TrimSpace(frozenSource) == "" {
+		return op.Timer
+	}
+	doc, err := Parse(frozenSource)
+	if err != nil || doc == nil {
+		return op.Timer
+	}
+	st := CachedParseStepTree(frozenSource, doc, -1)
+	if st == nil {
+		return op.Timer
+	}
+	sid := strings.TrimSpace(op.StepID)
+	snum := strings.TrimRight(strings.TrimSpace(op.StepNumber), ".、:： \t")
+	var target *StepNode
+	for _, sn := range st.Flat {
+		if sn == nil {
+			continue
+		}
+		if sid != "" && sn.ID == sid {
+			target = sn
+			break
+		}
+		if target == nil && snum != "" && strings.TrimRight(strings.TrimSpace(sn.Number), ".、:： \t") == snum {
+			target = sn
+		}
+	}
+	if target != nil {
+		if durSec := stepNodeDurationSec(target); durSec > 0 {
+			ak := strings.TrimSpace(string(target.Mode))
+			if ak == "" {
+				ak = strings.TrimSpace(string(target.ActionKind))
+			}
+			if ak == "" {
+				ak = "hands_on"
+			}
+			op.Timer = &RunTimerRecord{
+				PlannedSec: durSec,
+				ActionKind: ak,
+				Status:     "idle",
+			}
+		}
+	}
+	return op.Timer
+}
+
+func stepNodeDurationSec(sn *StepNode) int {
+	if sn == nil {
+		return 0
+	}
+	if strings.TrimSpace(sn.Duration) != "" {
+		if d, ok := coreasterdoc.ParseDurationString(sn.Duration); ok && d > 0 {
+			return int(math.Round(d.Seconds()))
+		}
+	}
+	if sn.HasDuration && sn.DurationMin > 0 {
+		return sn.DurationMin * 60
+	}
+	return 0
+}
+
 // PauseRun transitions a running ScientificRun into RunStatusPaused while keeping all recorded data.
 func PauseRun(run *ScientificRun, now time.Time) error {
 	if run == nil {
-		return fmt.Errorf("Run 实例为空")
+		return fmt.Errorf("执行记录为空")
 	}
 	if run.Status != RunStatusRunning {
-		return fmt.Errorf("仅进行中状态的 Run 可暂停")
+		return fmt.Errorf("仅进行中状态可暂停")
 	}
 	if now.IsZero() {
 		now = time.Now()
@@ -4330,10 +4432,10 @@ func PauseRun(run *ScientificRun, now time.Time) error {
 // ResumeRun resumes a paused ScientificRun back to RunStatusRunning.
 func ResumeRun(run *ScientificRun, now time.Time) error {
 	if run == nil {
-		return fmt.Errorf("Run 实例为空")
+		return fmt.Errorf("执行记录为空")
 	}
 	if run.Status != RunStatusPaused {
-		return fmt.Errorf("仅已暂停状态的 Run 可恢复")
+		return fmt.Errorf("仅已暂停状态可恢复")
 	}
 	if now.IsZero() {
 		now = time.Now()
@@ -4346,26 +4448,33 @@ func ResumeRun(run *ScientificRun, now time.Time) error {
 	return nil
 }
 
-// CompleteRun completes a running Run only when no operation is pending or blocked and at least one completed.
+// CompleteRun completes a running execution only when no operation is pending or blocked and at least one completed.
 func CompleteRun(run *ScientificRun, now time.Time) error {
 	if run == nil {
-		return fmt.Errorf("Run 实例为空")
+		return fmt.Errorf("执行记录为空")
 	}
 	if run.Status != RunStatusRunning {
-		return fmt.Errorf("当前 Run 状态为 %s，仅进行中状态可完成 Run", run.Status)
+		return fmt.Errorf("当前执行状态为 %s，仅进行中状态可完成执行", run.Status)
 	}
+	now = normalizeRunNow(now)
+	ts := now
 	completed := 0
 	var incomplete []string
-	for _, op := range run.Operations {
+	for i := range run.Operations {
+		op := &run.Operations[i]
+		if op.Status == RunOpPending && EffectiveRunOperationStatus(*op) == RunOpCompleted {
+			op.Status = RunOpCompleted
+			op.CompletedAt = &ts
+		}
 		switch op.Status {
 		case RunOpCompleted:
 			if op.Wave5 != nil {
-				if err := ValidateWave5OpCompletion(&op); err != nil {
+				if err := ValidateWave5OpCompletion(op); err != nil {
 					return fmt.Errorf("操作 %q 尚未满足内部科学完成门禁：%w", firstNonEmpty(op.Title, op.OperationID), err)
 				}
 			}
 			if op.Wave6 != nil {
-				if err := ValidateWave6OpCompletion(&op); err != nil {
+				if err := ValidateWave6OpCompletion(op); err != nil {
 					return fmt.Errorf("操作 %q 尚未满足内部科学完成门禁：%w", firstNonEmpty(op.Title, op.OperationID), err)
 				}
 			}
@@ -4375,13 +4484,11 @@ func CompleteRun(run *ScientificRun, now time.Time) error {
 		}
 	}
 	if len(incomplete) > 0 {
-		return fmt.Errorf("尚有未完成或阻塞操作（%s），请先完成、明确跳过并说明原因，或提前终止 Run", strings.Join(incomplete, "、"))
+		return fmt.Errorf("尚有未完成或阻塞操作（%s），请先完成、明确跳过并说明原因，或提前结束执行", strings.Join(incomplete, "、"))
 	}
 	if len(run.Operations) > 0 && completed == 0 {
-		return fmt.Errorf("未完成任何有效操作；若全程跳过或中断，请使用「提前终止 Run」并记录原因")
+		return fmt.Errorf("未完成任何有效操作；若全程跳过或中断，请使用「提前结束执行」并记录原因")
 	}
-	now = normalizeRunNow(now)
-	ts := now
 	// Cleanly stop any still-running timers so the completed Run UI never keeps a live ticker alive.
 	for i := range run.Operations {
 		tr := run.Operations[i].Timer
@@ -4407,13 +4514,13 @@ func CompleteRun(run *ScientificRun, now time.Time) error {
 	return nil
 }
 
-// TerminateRun terminates a running or paused Run with an audited reason.
+// TerminateRun terminates a running or paused execution with an audited reason.
 func TerminateRun(run *ScientificRun, reason string, now time.Time) error {
 	if run == nil {
-		return fmt.Errorf("Run 实例为空")
+		return fmt.Errorf("执行记录为空")
 	}
 	if run.Status != RunStatusRunning && run.Status != RunStatusPaused {
-		return fmt.Errorf("当前 Run 状态为 %s，仅进行中或已暂停状态可终止 Run", run.Status)
+		return fmt.Errorf("当前执行状态为 %s，仅进行中或已暂停状态可结束执行", run.Status)
 	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
@@ -4424,19 +4531,19 @@ func TerminateRun(run *ScientificRun, reason string, now time.Time) error {
 	run.Status = RunStatusTerminated
 	run.TerminatedAt = &ts
 	run.TerminationReason = reason
-	recordRunDeviation(run, "", "terminated", fmt.Sprintf("终止 Run（%s）", reason), now)
+	recordRunDeviation(run, "", "terminated", fmt.Sprintf("提前结束执行（%s）", reason), now)
 	run.Revision++
 	run.UpdatedAt = now
 	return nil
 }
 
-// ReopenRun reopens a completed or terminated Run for further recording.
+// ReopenRun reopens a completed or terminated execution for further recording.
 func ReopenRun(run *ScientificRun, now time.Time) error {
 	if run == nil {
-		return fmt.Errorf("Run 实例为空")
+		return fmt.Errorf("执行记录为空")
 	}
 	if run.Status != RunStatusCompleted && run.Status != RunStatusTerminated {
-		return fmt.Errorf("当前 Run 状态为 %s，仅已完成或已终止状态可重新打开", run.Status)
+		return fmt.Errorf("当前执行状态为 %s，仅已完成或已终止状态可重新打开", run.Status)
 	}
 	now = normalizeRunNow(now)
 	ts := now
@@ -4444,7 +4551,7 @@ func ReopenRun(run *ScientificRun, now time.Time) error {
 	run.ResumedAt = &ts
 	run.CompletedAt = nil
 	run.TerminatedAt = nil
-	recordRunDeviation(run, "", "reopened", "重新打开 Run", now)
+	recordRunDeviation(run, "", "reopened", "重新开启执行", now)
 	run.Revision++
 	run.UpdatedAt = now
 	return nil

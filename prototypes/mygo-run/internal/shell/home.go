@@ -197,6 +197,26 @@ func homeDateWithMin(ymd string, mins int, loc *time.Location) time.Time {
 	return time.Date(base.Year(), base.Month(), base.Day(), mins/60, mins%60, 0, 0, loc)
 }
 
+func isHomeExperimentCompleted(exp ExperimentItem) bool {
+	if exp.Stage == StageCompleted || strings.EqualFold(strings.TrimSpace(string(exp.Stage)), "done") {
+		return true
+	}
+	if len(exp.DaySteps) > 0 {
+		allDone := true
+		for _, ds := range exp.DaySteps {
+			st := strings.ToLower(strings.TrimSpace(ds.Status))
+			if st != "done" && st != string(StageCompleted) {
+				allDone = false
+				break
+			}
+		}
+		if allDone {
+			return true
+		}
+	}
+	return false
+}
+
 // homeAgendaEntryTiming resolves honest scheduling, completion, and [StartAt, EndAt]
 // window semantics for an AgendaEntry without ever fabricating 09:00 for untimed docs.
 func homeAgendaEntryTiming(e vault.AgendaEntry, experiments []ExperimentItem, loc *time.Location) homeEntryTiming {
@@ -208,9 +228,12 @@ func homeAgendaEntryTiming(e vault.AgendaEntry, experiments []ExperimentItem, lo
 	stepSt := strings.ToLower(strings.TrimSpace(e.Status))
 	docSt := strings.ToLower(strings.TrimSpace(e.Stage))
 	isCompleted := stepSt == string(StageCompleted) || stepSt == "done" ||
-		(e.ChecksTotal > 0 && e.ChecksDone >= e.ChecksTotal) ||
-		(stepSt == "" && (docSt == string(StageCompleted) || docSt == "done"))
+		docSt == string(StageCompleted) || docSt == "done" ||
+		(e.ChecksTotal > 0 && e.ChecksDone >= e.ChecksTotal)
 	if step != nil && (strings.EqualFold(step.Status, "done") || strings.EqualFold(step.Status, string(StageCompleted))) {
+		isCompleted = true
+	}
+	if exp != nil && isHomeExperimentCompleted(*exp) {
 		isCompleted = true
 	}
 
@@ -432,6 +455,41 @@ func agendaEntryKey(e vault.AgendaEntry) string {
 	return e.RelPath + "\x00" + e.StepID
 }
 
+func normalizeHomeProjection(proj vault.DayAgendaProjection, experiments []ExperimentItem, loc *time.Location) vault.DayAgendaProjection {
+	seenDone := make(map[string]bool, len(proj.DateCompleted))
+	for _, d := range proj.DateCompleted {
+		seenDone[agendaEntryKey(d)] = true
+	}
+	if len(proj.DateActions) > 0 {
+		pending := make([]vault.AgendaEntry, 0, len(proj.DateActions))
+		for _, a := range proj.DateActions {
+			tm := homeAgendaEntryTiming(a, experiments, loc)
+			if tm.IsCompleted {
+				k := agendaEntryKey(a)
+				if !seenDone[k] {
+					a.Status = string(StageCompleted)
+					proj.DateCompleted = append(proj.DateCompleted, a)
+					seenDone[k] = true
+				}
+				continue
+			}
+			pending = append(pending, a)
+		}
+		proj.DateActions = pending
+	}
+	if len(proj.Waiting) > 0 {
+		waiting := make([]vault.AgendaEntry, 0, len(proj.Waiting))
+		for _, w := range proj.Waiting {
+			if homeAgendaEntryTiming(w, experiments, loc).IsCompleted {
+				continue
+			}
+			waiting = append(waiting, w)
+		}
+		proj.Waiting = waiting
+	}
+	return proj
+}
+
 func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProjection {
 	loc := now.Location()
 	if loc == nil {
@@ -444,7 +502,7 @@ func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProj
 		proj := s.HomeAgendaForDate(targetDate, now)
 		proj.Unscheduled = filterHomePendingUnscheduled(proj.Unscheduled)
 		proj.OverdueIncomplete = s.filterHomeOverdue(proj.OverdueIncomplete, now)
-		return proj
+		return normalizeHomeProjection(proj, s.Experiments, loc)
 	}
 
 	proj := vault.DayAgendaProjection{
@@ -509,26 +567,31 @@ func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProj
 			continue
 		}
 		rel := firstNonEmptyStr(exp.FilePath, exp.DesignID, exp.ID)
+		done := isHomeExperimentCompleted(exp)
 		if exp.Date == targetYMD && rel != "" && !seenDateRel[rel] {
+			statusStr := string(exp.Stage)
+			if done {
+				statusStr = string(StageCompleted)
+			}
 			entry := vault.AgendaEntry{
 				RelPath:      rel,
 				DocTitle:     exp.Title,
 				Folder:       exp.Folder,
-				Stage:        string(exp.Stage),
+				Stage:        statusStr,
 				DocDate:      exp.Date,
 				StepID:       exp.StepID,
 				StepTitle:    firstNonEmptyStr(exp.StepTitle, exp.Title),
-				Status:       string(exp.Stage),
+				Status:       statusStr,
 				ResumeStepID: exp.ResumeStepID,
 			}
-			if exp.Stage == StageCompleted {
+			if done {
 				proj.DateCompleted = append(proj.DateCompleted, entry)
 			} else {
 				proj.DateActions = append(proj.DateActions, entry)
 			}
 			seenDateRel[rel] = true
 		}
-		if exp.Date != "" && exp.Date < nowYMD && exp.Stage == StageInProgress && rel != "" && !seenOverdueRel[rel] {
+		if !done && exp.Date != "" && exp.Date < nowYMD && exp.Stage == StageInProgress && rel != "" && !seenOverdueRel[rel] {
 			proj.OverdueIncomplete = append(proj.OverdueIncomplete, vault.AgendaEntry{
 				RelPath:      rel,
 				DocTitle:     exp.Title,
@@ -543,7 +606,7 @@ func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProj
 			seenOverdueRel[rel] = true
 		}
 	}
-	return proj
+	return normalizeHomeProjection(proj, s.Experiments, loc)
 }
 
 func agendaEntrySortTime(e vault.AgendaEntry) time.Time {
@@ -625,74 +688,85 @@ func selectHomeResumeCandidateAt(selectedAg, todayAg vault.DayAgendaProjection, 
 	}
 
 	if len(todayAg.DateActions) > 0 {
-		sorted := append([]vault.AgendaEntry(nil), todayAg.DateActions...)
-		sort.SliceStable(sorted, func(i, j int) bool {
-			tmi := homeAgendaEntryTiming(sorted[i], experiments, loc)
-			tmj := homeAgendaEntryTiming(sorted[j], experiments, loc)
-			if tmi.IsCompleted != tmj.IsCompleted {
-				return !tmi.IsCompleted
+		sorted := make([]vault.AgendaEntry, 0, len(todayAg.DateActions))
+		for _, a := range todayAg.DateActions {
+			if homeAgendaEntryTiming(a, experiments, loc).IsCompleted {
+				continue
 			}
-			inNowI := isHomeAgendaEntryInProgressNow(sorted[i], experiments, now)
-			inNowJ := isHomeAgendaEntryInProgressNow(sorted[j], experiments, now)
-			if inNowI != inNowJ {
-				return inNowI
-			}
-			ai := strings.EqualFold(sorted[i].Stage, string(StageInProgress)) || strings.EqualFold(sorted[i].Status, string(StageInProgress)) || strings.EqualFold(sorted[i].Status, "active")
-			aj := strings.EqualFold(sorted[j].Stage, string(StageInProgress)) || strings.EqualFold(sorted[j].Status, string(StageInProgress)) || strings.EqualFold(sorted[j].Status, "active")
-			if ai != aj {
-				return ai
-			}
-			if tmi.IsTimed != tmj.IsTimed {
-				return tmi.IsTimed
-			}
-			ti, tj := agendaEntrySortTime(sorted[i]), agendaEntrySortTime(sorted[j])
-			if !ti.Equal(tj) {
-				if ti.IsZero() {
-					return false
-				}
-				if tj.IsZero() {
-					return true
-				}
-				return ti.Before(tj)
-			}
-			return sorted[i].RelPath < sorted[j].RelPath
-		})
-		top := sorted[0]
-		tm := homeAgendaEntryTiming(top, experiments, loc)
-		inNow := isHomeAgendaEntryInProgressNow(top, experiments, now)
-		isActiveStage := strings.EqualFold(top.Stage, string(StageInProgress)) || strings.EqualFold(top.Status, string(StageInProgress)) || strings.EqualFold(top.Status, "active")
-		badge := "今日待办"
-		if inNow || (isActiveStage && !tm.IsCompleted) {
-			badge = "进行中"
+			sorted = append(sorted, a)
 		}
-		meta := ""
-		if !top.ForecastAt.IsZero() && !top.ForecastAt.Equal(top.PlannedAt) {
-			meta = "今日 · 预计 " + top.ForecastAt.Format("15:04")
-		} else if tm.IsTimed && !tm.StartAt.IsZero() {
-			if tm.HasEndAt {
-				meta = fmt.Sprintf("今日 · %s–%s", tm.StartAt.Format("15:04"), tm.EndAt.Format("15:04"))
+		if len(sorted) > 0 {
+			sort.SliceStable(sorted, func(i, j int) bool {
+				tmi := homeAgendaEntryTiming(sorted[i], experiments, loc)
+				tmj := homeAgendaEntryTiming(sorted[j], experiments, loc)
+				inNowI := isHomeAgendaEntryInProgressNow(sorted[i], experiments, now)
+				inNowJ := isHomeAgendaEntryInProgressNow(sorted[j], experiments, now)
+				if inNowI != inNowJ {
+					return inNowI
+				}
+				ai := strings.EqualFold(sorted[i].Stage, string(StageInProgress)) || strings.EqualFold(sorted[i].Status, string(StageInProgress)) || strings.EqualFold(sorted[i].Status, "active")
+				aj := strings.EqualFold(sorted[j].Stage, string(StageInProgress)) || strings.EqualFold(sorted[j].Status, string(StageInProgress)) || strings.EqualFold(sorted[j].Status, "active")
+				if ai != aj {
+					return ai
+				}
+				if tmi.IsTimed != tmj.IsTimed {
+					return tmi.IsTimed
+				}
+				ti, tj := agendaEntrySortTime(sorted[i]), agendaEntrySortTime(sorted[j])
+				if !ti.Equal(tj) {
+					if ti.IsZero() {
+						return false
+					}
+					if tj.IsZero() {
+						return true
+					}
+					return ti.Before(tj)
+				}
+				return sorted[i].RelPath < sorted[j].RelPath
+			})
+			top := sorted[0]
+			tm := homeAgendaEntryTiming(top, experiments, loc)
+			inNow := isHomeAgendaEntryInProgressNow(top, experiments, now)
+			isActiveStage := strings.EqualFold(top.Stage, string(StageInProgress)) || strings.EqualFold(top.Status, string(StageInProgress)) || strings.EqualFold(top.Status, "active")
+			badge := "今日待办"
+			if inNow || isActiveStage {
+				badge = "进行中"
+			}
+			meta := ""
+			if !top.ForecastAt.IsZero() && !top.ForecastAt.Equal(top.PlannedAt) {
+				meta = "今日 · 预计 " + top.ForecastAt.Format("15:04")
+			} else if tm.IsTimed && !tm.StartAt.IsZero() {
+				if tm.HasEndAt {
+					meta = fmt.Sprintf("今日 · %s–%s", tm.StartAt.Format("15:04"), tm.EndAt.Format("15:04"))
+				} else {
+					meta = "今日 · " + tm.StartAt.Format("15:04")
+				}
 			} else {
-				meta = "今日 · " + tm.StartAt.Format("15:04")
+				meta = "今日 · 待定时"
 			}
-		} else if !tm.IsCompleted {
-			meta = "今日 · 待定时"
-		}
-		return &homeResumeCandidate{
-			RelPath:   top.RelPath,
-			Title:     top.DocTitle,
-			StepID:    firstNonEmptyStr(top.StepID, top.ResumeStepID),
-			StepTitle: top.StepTitle,
-			Badge:     badge,
-			Meta:      meta,
+			return &homeResumeCandidate{
+				RelPath:   top.RelPath,
+				Title:     top.DocTitle,
+				StepID:    firstNonEmptyStr(top.StepID, top.ResumeStepID),
+				StepTitle: top.StepTitle,
+				Badge:     badge,
+				Meta:      meta,
+			}
 		}
 	}
 
+	completedToday := make(map[string]bool, len(todayAg.DateCompleted))
+	for _, d := range todayAg.DateCompleted {
+		if norm := normalizeTabRelPath(d.RelPath); norm != "" {
+			completedToday[norm] = true
+		}
+	}
 	for _, exp := range experiments {
-		if exp.IsDerivedStep || exp.Stage != StageInProgress {
+		if exp.IsDerivedStep || exp.Stage != StageInProgress || isHomeExperimentCompleted(exp) {
 			continue
 		}
 		rel := firstNonEmptyStr(exp.FilePath, exp.DesignID, exp.ID)
-		if rel == "" {
+		if rel == "" || completedToday[normalizeTabRelPath(rel)] {
 			continue
 		}
 		return &homeResumeCandidate{
@@ -796,6 +870,10 @@ func (s *Shell) homeHasDateItems(ymd string) bool {
 func (s *Shell) homeDateLoad(ymd, todayYMD string) (overdue, active, planned, done int) {
 	for _, exp := range s.Experiments {
 		if exp.IsDerivedStep || exp.Date != ymd {
+			continue
+		}
+		if isHomeExperimentCompleted(exp) {
+			done++
 			continue
 		}
 		switch exp.Stage {
@@ -942,7 +1020,25 @@ func (s *Shell) renderHomeHeader(tok theme.Tokens, today time.Time, isMobile boo
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					ui.Icon(lucide.Search()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 					ui.Text("快速跳转").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-					kit.ShortcutKeycaps(tok, "Ctrl", "O")
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5), style.NoShrink(true)).Children(func() {
+						keycap := func(k string) {
+							ui.Text(k).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.FontWeight(style.Medium),
+								style.TextColor(tok.TextMuted),
+								style.Padding(float32(tok.Spacing4)*0.25, float32(tok.Spacing4)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.RecessedWell),
+								style.BorderWidth(1),
+								style.BorderColor(tok.Line2),
+								style.SingleLine(true),
+								style.NoShrink(true),
+							)
+						}
+						keycap("Ctrl")
+						ui.Text("+").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+						keycap("O")
+					})
 				})
 			})
 			components.Tooltip(quickBtn, "快速跳转 (Ctrl+O)")
@@ -982,10 +1078,12 @@ func (s *Shell) renderHomeAgendaColumn(
 	todayAg vault.DayAgendaProjection,
 	isMobile bool,
 ) {
-	// 1. Refined Leica Spotlight for top concrete resume candidate
+	// 1. Refined Leica Spotlight for top concrete resume candidate, or calm all-done banner
 	cand := selectHomeResumeCandidateAt(selectedAg, todayAg, s.Experiments, nowAtToday)
 	if cand != nil {
 		s.renderHomeResumeStrip(tok, *cand, isMobile)
+	} else if len(todayAg.DateActions) == 0 && len(selectedAg.OverdueIncomplete) == 0 && len(todayAg.DateCompleted) > 0 {
+		s.renderHomeAllDoneStrip(tok, len(todayAg.DateCompleted))
 	}
 
 	// 2. Single-line Week Navigation + 7-Day Recessed Well Date Strip
@@ -1135,6 +1233,44 @@ func (s *Shell) renderHomeAgendaColumn(
 	s.renderHomeAgendaBuckets(tok, displayAg, todayHeading, nowAtToday, isMobile)
 }
 
+func (s *Shell) renderHomeAllDoneStrip(tok theme.Tokens, doneCount int) {
+	card := ui.Row().Key("home-all-done-row").Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
+		style.Radius(float32(tok.PanelRadius)),
+		style.Background(tok.Surface),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing12)),
+		style.Overflow(style.Clip),
+	)
+	card.Children(func() {
+		geo.StatusGlyph(tok.Tokens, geo.StatusDone,
+			geo.WithStatusSize(14),
+			geo.WithStatusBoxSize(float32(tok.IconBoxSize)),
+			geo.WithStatusProgress(1.0),
+			geo.WithStatusLabel("已完成"),
+		)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+			ui.Text("今日实验已全部完成").Style(
+				style.FontSize(float32(tok.TextBody)),
+				style.FontWeight(style.Semibold),
+				style.TextColor(tok.Text),
+				style.SingleLine(true),
+				style.Ellipsis("…"),
+			)
+			ui.Textf("已完成 %d 项今日实验记录，可在下方随时复盘", doneCount).Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.TextColor(tok.TextMuted),
+				style.FontFeatures("tnum"),
+				style.SingleLine(true),
+				style.Ellipsis("…"),
+			)
+		})
+	})
+}
+
 func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate, isMobile bool) {
 	glyphState := geo.StatusActive
 	statusCol := tok.TextMuted
@@ -1155,7 +1291,6 @@ func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate
 	} else {
 		sub = firstNonEmptyStr(sub, meta)
 	}
-	displayTitle := kit.MiddleTruncate(cand.Title, 44)
 
 	card := ui.Row().Key("home-resume-row").Style(
 		style.Width(style.Fill),
@@ -1185,10 +1320,8 @@ func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate
 						style.NoShrink(true),
 					)
 				}
-				titleEl := ui.Text(displayTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-				if displayTitle != cand.Title {
-					components.Tooltip(titleEl, cand.Title)
-				}
+				titleEl := ui.Text(cand.Title).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+				titleEl.TooltipTruncated()
 			})
 			if sub != "" {
 				ui.Text(sub).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
@@ -1231,19 +1364,23 @@ func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate
 
 func (s *Shell) renderHomeWeekDateStrip(tok theme.Tokens, weekStart time.Time, todayYMD, selYMD string, isMobile bool) {
 	cellH := float32(tok.Spacing48)
+	stripGap := float32(tok.Spacing4)
 	if isMobile {
 		cellH = float32(tok.Spacing48) + float32(tok.Spacing8)
+		stripGap = float32(tok.Spacing4) * 0.5
 	}
 	innerRad := tok.InnerPanelRadius(tok.Spacing4)
-	track := ui.Row().Key("home-week-strip").Style(
+	track := ui.Box().Key("home-week-strip").Style(
 		style.Width(style.Fill),
+		style.Columns(style.Repeat(7, style.Fr(1))),
 		style.Radius(float32(tok.PanelRadius)),
 		style.Padding(float32(tok.Spacing4)),
 		style.Background(tok.Surface),
 		style.BorderWidth(1),
 		style.BorderColor(tok.Line2),
 		style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
-		style.Gap(float32(tok.Spacing4)),
+		style.Gap(stripGap),
+		style.Overflow(style.Clip),
 	)
 	track.Children(func() {
 		for i := 0; i < 7; i++ {
@@ -1255,10 +1392,11 @@ func (s *Shell) renderHomeWeekDateStrip(tok theme.Tokens, weekStart time.Time, t
 			totalCnt := ovCnt + actCnt + planCnt + doneCnt
 
 			attrs := []style.Attr{
-				style.Grow(1), style.MinWidth(0), style.Height(cellH),
+				style.Width(style.Fill), style.MinWidth(0), style.Height(cellH),
 				style.Radius(innerRad), style.Align(style.Center), style.Justify(style.Center),
 				style.Background(style.Transparent),
 				style.BorderWidth(0),
+				style.Overflow(style.Clip),
 				style.When(!isSel, style.Hover(style.Background(tok.GhostHover))),
 				ui.Animate(&ui.Transition{Animation: theme.MotionInstant}),
 			}
@@ -1343,6 +1481,9 @@ func (s *Shell) renderHomeWeekDateStrip(tok theme.Tokens, weekStart time.Time, t
 							barW = 20
 						} else if totalCnt >= 3 {
 							barW = 28
+						}
+						if isMobile && barW > 20 {
+							barW = 20
 						}
 						geo.RatioBar(tok.Tokens, segs,
 							geo.WithRatioHeight(3),
@@ -1450,17 +1591,17 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 					} else if isWarning && tm.DateYMD != "" {
 						timeLabel = tm.DateYMD
 						timeCol = tok.WarningText
-					} else if key == "today" {
-						timeLabel = "待定时"
 					} else if key == "completed" && !it.CompletedAt.IsZero() {
 						timeLabel = it.CompletedAt.Format("15:04")
+					} else if key == "today" || (key == "completed" && !tm.IsTimed) {
+						timeLabel = "待定时"
 					}
 
 					glyphState, progress := resolveHomeEntryGlyphState(key, it, defaultGlyph, s.Experiments, nowAtToday)
 
 					row := kit.InsetListItem(fmt.Sprintf("hm-it-%s-%d", key, idx), tok, kit.ListItemOptions{
 						Label:    firstNonEmptyStr(it.DocTitle, it.RelPath),
-						Title:    kit.MiddleTruncate(it.DocTitle, 44),
+						Title:    it.DocTitle,
 						Subtitle: sub,
 						StartSlot: func() {
 							geo.StatusGlyph(tok.Tokens, glyphState,
@@ -1473,7 +1614,7 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 							if timeLabel != "" {
 								ui.Text(timeLabel).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(timeCol), style.FontFeatures("tnum"), style.SingleLine(true))
 							}
-							if it.ChecksTotal > 0 {
+							if it.ChecksTotal > 0 && ((!tm.IsCompleted && key != "completed") || it.ChecksDone >= it.ChecksTotal) {
 								ui.Textf("%d/%d", it.ChecksDone, it.ChecksTotal).
 									Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 							}
@@ -1522,7 +1663,7 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 								s.Invalidate()
 							})
 							if s.OnRescheduleExperiment != nil {
-								m.Item("顺延到明天").OnClick(func() {
+								m.Item("整篇实验顺延到明天").OnClick(func() {
 									dayStr := strings.TrimSpace(baseYMD)
 									if len(dayStr) >= 10 {
 										dayStr = dayStr[:10]
@@ -1533,7 +1674,7 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 									}
 									nextYMD := baseT.AddDate(0, 0, 1).Format("2006-01-02")
 									s.OnRescheduleExperiment(it.RelPath, nextYMD, "")
-									s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已顺延至明天"})
+									s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "整篇实验已顺延至明天"})
 									s.Invalidate()
 								})
 							}
@@ -1562,7 +1703,7 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 					}
 					row := kit.InsetListItem(fmt.Sprintf("hm-un-%d", idx), tok, kit.ListItemOptions{
 						Label: u.Title,
-						Title: kit.MiddleTruncate(u.Title, 44),
+						Title: u.Title,
 						StartSlot: func() {
 							geo.StatusGlyph(tok.Tokens, geo.StatusDraft,
 								geo.WithStatusSize(14),
@@ -1886,7 +2027,7 @@ func (s *Shell) renderHomePinsSection(tok theme.Tokens, isMobile bool) {
 				}
 				row := kit.InsetListItem("home-pin-"+pin.ID, tok, kit.ListItemOptions{
 					Label:    label,
-					Title:    kit.MiddleTruncate(label, 30),
+					Title:    label,
 					Subtitle: statusText,
 					StartSlot: func() {
 						kit.IconBox(tok, icon, icoCol)
@@ -2042,7 +2183,7 @@ func (s *Shell) renderHomeRecentSection(tok theme.Tokens, isMobile bool) {
 				}
 				row := kit.InsetListItem(fmt.Sprintf("home-recent-%d", idx), tok, kit.ListItemOptions{
 					Label: r.Title,
-					Title: kit.MiddleTruncate(r.Title, 32),
+					Title: r.Title,
 					StartSlot: func() {
 						kit.IconBox(tok, noteIcon, tok.TextMuted)
 					},

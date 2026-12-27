@@ -359,6 +359,13 @@ func (c *LiveController) InsertAsterML(aml string) error {
 	if c.p.modeLab() {
 		return fmt.Errorf("%w: 实验模式下禁止直接插入结构化实验笔记内容", tx.ErrModeLabShield)
 	}
+	path := c.p.path()
+	if path != "" && !isEditableMarkdownNotePath(path) {
+		return fmt.Errorf("%w (%s)", ErrReadOnlyNonNoteTarget, filepath.Base(path))
+	}
+	if c.p.Path != nil && strings.TrimSpace(path) == "" {
+		return ErrReadOnlyNonNoteTarget
+	}
 	if c.p.OnInsertAsterML != nil {
 		return c.p.OnInsertAsterML(aml)
 	}
@@ -372,7 +379,6 @@ func (c *LiveController) InsertAsterML(aml string) error {
 		}
 		return nil
 	}
-	path := c.p.path()
 	if path == "" {
 		return fmt.Errorf("nousadapter: no active document path")
 	}

@@ -76,20 +76,35 @@ func (a *app) cachedDocumentAnalysis(relPath, source string, doc *asterdoc.Docum
 
 func (a *app) pooledSelectString(key, current string, onChange func(string)) *ui.Signal[string] {
 	sig := a.pool().String(key, nil)
+	if a.selectExpected == nil {
+		a.selectExpected = map[string]string{}
+	}
+	if a.selectSyncing == nil {
+		a.selectSyncing = map[string]bool{}
+	}
+	a.selectExpected[key] = current
 	if sig.Peek() != current {
 		if c := ui.Current(); c != nil {
 			c.Post(func() {
-				if sig.Peek() != current {
-					sig.Set(current)
+				want := a.selectExpected[key]
+				if sig.Peek() != want {
+					a.selectSyncing[key] = true
+					sig.Set(want)
+					a.selectSyncing[key] = false
 				}
 			})
 		} else {
+			a.selectSyncing[key] = true
 			sig.Set(current)
+			a.selectSyncing[key] = false
 		}
 	}
 	if onChange != nil {
 		ui.Watch(sig.Get, func(nextVal, prev string) {
-			if nextVal != prev {
+			if a.selectSyncing[key] {
+				return
+			}
+			if nextVal != prev && nextVal != a.selectExpected[key] {
 				onChange(nextVal)
 			}
 		})
@@ -637,6 +652,73 @@ func (a *app) ensureLiveSourceEditorForTab(editorKey, relPath, src string, tok t
 	return ed
 }
 
+// flushSourceEditorForTab commits any pending text in the raw Source Mode editor buffer
+// into the shared LiveDocument + disk, synchronizes sibling views/editors, and optionally
+// evicts the detached editor entry (when leaving Source Mode) so re-entering Source Mode
+// always initializes freshly from disk/LiveDocument without resurrecting stale edits.
+func (a *app) flushSourceEditorForTab(paneID, tabID, relPath string, clearEditor bool) error {
+	if a == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
+		return nil
+	}
+	srcKey := paneID + "|" + tabID + "|" + relPath
+	var srcEd *editor.State
+	if a.liveEditors != nil {
+		srcEd = a.liveEditors[srcKey]
+	}
+	ld, err := a.docStore.Open(relPath)
+	if err != nil || ld == nil {
+		if clearEditor {
+			delete(a.liveEditors, srcKey)
+			delete(a.liveEditorSynced, srcKey)
+		}
+		return err
+	}
+	if srcEd != nil && srcEd.Buffer != nil && !srcEd.ReadOnly {
+		bufText := strings.ReplaceAll(srcEd.Buffer.String(), "\r\n", "\n")
+		curSource := strings.ReplaceAll(ld.Source, "\r\n", "\n")
+		if bufText != curSource {
+			ld.ApplySourceDraft(bufText)
+		}
+	}
+	flushErr := ld.Flush()
+	if flushErr == nil {
+		a.clearEmergencyDraft(relPath)
+		ld.NotifySaved(a.vault, false)
+		if a.vaultIndex != nil {
+			a.vaultIndex.UpsertSource(relPath, ld.Source)
+		}
+		if clearEditor {
+			delete(a.liveEditors, srcKey)
+			delete(a.liveEditorSynced, srcKey)
+		}
+		a.syncLiveEditorsForFile(relPath, ld.Source)
+		a.syncOpenLiveViewsForFile(relPath, ld)
+		a.lastCompanionKey = ""
+		a.refreshVaultTreeAndCalendar()
+		if a.shell != nil {
+			a.shell.BumpDataRevision()
+		}
+		return nil
+	}
+	if clearEditor {
+		delete(a.liveEditors, srcKey)
+		delete(a.liveEditorSynced, srcKey)
+	}
+	return flushErr
+}
+
+func (a *app) vaultFolderExists(folderRel string) bool {
+	if a == nil || a.vault == nil {
+		return false
+	}
+	norm := normalizeVaultRelPath(folderRel)
+	if norm == "" {
+		return true
+	}
+	info, err := os.Stat(a.vault.AbsPath(norm))
+	return err == nil && info.IsDir()
+}
+
 func (a *app) ensureDocFlag(key string, def bool) *bool {
 	if a.docFlags == nil {
 		a.docFlags = map[string]*bool{}
@@ -812,16 +894,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			return
 		}
 		if tab.Mode == shell.ModeSource && m != shell.ModeSource {
-			if err := ld.Flush(); err == nil {
-				a.clearEmergencyDraft(tab.FilePath)
-			}
-			ld.NotifySaved(a.vault, false)
-			if a.vaultIndex != nil {
-				a.vaultIndex.UpsertSource(tab.FilePath, ld.Source)
-			}
-			a.syncOpenLiveViewsForFile(tab.FilePath, ld)
-			a.lastCompanionKey = ""
-			a.refreshVaultTreeAndCalendar()
+			_ = a.flushSourceEditorForTab(pane.ID, tab.ID, tab.FilePath, true)
 		}
 		if pane.ID == a.shell.ActivePaneID && pane.ActiveTabID == tab.ID {
 			a.shell.SetActiveTabMode(m)
@@ -927,14 +1000,14 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			if ld == nil {
 				return
 			}
-			if tab.Mode == shell.ModeSource && a.liveEditors != nil {
-				srcKey := pane.ID + "|" + tab.ID + "|" + tab.FilePath
-				if srcEd := a.liveEditors[srcKey]; srcEd != nil && srcEd.Buffer != nil {
-					bufText := strings.ReplaceAll(srcEd.Buffer.String(), "\r\n", "\n")
-					if bufText != strings.ReplaceAll(ld.Source, "\r\n", "\n") {
-						ld.ApplySourceDraft(bufText)
-					}
+			if tab.Mode == shell.ModeSource {
+				if err := a.flushSourceEditorForTab(pane.ID, tab.ID, tab.FilePath, false); err != nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "保存失败：" + err.Error()})
+					return
 				}
+				a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已保存"})
+				a.invalidateUI()
+				return
 			}
 			if err := ld.Flush(); err != nil {
 				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "保存失败：" + err.Error()})
@@ -955,9 +1028,21 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 	}
 	if a.shell != nil && pane.ID == a.shell.ActivePaneID {
 		a.syncActiveDocCompanionState(tab.FilePath, ld.Source, ld.Parsed)
+		hasUncommittedSource := ld.IsDirty()
+		if !hasUncommittedSource && tab.Mode == shell.ModeSource && a.liveEditors != nil {
+			srcKey := pane.ID + "|" + tab.ID + "|" + tab.FilePath
+			if srcEd := a.liveEditors[srcKey]; srcEd != nil && srcEd.Buffer != nil && !srcEd.ReadOnly {
+				if strings.ReplaceAll(srcEd.Buffer.String(), "\r\n", "\n") != strings.ReplaceAll(ld.Source, "\r\n", "\n") {
+					hasUncommittedSource = true
+				}
+			}
+		}
 		if ld.ParseErr != nil {
 			a.shell.StatusSaveLabel = "待语法闭合"
 			a.shell.StatusWarnLabel = "笔记语法待修复"
+		} else if hasUncommittedSource {
+			a.shell.StatusSaveLabel = "未保存"
+			a.shell.StatusWarnLabel = ""
 		} else {
 			a.shell.StatusSaveLabel = "实时已保存"
 			a.shell.StatusWarnLabel = ""
@@ -1882,9 +1967,11 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				}
 			}
 			if item.CommandID == "step.create" && (item.Preset == "" || item.Preset == "blank") {
+				prevDoc := ld.Parsed
 				if nextSrc, _, insErr := asterdoc.InsertNewHeadingStepInSource(ld.Source, insertOffset, ""); insErr == nil {
 					applyLiveSource(nextSrc)
 					v.Doc = ld.Parsed
+					v.RequestFocusNewStepBody(prevDoc, nextSrc, insertOffset)
 					v.Invalidate()
 					return
 				}
@@ -3014,6 +3101,181 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								}
 							}
 
+							renderDatePickerTrigger := func(btnKey string) {
+								calOpenSig := a.pool().Bool("doc-hdr-cal-open:"+btnKey, nil)
+								monthStrSig := a.pool().String("doc-hdr-cal-month:"+btnKey, nil)
+								calBtn := ui.ButtonBase().Key("doc-hdr-cal-btn:"+btnKey).Label("打开日期选择器").Style(
+									style.Width(float32(tok.Spacing20)),
+									style.Height(float32(tok.Spacing20)),
+									style.Radius(float32(tok.ControlRadius)),
+									style.Align(style.Center),
+									style.Justify(style.Center),
+									style.Hover(style.Background(tok.GhostHover)),
+									style.NoShrink(true),
+								).OnClick(func() {
+									curYM := strings.TrimSpace(monthStrSig.Peek())
+									if curYM == "" {
+										if baseYMD := asterdoc.NormalizeDateYMD(strings.TrimSpace(*dBuf)); len(baseYMD) >= 7 {
+											monthStrSig.Set(baseYMD[:7])
+										} else {
+											monthStrSig.Set(time.Now().Format("2006-01"))
+										}
+									}
+									calOpenSig.Set(!calOpenSig.Peek())
+								})
+								calBtn.Children(func() {
+									ui.Icon(lucide.Calendar()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
+								})
+								components.Tooltip(calBtn, "选择实验日期（支持日历点选或输入 YYYY-MM-DD）")
+								components.Popover(calBtn, calOpenSig, func(panel ui.Element) {
+									panel.Style(
+										style.Width(float32(tok.Spacing48)*5.4),
+										style.Padding(float32(tok.Spacing12)),
+										style.Radius(float32(tok.PanelRadius)),
+										style.Background(tok.Surface),
+										style.BorderWidth(1),
+										style.BorderColor(tok.Border),
+										style.Shadow(style.BoxShadow{X: 0, Y: float32(tok.Spacing8), Blur: float32(tok.Spacing24), Color: tok.ShadowColor}),
+									)
+									ui.Dynamic(func() {
+										ymStr := strings.TrimSpace(monthStrSig.Get())
+										viewMonth, err := time.Parse("2006-01", ymStr)
+										if err != nil {
+											if baseYMD := asterdoc.NormalizeDateYMD(strings.TrimSpace(*dBuf)); len(baseYMD) >= 7 {
+												if parsed, pErr := time.Parse("2006-01", baseYMD[:7]); pErr == nil {
+													viewMonth = parsed
+												}
+											}
+											if viewMonth.IsZero() {
+												now := time.Now()
+												viewMonth = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+											}
+										}
+										selectedYMD := asterdoc.NormalizeDateYMD(strings.TrimSpace(*dBuf))
+										todayYMD := time.Now().Format("2006-01-02")
+										pickDate := func(ymd string) {
+											*dBuf = ymd
+											commitDate()
+											calOpenSig.Set(false)
+											a.invalidateUI()
+										}
+										ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
+												prevBtn := ui.ButtonBase().Key("cal-prev:"+btnKey).Label("上个月").Style(
+													style.Width(float32(tok.Spacing24)),
+													style.Height(float32(tok.Spacing24)),
+													style.Radius(float32(tok.ControlRadius)),
+													style.Align(style.Center),
+													style.Justify(style.Center),
+													style.Hover(style.Background(tok.GhostHover)),
+												).OnClick(func() {
+													monthStrSig.Set(viewMonth.AddDate(0, -1, 0).Format("2006-01"))
+												})
+												prevBtn.Children(func() {
+													ui.Icon(lucide.ChevronLeft()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+												})
+												ui.Textf("%d 年 %02d 月", viewMonth.Year(), int(viewMonth.Month())).Style(
+													style.FontSize(float32(tok.TextData)),
+													style.FontWeight(style.Semibold),
+													style.TextColor(tok.Text),
+													style.FontFeatures("tnum"),
+												)
+												nextBtn := ui.ButtonBase().Key("cal-next:"+btnKey).Label("下个月").Style(
+													style.Width(float32(tok.Spacing24)),
+													style.Height(float32(tok.Spacing24)),
+													style.Radius(float32(tok.ControlRadius)),
+													style.Align(style.Center),
+													style.Justify(style.Center),
+													style.Hover(style.Background(tok.GhostHover)),
+												).OnClick(func() {
+													monthStrSig.Set(viewMonth.AddDate(0, 1, 0).Format("2006-01"))
+												})
+												nextBtn.Children(func() {
+													ui.Icon(lucide.ChevronRight()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+												})
+											})
+											// Weekday header row (Monday-first)
+											ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+												for _, wd := range []string{"一", "二", "三", "四", "五", "六", "日"} {
+													ui.Row().Style(style.Grow(1), style.Basis(0), style.Justify(style.Center)).Children(func() {
+														ui.Text(wd).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+													})
+												}
+											})
+											// 6-week calendar grid
+											firstDay := time.Date(viewMonth.Year(), viewMonth.Month(), 1, 0, 0, 0, 0, time.Local)
+											wdIdx := (int(firstDay.Weekday()) + 6) % 7 // Mon=0 .. Sun=6
+											gridStart := firstDay.AddDate(0, 0, -wdIdx)
+											for wk := 0; wk < 6; wk++ {
+												ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+													for di := 0; di < 7; di++ {
+														dayT := gridStart.AddDate(0, 0, wk*7+di)
+														ymd := dayT.Format("2006-01-02")
+														inMonth := dayT.Month() == viewMonth.Month()
+														isSel := ymd == selectedYMD
+														isToday := ymd == todayYMD
+														bg := style.Transparent
+														fg := tok.Text
+														if !inMonth {
+															fg = tok.TextMuted.Alpha(0.55)
+														}
+														borderW := float32(0)
+														borderC := style.Transparent
+														if isToday && !isSel {
+															borderW = 1
+															borderC = tok.Accent.Alpha(0.75)
+														}
+														if isSel {
+															bg = tok.Accent
+															fg = tok.AccentText
+														}
+														cell := ui.ButtonBase().Key("cal-d:"+btnKey+":"+ymd).Label(ymd).Style(
+															style.Grow(1),
+															style.Basis(0),
+															style.Height(float32(tok.Spacing24)+float32(tok.Spacing4)),
+															style.Radius(float32(tok.ControlRadius)),
+															style.Background(bg),
+															style.BorderWidth(borderW),
+															style.BorderColor(borderC),
+															style.Align(style.Center),
+															style.Justify(style.Center),
+															style.Hover(style.Background(tok.GhostHover)),
+														).OnClick(func() {
+															pickDate(ymd)
+														})
+														cell.Children(func() {
+															ui.Text(strconv.Itoa(dayT.Day())).Style(
+																style.FontSize(float32(tok.TextMeta)),
+																style.FontWeight(func() style.Weight {
+																	if isSel || isToday {
+																		return style.Semibold
+																	}
+																	return style.Regular
+																}()),
+																style.TextColor(fg),
+																style.FontFeatures("tnum"),
+															)
+														})
+													}
+												})
+											}
+											// Footer quick actions: 今天 / 清除
+											ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
+												components.Button("今天", components.ButtonGhost).Key("cal-today:"+btnKey).OnClick(func() {
+													monthStrSig.Set(time.Now().Format("2006-01"))
+													pickDate(todayYMD)
+												})
+												if selectedYMD != "" {
+													components.Button("清除", components.ButtonGhost).Key("cal-clear:"+btnKey).OnClick(func() {
+														pickDate("")
+													})
+												}
+											})
+										})
+									})
+								})
+							}
+
 							if mobileLayout {
 								if tab.Mode == shell.ModeLab {
 									// Pocket Bench mobile focus: collapse tall 3-row metadata form into 1 quiet hairline caption
@@ -3097,15 +3359,18 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 										propCard.Children(func() {
 											propRow(lucide.Calendar(), "日期", func() {
 												if tab.Mode == shell.ModeEdit && !isSealed {
-													dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextBody), false, "选择日期")
-													dt.Key("doc-hdr-date-m:" + pane.ID + ":" + tab.ID)
-													dt.Style(style.FontFeatures("tnum"), style.TextAlign(style.End), style.Padding(float32(tok.Spacing4)*0.5, 0))
-													dt.OnSubmit(commitDate).OnFocus(func(focused bool) {
-														dateFocusedSig.Set(focused)
-														if !focused && strings.TrimSpace(*dBuf) != docDate {
-															commitDate()
-															a.invalidateUI()
-														}
+													ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+														dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextBody), false, "YYYY-MM-DD")
+														dt.Key("doc-hdr-date-m:" + pane.ID + ":" + tab.ID)
+														dt.Style(style.FontFeatures("tnum"), style.TextAlign(style.End), style.Padding(float32(tok.Spacing4)*0.5, 0))
+														dt.OnSubmit(commitDate).OnFocus(func(focused bool) {
+															dateFocusedSig.Set(focused)
+															if !focused && strings.TrimSpace(*dBuf) != docDate {
+																commitDate()
+																a.invalidateUI()
+															}
+														})
+														renderDatePickerTrigger("m:" + pane.ID + ":" + tab.ID)
 													})
 												} else {
 													ui.Text(dateBadge).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
@@ -3114,8 +3379,8 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 											propDivider()
 											propRow(lucide.Folder(), "项目", func() {
 												if tab.Mode == shell.ModeEdit && !isSealed {
-													pSig := a.pooledSelectString("doc-hdr-proj-m:"+pane.ID+":"+tab.ID, folderVal, func(next string) {
-														if next != folderRel {
+													pSig := a.pooledSelectString("doc-hdr-proj-m:"+pane.ID+":"+tab.ID+":"+tab.FilePath, folderVal, func(next string) {
+														if next != folderRel && (next == "" || a.vaultFolderExists(next)) {
 															a.moveVaultFile(tab.FilePath, next)
 														}
 													})
@@ -3129,7 +3394,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 												if isSealed {
 													kit.Badge(statusLabels[sVal], components.BadgeAccent)
 												} else {
-													sSig := a.pooledSelectString("doc-hdr-status-m:"+pane.ID+":"+tab.ID, sVal, func(nextVal string) {
+													sSig := a.pooledSelectString("doc-hdr-status-m:"+pane.ID+":"+tab.ID+":"+tab.FilePath, sVal, func(nextVal string) {
 														if nextVal != docStatus {
 															next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, nextVal)
 															applyLiveSource(next)
@@ -3146,10 +3411,10 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 							ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, float32(tok.Spacing4)), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
 								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-									ui.Icon(lucide.Calendar()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
 									if tab.Mode == shell.ModeEdit && !isSealed {
-										ui.Box().Style(style.Width(float32(tok.Spacing48) * 1.9)).Children(func() {
-											dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextData), false, "选择日期")
+										renderDatePickerTrigger("d:" + pane.ID + ":" + tab.ID)
+										ui.Box().Style(style.Width(float32(tok.Spacing48) * 2.1)).Children(func() {
+											dt := asterdoc.BorderlessTextInput(tok, dBuf, float32(tok.TextData), false, "YYYY-MM-DD")
 											dt.Key("doc-hdr-date:" + pane.ID + ":" + tab.ID)
 											dt.Style(style.FontFeatures("tnum"))
 											dt.OnSubmit(commitDate).OnFocus(func(focused bool) {
@@ -3161,13 +3426,14 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 											})
 										})
 									} else {
+										ui.Icon(lucide.Calendar()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
 										ui.Text(dateBadge).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 									}
 								})
 
 								if tab.Mode == shell.ModeEdit && !isSealed {
-									pSig := a.pooledSelectString("doc-hdr-proj:"+pane.ID+":"+tab.ID, folderVal, func(next string) {
-										if next != folderRel {
+									pSig := a.pooledSelectString("doc-hdr-proj:"+pane.ID+":"+tab.ID+":"+tab.FilePath, folderVal, func(next string) {
+										if next != folderRel && (next == "" || a.vaultFolderExists(next)) {
 											a.moveVaultFile(tab.FilePath, next)
 										}
 									})
@@ -3195,7 +3461,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 										ui.Text(statusLabels[sVal]).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
 									})
 								} else {
-									sSig := a.pooledSelectString("doc-hdr-status:"+pane.ID+":"+tab.ID, sVal, func(nextVal string) {
+									sSig := a.pooledSelectString("doc-hdr-status:"+pane.ID+":"+tab.ID+":"+tab.FilePath, sVal, func(nextVal string) {
 										if nextVal != docStatus {
 											next := asterdoc.SetFrontmatterMetadata(ld.Source, docTitle, docDate, nextVal)
 											applyLiveSource(next)
@@ -3854,6 +4120,8 @@ func (a *app) handleMobileDocToolbarAction(curTab shell.WorkspaceTab, action str
 	case "source_mode":
 		if a.shell != nil {
 			if curTab.Mode == shell.ModeSource {
+				paneID := a.shell.ActivePaneID
+				_ = a.flushSourceEditorForTab(paneID, curTab.ID, curTab.FilePath, true)
 				a.shell.SetActiveTabMode(shell.ModeEdit)
 			} else {
 				a.shell.SetActiveTabMode(shell.ModeSource)
@@ -7303,7 +7571,7 @@ func (a *app) renderPlanVsActualReviewView(
 										}
 										return "冻结文档为空"
 									}
-									m.Item(fmt.Sprintf("导出 Run #%d 冻结 Tidy CSV…", selRun.RunNumber)).OnClick(func() {
+									m.Item(fmt.Sprintf("导出第 %d 次执行冻结 Tidy CSV…", selRun.RunNumber)).OnClick(func() {
 										hasRunReadout := false
 										for _, rop := range selRun.Operations {
 											if rop.Readout != nil && len(rop.Readout.Rows) > 0 && !rop.Readout.ManualSummaryOnly {
@@ -7318,7 +7586,7 @@ func (a *app) renderPlanVsActualReviewView(
 												return
 											}
 											stem := sanitizeExportStem(docTitle) + fmt.Sprintf("-run%d-tidy.csv", selRun.RunNumber)
-											if _, err := a.saveExportBytes(stem, "导出 Run Tidy CSV", mygo.FileFilter{Name: "CSV", Extensions: []string{"csv"}}, csvBytes); err != nil {
+											if _, err := a.saveExportBytes(stem, "导出本次执行 Tidy CSV", mygo.FileFilter{Name: "CSV", Extensions: []string{"csv"}}, csvBytes); err != nil {
 												addPageToast("导出 Tidy CSV 失败："+err.Error(), "warning")
 											}
 											return
@@ -7345,7 +7613,7 @@ func (a *app) renderPlanVsActualReviewView(
 										}
 										return ed, nil
 									}
-									m.Item(fmt.Sprintf("导出 Run #%d 完整报告 Word (.docx)…", selRun.RunNumber)).OnClick(func() {
+									m.Item(fmt.Sprintf("导出第 %d 次执行完整报告 Word (.docx)…", selRun.RunNumber)).OnClick(func() {
 										exportDoc, eErr := buildParsedRunExportDoc()
 										if eErr != nil || exportDoc == nil {
 											addPageToast("冻结设计解析失败，无法导出："+frozenErrText(), "warning")
@@ -7359,7 +7627,7 @@ func (a *app) renderPlanVsActualReviewView(
 											}
 										}
 									})
-									m.Item(fmt.Sprintf("导出 Run #%d 完整报告 PDF 执行单…", selRun.RunNumber)).OnClick(func() {
+									m.Item(fmt.Sprintf("导出第 %d 次执行完整报告 PDF 执行单…", selRun.RunNumber)).OnClick(func() {
 										exportDoc, eErr := buildParsedRunExportDoc()
 										if eErr != nil || exportDoc == nil {
 											addPageToast("冻结设计解析失败，无法导出："+frozenErrText(), "warning")
@@ -7367,7 +7635,7 @@ func (a *app) renderPlanVsActualReviewView(
 										}
 										a.startDocumentPDFExport(fmt.Sprintf("%s-Run%d", docTitle, selRun.RunNumber), "", "", a.vault.Root, exportDoc)
 									})
-									m.Item(fmt.Sprintf("导出 Run #%d 完整报告 Markdown (.md)…", selRun.RunNumber)).OnClick(func() {
+									m.Item(fmt.Sprintf("导出第 %d 次执行完整报告 Markdown (.md)…", selRun.RunNumber)).OnClick(func() {
 										if fErr != nil || frozenDoc == nil {
 											addPageToast("冻结设计解析失败，无法导出："+frozenErrText(), "warning")
 											return

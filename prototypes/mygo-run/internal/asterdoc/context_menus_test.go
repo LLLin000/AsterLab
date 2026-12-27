@@ -107,7 +107,7 @@ func TestContextMenus_StepHeaderAndProse(t *testing.T) {
 	if v.openDayOffsetStepID != stepID {
 		t.Fatalf("expected openDayOffsetStepID=%q, got %q", stepID, v.openDayOffsetStepID)
 	}
-	if !tt.HasText("时间 / 天次") {
+	if !tt.HasText("天次 / 时间 / 时长 / 模式") {
 		t.Fatalf("expected inline schedule popover opened, texts=%v", tt.Texts())
 	}
 
@@ -142,10 +142,10 @@ func TestContextMenus_StepHeaderAndProse(t *testing.T) {
 	}
 
 	// Right-click prose block -> lean 2-item menu (转为步骤 + 复制段落).
-	proseEnt := v.liveEditors["prose-after:"]
+	proseEnt := v.liveEditors["prose-flow:root:1"]
 	if proseEnt == nil {
 		for k, ent := range v.liveEditors {
-			if strings.HasPrefix(k, "prose-") && ent != nil && ent.edEl.Valid() {
+			if strings.HasPrefix(k, "prose-flow:root:") && ent != nil && ent.edEl.Valid() {
 				proseEnt = ent
 				break
 			}

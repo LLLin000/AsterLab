@@ -19,7 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const mobileBreakpointWidth = float32(680)
+const mobileBreakpointWidth = float32(500)
 
 func isMobileToolsLayoutTracked() bool {
 	c := ui.Current()

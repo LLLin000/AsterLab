@@ -1308,3 +1308,80 @@ func TestLabGalleryScientificFiguresContainFitCaptionFormatAndHonestEXIF(t *test
 		}
 	}
 }
+
+func TestSciCameraMobileGalleryCloseHeaderAndContextLabel(t *testing.T) {
+	vaultRoot := filepath.Join(t.TempDir(), "MobileGalleryVault")
+	a, sh := newWiredFSMTestApp(t, vaultRoot)
+	sh.TodayDate = "2026-12-27"
+	sh.ForceMobilePreview = true
+
+	origOverlays := sh.RenderOverlays
+	sh.RenderOverlays = func() {
+		if origOverlays != nil {
+			origOverlays()
+		}
+		a.renderLabGalleryOverlay()
+	}
+
+	imgDir := filepath.Join(vaultRoot, "BioFilm-Sensor", "data")
+	if err := os.MkdirAll(imgDir, 0o755); err != nil {
+		t.Fatalf("mkdir data dir: %v", err)
+	}
+	imgPath := filepath.Join(imgDir, "fig_biofilm_24h.png")
+	writeSamplePNG(t, imgPath)
+	fixedTS := time.Date(2026, 12, 27, 10, 0, 0, 0, time.Local)
+	_ = os.Chtimes(imgPath, fixedTS, fixedTS)
+
+	a.openLabGallery(nil, nil)
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		sh.RenderSplitView()
+	}, 390, 844)
+	settleIPhoneFrames(tt, 220)
+
+	// 1. Mobile Gallery group header renders full "2026-12-27 · BioFilm-Sensor" without left-truncation.
+	if !tt.HasText("2026-12-27 · BioFilm-Sensor") {
+		t.Fatalf("expected full group header '2026-12-27 · BioFilm-Sensor' without left-truncation, texts=%v", tt.Texts())
+	}
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, "...oFilm") || strings.Contains(txt, "…oFilm") {
+			t.Fatalf("unexpected left-truncated group header %q", txt)
+		}
+	}
+
+	// 2. Clicking top-right 关闭 button dismisses the Mobile Gallery overlay cleanly.
+	if !a.ensureLabGallery().open {
+		t.Fatalf("expected gallery open before clicking 关闭")
+	}
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatalf("click Mobile Gallery 关闭 button: %v", err)
+	}
+	settleIPhoneFrames(tt, 200)
+	if a.ensureLabGallery().open {
+		t.Fatalf("expected Mobile Gallery overlay closed after clicking 关闭 button")
+	}
+	if tt.HasText("2026-12-27 · BioFilm-Sensor") {
+		t.Fatalf("expected gallery content dismissed after clicking 关闭, texts=%v", tt.Texts())
+	}
+
+	// 3. Desktop tile right-click menu uses unified label "发给 AsterNous 分析".
+	sh.ForceMobilePreview = false
+	sh.OpenGalleryTab()
+	sh.RenderGalleryContent = func() { a.renderLabGalleryContent(false) }
+	ttDesk := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		sh.RenderSplitView()
+	}, 1180, 760)
+	settleIPhoneFrames(ttDesk, 200)
+	if err := ttDesk.RightClick("fig_biofilm_24h"); err != nil {
+		t.Fatalf("right click gallery tile: %v", err)
+	}
+	ttDesk.Frame()
+	if !ttDesk.HasText("发给 AsterNous 分析") {
+		t.Fatalf("expected unified context menu item '发给 AsterNous 分析', texts=%v", ttDesk.Texts())
+	}
+}
+

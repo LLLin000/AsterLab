@@ -1340,14 +1340,77 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 		nextAnimalIdx = 1
 	}
 
+	applyWeighKey := func(k string) {
+		mygo.Haptics.Selection()
+		st.weighErr = ""
+		switch k {
+		case "⌫":
+			if len(st.weighInputStr) > 0 {
+				st.weighInputStr = st.weighInputStr[:len(st.weighInputStr)-1]
+			}
+		case ".":
+			if !strings.Contains(st.weighInputStr, ".") {
+				if st.weighInputStr == "" {
+					st.weighInputStr = "0."
+				} else {
+					st.weighInputStr += "."
+				}
+			}
+		default:
+			if len(st.weighInputStr) < 7 {
+				st.weighInputStr += k
+			}
+		}
+		w.Invalidate()
+	}
+
+	commitAndAdvanceWeigh := func() {
+		if st.weighAnimalIdx < totalN {
+			if !st.commitCurrentAnimalToDraft(w) {
+				w.Invalidate()
+				return
+			}
+			nxt := st.weighAnimalIdx + 1
+			if nxt > totalN {
+				nxt = 1
+			}
+			st.weighAnimalIdx = nxt
+			st.loadWeighInputForCurrent(w)
+			w.Invalidate()
+			return
+		}
+		w.saveCurrentWeighCage(hasNextCage)
+	}
+
 	ui.Overlay(func() {
-		ui.Column().Key("viv-weigh-sheet").Style(
+		sheet := ui.Column().Key("viv-weigh-sheet").Style(
 			style.Position(style.Absolute),
 			style.Width(style.Fill),
 			style.Height(style.Fill),
 			style.Background(tok.Canvas),
-		).Modal().Children(func() {
-			ui.Shortcut(0, ui.KeyEscape, w.CloseVivariumWeighSheet)
+		).Modal().OverlayShortcut(0, ui.KeyEscape, w.CloseVivariumWeighSheet)
+		if !st.weighCustomMode {
+			// Bind physical desktop keyboard keys (0-9, ., Backspace, Enter) at overlay level
+			// so bench PC users can type weights directly without header buttons stealing Enter.
+			digitKeys := []struct {
+				key ui.Key
+				ch  string
+			}{
+				{ui.Key0, "0"}, {ui.Key1, "1"}, {ui.Key2, "2"}, {ui.Key3, "3"}, {ui.Key4, "4"},
+				{ui.Key5, "5"}, {ui.Key6, "6"}, {ui.Key7, "7"}, {ui.Key8, "8"}, {ui.Key9, "9"},
+				{ui.KeyPeriod, "."}, {ui.KeyBackspace, "⌫"}, {ui.KeyDelete, "⌫"},
+			}
+			for _, dk := range digitKeys {
+				dk := dk
+				sheet.OverlayShortcut(0, dk.key, func() {
+					applyWeighKey(dk.ch)
+				})
+			}
+			sheet.OverlayShortcut(0, ui.KeyEnter, func() {
+				commitAndAdvanceWeigh()
+			})
+		}
+		sheet.Children(func() {
 			// Header
 			ui.Row().Style(
 				style.Width(style.Fill),
@@ -1382,8 +1445,13 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 				style.Padding(t.Space(3), t.Space(4)+rightSafe, t.Space(3)+bottomSafe, t.Space(4)+leftSafe),
 				style.Gap(t.Space(3)),
 			).Children(func() {
-				// Individual animal pills in fixed 4-column rows so trailing pills (e.g. #5) keep identical width to #1
-				const pillCols = 4
+				// Fit standard 5-mouse SPF cages neatly onto 1 row (never stranding #5 alone on row 2).
+				pillCols := 4
+				if totalN == 5 {
+					pillCols = 5
+				} else if totalN > 0 && totalN < 4 {
+					pillCols = totalN
+				}
 				dm := st.weighDraftByCage[cg.ID]
 				ui.Column().Key("viv-weigh-pills").Style(style.Width(style.Fill), style.Gap(t.Space(2))).Children(func() {
 					for rowStart := 1; rowStart <= totalN; rowStart += pillCols {
@@ -1617,27 +1685,7 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 										style.Justify(style.Center),
 									).
 									OnClick(func() {
-										mygo.Haptics.Selection()
-										st.weighErr = ""
-										switch k {
-										case "⌫":
-											if len(st.weighInputStr) > 0 {
-												st.weighInputStr = st.weighInputStr[:len(st.weighInputStr)-1]
-											}
-										case ".":
-											if !strings.Contains(st.weighInputStr, ".") {
-												if st.weighInputStr == "" {
-													st.weighInputStr = "0."
-												} else {
-													st.weighInputStr += "."
-												}
-											}
-										default:
-											if len(st.weighInputStr) < 7 {
-												st.weighInputStr += k
-											}
-										}
-										w.Invalidate()
+										applyWeighKey(k)
 									})
 								theme.ApplyTactilePress(btn)
 								btn.Children(func() {

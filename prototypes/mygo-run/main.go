@@ -259,6 +259,8 @@ type app struct {
 	liveViews               map[string]*asterdoc.View
 	liveEditors             map[string]*editor.State
 	liveEditorSynced        map[string]string
+	selectExpected          map[string]string
+	selectSyncing           map[string]bool
 	templateEditUnlocked    map[string]bool
 	liveTitleDrafts         map[string]*string
 	liveDateDrafts          map[string]*string
@@ -3813,6 +3815,7 @@ func (a *app) syncShellOutlineAndPantry() {
 
 	var pantrySource []runs.PantryItem
 	if a.tools != nil && len(a.tools.Pantry.Items) > 0 {
+		a.tools.EnsurePantryMetaLoaded()
 		pantrySource = a.tools.Pantry.Items
 	} else if a.runSvc != nil && !testing.Testing() && len(a.shell.PantryItems) == 0 {
 		if ledger, err := a.runSvc.ListPantry(context.Background(), runs.PantryQuery{}); err == nil {
@@ -3823,18 +3826,32 @@ func (a *app) syncShellOutlineAndPantry() {
 		qItems := make([]shell.QuickPantryItem, 0, len(pantrySource))
 		for _, p := range pantrySource {
 			loc := p.Location
+			status := tools.ClassifyPantryItemStatus(p, tools.PantryItemMeta{})
+			expiresOn := p.ExpiresOn
+			lotNo := p.LabelCode
+			catNo := ""
 			if a.tools != nil {
 				if formatted := a.tools.FormatPantryDisplayLocation(p); formatted != "" {
 					loc = formatted
 				}
+				meta := a.tools.MetaForPantryItem(p)
+				status = a.tools.EffectivePantryItemStatus(p, meta)
+				if strings.TrimSpace(meta.ExpiresOn) != "" {
+					expiresOn = strings.TrimSpace(meta.ExpiresOn)
+				}
+				if strings.TrimSpace(meta.LotNo) != "" {
+					lotNo = strings.TrimSpace(meta.LotNo)
+				}
+				catNo = strings.TrimSpace(meta.CatalogNo)
 			}
 			qItems = append(qItems, shell.QuickPantryItem{
-				ID:        p.ID,
-				Name:      p.Name,
-				Location:  loc,
-				Status:    p.Status,
-				ExpiresOn: p.ExpiresOn,
-				LotNumber: p.LabelCode,
+				ID:            p.ID,
+				Name:          p.Name,
+				Location:      loc,
+				Status:        status,
+				ExpiresOn:     expiresOn,
+				LotNumber:     lotNo,
+				CatalogNumber: catNo,
 			})
 		}
 		a.shell.PantryItems = qItems
@@ -5905,6 +5922,9 @@ func main() {
 				return
 			}
 			rel := a.shell.CurrentDocRelPath
+			if err := a.guardEditableMarkdownNote(rel, true); err != nil {
+				return
+			}
 			ld, err := a.docStore.Open(rel)
 			if err != nil {
 				return
@@ -5945,6 +5965,9 @@ func main() {
 		},
 		OnSetExperimentDate: func(relPath, dateYMD string) {
 			if a.vault == nil || a.docStore == nil {
+				return
+			}
+			if err := a.guardEditableMarkdownNote(relPath, true); err != nil {
 				return
 			}
 			if ld, err := a.docStore.Open(relPath); err == nil {
@@ -6048,7 +6071,10 @@ func main() {
 			}
 			a.syncPantryAndVivariumToShell()
 			if a.shell != nil {
-				a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已领用 1 份"})
+				// QuickDispensePantryItem already emits the detailed success toast via Callbacks.OnToast.
+				if a.tools.Callbacks.OnToast == nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已领用 1 份"})
+				}
 				a.shell.Invalidate()
 			}
 		},

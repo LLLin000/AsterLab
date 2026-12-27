@@ -9,6 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
 	"asterlab-mygo-prototype/internal/vault"
 )
 
@@ -985,8 +988,72 @@ func (s *Shell) pushHistory(paneID, tabID, filePath string, mode ViewMode) {
 	s.HistoryIdx = len(s.History) - 1
 }
 
+func (s *Shell) isTreeFolderPath(relPath string) bool {
+	norm := normalizeTabRelPath(relPath)
+	if norm == "" || s.VaultTree == nil {
+		return false
+	}
+	var walk func(n *vault.TreeNode) bool
+	walk = func(n *vault.TreeNode) bool {
+		if n == nil {
+			return false
+		}
+		if n.IsDir && normalizeTabRelPath(n.RelPath) == norm {
+			return true
+		}
+		for _, ch := range n.Children {
+			if walk(ch) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(s.VaultTree)
+}
+
+func (s *Shell) markTabScrollDirty(paneID string) {
+	if s == nil {
+		return
+	}
+	if paneID == "" {
+		paneID = s.ActivePaneID
+	}
+	if paneID == "" {
+		return
+	}
+	if s.tabScrollGen == nil {
+		s.tabScrollGen = map[string]int{}
+	}
+	s.tabScrollGen[paneID]++
+}
+
+func (s *Shell) consumeTabScrollReveal(paneID, tabID string) bool {
+	if s == nil || paneID == "" || tabID == "" {
+		return false
+	}
+	gen := 0
+	if s.tabScrollGen != nil {
+		gen = s.tabScrollGen[paneID]
+	}
+	token := fmt.Sprintf("%d:%s", gen, tabID)
+	if s.tabScrollApplied == nil {
+		s.tabScrollApplied = map[string]string{}
+	}
+	if s.tabScrollApplied[paneID] == token {
+		return false
+	}
+	s.tabScrollApplied[paneID] = token
+	return true
+}
+
 func (s *Shell) notifyTabChange(tab WorkspaceTab) {
 	s.syncLegacyMirror()
+	s.markTabScrollDirty(s.ActivePaneID)
+	if tab.Kind == TabFile && tab.FilePath != "" {
+		s.SelectedTreePath = tab.FilePath
+	} else if s.SelectedTreePath != "" && !s.isTreeFolderPath(s.SelectedTreePath) {
+		s.SelectedTreePath = ""
+	}
 	if tab.Kind == TabChat && strings.TrimSpace(tab.SessionID) != "" && s.nousMgr != nil {
 		s.nousMgr.MarkSessionRead(tab.SessionID)
 	}
@@ -2071,3 +2138,71 @@ func fmtTabTooltip(t WorkspaceTab) string {
 		return t.Title
 	}
 }
+
+// splitPreservedFilenameExt splits name into (stem, ext) when name ends with a
+// recognizable alphanumeric file extension (e.g. .csv, .png, .pdf, .md) while
+// leaving scientific version/decimal strings (e.g. "v2.5", "p<0.05") intact.
+func splitPreservedFilenameExt(name string) (stem, ext string, ok bool) {
+	ext = filepath.Ext(name)
+	if len(ext) < 2 || len(ext) > 8 || len(ext) >= len(name) {
+		return name, "", false
+	}
+	hasLetter := false
+	for i := 1; i < len(ext); i++ {
+		ch := ext[i]
+		isAlpha := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+		isDigit := ch >= '0' && ch <= '9'
+		if !isAlpha && !isDigit {
+			return name, "", false
+		}
+		if isAlpha {
+			hasLetter = true
+		}
+	}
+	if !hasLetter {
+		return name, "", false
+	}
+	stem = name[:len(name)-len(ext)]
+	if strings.TrimSpace(stem) == "" {
+		return name, "", false
+	}
+	return stem, ext, true
+}
+
+// renderSinglePassFilename renders a single-line title or filename using one layout-level
+// ellipsis pass (never pre-truncating with MiddleTruncate + Ellipsis, which caused "......").
+// When preserveExt is true and name has a trailing file extension (.csv/.png/.md/...),
+// the stem truncates with a single "…" while the extension stays pinned and identifiable.
+func renderSinglePassFilename(name string, preserveExt bool, maxW float32, textAttrs ...style.Attr) ui.Element {
+	if preserveExt && len([]rune(name)) > 16 {
+		if stem, ext, ok := splitPreservedFilenameExt(name); ok {
+			rowAttrs := []style.Attr{
+				style.Align(style.Center),
+				style.Gap(0),
+				style.MinWidth(0),
+				style.Shrink(1),
+			}
+			if maxW > 0 {
+				rowAttrs = append(rowAttrs, style.MaxWidth(maxW))
+			}
+			stemAttrs := make([]style.Attr, 0, len(textAttrs)+4)
+			stemAttrs = append(stemAttrs, textAttrs...)
+			stemAttrs = append(stemAttrs, style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0))
+			extAttrs := make([]style.Attr, 0, len(textAttrs)+2)
+			extAttrs = append(extAttrs, textAttrs...)
+			extAttrs = append(extAttrs, style.SingleLine(true), style.NoShrink(true))
+			return ui.Row().Style(rowAttrs...).Children(func() {
+				ui.Text(stem).Style(stemAttrs...)
+				ui.Text(ext).Style(extAttrs...)
+			})
+		}
+	}
+	attrs := make([]style.Attr, 0, len(textAttrs)+5)
+	attrs = append(attrs, textAttrs...)
+	attrs = append(attrs, style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.Shrink(1))
+	if maxW > 0 {
+		attrs = append(attrs, style.MaxWidth(maxW))
+	}
+	return ui.Text(name).Style(attrs...)
+}
+

@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -497,6 +498,7 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 					}
 
 					colW := computePreviewColWidths(data.Headers, data.Rows, data.TotalCols)
+					numericCols := detectPreviewNumericCols(data.Rows, data.TotalCols)
 					rowIdxW := float32(tok.Spacing48)
 					totalTableW := rowIdxW + 2
 					for _, w := range colW {
@@ -521,12 +523,15 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 						).Children(func() {
 							ui.Box().Style(
 								style.Width(rowIdxW),
+								style.Align(style.End),
 								style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
 								style.BorderWidth(0, 1, 0, 0),
 								style.BorderColor(tok.HairlineDivider),
 								style.NoShrink(true),
 							).Children(func() {
 								ui.Text("#").Style(
+									style.Width(style.Fill),
+									style.TextAlign(style.End),
 									style.FontSize(float32(tok.TextMeta)),
 									style.FontWeight(style.Semibold),
 									style.TextColor(tok.TextMuted),
@@ -545,14 +550,24 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 								if ci == data.TotalCols-1 {
 									rightBorder = 0
 								}
+								isNum := ci < len(numericCols) && numericCols[ci]
+								boxAlign := style.Start
+								txtAlign := style.Start
+								if isNum {
+									boxAlign = style.End
+									txtAlign = style.End
+								}
 								ui.Box().Style(
 									style.Width(colW[ci]),
-									style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+									style.Align(boxAlign),
+									style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
 									style.BorderWidth(0, rightBorder, 0, 0),
 									style.BorderColor(tok.HairlineDivider),
 									style.NoShrink(true),
 								).Children(func() {
 									ui.Text(hdr).Style(
+										style.Width(style.Fill),
+										style.TextAlign(txtAlign),
 										style.FontSize(float32(tok.TextMeta)),
 										style.FontWeight(style.Semibold),
 										style.TextColor(tok.Text),
@@ -582,12 +597,15 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 							).Children(func() {
 								ui.Box().Style(
 									style.Width(rowIdxW),
+									style.Align(style.End),
 									style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
 									style.BorderWidth(0, 1, 0, 0),
 									style.BorderColor(tok.HairlineDivider),
 									style.NoShrink(true),
 								).Children(func() {
 									ui.Text(fmt.Sprintf("%d", ri+1)).Style(
+										style.Width(style.Fill),
+										style.TextAlign(style.End),
 										style.FontSize(float32(tok.TextMeta)),
 										style.TextColor(tok.TextMuted),
 										style.FontFeatures("tnum"),
@@ -603,14 +621,24 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 									if ci == data.TotalCols-1 {
 										rightBorder = 0
 									}
+									isNum := ci < len(numericCols) && numericCols[ci]
+									boxAlign := style.Start
+									txtAlign := style.Start
+									if isNum {
+										boxAlign = style.End
+										txtAlign = style.End
+									}
 									ui.Box().Style(
 										style.Width(colW[ci]),
-										style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+										style.Align(boxAlign),
+										style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
 										style.BorderWidth(0, rightBorder, 0, 0),
 										style.BorderColor(tok.HairlineDivider),
 										style.NoShrink(true),
 									).Children(func() {
 										ui.Text(val).Style(
+											style.Width(style.Fill),
+											style.TextAlign(txtAlign),
 											style.FontSize(float32(tok.TextData)),
 											style.TextColor(tok.Text),
 											style.FontFeatures("tnum"),
@@ -699,31 +727,128 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 	})
 }
 
+func isPreviewMissingSentinel(trimmed string) bool {
+	switch strings.ToLower(trimmed) {
+	case "", "-", "—", "–", "na", "n/a", "nan", "null", "none":
+		return true
+	}
+	return false
+}
+
+func parsePreviewFloat(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	s = strings.TrimSuffix(s, "%")
+	s = strings.ReplaceAll(s, ",", "")
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	_, err := strconv.ParseFloat(s, 64)
+	return err == nil
+}
+
+func isPreviewNumericValue(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if parsePreviewFloat(s) {
+		return true
+	}
+	// Support scientific mean ± SD (e.g. "84.2 ± 3.1") and E:T ratios (e.g. "10:1", "2.5:1").
+	if parts := strings.Split(s, "±"); len(parts) == 2 {
+		return parsePreviewFloat(parts[0]) && parsePreviewFloat(parts[1])
+	}
+	if parts := strings.Split(s, ":"); len(parts) == 2 {
+		return parsePreviewFloat(parts[0]) && parsePreviewFloat(parts[1])
+	}
+	return false
+}
+
+// detectPreviewNumericCols inspects sample rows to determine which CSV/TSV
+// columns hold numeric/ratio measurements and should be right-aligned.
+func detectPreviewNumericCols(rows [][]string, totalCols int) []bool {
+	out := make([]bool, totalCols)
+	if totalCols <= 0 || len(rows) == 0 {
+		return out
+	}
+	for ci := 0; ci < totalCols; ci++ {
+		nonEmpty := 0
+		numeric := 0
+		for ri := 0; ri < len(rows) && ri < MaxCSVPreviewRows; ri++ {
+			if ci >= len(rows[ri]) {
+				continue
+			}
+			v := strings.TrimSpace(rows[ri][ci])
+			if isPreviewMissingSentinel(v) {
+				continue
+			}
+			nonEmpty++
+			if isPreviewNumericValue(v) {
+				numeric++
+			}
+		}
+		if nonEmpty > 0 && numeric*10 >= nonEmpty*8 {
+			out[ci] = true
+		}
+	}
+	return out
+}
+
+func measurePreviewCellWidth(text string, isHeader bool) float32 {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return 0
+	}
+	var w float32
+	for _, r := range trimmed {
+		switch {
+		case r > 0x7f:
+			w += 13.0
+		case strings.ContainsRune("il1.,:;|!' -/()", r):
+			w += 5.0
+		case strings.ContainsRune("WMGQODHN%", r):
+			w += 8.4
+		default:
+			w += 7.2
+		}
+	}
+	if isHeader {
+		w *= 1.06
+	}
+	return w
+}
+
 func computePreviewColWidths(headers []string, rows [][]string, totalCols int) []float32 {
 	out := make([]float32, totalCols)
 	for ci := 0; ci < totalCols; ci++ {
-		maxRunes := 6
+		var maxW float32
 		if ci < len(headers) {
-			if n := utf8.RuneCountInString(headers[ci]); n > maxRunes {
-				maxRunes = n
+			hdr := strings.TrimSpace(headers[ci])
+			if hdr == "" {
+				hdr = fmt.Sprintf("列 %d", ci+1)
+			}
+			if hw := measurePreviewCellWidth(hdr, true); hw > maxW {
+				maxW = hw
 			}
 		}
-		for ri := 0; ri < len(rows) && ri < 20; ri++ {
+		for ri := 0; ri < len(rows) && ri < MaxCSVPreviewRows; ri++ {
 			if ci < len(rows[ri]) {
-				if n := utf8.RuneCountInString(rows[ri][ci]); n > maxRunes {
-					maxRunes = n
+				if cw := measurePreviewCellWidth(rows[ri][ci], false); cw > maxW {
+					maxW = cw
 				}
 			}
 		}
-		if maxRunes > 24 {
-			maxRunes = 24
+		// Cell horizontal padding (8px * 2) + 8px cushion, snapped cleanly to 4px grid.
+		w := float32(math.Ceil(float64(maxW+24)/4.0) * 4.0)
+		if w < 56 {
+			w = 56
 		}
-		w := float32(maxRunes)*9 + 28
-		if w < 96 {
-			w = 96
-		}
-		if w > 240 {
-			w = 240
+		if w > 220 {
+			w = 220
 		}
 		out[ci] = w
 	}

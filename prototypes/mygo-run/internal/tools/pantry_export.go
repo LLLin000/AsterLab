@@ -101,16 +101,20 @@ func PantryExportFilename(scope PantryExportScope, format string, asOf time.Time
 }
 
 func pantryActionHint(item runs.PantryItem, meta PantryItemMeta, lc reagent.LifecycleStatus) string {
+	return pantryActionHintFromHealth(evaluatePantryHealth(item, meta, time.Now()), lc)
+}
+
+func pantryActionHintFromHealth(h pantryHealth, lc reagent.LifecycleStatus) string {
 	switch {
-	case lc.IsExpired || item.Status == "expired":
+	case h.Expired:
 		return "报废清理"
-	case pantryIsDepleted(item, meta):
+	case h.Depleted:
 		return "已耗尽待采购"
-	case lc.IsLowStock && lc.IsNearExpiry:
+	case (h.LowStock || lc.IsLowStock) && h.NearExpiry:
 		return "采购补货并优先使用"
-	case lc.IsLowStock:
+	case h.LowStock || lc.IsLowStock:
 		return "采购补货"
-	case lc.IsNearExpiry || item.Status == "near_expiry":
+	case h.NearExpiry:
 		return "临期优先消耗"
 	default:
 		return "正常在库"
@@ -145,9 +149,9 @@ func BuildPantryExportRows(w *Workspace, scope PantryExportScope, selectedOnly b
 			continue
 		}
 		meta := w.MetaForPantryItem(it)
+		h := evaluatePantryHealth(it, meta, asOf)
 		lc := pantryEffectiveLifecycle(it, meta, asOf)
-		isDepleted := pantryIsDepleted(it, meta)
-		isAlert := lc.IsLowStock || isDepleted || lc.IsNearExpiry || lc.IsExpired || it.Status == "near_expiry" || it.Status == "expired"
+		isAlert := h.LowStock || h.Depleted || h.NearExpiry || h.Expired
 
 		if scope == ExportRestock && !hasSelection && !isAlert {
 			continue
@@ -174,9 +178,6 @@ func BuildPantryExportRows(w *Workspace, scope PantryExportScope, selectedOnly b
 		}
 
 		_, statusLabel := pantryEffectiveStatusKey(it, meta, asOf)
-		if lc.IsLowStock && statusLabel == "未开封" {
-			statusLabel = "低库存"
-		}
 
 		operator := strings.TrimSpace(meta.Operator)
 		if operator == "" && len(meta.StockLedger) > 0 {
@@ -185,11 +186,8 @@ func BuildPantryExportRows(w *Workspace, scope PantryExportScope, selectedOnly b
 
 		expOn := firstNonEmptyStr(meta.ExpiresOn, lc.ExpiresOn, it.ExpiresOn)
 		var daysRem *int
-		if lc.DaysRemaining != nil {
-			d := *lc.DaysRemaining
-			daysRem = &d
-		} else if it.DaysRemaining != nil {
-			d := int(*it.DaysRemaining)
+		if h.DaysRem != nil {
+			d := *h.DaysRem
 			daysRem = &d
 		}
 
@@ -205,10 +203,10 @@ func BuildPantryExportRows(w *Workspace, scope PantryExportScope, selectedOnly b
 			Location:            w.FormatPantryDisplayLocation(it),
 			BoxName:             boxName,
 			Slots:               slotsStr,
-			Status:              it.Status,
+			Status:              h.Canonical,
 			StatusLabel:         statusLabel,
 			RemainingQty:        meta.RemainingQty,
-			QtyUnit:             firstNonEmptyStr(meta.QtyUnit, "mL"),
+			QtyUnit:             normalizeDisplayMicroUnits(firstNonEmptyStr(meta.QtyUnit, "mL")),
 			LowStockThreshold:   meta.LowStockThreshold,
 			PurchasedOn:         it.PurchasedOn,
 			OpenedOn:            it.OpenedOn,
@@ -216,8 +214,8 @@ func BuildPantryExportRows(w *Workspace, scope PantryExportScope, selectedOnly b
 			OpenedShelfLifeDays: openedDays,
 			DaysRemaining:       daysRem,
 			Operator:            operator,
-			VolumeNote:          meta.VolumeNote,
-			ActionHint:          pantryActionHint(it, meta, lc),
+			VolumeNote:          normalizeDisplayMicroUnits(meta.VolumeNote),
+			ActionHint:          pantryActionHintFromHealth(h, lc),
 			Notes:               meta.Notes,
 		})
 	}
@@ -723,10 +721,7 @@ func (w *Workspace) ExportPantryData(scope PantryExportScope, format string, sel
 		msg = fmt.Sprintf("已导出%s至 %s（%d 条，%d 字节）", kindLabel, savedPath, len(rows), len(data))
 	}
 	w.Error = ""
-	w.Status = msg
-	if w.Callbacks.OnToast != nil {
-		w.Callbacks.OnToast(kit.Toast{Tone: kit.ToastSuccess, Message: msg})
-	}
+	w.emitToolsToast(kit.ToastSuccess, msg)
 	return filename, data, savedPath, len(rows), nil
 }
 

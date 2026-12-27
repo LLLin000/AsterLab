@@ -72,7 +72,7 @@ func TestSprint5MobileWeighDeclutterOrphanPillAndSparkline(t *testing.T) {
 	if !tt.HasText("体重趋势 · #1") {
 		t.Fatalf("expected mini weight trend sparkline header, texts=%v", tt.Texts())
 	}
-	// 3. Orphan #5 pill must have identical width and left-edge alignment to #1
+	// 3. Standard 5-mouse SPF cage places all 5 mouse pills cleanly on 1 row with equal width (no stranded #5 on row 2)
 	r1, ok1 := tt.Find("个体 #1")
 	r5, ok5 := tt.Find("个体 #5")
 	if !ok1 || !ok5 {
@@ -81,8 +81,8 @@ func TestSprint5MobileWeighDeclutterOrphanPillAndSparkline(t *testing.T) {
 	if math.Abs(float64(r5.W-r1.W)) > 1.5 {
 		t.Fatalf("expected #5 pill width (%.1f) == #1 pill width (%.1f)", r5.W, r1.W)
 	}
-	if math.Abs(float64(r5.X-r1.X)) > 1.5 {
-		t.Fatalf("expected #5 pill X (%.1f) aligned under #1 pill X (%.1f)", r5.X, r1.X)
+	if math.Abs(float64(r5.Y-r1.Y)) > 1.5 {
+		t.Fatalf("expected #5 pill Y (%.1f) on same single row as #1 pill Y (%.1f)", r5.Y, r1.Y)
 	}
 
 	saveSprint5PNG(t, tt, "sprint5_mob_weigh_dark_5mice.png")

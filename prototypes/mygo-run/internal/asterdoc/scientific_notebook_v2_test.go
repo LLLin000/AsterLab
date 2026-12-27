@@ -109,8 +109,8 @@ func TestScientificNotebookV2_StepTagMicroCapsulesHideRawTagsAndNoDoubleNumberin
 		t.Fatalf("failed re-opening duration micro-capsule '时长 2h': %v (texts=%v)", err, tt.Texts())
 	}
 	tt.Frame()
-	if err := tt.Click("静置孵育"); err != nil {
-		t.Fatalf("failed clicking 静置孵育 mode toggle: %v", err)
+	if err := tt.Click("等待孵育"); err != nil {
+		t.Fatalf("failed clicking 等待孵育 mode toggle: %v", err)
 	}
 	tt.Frame()
 	if !strings.Contains(latestSrc, `mode="wait"`) {

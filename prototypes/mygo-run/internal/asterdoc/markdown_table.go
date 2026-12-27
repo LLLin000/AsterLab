@@ -536,11 +536,20 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 		}
 	}
 
+	rightClear := float32(0)
+	if !v.MobileCompact && !v.ShowRightSidenotes {
+		// Reserve clearance from the floating right-edge `• 材料` bookmark tab when the centered
+		// 860px doc canvas comes within 48px of the right edge of the viewport.
+		if v.ContainerWidth == 0 || (v.ContainerWidth-min(v.ContainerWidth, float32(860)))/2 < float32(tok.Spacing48) {
+			rightClear = float32(tok.Spacing48)
+		}
+	}
+
 	outer := ui.Box().Key("gfm-tbl:" + tableKey).Style(
 		style.Position(style.Relative),
 		style.Width(style.Fill),
 		style.MinWidth(0),
-		style.Margin(float32(tok.Spacing4), 0, float32(tok.Spacing4), 0),
+		style.Margin(float32(tok.Spacing4), rightClear, float32(tok.Spacing4), 0),
 		style.Radius(float32(tok.ControlRadius)),
 		style.BorderWidth(1),
 		style.BorderColor(tok.Line1),
@@ -771,6 +780,25 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 				})
 			})
 		}
+
+		ui.Show(func() bool {
+			return resolvedLayout.Get().overflows || scrollState.MaxX() > 1
+		}, func() {
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing12)),
+				style.Background(tok.Fill1.Alpha(0.35)),
+				style.Align(style.Center),
+				style.Justify(style.End),
+			).Children(func() {
+				ui.Textf("← 左右滑动查看全部 %d 列 →", len(tbl.Headers)).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+				)
+			})
+		})
 	})
 }
 
@@ -899,14 +927,19 @@ func (v *View) renderProseWithGFMTables(
 	})
 }
 
+var reStandaloneStepTitle = regexp.MustCompile(`(?i)^(?:步骤\s*[0-9一二三四五六七八九十百]+|step\s*[0-9]+)$`)
+
 // titleHasLeadingStepNumber reports whether a step heading title already begins with
 // an explicit step ordinal prefix such as "1. ", "1、", "1) ", "1）", "2.1 ", "01 ",
-// "二、", "步骤 1：", or "Step 1:" — never matching scientific quantities like
+// "二、", "步骤 1", "步骤 1：", or "Step 1:" — never matching scientific quantities like
 // "48 h 成熟生物膜", "37°C 孵育", "5% 脱脂奶粉", "100 mL PBS", or "24 小时培养".
 func titleHasLeadingStepNumber(title string) bool {
 	t := strings.TrimSpace(title)
 	if t == "" {
 		return false
+	}
+	if reStandaloneStepTitle.MatchString(t) {
+		return true
 	}
 	return LeadingStepNumberPrefixLen(t) > 0
 }

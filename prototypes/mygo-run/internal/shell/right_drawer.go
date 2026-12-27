@@ -873,12 +873,15 @@ func (s *Shell) renderDrawerCalendarSummary(tok theme.Tokens) {
 
 // UI-14: Pantry-specific context panel inside the right companion drawer.
 func (s *Shell) renderDrawerPantrySummary(tok theme.Tokens) {
+	var exhaustedItems []QuickPantryItem
 	var lowItems []QuickPantryItem
 	var expItems []QuickPantryItem
 	var okCnt int
 	for _, it := range s.PantryItems {
 		switch strings.ToLower(strings.TrimSpace(it.Status)) {
-		case "exhausted", "low", "empty", "out":
+		case "exhausted", "empty", "out", "depleted":
+			exhaustedItems = append(exhaustedItems, it)
+		case "low", "low_stock":
 			lowItems = append(lowItems, it)
 		case "expired", "near_expiry", "expiring":
 			expItems = append(expItems, it)
@@ -893,9 +896,10 @@ func (s *Shell) renderDrawerPantrySummary(tok theme.Tokens) {
 			ui.Spacer()
 			ui.Textf("%d", len(s.PantryItems)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum")).ContentTransition(theme.NumericRoll(false))
 		})
-		ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 			renderDrawerStatTile(tok, "充足", fmt.Sprintf("%d", okCnt), tok.Success)
 			renderDrawerStatTile(tok, "偏低", fmt.Sprintf("%d", len(lowItems)), tok.Warning)
+			renderDrawerStatTile(tok, "已耗尽", fmt.Sprintf("%d", len(exhaustedItems)), tok.Danger)
 			renderDrawerStatTile(tok, "效期预警", fmt.Sprintf("%d", len(expItems)), tok.Danger)
 		})
 	})
@@ -905,7 +909,7 @@ func (s *Shell) renderDrawerPantrySummary(tok theme.Tokens) {
 		s.RenderPantryInspector(tok)
 	}
 
-	if len(lowItems) == 0 && len(expItems) == 0 {
+	if len(exhaustedItems) == 0 && len(lowItems) == 0 && len(expItems) == 0 {
 		ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), 0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tok.Success), style.NoShrink(true))
 			ui.Text("库存充足").
@@ -914,6 +918,17 @@ func (s *Shell) renderDrawerPantrySummary(tok theme.Tokens) {
 		return
 	}
 
+	if len(exhaustedItems) > 0 {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+			ui.Text("已耗尽待补货").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Danger))
+			for i, it := range exhaustedItems {
+				if i > 0 {
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+				}
+				s.renderDrawerPantryAlertRow(tok, fmt.Sprintf("rd-pexh-%d", i), it, tok.Danger)
+			}
+		})
+	}
 	if len(expItems) > 0 {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 			ui.Text("效期预警").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.Danger))
@@ -939,10 +954,25 @@ func (s *Shell) renderDrawerPantrySummary(tok theme.Tokens) {
 }
 
 func renderDrawerStatTile(tok theme.Tokens, label, val string, accent style.Color) {
-	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)), style.Align(style.Center), style.Gap(2)).Children(func() {
+	ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(float32(tok.Spacing4), float32(tok.Spacing4)), style.Align(style.Center), style.Gap(2)).Children(func() {
 		ui.Text(val).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(accent), style.FontFeatures("tnum"), style.SingleLine(true)).ContentTransition(theme.NumericRoll(false))
-		ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+		ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 	})
+}
+
+func drawerPantryStatusTag(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "exhausted", "empty", "out", "depleted":
+		return "已耗尽"
+	case "low", "low_stock":
+		return "偏低"
+	case "expired":
+		return "已过期"
+	case "near_expiry", "expiring":
+		return "临期"
+	default:
+		return ""
+	}
 }
 
 func (s *Shell) renderDrawerPantryAlertRow(tok theme.Tokens, key string, it QuickPantryItem, tone style.Color) {
@@ -950,7 +980,12 @@ func (s *Shell) renderDrawerPantryAlertRow(tok theme.Tokens, key string, it Quic
 	row.Children(func() {
 		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tone), style.NoShrink(true))
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-			ui.Text(it.Name).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Text(it.Name).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+				if tag := drawerPantryStatusTag(it.Status); tag != "" {
+					ui.Text(tag).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tone), style.SingleLine(true), style.NoShrink(true))
+				}
+			})
 			meta := firstNonEmptyStr(it.Location, it.LotNumber)
 			if it.ExpiresOn != "" {
 				if meta != "" {
@@ -987,15 +1022,17 @@ func (s *Shell) docLinksItemCount() int {
 }
 
 func (s *Shell) reagentAnomalySummary(tok theme.Tokens) (string, style.Color) {
-	var expiredCnt, exhaustedCnt, nearCnt int
+	var expiredCnt, exhaustedCnt, nearCnt, lowCnt int
 	for _, rg := range s.CurrentMatchedReagents {
 		switch strings.ToLower(strings.TrimSpace(rg.Status)) {
 		case "expired":
 			expiredCnt++
-		case "exhausted":
+		case "exhausted", "empty", "out", "depleted":
 			exhaustedCnt++
-		case "near_expiry":
+		case "near_expiry", "expiring":
 			nearCnt++
+		case "low", "low_stock":
+			lowCnt++
 		}
 	}
 	var parts []string
@@ -1008,11 +1045,14 @@ func (s *Shell) reagentAnomalySummary(tok theme.Tokens) (string, style.Color) {
 	if nearCnt > 0 {
 		parts = append(parts, fmt.Sprintf("%d 项临期", nearCnt))
 	}
+	if lowCnt > 0 {
+		parts = append(parts, fmt.Sprintf("%d 项偏低", lowCnt))
+	}
 	if len(parts) == 0 {
 		return "", tok.TextMuted
 	}
 	col := tok.WarningText
-	if expiredCnt > 0 {
+	if expiredCnt > 0 || exhaustedCnt > 0 {
 		col = tok.Danger.Alpha(0.85)
 	}
 	return "· " + strings.Join(parts, " · "), col
@@ -1046,9 +1086,22 @@ func (s *Shell) renderDrawerCollapsibleSection(tok theme.Tokens, key, title stri
 	}
 }
 
+func cleanOutlineTitle(raw string) string {
+	return strings.TrimSpace(strings.ReplaceAll(raw, "`", ""))
+}
+
 func (s *Shell) renderDrawerDocGuide(tok theme.Tokens, forceExpandLinks bool) {
 	outlineOpen := !s.drawerOutlineCollapsed
-	s.renderDrawerCollapsibleSection(tok, "rd-sec-outline", "步骤大纲", len(s.OutlineSteps), outlineOpen, func() {
+	outlineBadgeCount := len(s.OutlineSteps)
+	if s.OutlineOnlySteps {
+		outlineBadgeCount = 0
+		for _, it := range s.OutlineSteps {
+			if it.IsStep {
+				outlineBadgeCount++
+			}
+		}
+	}
+	s.renderDrawerCollapsibleSection(tok, "rd-sec-outline", "步骤大纲", outlineBadgeCount, outlineOpen, func() {
 		s.drawerOutlineCollapsed = !s.drawerOutlineCollapsed
 		s.Invalidate()
 	}, func() {
@@ -1111,22 +1164,18 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 		})
 		return
 	}
-	// Compact segmented filter: [ 全部 | 仅步骤 ] + visible step count
+	// Compact segmented filter: [ 全部 | 仅步骤 ] (count lives solely in the section header badge)
 	hasSteps := false
 	hasHeadings := false
-	visibleCount := 0
 	for _, it := range s.OutlineSteps {
 		if it.IsStep {
 			hasSteps = true
 		} else {
 			hasHeadings = true
 		}
-		if !s.OutlineOnlySteps || it.IsStep {
-			visibleCount++
-		}
 	}
-	ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, float32(tok.Spacing8), 0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-		if hasSteps && hasHeadings {
+	if hasSteps && hasHeadings {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, float32(tok.Spacing8), 0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			olMode := 0
 			if s.OutlineOnlySteps {
 				olMode = 1
@@ -1142,11 +1191,8 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 					s.Invalidate()
 				}
 			})
-		}
-		ui.Spacer()
-		ui.Textf("%d 项", visibleCount).Key("rd-ol-count").
-			Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)).ContentTransition(theme.NumericRoll(false))
-	})
+		})
+	}
 
 	visible := make([]OutlineItem, 0, len(s.OutlineSteps))
 	for _, item := range s.OutlineSteps {
@@ -1192,6 +1238,7 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 
 	for idx, item := range visible {
 		item := item
+		cleanTitle := cleanOutlineTitle(item.Title)
 		isFirst := idx == 0
 		isLast := idx == len(visible)-1
 		depth := item.Depth
@@ -1218,7 +1265,7 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 			style.Background(bg),
 			style.When(!item.Active, style.Hover(style.Background(tok.GhostHover))),
 			ui.Animate(&ui.Transition{Animation: theme.MotionMicroFade}),
-		).Label("跳至 " + item.Title)
+		).Label("跳至 " + cleanTitle)
 		theme.ApplyTactilePress(btn)
 		stepDone := false
 		stepChecks := outlineChecksByID[item.ID]
@@ -1261,7 +1308,7 @@ func (s *Shell) renderDrawerOutline(tok theme.Tokens) {
 				if !item.IsStep && depth == 0 {
 					attrs = append(attrs, style.FontWeight(style.Semibold))
 				}
-				ui.Text(item.Title).Style(attrs...)
+				ui.Text(cleanTitle).Style(attrs...)
 				if item.Meta != "" && item.Meta != "✓" {
 					ui.Text(item.Meta).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true)).ContentTransition(theme.NumericRoll(false))
 				}

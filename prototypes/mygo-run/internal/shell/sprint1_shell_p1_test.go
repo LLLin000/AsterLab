@@ -230,15 +230,15 @@ func TestSprint1MobileVivariumDirectEntryAndTouchTargets(t *testing.T) {
 		t.Fatalf("expected pantry:vivarium dispatched directly, got %v", openedTools)
 	}
 
-	// 4. Mobile dock menu sheet also exposes direct "动物房".
+	// 4. Mobile dock menu sheet keeps a single clean "储藏室与动物房" entry (no duplicate back-to-back "动物房" item).
 	s.OpenHomeTab()
 	s.MobileMenuSheetOpen = true
 	s.Invalidate()
 	tt.Frame()
 	tt.Advance(240 * time.Millisecond)
 	tt.Frame()
-	if !tt.HasText("储藏室与动物房") || !tt.HasText("动物房") {
-		t.Fatalf("expected mobile menu sheet to list direct 动物房 entry, texts=%v", tt.Texts())
+	if !tt.HasText("储藏室与动物房") {
+		t.Fatalf("expected mobile menu sheet to list 储藏室与动物房 entry, texts=%v", tt.Texts())
 	}
 }
 

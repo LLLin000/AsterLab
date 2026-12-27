@@ -765,9 +765,7 @@ func (s *Shell) HandleMobileBack() bool {
 		s.mobileExtra().mobileSciPadOpen = false
 		return true
 	case s.MobileDrawer != "":
-		s.MobileDrawer = ""
-		s.MobileDrawerProgress = 0
-		s.MobileSwipeKind = ""
+		s.closeMobileDrawer(s.mobileExtra())
 		return true
 	case s.CanBack():
 		s.GoBack()
@@ -1089,7 +1087,9 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 	})
 
 	ui.Shortcut(0, ui.KeyEscape, func() {
-		s.HandleMobileBack()
+		if s.HandleMobileBack() {
+			s.Invalidate()
+		}
 	})
 
 	// MyGo's runtime padInsets already pads the window root for OS SafeArea bars/cutouts/IME.
@@ -1275,6 +1275,12 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 									} else if s.Content != nil {
 										s.Content()
 									}
+								case TabGallery:
+									if s.RenderGalleryContent != nil {
+										s.RenderGalleryContent()
+									} else if s.OnOpenLabGallery != nil {
+										s.OnOpenLabGallery()
+									}
 								case TabChat:
 									s.renderWorkspaceChatTab(tok, *activeTab)
 								default:
@@ -1372,6 +1378,7 @@ func (s *Shell) renderMobileWorkbench(tok theme.Tokens) {
 	if s.RenderOverlays != nil {
 		s.RenderOverlays()
 	}
+	components.SyncTooltipSuppression(s.hasTooltipBlockingOverlay())
 	components.Toasts()
 }
 
@@ -1566,7 +1573,7 @@ func (s *Shell) renderMobileDockedTopChrome(tok theme.Tokens, activeTab *Workspa
 			s.Invalidate()
 		})
 
-		ui.Text(kit.MiddleTruncate(title, 24)).Style(
+		ui.Text(title).Style(
 			style.FontSize(float32(tok.TextBody)),
 			style.FontWeight(style.Semibold),
 			style.TextColor(tok.Text),
@@ -1637,7 +1644,6 @@ func (s *Shell) renderMobileRibbonMenuSheet(tok theme.Tokens) {
 			{key: "home", icon: lucide.House(), label: "回到主页", run: func() { s.OpenHomeTab() }},
 			{key: "calendar", icon: lucide.Calendar(), label: "实验日程", run: func() { s.OpenCalendarTab() }},
 			{key: "pantry", icon: lucide.Package(), label: "储藏室与动物房", run: func() { s.OpenPantryTab() }},
-			{key: "vivarium", icon: lucide.PawPrint(), label: "动物房", run: func() { s.OpenWorkbench("pantry", "vivarium") }},
 			{key: "lab-gallery", icon: lucide.Images(), label: "科研图库", run: func() {
 				if s.OnOpenLabGallery != nil {
 					s.OnOpenLabGallery()
@@ -2614,7 +2620,7 @@ func (s *Shell) renderMobileRightDrawerBottomIsland(
 
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-				ui.Text(kit.MiddleTruncate(docTitle, 24)).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+				ui.Text(docTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
 				ui.Text(docMeta).ContentTransition(theme.NumericRoll(false)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
 			})
 			s.renderMobileDrawerSyncIndicator(tok)
@@ -2718,7 +2724,7 @@ func (s *Shell) renderMobileDrawerBottomIsland(tok theme.Tokens, activeMode stri
 						ui.Text(vaultTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
 						ui.Icon(lucide.ChevronDown()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
 					})
-					ui.Text(fmt.Sprintf("%d 份实验 · %d 模板", expCnt, tplCnt)).
+					ui.Text(fmt.Sprintf("%d 份笔记 · %d 模板", expCnt, tplCnt)).
 						Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
 				})
 			})
@@ -3009,15 +3015,10 @@ func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, dep
 	isTemplate := entry != nil && entry.IsTemplate
 	isAsset := entry != nil && entry.IsAsset
 	activeTab := s.ActiveTab()
-	selected := s.SelectedTreePath == node.RelPath || (activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == node.RelPath)
+	selected := s.isTreeRowSelected(node.RelPath, false, activeTab)
 	pinned := s.IsFilePinned(node.RelPath)
 
-	icon := lucide.FlaskConical()
-	if isTemplate {
-		icon = lucide.FileText()
-	} else if isAsset {
-		icon = lucide.Image()
-	}
+	icon := iconForTreeNode(node)
 	shortDate := ""
 	if entry != nil && !isTemplate && len(entry.Date) >= 10 {
 		shortDate = entry.Date[5:10]
@@ -3092,19 +3093,16 @@ func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, dep
 				if selected {
 					icoCol = tok.Text
 				}
-				ui.Icon(icon).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(icoCol))
+				ui.Icon(icon).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(icoCol), style.NoShrink(true))
 				nameStyle := []style.Attr{
 					style.FontSize(float32(tok.TextData)),
 					style.TextColor(tok.Text),
-					style.SingleLine(true),
-					style.Ellipsis("…"),
-					style.Grow(1),
-					style.MinWidth(0),
 				}
 				if selected {
 					nameStyle = append(nameStyle, style.FontWeight(style.Semibold))
 				}
-				ui.Text(displayTitle).Style(nameStyle...)
+				nameEl := renderSinglePassFilename(displayTitle, isAsset, 0, nameStyle...)
+				nameEl.Style(style.Grow(1), style.MinWidth(0))
 				if shortDate != "" {
 					ui.Text(shortDate).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true))
 				}
@@ -3138,7 +3136,7 @@ func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, dep
 					s.Invalidate()
 				})
 				if !isTemplate {
-					m.Item("存为模板").OnClick(func() {
+					m.Item("另存为模板").OnClick(func() {
 						if s.OnVaultSaveTemplate != nil {
 							s.OnVaultSaveTemplate(entry.RelPath)
 						}
@@ -3150,6 +3148,7 @@ func (s *Shell) renderMobileTreeNode(tok theme.Tokens, node *vault.TreeNode, dep
 			m.Item("重命名").OnClick(func() {
 				s.renamingRelPath = node.RelPath
 				s.renameDraft = node.Name
+				s.renameSelectedRel = ""
 				s.Invalidate()
 			})
 			m.Item("删除").OnClick(func() {
@@ -3179,12 +3178,16 @@ func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *Pan
 			style.Gap(float32(tok.Spacing12)),
 			theme.MobileTabOverviewTransition(),
 		).Modal()
+		overlay.OverlayShortcut(0, ui.KeyEscape, func() {
+			s.MobileTabSwitcherOpen = false
+			s.Invalidate()
+		})
 		theme.ApplyPanelGlass(overlay, tok, 0.35)
 		overlay.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Text(fmt.Sprintf("标签页概览 (%d)", len(activePane.Tabs))).
 					Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
-				components.Button("+ 新建实验", components.ButtonGhost).OnClick(func() {
+				components.Button("+ 新建笔记", components.ButtonGhost).OnClick(func() {
 					s.MobileTabSwitcherOpen = false
 					s.triggerVaultNewFile("")
 					s.Invalidate()
@@ -3233,7 +3236,7 @@ func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *Pan
 								card.Children(func() {
 									ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 										ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-											ico := lucide.FlaskConical()
+											var ico *ui.SVG
 											switch t.Kind {
 											case TabHome:
 												ico = lucide.House()
@@ -3247,6 +3250,8 @@ func (s *Shell) renderMobileTabSwitcherOverlay(tok theme.Tokens, activePane *Pan
 												ico = lucide.Images()
 											case TabChat:
 												ico = lucide.Sparkles()
+											default:
+												ico = s.iconForFilePath(t.FilePath)
 											}
 											ui.Icon(ico).Style(style.Width(float32(tok.Spacing16)), style.Height(float32(tok.Spacing16)), style.TextColor(tok.Accent))
 											ui.Spacer()
@@ -3429,7 +3434,7 @@ func (s *Shell) renderMobileReviewShell(tok theme.Tokens, activePane *PaneNode, 
 					summaryCard.Children(func() {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 							kit.IconBox(tok, lucide.ClipboardCheck(), tok.Accent)
-							ui.Text(kit.MiddleTruncate(docTitle, 26)).Style(
+							ui.Text(docTitle).Style(
 								style.FontSize(float32(tok.TextSection)),
 								style.FontWeight(style.Semibold),
 								style.TextColor(tok.Text),

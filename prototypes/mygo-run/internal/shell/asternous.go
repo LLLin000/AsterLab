@@ -606,13 +606,15 @@ func (s *Shell) BindNousSelection(selection string, openDrawer bool) {
 		s.ensureNousDockedSettings().Set(false)
 		s.ensureNousOpen().Set(false)
 		s.markActiveNousSessionRead()
+		store.FocusComposer()
 		s.Invalidate()
 	}
 }
 
 // SendFileToNous attaches a canonical vault:// reference chip (`@[label](vault://<relPath>)`
-// backed by DraftRefTokens) into the AsterNous composer draft idempotently and opens the
-// docked AsterNous drawer so the user can analyze any note, CSV/TSV dataset, image, or PDF.
+// backed by DraftRefTokens) into the AsterNous composer draft idempotently, focuses the
+// composer immediately, and opens the docked AsterNous drawer (or mobile sheet) so the
+// user can analyze any note, CSV/TSV dataset, image, or PDF without repeating the filename.
 func (s *Shell) SendFileToNous(relPath string) {
 	if s == nil {
 		return
@@ -642,21 +644,75 @@ func (s *Shell) SendFileToNous(relPath string) {
 	}
 	if !alreadyAttached {
 		wasEmpty := strings.TrimSpace(store.Input.Peek()) == ""
-		store.InsertAtReference(cand)
+		store.StageDraftRef(cand)
 		if wasEmpty {
-			store.SetComposerDraft(strings.TrimRight(store.Input.Peek(), " ") + " 请帮我分析这份文件：")
+			store.SetComposerDraft("请帮我分析这份文件：")
 		}
 		if store.ActiveSessionID != nil {
 			store.SaveSessionDraft(store.ActiveSessionID.Peek(), store.Input.Peek())
 		}
 	}
 	s.SyncNousContext()
-	s.RightOpen = true
-	s.RightTab = 3
+	if s.PeekMobileLayout() {
+		s.MobileNousSheetOpen = true
+		store.RequestScrollToBottom()
+	} else {
+		s.RightOpen = true
+		s.RightTab = 3
+	}
 	s.ensureNousDockedSettings().Set(false)
 	s.ensureNousOpen().Set(false)
 	s.markActiveNousSessionRead()
+	store.FocusComposer()
 	s.Invalidate()
+}
+
+// ErrNousInsertReadOnlyTarget is returned when an AsterNous note insertion
+// targets a read-only non-Markdown file (e.g. .csv/.tsv/.pdf/.png) or non-note view.
+var ErrNousInsertReadOnlyTarget = errors.New("当前页为只读文件，请先切换到实验笔记再插入")
+
+// activeEditableNoteRelPath returns the vault-relative path of the active
+// editable Markdown (.md) note, or "" if the active tab is a read-only preview
+// (.csv/.tsv/.pdf/.png), Gallery, Pantry, Calendar, Home, KRT, or Settings.
+func (s *Shell) activeEditableNoteRelPath() string {
+	if s == nil {
+		return ""
+	}
+	tab := s.ActiveTab()
+	if tab == nil {
+		rel := strings.TrimSpace(s.CurrentDocRelPath)
+		if rel != "" && vault.IsNoteFileName(rel) {
+			return rel
+		}
+		return ""
+	}
+	switch tab.Kind {
+	case TabFile:
+		rel := strings.TrimSpace(tab.FilePath)
+		if rel != "" && vault.IsNoteFileName(rel) {
+			return rel
+		}
+		return ""
+	case TabChat:
+		ctx := s.lastScientificPageCtx
+		kind := strings.ToLower(strings.TrimSpace(ctx.PageKind))
+		if (kind == "editor" || kind == "run" || kind == "doc") && strings.TrimSpace(ctx.DocPath) != "" {
+			p := strings.TrimSpace(ctx.DocPath)
+			if vault.IsNoteFileName(p) {
+				return p
+			}
+		}
+		return ""
+	default:
+		return ""
+	}
+}
+
+func (s *Shell) validateActiveNoteForInsert() error {
+	if s.activeEditableNoteRelPath() == "" {
+		return ErrNousInsertReadOnlyTarget
+	}
+	return nil
 }
 
 // CloseNous flushes unsent composer drafts and cleanly closes all managed
@@ -712,16 +768,19 @@ func (s *Shell) resetNousForVault() {
 // closures re-read shell state per call, so the cached controller/host stay
 // valid across tab switches and vault changes.
 func (s *Shell) nousDocProvider() nousadapter.DocProvider {
+	var insertHook func(string) error
+	if s.OnNousInsertAsterML != nil {
+		rawInsert := s.OnNousInsertAsterML
+		insertHook = func(aml string) error {
+			if err := s.validateActiveNoteForInsert(); err != nil {
+				return err
+			}
+			return rawInsert(aml)
+		}
+	}
 	return nousadapter.DocProvider{
 		Path: func() string {
-			tab := s.ActiveTab()
-			rel := ""
-			if tab != nil {
-				rel = tab.FilePath
-			}
-			if rel == "" {
-				rel = s.CurrentDocRelPath
-			}
+			rel := s.activeEditableNoteRelPath()
 			if rel == "" || filepath.IsAbs(rel) {
 				return rel
 			}
@@ -766,7 +825,7 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 			}
 			s.Invalidate()
 		},
-		OnInsertAsterML: s.OnNousInsertAsterML,
+		OnInsertAsterML: insertHook,
 		ActiveSelection: func() string {
 			if pending := s.activeNousPendingSelection(); pending != "" {
 				return pending
@@ -2105,13 +2164,29 @@ func (s *Shell) nousChatCallbacksForSession(ms *nousui.ManagedSession, allowExpa
 		OnExportMarkdown:  s.onNousExportMarkdown,
 		OnOpenSettings:    s.openNousSettings,
 		OnInsertAsterML: func(aml string) {
+			if err := s.validateActiveNoteForInsert(); err != nil {
+				s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: err.Error()})
+				return
+			}
 			if err := s.ensureNous().InsertAsterML(aml); err != nil {
-				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
+				tone := kit.ToastDanger
+				if errors.Is(err, ErrInsertPendingApproval) || errors.Is(err, ErrNousInsertReadOnlyTarget) || errors.Is(err, nousadapter.ErrReadOnlyNonNoteTarget) {
+					tone = kit.ToastInfo
+				}
+				s.PushToast(kit.Toast{Tone: tone, Message: err.Error()})
 			}
 		},
 		OnInsertAsterMLChecked: func(aml string) bool {
+			if err := s.validateActiveNoteForInsert(); err != nil {
+				s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: err.Error()})
+				return false
+			}
 			if err := s.ensureNous().InsertAsterML(aml); err != nil {
-				s.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
+				tone := kit.ToastDanger
+				if errors.Is(err, ErrInsertPendingApproval) || errors.Is(err, ErrNousInsertReadOnlyTarget) || errors.Is(err, nousadapter.ErrReadOnlyNonNoteTarget) {
+					tone = kit.ToastInfo
+				}
+				s.PushToast(kit.Toast{Tone: tone, Message: err.Error()})
 				return false
 			}
 			return true
@@ -2219,6 +2294,17 @@ func (s *Shell) renderDockedAsterNous() {
 	inSettings := s.ensureNousDockedSettings()
 	c := ui.Current()
 	tok := ui.Untrack(func() theme.Tokens { return theme.GetTokens(c.Theme()) })
+	isMobileSheet := s.PeekMobileLayout() || s.MobileNousSheetOpen
+	if isMobileSheet {
+		if store := s.ActiveNousStore(); store != nil {
+			ss := store.ChatScrollState()
+			curY := ui.Untrack(ss.Y)
+			maxY := ui.Untrack(ss.MaxY)
+			if curY <= 0 || (maxY > 0 && curY >= maxY-32) {
+				store.RequestScrollToBottom()
+			}
+		}
+	}
 
 	ui.Column().Style(
 		style.Width(style.Fill),
@@ -2247,7 +2333,20 @@ func (s *Shell) renderDockedAsterNous() {
 				style.MinWidth(0),
 				style.Grow(1),
 			).TooltipTruncated()
-			s.renderNousSettingsToggleBtn(tok)
+			ui.Row().Style(
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing4)),
+				style.NoShrink(true),
+			).Children(func() {
+				s.renderNousSettingsToggleBtn(tok)
+				if isMobileSheet {
+					closeBtn := components.IconButton(lucide.X(), "关闭科研助手", components.ButtonGhost).OnClick(func() {
+						s.MobileNousSheetOpen = false
+						s.Invalidate()
+					})
+					theme.ApplyTactilePress(closeBtn)
+				}
+			})
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 		s.renderDockedAsterNousBody()

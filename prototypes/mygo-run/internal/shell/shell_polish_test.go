@@ -356,9 +356,14 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 	}, 1280, 820, ui.TesterOptions{Dark: true})
 	tt.Frame()
 
-	// 1. Desktop tab MiddleTruncate keeps full label accessible and short names untouched.
-	if !tt.HasText(truncTitle) {
-		t.Fatalf("expected middle-truncated desktop tab title %q, got %v", truncTitle, tt.Texts())
+	// 1. Desktop tab renders stem + pinned .md extension in a single layout pass (no double-ellipsis) while keeping full label accessible.
+	if !tt.HasText(".md") || !tt.HasText(strings.TrimSuffix(longTitle, ".md")) {
+		t.Fatalf("expected single-pass desktop tab stem + .md extension, got %v", tt.Texts())
+	}
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, "……") || strings.Contains(txt, "......") {
+			t.Fatalf("unexpected double-ellipsis tab title %q", txt)
+		}
 	}
 	if _, ok := tt.Find("标签:" + longTitle); !ok {
 		t.Fatalf("expected full accessible tab label %q", "标签:"+longTitle)
@@ -366,8 +371,8 @@ func TestShellRolloutCraftPrimitives(t *testing.T) {
 	if !tt.HasText("HUVEC 血管新生") {
 		t.Fatalf("expected short tab title HUVEC 血管新生 untouched, got %v", tt.Texts())
 	}
-	if !tt.HasText("3 项") {
-		t.Fatalf("expected outline step count in right drawer, got %v", tt.Texts())
+	if !tt.HasText("3") || tt.HasText("3 项") {
+		t.Fatalf("expected single outline count badge '3' without duplicate '3 项', got %v", tt.Texts())
 	}
 
 	// 2. Right drawer calculator + timer NumericRoll readouts (opened explicitly via SetRightDrawer(true, 1)).

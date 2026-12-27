@@ -89,10 +89,23 @@ func TestSprint6DarkroomSwitchFromLightMode(t *testing.T) {
 		s.SyncThemeLook()
 		s.RenderSplitView()
 	}, 1080, 720, ui.TesterOptions{Dark: false})
+	defer tt.Close()
 	tt.Frame()
 
+	// 1. While resolved polarity is Light, clicking 纯黑 must NOT contradict Light mode.
+	_ = tt.Click("纯黑")
+	tt.Frame()
+	if s.ThemePreset == theme.PresetDarkroom {
+		t.Fatalf("expected 纯黑 swatch disabled in Light mode, got ThemePreset=%q", s.ThemePreset)
+	}
+
+	// 2. Switch to Dark mode -> 纯黑 becomes selectable and activates PresetDarkroom.
+	s.ThemeSource = "dark"
+	s.SyncThemeLook()
+	s.Invalidate()
+	tt.Frame()
 	if err := tt.Click("纯黑"); err != nil {
-		t.Fatalf("failed to click '纯黑' radio tile in Settings -> 外观: %v", err)
+		t.Fatalf("failed to click '纯黑' radio tile in Dark Settings -> 外观: %v", err)
 	}
 	tt.Frame()
 

@@ -16,7 +16,144 @@ import (
 // Markdown prose segment on the next frame (e.g., right after inserting a module via `/`).
 func (v *View) RequestFocusTailProse() {
 	v.pendingFocusLiveKey = "__tail__"
+	v.pendingFocusCursorEnd = true
 	v.pendingInjectSlash = false
+}
+
+// RequestFocusStepBody schedules keyboard focus to land directly inside the first
+// body prose segment of stepID (placing the cursor right after starter `- [ ] `).
+func (v *View) RequestFocusStepBody(stepID string) {
+	if v == nil || strings.TrimSpace(stepID) == "" {
+		return
+	}
+	v.pendingFocusLiveKey = "prose-flow:" + stepID + ":1"
+	v.pendingFocusCursorEnd = true
+	v.pendingInjectSlash = false
+}
+
+// RequestFocusNewStepBody finds the newly inserted `<step>` block in nextSrc (relative
+// to prevDoc / insertOffset) and schedules immediate editor focus inside its body so
+// typing right after `/step` + Enter works seamlessly.
+func (v *View) RequestFocusNewStepBody(prevDoc *Document, nextSrc string, insertOffset int) {
+	if v == nil || strings.TrimSpace(nextSrc) == "" {
+		return
+	}
+	nextDoc, err := Parse(nextSrc)
+	if err != nil || nextDoc == nil {
+		return
+	}
+	nextTree := ParseStepTree(nextSrc, nextDoc)
+	if nextTree == nil || len(nextTree.Flat) == 0 {
+		return
+	}
+	prevIDs := map[string]bool{}
+	if prevDoc != nil {
+		if prevTree := ParseStepTree(prevDoc.Source, prevDoc); prevTree != nil {
+			for _, sn := range prevTree.Flat {
+				prevIDs[sn.ID] = true
+			}
+		}
+	}
+	var chosen *StepNode
+	for _, sn := range nextTree.Flat {
+		if sn == nil || !sn.IsStepTag {
+			continue
+		}
+		if !prevIDs[sn.ID] {
+			chosen = sn
+			break
+		}
+	}
+	if chosen == nil {
+		for _, sn := range nextTree.Flat {
+			if sn != nil && sn.IsStepTag && (insertOffset < 0 || sn.LineStart >= insertOffset) {
+				chosen = sn
+				break
+			}
+		}
+	}
+	if chosen == nil {
+		for i := len(nextTree.Flat) - 1; i >= 0; i-- {
+			if nextTree.Flat[i] != nil && nextTree.Flat[i].IsStepTag {
+				chosen = nextTree.Flat[i]
+				break
+			}
+		}
+	}
+	if chosen != nil {
+		v.RequestFocusStepBody(chosen.ID)
+	}
+}
+
+// GuardStepTagLineBoundary ensures closing `</step>` delimiter tags in WYSIWYG prose
+// edits always remain on their own atomic line (never allowing text concatenation such
+// as `09:30</step>`, `/step</step>`, or `</step>foo`), while leaving fenced code blocks
+// and valid single-line `<step ...>...</step>` blocks untouched.
+func GuardStepTagLineBoundary(text string) (string, bool) {
+	if text == "" || !strings.Contains(strings.ToLower(text), "</step>") {
+		return text, false
+	}
+	lines := strings.SplitAfter(text, "\n")
+	inFence := false
+	fenceTicks := 0
+	changed := false
+	var b strings.Builder
+	b.Grow(len(text) + 16)
+	for _, raw := range lines {
+		nl := ""
+		body := raw
+		if strings.HasSuffix(body, "\r\n") {
+			nl = "\r\n"
+			body = body[:len(body)-2]
+		} else if strings.HasSuffix(body, "\n") {
+			nl = "\n"
+			body = body[:len(body)-1]
+		}
+		trimmed := strings.TrimSpace(body)
+		if !inFence {
+			if tk := countLeadingBackticks(trimmed); tk >= 3 {
+				inFence = true
+				fenceTicks = tk
+				b.WriteString(raw)
+				continue
+			}
+		} else {
+			if isClosingBacktickFence(trimmed, fenceTicks) {
+				inFence = false
+				fenceTicks = 0
+			}
+			b.WriteString(raw)
+			continue
+		}
+		if reStepTagSingleLn.MatchString(body) || reStepTagCloseLine.MatchString(body) {
+			b.WriteString(raw)
+			continue
+		}
+		low := strings.ToLower(body)
+		idx := strings.Index(low, "</step>")
+		if idx < 0 {
+			b.WriteString(raw)
+			continue
+		}
+		before := strings.TrimRight(body[:idx], " \t")
+		after := strings.TrimLeft(body[idx+len("</step>"):], " \t")
+		if before != "" {
+			b.WriteString(before)
+			b.WriteByte('\n')
+			changed = true
+		}
+		b.WriteString("</step>")
+		if after != "" {
+			b.WriteByte('\n')
+			b.WriteString(after)
+			changed = true
+		}
+		b.WriteString(nl)
+	}
+	if !changed {
+		return text, false
+	}
+	return b.String(), true
 }
 
 // TriggerSlashFromToolbar focuses the active (or trailing) writable Markdown editor,

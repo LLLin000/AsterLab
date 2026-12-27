@@ -618,10 +618,13 @@ func (v *View) RenderFloatingStenoPad(tok theme.Tokens) {
 			paperBg = pal.p2Bg
 		}
 		minH := float32(236)
-		maxH := float32(560)
+		maxH := float32(540)
+		if v.stenoFlipped {
+			minH = float32(196)
+		}
 		if c := ui.Current(); c != nil {
 			if wh := c.Size().Peek().Height; wh > 0 {
-				capH := wh*0.74 - float32(tok.Spacing20)
+				capH := wh*0.66 - float32(tok.Spacing24)
 				if capH < minH {
 					capH = minH
 				}
@@ -630,10 +633,32 @@ func (v *View) RenderFloatingStenoPad(tok theme.Tokens) {
 				}
 			}
 		}
-		desiredH := float32(436)
+		var desiredH float32
 		if !v.stenoFlipped {
 			itemCount := max(len(rows), 1)
 			desiredH = float32(156) + float32(itemCount)*56
+		} else {
+			// Compact adaptive height for Page 2 (配液草稿页): size tightly to actual content
+			// so empty/short scratchpads never leave a 220px void.
+			desiredH = float32(204)
+			if len(stenoPrepSwitchRows(rows)) > 1 {
+				desiredH += float32(34)
+			}
+			if focusedRow, hasF := v.stenoResolveFocusedRow(rows); hasF {
+				desiredH += float32(96)
+				if strings.TrimSpace(focusedRow.SoluteDetail) != "" {
+					desiredH += float32(24)
+				}
+				if strings.TrimSpace(focusedRow.SafetyTip) != "" {
+					desiredH += float32(28)
+				}
+				if strings.TrimSpace(focusedRow.CalcMode) != "" {
+					desiredH += float32(32)
+				}
+			}
+			if strings.TrimSpace(v.stenoScratch) != "" {
+				desiredH += float32(44)
+			}
 		}
 		padH := min(max(desiredH, minH), maxH)
 
@@ -644,7 +669,7 @@ func (v *View) RenderFloatingStenoPad(tok theme.Tokens) {
 			Style(
 				style.Position(style.Absolute),
 				style.Right(float32(tok.Spacing16)),
-				style.Top(style.Percent(15)),
+				style.Bottom(float32(tok.Spacing20)),
 				style.Height(padH),
 				style.MinHeight(minH),
 				style.MaxHeight(maxH),
@@ -1782,7 +1807,7 @@ func (v *View) renderStenoScratchCalc(tok theme.Tokens, pal stenoPalette, mobile
 		inputFont = float32(tok.TextData)
 	}
 
-	ui.Column().Key("steno-scratch-box").Style(
+	scratchBox := ui.Column().Key("steno-scratch-box").Style(
 		style.Width(style.Fill),
 		style.Padding(float32(tok.Spacing12)),
 		style.Radius(float32(tok.PanelRadius)),
@@ -1790,7 +1815,44 @@ func (v *View) renderStenoScratchCalc(tok theme.Tokens, pal stenoPalette, mobile
 		style.BorderWidth(1),
 		style.BorderColor(tok.Line1),
 		style.Gap(float32(tok.Spacing8)),
-	).Children(func() {
+	)
+	cCtx := ui.Current()
+	buildDraftMenu := func(m *asterMenu) {
+		m.Item("复制配液草稿").OnClick(func() {
+			if cCtx == nil {
+				return
+			}
+			q := strings.TrimSpace(sig.Peek())
+			var copyLines []string
+			if q != "" {
+				copyLines = append(copyLines, q)
+				if sug, ok := labguide.SuggestInlineCalcWithPantry(q, v.materialsPantrySnapshot()); ok && sug.Status == "ok" {
+					if prim := strings.TrimSpace(inlineCalcPrimaryAction(sug)); prim != "" {
+						copyLines = append(copyLines, prim)
+					}
+					if sec := strings.TrimSpace(inlineCalcSecondaryLine(sug)); sec != "" {
+						copyLines = append(copyLines, sec)
+					}
+				}
+			} else if focusedRow, okF := v.stenoResolveFocusedRow(v.MaterialsRows(time.Now())); okF {
+				if prep := strings.TrimSpace(materialPrepText(focusedRow, v.materialScale(focusedRow.Key))); prep != "" {
+					copyLines = append(copyLines, firstNonEmpty(focusedRow.DisplayName, focusedRow.Key)+"："+prep)
+				}
+			}
+			if len(copyLines) == 0 {
+				return
+			}
+			cCtx.WriteClipboard(strings.Join(copyLines, "\n"))
+			cCtx.AddToast(ui.Toast{Title: "已复制配液草稿", Type: "success"})
+		})
+		m.Item("清空草稿").OnClick(func() {
+			v.stenoScratch = ""
+			sig.Set("")
+			v.bumpStenoRev()
+		})
+	}
+	asterContextMenu(scratchBox, buildDraftMenu)
+	scratchBox.Children(func() {
 		ui.Text("临时草稿速算（不写入正文）").Style(
 			style.FontSize(float32(tok.TextMeta)),
 			style.FontWeight(style.Medium),
@@ -1801,6 +1863,7 @@ func (v *View) renderStenoScratchCalc(tok theme.Tokens, pal stenoPalette, mobile
 		ti := ui.TextInputBase(sig).
 			Placeholder("如 50 mM Tris-HCl 100 mL 或 1:1000 5 mL").
 			Label("临时草稿速算输入")
+		asterContextMenu(ti, buildDraftMenu)
 		ti.Style(
 			style.Width(style.Fill),
 			style.FontSize(inputFont),
