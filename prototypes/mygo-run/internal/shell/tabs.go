@@ -2,10 +2,14 @@ package shell
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"asterlab-mygo-prototype/internal/vault"
 )
 
 // ViewMode distinguishes the 3 unified document modes inside a file tab.
@@ -580,6 +584,8 @@ func (s *Shell) ResetWorkspaceForVault() {
 	s.StatusSaveLabel = ""
 	s.SetStatusMeta("")
 	s.StatusWarnLabel = ""
+	s.previewMetaByPath = nil
+	s.lastSyncedVaultTree = nil
 	s.DayPopoverOpen = false
 	s.PaletteOpen = false
 	s.GlobalSearchOpen = false
@@ -592,14 +598,36 @@ func (s *Shell) ResetWorkspaceForVault() {
 	s.EnsureTabs()
 }
 
-// PruneMissingFileTabs removes any TabFile referencing a file that does not exist in
-// the active Vault, collapsing empty split panes and guaranteeing a valid active tab.
+func normalizeTabRelPath(p string) string {
+	return strings.Trim(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"), "/")
+}
+
+func (s *Shell) isTabFileDirty(relPath string) bool {
+	if s == nil {
+		return false
+	}
+	norm := normalizeTabRelPath(relPath)
+	if norm == "" {
+		return false
+	}
+	if s.IsFileDirty != nil && s.IsFileDirty(norm) {
+		return true
+	}
+	if s.NousDocDirty != nil && s.CurrentDocRelPath != "" && normalizeTabRelPath(s.CurrentDocRelPath) == norm {
+		return s.NousDocDirty()
+	}
+	return false
+}
+
+// PruneMissingFileTabs removes any non-dirty TabFile (both .md/.asterml notes and previewed
+// .csv/.tsv/.pdf/asset files) referencing a file that no longer exists in the active Vault,
+// collapsing empty split panes, cleaning stale navigation history, and guaranteeing a valid active tab.
 // Returns true if any stale tab was pruned.
 func (s *Shell) PruneMissingFileTabs(exists func(relPath string) bool) bool {
 	if s == nil || s.RootPane == nil || exists == nil {
 		return false
 	}
-	type stale struct{ paneID, tabID string }
+	type stale struct{ paneID, tabID, normPath string }
 	var toDrop []stale
 	var visit func(n *PaneNode)
 	visit = func(n *PaneNode) {
@@ -608,8 +636,20 @@ func (s *Shell) PruneMissingFileTabs(exists func(relPath string) bool) bool {
 		}
 		if n.isLeaf() {
 			for _, t := range n.Tabs {
-				if t.Kind == TabFile && (strings.TrimSpace(t.FilePath) == "" || !exists(t.FilePath)) {
+				if t.Kind != TabFile {
+					continue
+				}
+				norm := normalizeTabRelPath(t.FilePath)
+				if norm == "" {
 					toDrop = append(toDrop, stale{paneID: n.ID, tabID: t.ID})
+					continue
+				}
+				found := exists(norm)
+				if !found && norm != t.FilePath {
+					found = exists(t.FilePath)
+				}
+				if !found && !s.isTabFileDirty(norm) {
+					toDrop = append(toDrop, stale{paneID: n.ID, tabID: t.ID, normPath: norm})
 				}
 			}
 			return
@@ -621,7 +661,11 @@ func (s *Shell) PruneMissingFileTabs(exists func(relPath string) bool) bool {
 	if len(toDrop) == 0 {
 		return false
 	}
+	droppedPaths := make(map[string]bool, len(toDrop))
 	for _, st := range toDrop {
+		if st.normPath != "" {
+			droppedPaths[st.normPath] = true
+		}
 		pane := s.findPane(st.paneID)
 		if pane == nil {
 			continue
@@ -634,8 +678,91 @@ func (s *Shell) PruneMissingFileTabs(exists func(relPath string) bool) bool {
 		}
 		s.CloseTabInPane(st.paneID, st.tabID)
 	}
+	if len(droppedPaths) > 0 && len(s.History) > 0 {
+		kept := make([]NavEntry, 0, len(s.History))
+		newIdx := s.HistoryIdx
+		for i, h := range s.History {
+			if hn := normalizeTabRelPath(h.FilePath); hn != "" && droppedPaths[hn] {
+				if i <= s.HistoryIdx {
+					newIdx--
+				}
+				continue
+			}
+			kept = append(kept, h)
+		}
+		s.History = kept
+		if len(s.History) == 0 {
+			s.HistoryIdx = -1
+		} else {
+			if newIdx < 0 {
+				newIdx = 0
+			}
+			if newIdx >= len(s.History) {
+				newIdx = len(s.History) - 1
+			}
+			s.HistoryIdx = newIdx
+		}
+	}
+	if s.CurrentDocRelPath != "" && droppedPaths[normalizeTabRelPath(s.CurrentDocRelPath)] {
+		s.CurrentDocRelPath = ""
+	}
 	s.EnsureTabs()
 	return true
+}
+
+// SyncTabsWithVaultFiles automatically closes any non-dirty TabFile whose FilePath no longer
+// exists in VaultTree or VaultFiles (preserving template tabs when present in VaultTree or on disk).
+// Safe no-op when neither VaultTree nor VaultFiles has been populated yet.
+func (s *Shell) SyncTabsWithVaultFiles() bool {
+	if s == nil || s.RootPane == nil {
+		return false
+	}
+	if s.VaultTree == nil && len(s.VaultFiles) == 0 {
+		return false
+	}
+	present := make(map[string]bool, len(s.VaultFiles)+16)
+	var walk func(n *vault.TreeNode)
+	walk = func(n *vault.TreeNode) {
+		if n == nil || isHiddenTreeNode(n) {
+			return
+		}
+		if !n.IsDir {
+			if norm := normalizeTabRelPath(n.RelPath); norm != "" {
+				present[norm] = true
+			}
+			return
+		}
+		for _, ch := range n.Children {
+			walk(ch)
+		}
+	}
+	if s.VaultTree != nil {
+		for _, ch := range s.VaultTree.Children {
+			walk(ch)
+		}
+	}
+	for _, f := range s.VaultFiles {
+		if norm := normalizeTabRelPath(f.RelPath); norm != "" {
+			present[norm] = true
+		}
+	}
+	vaultRoot := strings.TrimSpace(s.VaultPathInput)
+	return s.PruneMissingFileTabs(func(relPath string) bool {
+		norm := normalizeTabRelPath(relPath)
+		if norm == "" {
+			return false
+		}
+		if present[norm] {
+			return true
+		}
+		if vaultRoot != "" && s.isTemplateRelPath(norm) {
+			abs := filepath.Join(vaultRoot, filepath.FromSlash(norm))
+			if info, err := os.Stat(abs); err == nil && !info.IsDir() {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func (s *Shell) firstLeaf(n *PaneNode) *PaneNode {

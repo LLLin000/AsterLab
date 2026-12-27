@@ -15,6 +15,7 @@ import (
 
 	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/theme"
+	"asterlab-mygo-prototype/internal/vault"
 )
 
 const (
@@ -251,6 +252,24 @@ func experimentIsTimedOnDate(exp ExperimentItem, ymd string) (float32, bool) {
 		return float32(sm) / 60.0, true
 	}
 	return 0, false
+}
+
+// experimentHasAnyTimedSchedule reports whether exp has an explicit start time
+// (StartTimeSet, StartHour > 0, or any timed DayStep). Dated experiments where
+// this returns false are untimed and belong in Calendar's "待安排" bucket.
+func experimentHasAnyTimedSchedule(exp ExperimentItem) bool {
+	if exp.StartTimeSet {
+		return true
+	}
+	if exp.StartHour > 0 {
+		return true
+	}
+	for _, st := range exp.DaySteps {
+		if _, ok := resolveDayStepStartMin(st); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // experimentWeekRunSpan computes a single clean contiguous [startMin, endMin)
@@ -823,6 +842,65 @@ func (s *Shell) applyDayStepDuration(expIdx, stepIdx int, relPath, stepID string
 	s.Invalidate()
 }
 
+func (s *Shell) pruneUnscheduledAgendaPath(rel string) {
+	rel = strings.TrimSpace(rel)
+	if rel == "" || len(s.TodayAgenda.Unscheduled) == 0 {
+		return
+	}
+	filtered := make([]vault.DocRef, 0, len(s.TodayAgenda.Unscheduled))
+	for _, u := range s.TodayAgenda.Unscheduled {
+		if strings.TrimSpace(u.RelPath) == rel {
+			continue
+		}
+		filtered = append(filtered, u)
+	}
+	s.TodayAgenda.Unscheduled = filtered
+}
+
+// syncExperimentDayStepsStartTime updates untimed DaySteps on the affected day
+// immediately in memory when an untimed experiment is dropped onto a time slot,
+// so Week View, Day View, and Calendar's top summary strip refresh on the next frame.
+func syncExperimentDayStepsStartTime(it *ExperimentItem, oldDate, srcYMD, targetYMD string, totalMins int) {
+	if it == nil || len(it.DaySteps) == 0 {
+		return
+	}
+	var oldBase, newBase time.Time
+	var shiftedDay bool
+	if len(oldDate) >= 10 && len(targetYMD) >= 10 && oldDate[:10] != targetYMD[:10] {
+		if ob, err1 := time.ParseInLocation("2006-01-02", oldDate[:10], time.Local); err1 == nil {
+			if nb, err2 := time.ParseInLocation("2006-01-02", targetYMD[:10], time.Local); err2 == nil {
+				oldBase = ob
+				newBase = nb
+				shiftedDay = true
+			}
+		}
+	}
+	curMin := totalMins
+	for j := range it.DaySteps {
+		st := &it.DaySteps[j]
+		stDate := resolveDayStepDateYMD(oldDate, *st)
+		if shiftedDay && st.DayOffset > 0 && stDate == oldBase.AddDate(0, 0, st.DayOffset).Format("2006-01-02") {
+			st.DateYMD = newBase.AddDate(0, 0, st.DayOffset).Format("2006-01-02")
+			continue
+		}
+		if stDate == srcYMD || stDate == targetYMD || (stDate == "" && st.DayOffset == 0) {
+			if targetYMD != "" && (stDate == "" || stDate == oldDate || stDate == srcYMD) {
+				st.DateYMD = targetYMD
+			}
+			if _, hasTime := resolveDayStepStartMin(*st); !hasTime {
+				st.StartMin = curMin
+				st.AtHHMM = formatClockHHMM(curMin)
+				if st.HasDuration && st.DurationMin > 0 {
+					nextMin := curMin + st.DurationMin
+					if nextMin < 24*60 {
+						curMin = nextMin
+					}
+				}
+			}
+		}
+	}
+}
+
 func (s *Shell) applyDayStepAt(expIdx, stepIdx int, relPath, stepID string, newStartMin int) {
 	hhmm := formatClockHHMM(newStartMin)
 	exp, st := s.findDayStepPointer(expIdx, stepIdx, relPath, stepID)
@@ -839,6 +917,7 @@ func (s *Shell) applyDayStepAt(expIdx, stepIdx int, relPath, stepID string, newS
 		exp.StartHour = float32(newStartMin) / 60.0
 		exp.StartTimeSet = true
 	}
+	s.pruneUnscheduledAgendaPath(relPath)
 	if s.OnCalendarStepUpdateAt != nil {
 		s.OnCalendarStepUpdateAt(relPath, stepID, hhmm)
 	}
@@ -866,19 +945,32 @@ func (s *Shell) applyWeekSetStartTime(exp ExperimentItem, srcYMD, targetYMD stri
 	hhmm := formatClockHHMM(totalMins)
 	newHour := float32(totalMins) / 60.0
 	rel := firstNonEmptyStr(exp.FilePath, exp.DesignID, exp.ID)
-	updated := false
+	var target *ExperimentItem
 	for i := range s.Experiments {
 		it := &s.Experiments[i]
 		if (exp.ID != "" && it.ID == exp.ID) ||
 			(!it.IsDerivedStep && firstNonEmptyStr(it.FilePath, it.DesignID, it.ID) == rel && (srcYMD == "" || it.Date == srcYMD)) {
-			it.Date = targetYMD
-			it.StartHour = newHour
-			it.StartTimeSet = true
-			updated = true
+			target = it
 			break
 		}
 	}
-	_ = updated
+	if target == nil && rel != "" {
+		for i := range s.Experiments {
+			it := &s.Experiments[i]
+			if !it.IsDerivedStep && firstNonEmptyStr(it.FilePath, it.DesignID, it.ID) == rel {
+				target = it
+				break
+			}
+		}
+	}
+	if target != nil {
+		oldDate := target.Date
+		target.Date = targetYMD
+		target.StartHour = newHour
+		target.StartTimeSet = true
+		syncExperimentDayStepsStartTime(target, oldDate, srcYMD, targetYMD, totalMins)
+	}
+	s.pruneUnscheduledAgendaPath(rel)
 	if s.OnCalendarSetStartTime != nil {
 		s.OnCalendarSetStartTime(rel, targetYMD, hhmm)
 	}
@@ -891,12 +983,26 @@ func (s *Shell) landDayUntimedEntry(entry dayUntimedEntry, targetMin int) {
 		s.applyDayStepAt(entry.ExpIdx, entry.StepIdx, entry.RelPath, entry.Step.StepID, targetMin)
 		return
 	}
+	var target *ExperimentItem
 	if entry.ExpIdx >= 0 && entry.ExpIdx < len(s.Experiments) {
-		it := &s.Experiments[entry.ExpIdx]
-		it.Date = entry.YMD
-		it.StartHour = float32(targetMin) / 60.0
-		it.StartTimeSet = true
+		target = &s.Experiments[entry.ExpIdx]
+	} else if entry.RelPath != "" {
+		for i := range s.Experiments {
+			it := &s.Experiments[i]
+			if !it.IsDerivedStep && firstNonEmptyStr(it.FilePath, it.DesignID, it.ID) == entry.RelPath {
+				target = it
+				break
+			}
+		}
 	}
+	if target != nil {
+		oldDate := target.Date
+		target.Date = entry.YMD
+		target.StartHour = float32(targetMin) / 60.0
+		target.StartTimeSet = true
+		syncExperimentDayStepsStartTime(target, oldDate, entry.YMD, entry.YMD, targetMin)
+	}
+	s.pruneUnscheduledAgendaPath(entry.RelPath)
 	if s.OnCalendarSetStartTime != nil {
 		s.OnCalendarSetStartTime(entry.RelPath, entry.YMD, hhmm)
 	}

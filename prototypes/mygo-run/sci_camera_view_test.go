@@ -1115,3 +1115,196 @@ func TestLabGalleryLightboxLayeredEscapeAndArrowNav(t *testing.T) {
 		t.Fatalf("expected 3rd Esc to close gallery overlay")
 	}
 }
+
+func TestLabGalleryScientificFiguresContainFitCaptionFormatAndHonestEXIF(t *testing.T) {
+	// 1. Unit-verify labPhotoFormatBadge across all real file extensions & RAW combos.
+	badgeCases := []struct {
+		name string
+		item scicamera.GalleryItem
+		want string
+	}{
+		{"png", scicamera.GalleryItem{PreviewAbs: "/vault/proj/data/Fig4_Immunomodulation_and_Biosafety.png"}, "PNG"},
+		{"tif", scicamera.GalleryItem{PreviewAbs: "/vault/proj/data/confocal_zstack.tif"}, "TIFF"},
+		{"tiff", scicamera.GalleryItem{PreviewAbs: "/vault/proj/data/confocal_zstack.tiff"}, "TIFF"},
+		{"webp", scicamera.GalleryItem{PreviewAbs: "/vault/proj/data/plate_summary.webp"}, "WEBP"},
+		{"svg", scicamera.GalleryItem{PreviewAbs: "/vault/proj/data/pathway_diagram.svg"}, "SVG"},
+		{"jpg", scicamera.GalleryItem{PreviewAbs: "/vault/assets/bench_shot.jpg"}, "JPG"},
+		{"jpeg", scicamera.GalleryItem{PreviewAbs: "/vault/assets/bench_shot.JPEG"}, "JPG"},
+		{"dng+preview", scicamera.GalleryItem{HasRaw: true, RawAbs: "/vault/assets/shot.dng", PreviewAbs: "/vault/assets/shot.jpg"}, "RAW+JPG"},
+		{"dng-only", scicamera.GalleryItem{HasRaw: true, RawAbs: "/vault/assets/shot.dng"}, "DNG"},
+	}
+	for _, tc := range badgeCases {
+		if got := labPhotoFormatBadge(tc.item); got != tc.want {
+			t.Fatalf("labPhotoFormatBadge(%s) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// 2. End-to-end Global Gallery grid + Lightbox test with wide 3:1 multi-panel figures (zero camera EXIF).
+	vaultRoot := filepath.Join(t.TempDir(), "SciFiguresGalleryVault")
+	a, sh := newWiredFSMTestApp(t, vaultRoot)
+	sh.ForceMobilePreview = false
+
+	origOverlays := sh.RenderOverlays
+	sh.RenderOverlays = func() {
+		if origOverlays != nil {
+			origOverlays()
+		}
+		a.renderLabGalleryOverlay()
+	}
+	sh.RenderGalleryContent = func() {
+		a.renderLabGalleryContent(false)
+	}
+	sh.OnOpenLabGallery = func() {
+		a.ensureLabGallery().dirty = true
+		sh.OpenGalleryTab()
+	}
+	sh.IsExternalModalOpen = func() bool {
+		return a.isExternalModalOrGalleryOpen()
+	}
+
+	figDir := filepath.Join(vaultRoot, "01-HydroGel", "data", "figures")
+	if err := os.MkdirAll(figDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeWideThreePanelPNG := func(name string, w, h int) string {
+		t.Helper()
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				switch {
+				case x < w/3:
+					img.Set(x, y, color.RGBA{R: 215, G: 48, B: 48, A: 255})
+				case x < 2*w/3:
+					img.Set(x, y, color.RGBA{R: 42, G: 180, B: 78, A: 255})
+				default:
+					img.Set(x, y, color.RGBA{R: 42, G: 95, B: 220, A: 255})
+				}
+			}
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatalf("encode %s: %v", name, err)
+		}
+		out := filepath.Join(figDir, name)
+		if err := os.WriteFile(out, buf.Bytes(), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return out
+	}
+
+	writeWideThreePanelPNG("Fig1_Material_and_NIR_Release.png", 900, 300)
+	writeWideThreePanelPNG("Fig2_Biofilm_Eradication.png", 900, 300)
+	writeWideThreePanelPNG("Fig3_Wound_Healing_Closure.png", 900, 300)
+	writeWideThreePanelPNG("Fig4_Immunomodulation_and_Biosafety.png", 1200, 400)
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		sh.RenderSplitView()
+	}, 1280, 760)
+	settleIPhoneFrames(tt, 180)
+
+	if err := tt.Click("科研图库"); err != nil {
+		t.Fatalf("click 科研图库: %v", err)
+	}
+	settleIPhoneFrames(tt, 220)
+
+	// Verify filename captions are visible in the gallery grid!
+	for _, wantName := range []string{
+		"Fig1_Material_and_NIR_Release.png",
+		"Fig2_Biofilm_Eradication.png",
+		"Fig3_Wound_Healing_Closure.png",
+		"Fig4_Immunomodulation_and_Biosafety.png",
+	} {
+		if !tt.HasText(wantName) {
+			t.Fatalf("expected filename caption %q visible in Global Gallery grid, texts=%v", wantName, tt.Texts())
+		}
+	}
+
+	// Pixel-verify Fig4 3:1 figure is rendered via ui.Contain (all 3 panels red/green/blue visible!).
+	if rect, ok := tt.Find("Fig4_Immunomodulation_and_Biosafety"); ok && rect.W > 80 {
+		shot := tt.Image()
+		thumbH := rect.W * 0.75
+		midY := int(rect.Y + thumbH*0.5)
+		samples := []struct {
+			name string
+			x    int
+			want string
+		}{
+			{"left-red", int(rect.X + rect.W*0.18), "red"},
+			{"mid-green", int(rect.X + rect.W*0.50), "green"},
+			{"right-blue", int(rect.X + rect.W*0.82), "blue"},
+		}
+		for _, smp := range samples {
+			r, gr, bl, _ := shot.At(smp.x, midY).RGBA()
+			r8, g8, b8 := int(r>>8), int(gr>>8), int(bl>>8)
+			switch smp.want {
+			case "red":
+				if r8-g8 < 70 || r8-b8 < 70 {
+					t.Fatalf("gallery Fig4 %s (%d,%d) expected uncropped red panel, got rgb=(%d,%d,%d)", smp.name, smp.x, midY, r8, g8, b8)
+				}
+			case "green":
+				if g8-r8 < 50 || g8-b8 < 40 {
+					t.Fatalf("gallery Fig4 %s (%d,%d) expected uncropped green panel, got rgb=(%d,%d,%d)", smp.name, smp.x, midY, r8, g8, b8)
+				}
+			case "blue":
+				if b8-r8 < 70 || b8-g8 < 40 {
+					t.Fatalf("gallery Fig4 %s (%d,%d) expected uncropped blue panel, got rgb=(%d,%d,%d)", smp.name, smp.x, midY, r8, g8, b8)
+				}
+			}
+		}
+	} else {
+		t.Fatalf("expected Fig4 tile bounds in gallery, got ok=%v rect=%+v", ok, rect)
+	}
+
+	if shotDir := strings.TrimSpace(os.Getenv("ASTERLAB_BUGFIX_SHOT_DIR")); shotDir != "" {
+		_ = os.MkdirAll(shotDir, 0o755)
+		if img := tt.Image(); img != nil {
+			if f, err := os.Create(filepath.Join(shotDir, "bug5_global_gallery_1280x760.png")); err == nil {
+				_ = png.Encode(f, img)
+				_ = f.Close()
+			}
+		}
+	}
+
+	// 3. Open Fig4 in DarkroomLightbox -> true PNG badge (once!), honest pixel dimensions, ZERO fake ISO 0 EXIF!
+	if err := tt.Click("Fig4_Immunomodulation_and_Biosafety"); err != nil {
+		t.Fatalf("click Fig4 tile: %v", err)
+	}
+	settleIPhoneFrames(tt, 240)
+
+	texts := tt.Texts()
+	pngCount := 0
+	for _, txt := range texts {
+		if txt == "PNG" {
+			pngCount++
+		}
+		if txt == "JPG" {
+			t.Fatalf("expected PNG badge, found bogus hardcoded JPG in Lightbox, texts=%v", texts)
+		}
+		for _, bogus := range []string{"ISO 0", "自动", "清晰度 0"} {
+			if strings.Contains(txt, bogus) {
+				t.Fatalf("expected zero fabricated camera telemetry %q for non-camera PNG figure, got %q (all=%v)", bogus, txt, texts)
+			}
+		}
+	}
+	if pngCount != 1 {
+		t.Fatalf("expected PNG format badge rendered exactly once (top bar), got %d occurrences, texts=%v", pngCount, texts)
+	}
+	joined := strings.Join(texts, " | ")
+	if !strings.Contains(joined, "1200 × 400") {
+		t.Fatalf("expected real decoded pixel dimensions '1200 × 400' in Lightbox footer, texts=%v", texts)
+	}
+	if !strings.Contains(joined, "01-HydroGel/figures") {
+		t.Fatalf("expected project/subfolder '01-HydroGel/figures' in Lightbox footer, texts=%v", texts)
+	}
+
+	if shotDir := strings.TrimSpace(os.Getenv("ASTERLAB_BUGFIX_SHOT_DIR")); shotDir != "" {
+		if img := tt.Image(); img != nil {
+			if f, err := os.Create(filepath.Join(shotDir, "bug6_gallery_lightbox_1280x760.png")); err == nil {
+				_ = png.Encode(f, img)
+				_ = f.Close()
+			}
+		}
+	}
+}

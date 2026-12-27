@@ -598,22 +598,26 @@ func (s *Shell) calendarHomeBody(
 				}
 				paneW -= 40
 			}
-			narrowToolbar := paneW > 0 && paneW < 760
+			narrowThresh := float32(760)
+			if s.CalendarMode == 2 {
+				narrowThresh = 880
+			}
+			narrowToolbar := paneW > 0 && paneW < narrowThresh
 
 			modeSig := s.intSignal("cal-mode-desktop", s.CalendarMode, nil)
 
 			renderLeftNav := func() {
-				ui.Row().Style(style.Align(style.Baseline), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Row().Style(style.Align(style.Baseline), style.Gap(float32(tok.Spacing8)), style.NoShrink(true)).Children(func() {
 					if s.CalendarMode == 2 {
-						dayHeading := fmt.Sprintf("%d 年 %d 月 %d 日 · 星期%s", cursor.Year(), cursor.Month(), cursor.Day(), weekdayCNShort(cursor.Weekday()))
-						ui.Text(dayHeading).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+						dayHeading := fmt.Sprintf("%d 年 %d 月 %d 日 · 周%s", cursor.Year(), cursor.Month(), cursor.Day(), weekdayCNShort(cursor.Weekday()))
+						ui.Text(dayHeading).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
 					} else {
-						ui.Text(cursor.Format("2006 年 01 月")).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+						ui.Text(cursor.Format("2006 年 01 月")).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
 						if s.CalendarMode == 1 {
 							wStart := cursor.AddDate(0, 0, -weekdayMondayIndex(cursor.Weekday()))
 							wEnd := wStart.AddDate(0, 0, 6)
 							rangeLbl := formatCalendarWeekRange(wStart, wEnd)
-							ui.Text(rangeLbl).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+							ui.Text(rangeLbl).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
 						}
 					}
 				})
@@ -738,8 +742,12 @@ func (s *Shell) calendarHomeBody(
 					})
 				})
 			} else {
+				leftGrow := float32(1)
+				if s.CalendarMode == 2 {
+					leftGrow = 1.45
+				}
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-					ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(renderLeftNav)
+					ui.Row().Style(style.Grow(leftGrow), style.MinWidth(0), style.Justify(style.Start), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(renderLeftNav)
 					ui.Row().Style(style.NoShrink(true), style.Align(style.Center)).Children(renderModeSwitch)
 					ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						renderRightActions(false)
@@ -2810,18 +2818,38 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 															// Proportional left-edge hands-on vs wait bar
 															renderWeekProportionalAccentBar(tok, exp, ymd, bar, it.startMin, it.endMin)
 															if tallCard {
-																// Multi-line vertical layout for >= 1h single-lane blocks; strictly single-line in split lanes
+																// Height-aware vertical layout: reserve full line height for the
+																// bottom time/duration readout so 60–75 min blocks NEVER slice
+																// "14:00 · 1h15m" in half at the bottom edge.
 																cardTitle := formatCompactWeekTitle(exp)
+																innerH := blkH - 6 // 2px border + 4px vertical padding
+																estLineH := float32(tok.TextMeta) * 1.45
+																maxTitleLines := 1
+																if laneCount == 1 {
+																	titleAvailH := innerH - estLineH - 2
+																	if titleAvailH >= estLineH*3 {
+																		maxTitleLines = 3
+																	} else if titleAvailH >= estLineH*2 {
+																		maxTitleLines = 2
+																	}
+																}
 																titleAttrs := []style.Attr{
 																	style.FontSize(float32(tok.TextMeta)),
 																	style.FontWeight(style.Semibold),
 																	style.TextColor(fg),
-																	style.LineHeight(1.2),
+																	style.LineHeight(1.15),
+																	style.Ellipsis("…"),
 																}
-																if laneCount >= 2 {
-																	titleAttrs = append(titleAttrs, style.SingleLine(true), style.Ellipsis("…"))
+																if maxTitleLines <= 1 {
+																	titleAttrs = append(titleAttrs, style.SingleLine(true))
+																} else {
+																	titleAttrs = append(titleAttrs, style.MaxLines(maxTitleLines))
 																}
-																ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Gap(2)).Children(func() {
+																colGap := float32(1)
+																if blkH >= float32(tok.Spacing48)*1.4 {
+																	colGap = 2
+																}
+																ui.Column().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Justify(style.Start), style.Gap(colGap)).Children(func() {
 																	ui.Text(cardTitle).Style(titleAttrs...)
 																	subMeta := formatEventClockRange(it.startMin/60.0, 0)
 																	if laneCount == 1 && effDur > 0 {
@@ -2829,10 +2857,12 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 																	}
 																	ui.Text(subMeta).Style(
 																		style.FontSize(float32(tok.TextMeta)),
+																		style.LineHeight(1.15),
 																		style.TextColor(tok.TextMuted),
 																		style.FontFeatures("tnum"),
 																		style.SingleLine(true),
 																		style.Ellipsis("…"),
+																		style.NoShrink(true),
 																	)
 																})
 															} else {
@@ -3949,31 +3979,145 @@ func abs32Cal(v float32) float32 {
 	return v
 }
 
+// resolveCalendarUnscheduled computes the honest "待安排" bucket for Calendar's
+// top summary strip:
+//   - Only genuinely unscheduled active items (Date == "" && status in_progress/active)
+//     OR dated untimed experiments (Date != "" && !StartTimeSet with no timed steps)
+//     count toward 待安排.
+//   - Plain undated notes (Date == "" && non-active) never pollute 待安排.
+//   - Once StartTimeSet == true (e.g., dragged from Week/Day 待定时 strip onto 10:00),
+//     the experiment immediately drops out on the very next frame.
+func (s *Shell) resolveCalendarUnscheduled() []vault.DocRef {
+	if len(s.Experiments) == 0 && len(s.VaultFiles) == 0 {
+		return append([]vault.DocRef(nil), s.TodayAgenda.Unscheduled...)
+	}
+	expByRel := make(map[string]ExperimentItem, len(s.Experiments))
+	for _, exp := range s.Experiments {
+		if exp.IsDerivedStep {
+			continue
+		}
+		rel := firstNonEmptyStr(exp.FilePath, exp.DesignID, exp.ID)
+		if rel != "" {
+			expByRel[rel] = exp
+		}
+	}
+
+	var out []vault.DocRef
+	seen := make(map[string]bool)
+
+	for _, u := range s.TodayAgenda.Unscheduled {
+		rel := strings.TrimSpace(u.RelPath)
+		if rel != "" && seen[rel] {
+			continue
+		}
+		if exp, ok := expByRel[rel]; ok {
+			if exp.Stage == StageCompleted {
+				continue
+			}
+			if strings.TrimSpace(exp.Date) != "" {
+				if experimentHasAnyTimedSchedule(exp) {
+					continue
+				}
+				out = append(out, u)
+				if rel != "" {
+					seen[rel] = true
+				}
+				continue
+			}
+			st := strings.ToLower(strings.TrimSpace(u.Status))
+			if exp.Stage == StageInProgress || st == string(StageInProgress) || st == "active" {
+				out = append(out, u)
+				if rel != "" {
+					seen[rel] = true
+				}
+			}
+			continue
+		}
+		if strings.TrimSpace(u.Date) != "" {
+			out = append(out, u)
+			if rel != "" {
+				seen[rel] = true
+			}
+			continue
+		}
+		st := strings.ToLower(strings.TrimSpace(u.Status))
+		if st == string(StageInProgress) || st == "active" {
+			out = append(out, u)
+			if rel != "" {
+				seen[rel] = true
+			}
+		}
+	}
+
+	for _, exp := range s.Experiments {
+		if exp.IsDerivedStep || exp.Stage == StageCompleted {
+			continue
+		}
+		rel := firstNonEmptyStr(exp.FilePath, exp.DesignID, exp.ID)
+		if rel != "" && seen[rel] {
+			continue
+		}
+		if strings.TrimSpace(exp.Date) != "" {
+			if experimentHasAnyTimedSchedule(exp) {
+				continue
+			}
+			out = append(out, vault.DocRef{
+				RelPath: rel,
+				Title:   exp.Title,
+				Folder:  exp.Folder,
+				Date:    exp.Date,
+				Status:  string(exp.Stage),
+			})
+			if rel != "" {
+				seen[rel] = true
+			}
+			continue
+		}
+		if exp.Stage == StageInProgress {
+			out = append(out, vault.DocRef{
+				RelPath: rel,
+				Title:   exp.Title,
+				Folder:  exp.Folder,
+				Date:    exp.Date,
+				Status:  string(exp.Stage),
+			})
+			if rel != "" {
+				seen[rel] = true
+			}
+		}
+	}
+	return out
+}
+
 func (s *Shell) renderTodayAgendaStrip(tok theme.Tokens) {
+	today := s.resolvedToday()
+	nowAtToday := s.resolvedNow(today)
 	ag := s.TodayAgenda
-	total := len(ag.TodayActions) + len(ag.OverdueIncomplete) + len(ag.Waiting) + len(ag.Unscheduled)
+	overdue := s.filterHomeOverdue(ag.OverdueIncomplete, nowAtToday)
+	unsched := s.resolveCalendarUnscheduled()
+	total := len(ag.TodayActions) + len(overdue) + len(ag.Waiting) + len(unsched)
 	if total == 0 {
 		return
 	}
 	dayProj := vault.DayAgendaProjection{
-		TargetDate:        s.resolvedToday().Format("2006-01-02"),
+		TargetDate:        today.Format("2006-01-02"),
 		DateActions:       ag.TodayActions,
-		OverdueIncomplete: ag.OverdueIncomplete,
+		OverdueIncomplete: overdue,
 		Waiting:           ag.Waiting,
-		Unscheduled:       ag.Unscheduled,
+		Unscheduled:       unsched,
 	}
 	ui.Column().Key("cal-today-agenda").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Text("今日实验").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 			summaryParts := []string{
 				fmt.Sprintf("今日操作 %d", len(ag.TodayActions)),
-				fmt.Sprintf("未完成 %d", len(ag.OverdueIncomplete)),
+				fmt.Sprintf("未完成 %d", len(overdue)),
 			}
 			if len(ag.Waiting) > 0 {
 				summaryParts = append(summaryParts, fmt.Sprintf("等待 %d", len(ag.Waiting)))
 			}
-			if len(ag.Unscheduled) > 0 {
-				summaryParts = append(summaryParts, fmt.Sprintf("待安排 %d", len(ag.Unscheduled)))
+			if len(unsched) > 0 {
+				summaryParts = append(summaryParts, fmt.Sprintf("待安排 %d", len(unsched)))
 			}
 			summary := strings.Join(summaryParts, " · ")
 			ui.Text(summary).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
@@ -3981,10 +4125,14 @@ func (s *Shell) renderTodayAgendaStrip(tok theme.Tokens) {
 
 			// Quick human-first resume CTA for top overdue or active/in-progress today entry
 			var topAction *vault.AgendaEntry
-			if len(ag.OverdueIncomplete) > 0 {
-				topAction = &ag.OverdueIncomplete[0]
+			if len(overdue) > 0 {
+				topAction = &overdue[0]
 			} else {
 				for i := range ag.TodayActions {
+					if isHomeAgendaEntryInProgressNow(ag.TodayActions[i], s.Experiments, nowAtToday) {
+						topAction = &ag.TodayActions[i]
+						break
+					}
 					st := strings.ToLower(strings.TrimSpace(firstNonEmptyStr(ag.TodayActions[i].Stage, ag.TodayActions[i].Status)))
 					if st == string(StageInProgress) || st == "active" {
 						topAction = &ag.TodayActions[i]
@@ -4072,6 +4220,7 @@ type agendaBucketRenderOpts struct {
 }
 
 func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgendaProjection, opts agendaBucketRenderOpts) {
+	nowAtToday := s.resolvedNow(s.resolvedToday())
 	renderBucket := func(key, heading string, items []vault.AgendaEntry, mode OpenMode, isWarning bool) {
 		if len(items) == 0 {
 			return
@@ -4102,20 +4251,22 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 				if opts.flatPaperRows {
 					rowStyle = append(rowStyle, style.Hover(style.Background(tok.GhostHover)))
 				}
+				tm := homeAgendaEntryTiming(it, s.Experiments, nowAtToday.Location())
 				rowBtn := ui.ButtonBase().Key(fmt.Sprintf("%s-it-%s-%d", opts.keyPrefix, key, idx)).Style(rowStyle...).Label(it.DocTitle + " " + it.StepTitle)
 				rowBtn.Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						if opts.flatPaperRows {
-							gState := geo.StatusActive
+							defaultGlyph := geo.StatusActive
 							switch {
 							case isWarning:
-								gState = geo.StatusOverdue
+								defaultGlyph = geo.StatusOverdue
 							case mode == OpenModeReview:
-								gState = geo.StatusDone
+								defaultGlyph = geo.StatusDone
 							case key == "wait":
-								gState = geo.StatusPlanned
+								defaultGlyph = geo.StatusPlanned
 							}
-							geo.StatusGlyph(tok.Tokens, gState, geo.WithStatusSize(12), geo.WithStatusLabel(heading))
+							gState, gProg := resolveHomeEntryGlyphState(key, it, defaultGlyph, s.Experiments, nowAtToday)
+							geo.StatusGlyph(tok.Tokens, gState, geo.WithStatusSize(12), geo.WithStatusProgress(gProg), geo.WithStatusLabel(heading))
 						}
 						ui.Text(it.DocTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true))
 						if it.StepTitle != "" && it.StepTitle != it.DocTitle {
@@ -4125,10 +4276,12 @@ func (s *Shell) renderAgendaProjectionBuckets(tok theme.Tokens, ag vault.DayAgen
 						}
 						if !it.ForecastAt.IsZero() && !it.ForecastAt.Equal(it.PlannedAt) {
 							ui.Text("预计 "+it.ForecastAt.Format("15:04")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.FontFeatures("tnum"))
-						} else if !it.PlannedAt.IsZero() {
-							ui.Text(it.PlannedAt.Format("15:04")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
-						} else if isWarning && it.DocDate != "" {
-							ui.Text(it.DocDate).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText), style.FontFeatures("tnum"))
+						} else if tm.IsTimed && !tm.StartAt.IsZero() {
+							ui.Text(tm.StartAt.Format("15:04")).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
+						} else if isWarning && tm.DateYMD != "" {
+							ui.Text(tm.DateYMD).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.WarningText), style.FontFeatures("tnum"))
+						} else if key == "today" {
+							ui.Text("待定时").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 						}
 						if it.ChecksTotal > 0 {
 							ui.Text(fmt.Sprintf("%d/%d", it.ChecksDone, it.ChecksTotal)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))

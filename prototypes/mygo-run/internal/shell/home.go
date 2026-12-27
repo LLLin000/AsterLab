@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -117,12 +118,320 @@ func filterHomePendingUnscheduled(items []vault.DocRef) []vault.DocRef {
 	return out
 }
 
-func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProjection {
-	if s.HomeAgendaForDate != nil {
-		proj := s.HomeAgendaForDate(targetDate, now)
-		proj.Unscheduled = filterHomePendingUnscheduled(proj.Unscheduled)
-		return proj
+type homeEntryTiming struct {
+	DateYMD     string
+	IsTimed     bool
+	StartAt     time.Time
+	EndAt       time.Time
+	HasEndAt    bool
+	IsCompleted bool
+}
+
+func (s *Shell) resolvedNow(today time.Time) time.Time {
+	loc := today.Location()
+	if loc == nil {
+		loc = time.Local
 	}
+	if s.CurrentHour > 0 {
+		totalMin := int(math.Round(float64(s.CurrentHour) * 60.0))
+		if totalMin < 0 {
+			totalMin = 0
+		}
+		if totalMin >= 24*60 {
+			totalMin = 24*60 - 1
+		}
+		return time.Date(today.Year(), today.Month(), today.Day(), totalMin/60, totalMin%60, 0, 0, loc)
+	}
+	now := time.Now()
+	return time.Date(today.Year(), today.Month(), today.Day(), now.Hour(), now.Minute(), now.Second(), 0, loc)
+}
+
+func findHomeExperimentAndStep(e vault.AgendaEntry, experiments []ExperimentItem) (*ExperimentItem, *CalendarDayStep) {
+	rel := strings.TrimSpace(e.RelPath)
+	if rel == "" || len(experiments) == 0 {
+		return nil, nil
+	}
+	var matched *ExperimentItem
+	for i := range experiments {
+		exp := &experiments[i]
+		expRel := firstNonEmptyStr(exp.FilePath, exp.DesignID, exp.ID)
+		if expRel != rel {
+			continue
+		}
+		if !exp.IsDerivedStep {
+			matched = exp
+			break
+		}
+		if matched == nil {
+			matched = exp
+		}
+	}
+	if matched == nil {
+		return nil, nil
+	}
+	if e.StepID != "" {
+		for j := range matched.DaySteps {
+			if matched.DaySteps[j].StepID == e.StepID {
+				return matched, &matched.DaySteps[j]
+			}
+		}
+	}
+	return matched, nil
+}
+
+func homeDateWithMin(ymd string, mins int, loc *time.Location) time.Time {
+	if len(ymd) < 10 || mins < 0 {
+		return time.Time{}
+	}
+	if loc == nil {
+		loc = time.Local
+	}
+	base, err := time.ParseInLocation("2006-01-02", ymd[:10], loc)
+	if err != nil {
+		return time.Time{}
+	}
+	if mins >= 24*60 {
+		mins = 24*60 - 1
+	}
+	return time.Date(base.Year(), base.Month(), base.Day(), mins/60, mins%60, 0, 0, loc)
+}
+
+// homeAgendaEntryTiming resolves honest scheduling, completion, and [StartAt, EndAt]
+// window semantics for an AgendaEntry without ever fabricating 09:00 for untimed docs.
+func homeAgendaEntryTiming(e vault.AgendaEntry, experiments []ExperimentItem, loc *time.Location) homeEntryTiming {
+	if loc == nil {
+		loc = time.Local
+	}
+	exp, step := findHomeExperimentAndStep(e, experiments)
+
+	stepSt := strings.ToLower(strings.TrimSpace(e.Status))
+	docSt := strings.ToLower(strings.TrimSpace(e.Stage))
+	isCompleted := stepSt == string(StageCompleted) || stepSt == "done" ||
+		(e.ChecksTotal > 0 && e.ChecksDone >= e.ChecksTotal) ||
+		(stepSt == "" && (docSt == string(StageCompleted) || docSt == "done"))
+	if step != nil && (strings.EqualFold(step.Status, "done") || strings.EqualFold(step.Status, string(StageCompleted))) {
+		isCompleted = true
+	}
+
+	eff := e.PlannedAt
+	if !e.ForecastAt.IsZero() {
+		eff = e.ForecastAt
+	}
+	if !e.ActualAt.IsZero() {
+		eff = e.ActualAt
+	}
+	hasShiftedForecast := !e.ForecastAt.IsZero() && !e.ForecastAt.Equal(e.PlannedAt)
+	isConstraintUnscheduled := strings.EqualFold(strings.TrimSpace(e.TimeConstraint), "unscheduled")
+
+	dateYMD := ""
+	if step != nil && exp != nil {
+		dateYMD = resolveDayStepDateYMD(exp.Date, *step)
+	}
+	if dateYMD == "" && !eff.IsZero() {
+		dateYMD = eff.In(loc).Format("2006-01-02")
+	}
+	if dateYMD == "" && len(strings.TrimSpace(e.DocDate)) >= 10 {
+		dateYMD = strings.TrimSpace(e.DocDate)[:10]
+	}
+	if dateYMD == "" && exp != nil && len(strings.TrimSpace(exp.Date)) >= 10 {
+		dateYMD = strings.TrimSpace(exp.Date)[:10]
+	}
+
+	var isTimed bool
+	var startAt time.Time
+	switch {
+	case step != nil:
+		if sm, ok := resolveDayStepStartMin(*step); ok {
+			isTimed = true
+			if !eff.IsZero() && !isConstraintUnscheduled {
+				startAt = eff.In(loc)
+			} else {
+				startAt = homeDateWithMin(dateYMD, sm, loc)
+			}
+		} else if hasShiftedForecast {
+			isTimed = true
+			startAt = e.ForecastAt.In(loc)
+		} else if exp != nil && exp.StartTimeSet && exp.StartHour > 0 && !isConstraintUnscheduled {
+			isTimed = true
+			startAt = homeDateWithMin(dateYMD, int(math.Round(float64(exp.StartHour)*60.0)), loc)
+		}
+	case exp != nil:
+		if isConstraintUnscheduled {
+			if hasShiftedForecast {
+				isTimed = true
+				startAt = e.ForecastAt.In(loc)
+			} else if exp.StartTimeSet && exp.StartHour > 0 {
+				isTimed = true
+				startAt = homeDateWithMin(dateYMD, int(math.Round(float64(exp.StartHour)*60.0)), loc)
+			}
+		} else if exp.StartTimeSet || exp.StartHour > 0 {
+			isTimed = true
+			if !eff.IsZero() {
+				startAt = eff.In(loc)
+			} else if exp.StartHour > 0 {
+				startAt = homeDateWithMin(dateYMD, int(math.Round(float64(exp.StartHour)*60.0)), loc)
+			} else if sm, ok := earliestTimedStepMinOnDate(exp.DaySteps, exp.Date, dateYMD); ok {
+				startAt = homeDateWithMin(dateYMD, sm, loc)
+			}
+		} else if sm, ok := earliestTimedStepMinOnDate(exp.DaySteps, exp.Date, dateYMD); ok {
+			isTimed = true
+			if !eff.IsZero() {
+				startAt = eff.In(loc)
+			} else {
+				startAt = homeDateWithMin(dateYMD, sm, loc)
+			}
+		} else if hasShiftedForecast {
+			isTimed = true
+			startAt = e.ForecastAt.In(loc)
+		}
+	default:
+		if !isConstraintUnscheduled && !eff.IsZero() {
+			isTimed = true
+			startAt = eff.In(loc)
+		} else if hasShiftedForecast {
+			isTimed = true
+			startAt = e.ForecastAt.In(loc)
+		}
+	}
+
+	var endAt time.Time
+	hasEndAt := false
+	if isTimed && !startAt.IsZero() {
+		durMin := 0
+		if step != nil {
+			if step.HasDuration && step.DurationMin > 0 {
+				durMin = step.DurationMin
+			}
+		} else if exp != nil && exp.DurationMin > 0 {
+			durMin = exp.DurationMin
+		}
+		if durMin > 0 {
+			endAt = startAt.Add(time.Duration(durMin) * time.Minute)
+			hasEndAt = true
+		}
+	}
+
+	return homeEntryTiming{
+		DateYMD:     dateYMD,
+		IsTimed:     isTimed,
+		StartAt:     startAt,
+		EndAt:       endAt,
+		HasEndAt:    hasEndAt,
+		IsCompleted: isCompleted,
+	}
+}
+
+// isHomeAgendaEntryOverdue enforces honest overdue semantics:
+//   - Completed items (status completed/done or ChecksDone >= ChecksTotal) are NEVER overdue.
+//   - Past dates (< today) and unfinished -> overdue.
+//   - Today (== today) and untimed (StartTimeSet == false / no step at) -> NEVER overdue today.
+//   - Today with known [startAt, endAt] -> ONLY overdue strictly AFTER endAt (now.After(endAt));
+//     while startAt <= now <= endAt it is active/in-progress ("进行中"), NEVER red "已逾期".
+func isHomeAgendaEntryOverdue(e vault.AgendaEntry, experiments []ExperimentItem, now time.Time) bool {
+	loc := now.Location()
+	if loc == nil {
+		loc = time.Local
+	}
+	nowYMD := now.In(loc).Format("2006-01-02")
+	tm := homeAgendaEntryTiming(e, experiments, loc)
+	if tm.IsCompleted {
+		return false
+	}
+	if tm.DateYMD == "" {
+		return true
+	}
+	if tm.DateYMD < nowYMD {
+		return true
+	}
+	if tm.DateYMD > nowYMD {
+		return false
+	}
+	if !tm.IsTimed {
+		return false
+	}
+	if tm.HasEndAt {
+		return now.In(loc).After(tm.EndAt)
+	}
+	if strings.EqualFold(strings.TrimSpace(e.TimeConstraint), "window") {
+		st := strings.ToLower(strings.TrimSpace(e.Status))
+		return st != string(StageInProgress) && st != "active"
+	}
+	return false
+}
+
+func isHomeAgendaEntryInProgressNow(e vault.AgendaEntry, experiments []ExperimentItem, now time.Time) bool {
+	loc := now.Location()
+	if loc == nil {
+		loc = time.Local
+	}
+	tm := homeAgendaEntryTiming(e, experiments, loc)
+	if tm.IsCompleted {
+		return false
+	}
+	if tm.IsTimed && tm.HasEndAt && !tm.StartAt.IsZero() {
+		nowLoc := now.In(loc)
+		return !nowLoc.Before(tm.StartAt) && !nowLoc.After(tm.EndAt)
+	}
+	return false
+}
+
+func resolveHomeEntryGlyphState(key string, it vault.AgendaEntry, defaultGlyph geo.StatusState, experiments []ExperimentItem, now time.Time) (geo.StatusState, float32) {
+	progress := float32(0.55)
+	if it.ChecksTotal > 0 {
+		progress = float32(it.ChecksDone) / float32(it.ChecksTotal)
+	}
+	tm := homeAgendaEntryTiming(it, experiments, now.Location())
+	if tm.IsCompleted {
+		return geo.StatusDone, 1.0
+	}
+	if key == "today" {
+		if isHomeAgendaEntryInProgressNow(it, experiments, now) {
+			return geo.StatusActive, progress
+		}
+		stepSt := strings.ToLower(strings.TrimSpace(it.Status))
+		docSt := strings.ToLower(strings.TrimSpace(it.Stage))
+		switch firstNonEmptyStr(stepSt, docSt) {
+		case string(StageCompleted), "done":
+			return geo.StatusDone, 1.0
+		case string(StageInProgress), "active":
+			return geo.StatusActive, progress
+		case string(StageDraft):
+			if it.ChecksDone > 0 {
+				return geo.StatusActive, progress
+			}
+			return geo.StatusDraft, progress
+		default:
+			if docSt == string(StageInProgress) || docSt == "active" || it.ChecksDone > 0 {
+				return geo.StatusActive, progress
+			}
+			if docSt == string(StageDraft) {
+				return geo.StatusDraft, progress
+			}
+			return geo.StatusPlanned, progress
+		}
+	}
+	return defaultGlyph, progress
+}
+
+func (s *Shell) filterHomeOverdue(items []vault.AgendaEntry, now time.Time) []vault.AgendaEntry {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]vault.AgendaEntry, 0, len(items))
+	for _, ov := range items {
+		if !isHomeAgendaEntryOverdue(ov, s.Experiments, now) {
+			continue
+		}
+		out = append(out, ov)
+	}
+	return out
+}
+
+func agendaEntryKey(e vault.AgendaEntry) string {
+	return e.RelPath + "\x00" + e.StepID
+}
+
+func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProjection {
 	loc := now.Location()
 	if loc == nil {
 		loc = time.Local
@@ -130,24 +439,27 @@ func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProj
 	targetYMD := targetDate.In(loc).Format("2006-01-02")
 	nowYMD := now.In(loc).Format("2006-01-02")
 
-	proj := vault.DayAgendaProjection{
-		TargetDate:  targetYMD,
-		Waiting:     append([]vault.AgendaEntry(nil), s.TodayAgenda.Waiting...),
-		Unscheduled: filterHomePendingUnscheduled(s.TodayAgenda.Unscheduled),
+	if s.HomeAgendaForDate != nil {
+		proj := s.HomeAgendaForDate(targetDate, now)
+		proj.Unscheduled = filterHomePendingUnscheduled(proj.Unscheduled)
+		proj.OverdueIncomplete = s.filterHomeOverdue(proj.OverdueIncomplete, now)
+		return proj
 	}
-	for _, ov := range s.TodayAgenda.OverdueIncomplete {
-		// Overdue strictly means scheduled_date < TodayDate; never put today's in-progress items in overdue.
-		if ov.DocDate != "" && ov.DocDate >= nowYMD {
-			continue
-		}
-		proj.OverdueIncomplete = append(proj.OverdueIncomplete, ov)
+
+	proj := vault.DayAgendaProjection{
+		TargetDate:        targetYMD,
+		Waiting:           append([]vault.AgendaEntry(nil), s.TodayAgenda.Waiting...),
+		Unscheduled:       filterHomePendingUnscheduled(s.TodayAgenda.Unscheduled),
+		OverdueIncomplete: s.filterHomeOverdue(s.TodayAgenda.OverdueIncomplete, now),
 	}
 
 	seenDateRel := map[string]bool{}
+	seenDateKey := map[string]bool{}
 	if targetYMD == nowYMD && len(s.TodayAgenda.TodayActions) > 0 {
 		for _, a := range s.TodayAgenda.TodayActions {
 			proj.DateActions = append(proj.DateActions, a)
 			seenDateRel[a.RelPath] = true
+			seenDateKey[agendaEntryKey(a)] = true
 		}
 	}
 	for _, w := range proj.Waiting {
@@ -155,8 +467,40 @@ func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProj
 	}
 
 	seenOverdueRel := map[string]bool{}
+	seenOverdueKey := map[string]bool{}
 	for _, ov := range proj.OverdueIncomplete {
 		seenOverdueRel[ov.RelPath] = true
+		seenOverdueKey[agendaEntryKey(ov)] = true
+	}
+	// Promote timed today actions whose [startAt, endAt] has strictly ended into overdue.
+	if targetYMD == nowYMD {
+		for _, a := range proj.DateActions {
+			k := agendaEntryKey(a)
+			if seenOverdueKey[k] {
+				continue
+			}
+			if isHomeAgendaEntryOverdue(a, s.Experiments, now) {
+				proj.OverdueIncomplete = append(proj.OverdueIncomplete, a)
+				seenOverdueRel[a.RelPath] = true
+				seenOverdueKey[k] = true
+			}
+		}
+	}
+	// Ensure any today item filtered out of OverdueIncomplete (e.g. active within window)
+	// still surfaces in today's DateActions when not already listed.
+	if targetYMD == nowYMD {
+		for _, ov := range s.TodayAgenda.OverdueIncomplete {
+			k := agendaEntryKey(ov)
+			if seenDateKey[k] || seenOverdueKey[k] {
+				continue
+			}
+			tm := homeAgendaEntryTiming(ov, s.Experiments, loc)
+			if tm.DateYMD == nowYMD && !tm.IsCompleted {
+				proj.DateActions = append(proj.DateActions, ov)
+				seenDateRel[ov.RelPath] = true
+				seenDateKey[k] = true
+			}
+		}
 	}
 
 	for _, exp := range s.Experiments {
@@ -219,46 +563,77 @@ func agendaEntrySortTime(e vault.AgendaEntry) time.Time {
 // selectHomeResumeCandidate picks the top concrete resume target deterministically:
 // 1) oldest overdue active -> 2) nearest due today active -> 3) recent in-progress.
 func selectHomeResumeCandidate(selectedAg, todayAg vault.DayAgendaProjection, experiments []ExperimentItem) *homeResumeCandidate {
+	return selectHomeResumeCandidateAt(selectedAg, todayAg, experiments, time.Now())
+}
+
+func selectHomeResumeCandidateAt(selectedAg, todayAg vault.DayAgendaProjection, experiments []ExperimentItem, now time.Time) *homeResumeCandidate {
+	loc := now.Location()
+	if loc == nil {
+		loc = time.Local
+	}
 	if len(selectedAg.OverdueIncomplete) > 0 {
-		sorted := append([]vault.AgendaEntry(nil), selectedAg.OverdueIncomplete...)
-		sort.SliceStable(sorted, func(i, j int) bool {
-			ti, tj := agendaEntrySortTime(sorted[i]), agendaEntrySortTime(sorted[j])
-			if !ti.Equal(tj) {
-				if ti.IsZero() {
-					return false
-				}
-				if tj.IsZero() {
-					return true
-				}
-				return ti.Before(tj)
+		sorted := make([]vault.AgendaEntry, 0, len(selectedAg.OverdueIncomplete))
+		for _, ov := range selectedAg.OverdueIncomplete {
+			if isHomeAgendaEntryOverdue(ov, experiments, now) {
+				sorted = append(sorted, ov)
 			}
-			return sorted[i].RelPath < sorted[j].RelPath
-		})
-		top := sorted[0]
-		meta := "已逾期"
-		if top.DocDate != "" {
-			meta = "已逾期 · " + top.DocDate
-		} else if !top.PlannedAt.IsZero() {
-			meta = "已逾期 · " + top.PlannedAt.Format("01-02 15:04")
 		}
-		return &homeResumeCandidate{
-			RelPath:   top.RelPath,
-			Title:     top.DocTitle,
-			StepID:    firstNonEmptyStr(top.StepID, top.ResumeStepID),
-			StepTitle: top.StepTitle,
-			Badge:     "需要处理",
-			Meta:      meta,
-			IsOverdue: true,
+		if len(sorted) > 0 {
+			sort.SliceStable(sorted, func(i, j int) bool {
+				ti, tj := agendaEntrySortTime(sorted[i]), agendaEntrySortTime(sorted[j])
+				if !ti.Equal(tj) {
+					if ti.IsZero() {
+						return false
+					}
+					if tj.IsZero() {
+						return true
+					}
+					return ti.Before(tj)
+				}
+				return sorted[i].RelPath < sorted[j].RelPath
+			})
+			top := sorted[0]
+			tm := homeAgendaEntryTiming(top, experiments, loc)
+			meta := "已逾期"
+			if tm.DateYMD != "" {
+				meta = "已逾期 · " + tm.DateYMD
+			} else if top.DocDate != "" {
+				meta = "已逾期 · " + top.DocDate
+			} else if tm.IsTimed && !tm.StartAt.IsZero() {
+				meta = "已逾期 · " + tm.StartAt.Format("01-02 15:04")
+			}
+			return &homeResumeCandidate{
+				RelPath:   top.RelPath,
+				Title:     top.DocTitle,
+				StepID:    firstNonEmptyStr(top.StepID, top.ResumeStepID),
+				StepTitle: top.StepTitle,
+				Badge:     "需要处理",
+				Meta:      meta,
+				IsOverdue: true,
+			}
 		}
 	}
 
 	if len(todayAg.DateActions) > 0 {
 		sorted := append([]vault.AgendaEntry(nil), todayAg.DateActions...)
 		sort.SliceStable(sorted, func(i, j int) bool {
+			tmi := homeAgendaEntryTiming(sorted[i], experiments, loc)
+			tmj := homeAgendaEntryTiming(sorted[j], experiments, loc)
+			if tmi.IsCompleted != tmj.IsCompleted {
+				return !tmi.IsCompleted
+			}
+			inNowI := isHomeAgendaEntryInProgressNow(sorted[i], experiments, now)
+			inNowJ := isHomeAgendaEntryInProgressNow(sorted[j], experiments, now)
+			if inNowI != inNowJ {
+				return inNowI
+			}
 			ai := strings.EqualFold(sorted[i].Stage, string(StageInProgress)) || strings.EqualFold(sorted[i].Status, string(StageInProgress)) || strings.EqualFold(sorted[i].Status, "active")
 			aj := strings.EqualFold(sorted[j].Stage, string(StageInProgress)) || strings.EqualFold(sorted[j].Status, string(StageInProgress)) || strings.EqualFold(sorted[j].Status, "active")
 			if ai != aj {
 				return ai
+			}
+			if tmi.IsTimed != tmj.IsTimed {
+				return tmi.IsTimed
 			}
 			ti, tj := agendaEntrySortTime(sorted[i]), agendaEntrySortTime(sorted[j])
 			if !ti.Equal(tj) {
@@ -273,18 +648,31 @@ func selectHomeResumeCandidate(selectedAg, todayAg vault.DayAgendaProjection, ex
 			return sorted[i].RelPath < sorted[j].RelPath
 		})
 		top := sorted[0]
+		tm := homeAgendaEntryTiming(top, experiments, loc)
+		inNow := isHomeAgendaEntryInProgressNow(top, experiments, now)
+		isActiveStage := strings.EqualFold(top.Stage, string(StageInProgress)) || strings.EqualFold(top.Status, string(StageInProgress)) || strings.EqualFold(top.Status, "active")
+		badge := "今日待办"
+		if inNow || (isActiveStage && !tm.IsCompleted) {
+			badge = "进行中"
+		}
 		meta := ""
-		if !top.ForecastAt.IsZero() {
-			meta = "今日 · " + top.ForecastAt.Format("15:04")
-		} else if !top.PlannedAt.IsZero() {
-			meta = "今日 · " + top.PlannedAt.Format("15:04")
+		if !top.ForecastAt.IsZero() && !top.ForecastAt.Equal(top.PlannedAt) {
+			meta = "今日 · 预计 " + top.ForecastAt.Format("15:04")
+		} else if tm.IsTimed && !tm.StartAt.IsZero() {
+			if tm.HasEndAt {
+				meta = fmt.Sprintf("今日 · %s–%s", tm.StartAt.Format("15:04"), tm.EndAt.Format("15:04"))
+			} else {
+				meta = "今日 · " + tm.StartAt.Format("15:04")
+			}
+		} else if !tm.IsCompleted {
+			meta = "今日 · 待定时"
 		}
 		return &homeResumeCandidate{
 			RelPath:   top.RelPath,
 			Title:     top.DocTitle,
 			StepID:    firstNonEmptyStr(top.StepID, top.ResumeStepID),
 			StepTitle: top.StepTitle,
-			Badge:     "今日待办",
+			Badge:     badge,
 			Meta:      meta,
 		}
 	}
@@ -303,7 +691,7 @@ func selectHomeResumeCandidate(selectedAg, todayAg vault.DayAgendaProjection, ex
 			StepID:    firstNonEmptyStr(exp.StepID, exp.ResumeStepID),
 			StepTitle: exp.StepTitle,
 			Badge:     "进行中",
-			Meta:      firstNonEmptyStr(exp.Folder, exp.Date, "进行中"),
+			Meta:      firstNonEmptyStr(exp.Folder, exp.Date),
 		}
 	}
 	return nil
@@ -425,8 +813,7 @@ func (s *Shell) homeView() {
 	todayYMD := today.Format("2006-01-02")
 	selDate, selYMD := s.ensureHomeDate()
 
-	now := time.Now()
-	nowAtToday := time.Date(today.Year(), today.Month(), today.Day(), now.Hour(), now.Minute(), now.Second(), 0, today.Location())
+	nowAtToday := s.resolvedNow(today)
 	selectedAg := s.resolveHomeAgenda(selDate, nowAtToday)
 	todayAg := selectedAg
 	if selYMD != todayYMD {
@@ -470,7 +857,7 @@ func (s *Shell) homeView() {
 				if wideTwoCol {
 					ui.Row().Key("home-two-col").Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(float32(tok.Spacing24))).Children(func() {
 						ui.Column().Key("home-left-col").Style(style.Grow(3), style.MinWidth(0), style.Gap(float32(tok.Spacing16))).Children(func() {
-							s.renderHomeAgendaColumn(tok, today, todayYMD, selDate, selYMD, selectedAg, todayAg, false)
+							s.renderHomeAgendaColumn(tok, today, todayYMD, selDate, selYMD, nowAtToday, selectedAg, todayAg, false)
 						})
 						ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
 						ui.Column().Key("home-right-col").Style(style.Grow(2), style.MinWidth(0), style.Gap(float32(tok.Spacing16))).Children(func() {
@@ -481,7 +868,7 @@ func (s *Shell) homeView() {
 				}
 
 				ui.Column().Key("home-single-col").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing16))).Children(func() {
-					s.renderHomeAgendaColumn(tok, today, todayYMD, selDate, selYMD, selectedAg, todayAg, isMobile)
+					s.renderHomeAgendaColumn(tok, today, todayYMD, selDate, selYMD, nowAtToday, selectedAg, todayAg, isMobile)
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 					s.renderHomeUtilityColumn(tok, isMobile)
 				})
@@ -569,12 +956,13 @@ func (s *Shell) renderHomeAgendaColumn(
 	todayYMD string,
 	selDate time.Time,
 	selYMD string,
+	nowAtToday time.Time,
 	selectedAg vault.DayAgendaProjection,
 	todayAg vault.DayAgendaProjection,
 	isMobile bool,
 ) {
 	// 1. Refined Leica Spotlight for top concrete resume candidate
-	cand := selectHomeResumeCandidate(selectedAg, todayAg, s.Experiments)
+	cand := selectHomeResumeCandidateAt(selectedAg, todayAg, s.Experiments, nowAtToday)
 	if cand != nil {
 		s.renderHomeResumeStrip(tok, *cand, isMobile)
 	}
@@ -723,7 +1111,7 @@ func (s *Shell) renderHomeAgendaColumn(
 		todayHeading = "今日安排"
 	}
 
-	s.renderHomeAgendaBuckets(tok, displayAg, todayHeading, isMobile)
+	s.renderHomeAgendaBuckets(tok, displayAg, todayHeading, nowAtToday, isMobile)
 }
 
 func (s *Shell) renderHomeResumeStrip(tok theme.Tokens, cand homeResumeCandidate, isMobile bool) {
@@ -993,7 +1381,7 @@ func newHomeInsetGroupCard(tok theme.Tokens, isMobile bool) ui.Element {
 	return card
 }
 
-func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProjection, todayHeading string, isMobile bool) {
+func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProjection, todayHeading string, nowAtToday time.Time, isMobile bool) {
 	if len(ag.DateActions) == 0 && len(ag.DateCompleted) == 0 {
 		ui.Row().Key("hm-agenda-empty").Style(
 			style.Width(style.Fill),
@@ -1030,35 +1418,24 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 					if sub == it.DocTitle {
 						sub = ""
 					}
+					tm := homeAgendaEntryTiming(it, s.Experiments, nowAtToday.Location())
 					timeLabel := ""
 					timeCol := tok.TextMuted
 					if !it.ForecastAt.IsZero() && !it.ForecastAt.Equal(it.PlannedAt) {
 						timeLabel = "预计 " + it.ForecastAt.Format("15:04")
 						timeCol = tok.Accent
-					} else if !it.PlannedAt.IsZero() {
-						timeLabel = it.PlannedAt.Format("15:04")
-					} else if isWarning && it.DocDate != "" {
-						timeLabel = it.DocDate
+					} else if tm.IsTimed && !tm.StartAt.IsZero() {
+						timeLabel = tm.StartAt.Format("15:04")
+					} else if isWarning && tm.DateYMD != "" {
+						timeLabel = tm.DateYMD
 						timeCol = tok.WarningText
+					} else if key == "today" {
+						timeLabel = "待定时"
+					} else if key == "completed" && !it.CompletedAt.IsZero() {
+						timeLabel = it.CompletedAt.Format("15:04")
 					}
 
-					glyphState := defaultGlyph
-					var progress float32 = 0.55
-					if it.ChecksTotal > 0 {
-						progress = float32(it.ChecksDone) / float32(it.ChecksTotal)
-					}
-					if key == "today" {
-						switch strings.ToLower(strings.TrimSpace(firstNonEmptyStr(it.Stage, it.Status))) {
-						case string(StageCompleted), "done":
-							glyphState = geo.StatusDone
-						case string(StageInProgress), "active":
-							glyphState = geo.StatusActive
-						case string(StageDraft):
-							glyphState = geo.StatusDraft
-						default:
-							glyphState = geo.StatusPlanned
-						}
-					}
+					glyphState, progress := resolveHomeEntryGlyphState(key, it, defaultGlyph, s.Experiments, nowAtToday)
 
 					row := kit.InsetListItem(fmt.Sprintf("hm-it-%s-%d", key, idx), tok, kit.ListItemOptions{
 						Label:    firstNonEmptyStr(it.DocTitle, it.RelPath),

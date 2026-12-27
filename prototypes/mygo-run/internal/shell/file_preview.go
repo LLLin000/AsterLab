@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,12 +40,47 @@ type FilePreviewData struct {
 	ModTime     time.Time
 	Backlinks   []vault.LinkRef
 	IsTabular   bool
+	Encoding    string // e.g. "UTF-8"
 	Headers     []string
 	Rows        [][]string // strictly capped at MaxCSVPreviewRows (50) data rows
 	TotalRows   int        // total data rows in the file
 	TotalCols   int
 	TextSnippet string // optional read-only snippet for small .txt files
 	ParseErr    string
+}
+
+// IsPreviewableAssetPath reports whether relPath is a non-note Vault file rendered via
+// the lightweight read-only preview surface (CSV/TSV/PDF/XLSX/TXT/etc.) instead of the
+// scientific Markdown/.asterml document editor.
+func IsPreviewableAssetPath(relPath string) bool {
+	p := strings.TrimSpace(relPath)
+	if p == "" {
+		return false
+	}
+	return !vault.IsNoteFileName(p)
+}
+
+// FormatPreviewStatusMeta formats a calm, honest bottom status-bar summary for read-only
+// preview tabs (e.g. "只读预览 · 40 行 × 7 列 · UTF-8" or "只读预览 · PDF · 128.4 KB").
+func FormatPreviewStatusMeta(data FilePreviewData) string {
+	if data.IsTabular {
+		enc := strings.TrimSpace(data.Encoding)
+		if enc == "" {
+			enc = "UTF-8"
+		}
+		return fmt.Sprintf("只读预览 · %d 行 × %d 列 · %s", data.TotalRows, data.TotalCols, enc)
+	}
+	extBadge := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(data.Ext), "."))
+	if extBadge == "" {
+		extBadge = strings.ToUpper(strings.TrimPrefix(filepath.Ext(data.RelPath), "."))
+	}
+	if extBadge == "" {
+		extBadge = "FILE"
+	}
+	if data.SizeBytes > 0 {
+		return fmt.Sprintf("只读预览 · %s · %s", extBadge, FormatFileSizeZH(data.SizeBytes))
+	}
+	return fmt.Sprintf("只读预览 · %s", extBadge)
 }
 
 // FormatFileSizeZH formats a byte size into a compact human-readable string.
@@ -139,6 +175,7 @@ func parseTabularPreview(absPath string, delim rune, out *FilePreviewData) {
 
 	rowIdx := 0
 	maxCols := 0
+	validUTF8 := true
 	for {
 		rec, rErr := r.Read()
 		if rErr == io.EOF {
@@ -151,6 +188,14 @@ func parseTabularPreview(absPath string, delim rune, out *FilePreviewData) {
 		if len(rec) > maxCols {
 			maxCols = len(rec)
 		}
+		if validUTF8 && rowIdx <= MaxCSVPreviewRows {
+			for _, cell := range rec {
+				if !utf8.ValidString(cell) {
+					validUTF8 = false
+					break
+				}
+			}
+		}
 		if rowIdx == 0 {
 			out.Headers = append([]string(nil), rec...)
 		} else {
@@ -160,6 +205,11 @@ func parseTabularPreview(absPath string, delim rune, out *FilePreviewData) {
 			}
 		}
 		rowIdx++
+	}
+	if validUTF8 {
+		out.Encoding = "UTF-8"
+	} else {
+		out.Encoding = "本地编码"
 	}
 	out.TotalCols = maxCols
 	if len(out.Headers) < maxCols {
@@ -196,6 +246,7 @@ func loadPlainTextSnippet(absPath string, out *FilePreviewData) {
 // or a clean heavy-file metadata card (`.pdf`, `.xlsx`, `.txt`, etc.) with 2 quiet actions:
 // "用系统软件打开" and "发给 AsterNous 分析".
 func (s *Shell) RenderFilePreview(tok theme.Tokens, data FilePreviewData) {
+	s.cachePreviewStatusMeta(data.RelPath, FormatPreviewStatusMeta(data))
 	if data.IsTabular {
 		s.renderCSVPreviewSurface(tok, data)
 		return
@@ -245,8 +296,42 @@ func (s *Shell) renderFilePreviewActionButtons(tok theme.Tokens, relPath string)
 	})
 }
 
+const csvPreviewFadeScrimWidth float32 = 24
+
+// csvPreviewFadeVisibility gates horizontal edge scroll cues strictly on real scroll overflow:
+// left fade ONLY when scrolled right (X > 1), right fade ONLY when overflowing with remaining
+// off-screen columns (MaxX > 1 && X < MaxX - 1).
+func csvPreviewFadeVisibility(scrollX, maxX float32) (showLeft, showRight bool) {
+	if math.IsNaN(float64(scrollX)) || math.IsNaN(float64(maxX)) || maxX <= 1 {
+		return false, false
+	}
+	return scrollX > 1, scrollX < maxX-1
+}
+
+func paintCSVPreviewEdgeFade(p *ui.Painter, b ui.Rect, base style.Color, fromLeft bool) {
+	if b.W <= 0 || b.H <= 0 {
+		return
+	}
+	const steps = 10
+	stepW := b.W / float32(steps)
+	for i := 0; i < steps; i++ {
+		t := float32(i+1) / float32(steps)
+		if fromLeft {
+			t = float32(steps-i) / float32(steps)
+		}
+		alpha := t * t * 0.92
+		x := b.X + float32(i)*stepW
+		w := stepW + 0.5
+		if i == steps-1 {
+			w = b.X + b.W - x
+		}
+		p.Fill(ui.Rect{X: x, Y: b.Y, W: w, H: b.H}, base.Alpha(alpha), 0)
+	}
+}
+
 func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) {
 	metaSummary := fmt.Sprintf("%d 行 × %d 列 · %s", data.TotalRows, data.TotalCols, FormatFileSizeZH(data.SizeBytes))
+	scrollState := s.scrollStateFor("csv-preview:" + data.RelPath)
 
 	ui.Column().Key("csv-preview-root:"+data.RelPath).Style(
 		style.Width(style.Fill),
@@ -304,100 +389,64 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 			})
 		}
 
-		// Horizontally and vertically scrollable styled read-only table
-		ui.ScrollView().Style(
+		// Horizontally and vertically scrollable styled read-only table with native
+		// dual-axis scrollbars and subtle edge fade cues when columns overflow viewport width.
+		ui.Box().Key("csv-preview-scroll-wrap").Style(
 			style.Width(style.Fill),
 			style.Grow(1),
 			style.MinWidth(0),
 			style.MinHeight(0),
-			style.Overflow(style.Scroll),
+			style.Overflow(style.Clip),
 		).Children(func() {
-			ui.Column().Style(
-				style.Padding(float32(tok.Spacing16)),
-				style.Gap(float32(tok.Spacing12)),
-			).Children(func() {
-				if data.TotalCols == 0 && len(data.Headers) == 0 {
-					ui.Text("当前表格为空").Style(
-						style.FontSize(float32(tok.TextBody)),
-						style.TextColor(tok.TextMuted),
-					)
-					return
-				}
-
-				colW := computePreviewColWidths(data.Headers, data.Rows, data.TotalCols)
-				rowIdxW := float32(tok.Spacing48)
-
-				ui.Column().Key("csv-preview-table").Style(
-					style.Radius(float32(tok.PanelRadius)),
-					style.BorderWidth(1),
-					style.BorderColor(tok.BorderSubtle),
-					style.Background(tok.Surface),
+			ui.Box().
+				Key("csv-preview-scroll").
+				TrackScroll(scrollState).
+				ScrollbarAxes(true, true).
+				KeepScrollbars(true).
+				Style(
+					style.Direction(style.Vertical),
+					style.Align(style.Start),
+					style.Width(style.Fill),
+					style.Height(style.Fill),
+					style.MinWidth(0),
+					style.MinHeight(0),
+					style.Overflow(style.ScrollBoth),
 				).Children(func() {
-					// Table Header Row
-					ui.Row().Style(
-						style.Background(tok.Elevated),
-						style.BorderWidth(0, 0, 1, 0),
-						style.BorderColor(tok.BorderSubtle),
-						style.Align(style.Center),
-					).Children(func() {
-						ui.Box().Style(
-							style.Width(rowIdxW),
-							style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
-							style.BorderWidth(0, 1, 0, 0),
-							style.BorderColor(tok.HairlineDivider),
-							style.NoShrink(true),
-						).Children(func() {
-							ui.Text("#").Style(
-								style.FontSize(float32(tok.TextMeta)),
-								style.FontWeight(style.Semibold),
-								style.TextColor(tok.TextMuted),
-								style.SingleLine(true),
-							)
-						})
-						for ci := 0; ci < data.TotalCols; ci++ {
-							hdr := ""
-							if ci < len(data.Headers) {
-								hdr = strings.TrimSpace(data.Headers[ci])
-							}
-							if hdr == "" {
-								hdr = fmt.Sprintf("列 %d", ci+1)
-							}
-							rightBorder := float32(1)
-							if ci == data.TotalCols-1 {
-								rightBorder = 0
-							}
-							ui.Box().Style(
-								style.Width(colW[ci]),
-								style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-								style.BorderWidth(0, rightBorder, 0, 0),
-								style.BorderColor(tok.HairlineDivider),
-								style.NoShrink(true),
-							).Children(func() {
-								ui.Text(hdr).Style(
-									style.FontSize(float32(tok.TextMeta)),
-									style.FontWeight(style.Semibold),
-									style.TextColor(tok.Text),
-									style.SingleLine(true),
-									style.Ellipsis("…"),
-								).TooltipTruncated()
-							})
-						}
-					})
+				ui.Column().Style(
+					style.Padding(float32(tok.Spacing16)),
+					style.Gap(float32(tok.Spacing12)),
+					style.Align(style.Start),
+					style.NoShrink(true),
+				).Children(func() {
+					if data.TotalCols == 0 && len(data.Headers) == 0 {
+						ui.Text("当前表格为空").Style(
+							style.FontSize(float32(tok.TextBody)),
+							style.TextColor(tok.TextMuted),
+						)
+						return
+					}
 
-					// Table Data Rows (capped at MaxCSVPreviewRows = 50)
-					for ri, row := range data.Rows {
-						rowBg := tok.Surface
-						if ri%2 == 1 {
-							rowBg = tok.Elevated.Alpha(0.45)
-						}
-						bottomBorder := float32(1)
-						if ri == len(data.Rows)-1 {
-							bottomBorder = 0
-						}
-						ui.Row().Key(fmt.Sprintf("csv-row-%d", ri)).Style(
-							style.Background(rowBg),
-							style.BorderWidth(0, 0, bottomBorder, 0),
-							style.BorderColor(tok.HairlineDivider),
+					colW := computePreviewColWidths(data.Headers, data.Rows, data.TotalCols)
+					rowIdxW := float32(tok.Spacing48)
+					totalTableW := rowIdxW + 2
+					for _, w := range colW {
+						totalTableW += w
+					}
+
+					ui.Column().Key("csv-preview-table").Style(
+						style.Width(totalTableW),
+						style.NoShrink(true),
+						style.Radius(float32(tok.PanelRadius)),
+						style.BorderWidth(1),
+						style.BorderColor(tok.BorderSubtle),
+						style.Background(tok.Surface),
+					).Children(func() {
+						// Table Header Row
+						ui.Row().Style(
+							style.Width(style.Fill),
+							style.Background(tok.Elevated),
+							style.BorderWidth(0, 0, 1, 0),
+							style.BorderColor(tok.BorderSubtle),
 							style.Align(style.Center),
 						).Children(func() {
 							ui.Box().Style(
@@ -407,17 +456,20 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 								style.BorderColor(tok.HairlineDivider),
 								style.NoShrink(true),
 							).Children(func() {
-								ui.Text(fmt.Sprintf("%d", ri+1)).Style(
+								ui.Text("#").Style(
 									style.FontSize(float32(tok.TextMeta)),
+									style.FontWeight(style.Semibold),
 									style.TextColor(tok.TextMuted),
-									style.FontFeatures("tnum"),
 									style.SingleLine(true),
 								)
 							})
 							for ci := 0; ci < data.TotalCols; ci++ {
-								val := ""
-								if ci < len(row) {
-									val = row[ci]
+								hdr := ""
+								if ci < len(data.Headers) {
+									hdr = strings.TrimSpace(data.Headers[ci])
+								}
+								if hdr == "" {
+									hdr = fmt.Sprintf("列 %d", ci+1)
 								}
 								rightBorder := float32(1)
 								if ci == data.TotalCols-1 {
@@ -430,29 +482,148 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 									style.BorderColor(tok.HairlineDivider),
 									style.NoShrink(true),
 								).Children(func() {
-									ui.Text(val).Style(
-										style.FontSize(float32(tok.TextData)),
+									ui.Text(hdr).Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.FontWeight(style.Semibold),
 										style.TextColor(tok.Text),
-										style.FontFeatures("tnum"),
 										style.SingleLine(true),
 										style.Ellipsis("…"),
 									).TooltipTruncated()
 								})
 							}
 						})
-					}
-				})
 
-				// Calm footer note
-				footerNote := fmt.Sprintf("共 %d 行（只读预览）", data.TotalRows)
-				if data.TotalRows > len(data.Rows) {
-					footerNote = fmt.Sprintf("仅展示前 %d 行 · 共 %d 行（只读预览）", len(data.Rows), data.TotalRows)
-				}
-				ui.Text(footerNote).Key("csv-preview-footer").Style(
-					style.FontSize(float32(tok.TextMeta)),
-					style.TextColor(tok.TextMuted),
-					style.FontFeatures("tnum"),
-				)
+						// Table Data Rows (capped at MaxCSVPreviewRows = 50)
+						for ri, row := range data.Rows {
+							rowBg := tok.Surface
+							if ri%2 == 1 {
+								rowBg = tok.Elevated.Alpha(0.45)
+							}
+							bottomBorder := float32(1)
+							if ri == len(data.Rows)-1 {
+								bottomBorder = 0
+							}
+							ui.Row().Key(fmt.Sprintf("csv-row-%d", ri)).Style(
+								style.Width(style.Fill),
+								style.Background(rowBg),
+								style.BorderWidth(0, 0, bottomBorder, 0),
+								style.BorderColor(tok.HairlineDivider),
+								style.Align(style.Center),
+							).Children(func() {
+								ui.Box().Style(
+									style.Width(rowIdxW),
+									style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
+									style.BorderWidth(0, 1, 0, 0),
+									style.BorderColor(tok.HairlineDivider),
+									style.NoShrink(true),
+								).Children(func() {
+									ui.Text(fmt.Sprintf("%d", ri+1)).Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.TextColor(tok.TextMuted),
+										style.FontFeatures("tnum"),
+										style.SingleLine(true),
+									)
+								})
+								for ci := 0; ci < data.TotalCols; ci++ {
+									val := ""
+									if ci < len(row) {
+										val = row[ci]
+									}
+									rightBorder := float32(1)
+									if ci == data.TotalCols-1 {
+										rightBorder = 0
+									}
+									ui.Box().Style(
+										style.Width(colW[ci]),
+										style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+										style.BorderWidth(0, rightBorder, 0, 0),
+										style.BorderColor(tok.HairlineDivider),
+										style.NoShrink(true),
+									).Children(func() {
+										ui.Text(val).Style(
+											style.FontSize(float32(tok.TextData)),
+											style.TextColor(tok.Text),
+											style.FontFeatures("tnum"),
+											style.SingleLine(true),
+											style.Ellipsis("…"),
+										).TooltipTruncated()
+									})
+								}
+							})
+						}
+					})
+
+					// Calm footer note
+					footerNote := fmt.Sprintf("共 %d 行（只读预览）", data.TotalRows)
+					if data.TotalRows > len(data.Rows) {
+						footerNote = fmt.Sprintf("仅展示前 %d 行 · 共 %d 行（只读预览）", len(data.Rows), data.TotalRows)
+					}
+					ui.Text(footerNote).Key("csv-preview-footer").Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+						style.FontFeatures("tnum"),
+					)
+				})
+			})
+
+			// Left-edge subtle fade cue ONLY when horizontally scrolled right (X > 1).
+			ui.Show(func() bool {
+				showLeft, _ := csvPreviewFadeVisibility(scrollState.X(), scrollState.MaxX())
+				return showLeft
+			}, func() {
+				ui.Box().
+					Key("csv-preview-left-scroll-cue").
+					IgnoreInput(true).
+					AccessHidden(true).
+					Style(
+						style.Position(style.Absolute),
+						style.Top(0),
+						style.Bottom(0),
+						style.Left(0),
+						style.Width(csvPreviewFadeScrimWidth),
+					).
+					Draw(func(p *ui.Painter, b ui.Rect) {
+						showLeft, _ := csvPreviewFadeVisibility(scrollState.X(), scrollState.MaxX())
+						if !showLeft {
+							return
+						}
+						paintCSVPreviewEdgeFade(p, b, tok.Surface, true)
+					})
+			})
+
+			// Right-edge subtle fade cue + quiet chevron indicator when columns overflow viewport.
+			ui.Show(func() bool {
+				_, showRight := csvPreviewFadeVisibility(scrollState.X(), scrollState.MaxX())
+				return showRight
+			}, func() {
+				ui.Box().
+					Key("csv-preview-right-scroll-cue").
+					IgnoreInput(true).
+					AccessHidden(true).
+					Style(
+						style.Position(style.Absolute),
+						style.Top(0),
+						style.Bottom(0),
+						style.Right(0),
+						style.Width(csvPreviewFadeScrimWidth),
+						style.Align(style.End),
+						style.Justify(style.Center),
+						style.Padding(0, float32(tok.Spacing4), 0, 0),
+					).
+					Draw(func(p *ui.Painter, b ui.Rect) {
+						_, showRight := csvPreviewFadeVisibility(scrollState.X(), scrollState.MaxX())
+						if !showRight {
+							return
+						}
+						paintCSVPreviewEdgeFade(p, b, tok.Surface, false)
+					}).
+					Children(func() {
+						ui.Icon(lucide.ChevronRight()).Style(
+							style.Width(float32(tok.IconSm)),
+							style.Height(float32(tok.IconSm)),
+							style.TextColor(tok.TextMuted.Alpha(0.7)),
+						)
+					})
 			})
 		})
 	})

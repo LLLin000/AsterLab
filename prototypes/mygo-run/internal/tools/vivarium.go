@@ -1321,28 +1321,32 @@ func renderVivariumCageCard(w *Workspace, tok theme.Tokens, cg VivariumCage, now
 	kit.ApplyFocusRing(card, tok)
 
 	card.Children(func() {
-		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// Header: Cage code + Strain + optional experimental Group badge + Status glyph + multi-select checkbox
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(float32(tok.Spacing8))).Children(func() {
+			// Header line 1: Multi-select checkbox + CageCode + Strain (flex ellipsis) + Status glyph (NoShrink, never clips)
+			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 				if w != nil {
 					renderVivariumSelectToggle(w, tok, cg)
 				}
 				ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
-				ui.Text(cg.Strain).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-				if grp := strings.TrimSpace(cg.Group); grp != "" {
+				ui.Text(cg.Strain).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
+				vivariumStatusGlyph(tok, cg.Status, statusTxt)
+			})
+			// Header line 2 (optional): Experimental group badge on its own row so Strain is never hidden and status badge never clips
+			if grp := strings.TrimSpace(cg.Group); grp != "" {
+				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center)).Children(func() {
 					ui.Row().Key("viv-card-grp-"+cg.ID).Style(
 						style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
 						style.Radius(float32(tok.PillRadius)),
 						style.Background(tok.AccentSoftBg),
 						style.Align(style.Center),
-						style.NoShrink(true),
-						style.MaxWidth(float32(tok.Spacing48)*2.4),
+						style.MinWidth(0),
+						style.MaxWidth(style.Fill),
+						style.Overflow(style.Clip),
 					).Children(func() {
-						ui.Text(grp).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true), style.Ellipsis("…"))
+						ui.Text(grp).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0)).TooltipTruncated()
 					})
-				}
-				vivariumStatusGlyph(tok, cg.Status, statusTxt)
-			})
+				})
+			}
 
 			// Body: Animal vector sticker + census / genotype / age / weight
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
@@ -2434,23 +2438,26 @@ func renderMobileVivariumCageRow(w *Workspace, tok theme.Tokens, cg VivariumCage
 			}
 			renderVivariumAnimalSticker(tok, cg.Species, 36)
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 					ui.Text(cg.CageCode).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
-					ui.Text(cg.Strain).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-					if grp := strings.TrimSpace(cg.Group); grp != "" {
+					ui.Text(cg.Strain).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
+					vivariumStatusGlyph(tok, cg.Status, statusTxt)
+				})
+				if grp := strings.TrimSpace(cg.Group); grp != "" {
+					ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center)).Children(func() {
 						ui.Row().Key("mb-viv-grp-"+cg.ID).Style(
 							style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
 							style.Radius(float32(tok.PillRadius)),
 							style.Background(tok.AccentSoftBg),
 							style.Align(style.Center),
-							style.NoShrink(true),
-							style.MaxWidth(float32(tok.Spacing48)*2.0),
+							style.MinWidth(0),
+							style.MaxWidth(style.Fill),
+							style.Overflow(style.Clip),
 						).Children(func() {
-							ui.Text(grp).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true), style.Ellipsis("…"))
+							ui.Text(grp).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.Accent), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0)).TooltipTruncated()
 						})
-					}
-					vivariumStatusGlyph(tok, cg.Status, statusTxt)
-				})
+					})
+				}
 				meta := fmt.Sprintf("♂%d ♀%d (%d%s)", cg.MaleCount, cg.FemaleCount, cg.TotalAnimals(), unit)
 				if ageLabel != "—" {
 					meta += " · " + ageLabel

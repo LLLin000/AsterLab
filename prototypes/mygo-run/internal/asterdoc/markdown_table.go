@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/LLLin000/AsterUI/icons/lucide"
@@ -366,6 +367,98 @@ func computeGFMTableColMetrics(tok theme.Tokens, tbl *gfmTableBlock) gfmTableCol
 	}
 }
 
+const gfmTableFadeScrimWidth float32 = 20
+
+// resolveGFMTableLayout computes wrap-first, scroll-second per-column widths for availW:
+//   - availW <= 0 (before first layout pass): uses natural Widths so overflowing tables
+//     immediately establish horizontal scroll bounds on frame 1.
+//   - SumWidth <= availW: expands columns proportionally to fill the table card cleanly.
+//   - SumMin <= availW < SumWidth: shrinks columns proportionally toward Mins so all
+//     columns wrap cleanly inside the viewport with zero clipping and zero scroll.
+//   - SumMin > availW: preserves readable Mins and activates horizontal scrolling.
+func resolveGFMTableLayout(metrics gfmTableColMetrics, availW float32) (colWidths []float32, totalW float32, overflows bool) {
+	cols := len(metrics.Widths)
+	if cols == 0 {
+		return nil, 0, false
+	}
+	out := make([]float32, cols)
+	if availW <= 0 {
+		copy(out, metrics.Widths)
+		return out, metrics.SumWidth, false
+	}
+	if metrics.SumWidth <= availW {
+		if metrics.SumWidth <= 0 {
+			each := availW / float32(cols)
+			for i := range out {
+				out[i] = each
+			}
+			return out, availW, false
+		}
+		scale := availW / metrics.SumWidth
+		var acc float32
+		for i := range out {
+			if i == cols-1 {
+				out[i] = availW - acc
+			} else {
+				out[i] = float32(math.Floor(float64(metrics.Widths[i] * scale)))
+				acc += out[i]
+			}
+		}
+		return out, availW, false
+	}
+	if metrics.SumMin <= availW {
+		denom := metrics.SumWidth - metrics.SumMin
+		ratio := float32(0)
+		if denom > 0 {
+			ratio = (availW - metrics.SumMin) / denom
+		}
+		var acc float32
+		for i := range out {
+			if i == cols-1 {
+				out[i] = availW - acc
+			} else {
+				w := metrics.Mins[i] + ratio*(metrics.Widths[i]-metrics.Mins[i])
+				out[i] = float32(math.Floor(float64(w)))
+				acc += out[i]
+			}
+		}
+		return out, availW, false
+	}
+	copy(out, metrics.Mins)
+	return out, metrics.SumMin, true
+}
+
+// shouldShowGFMTableEdgeFades gates horizontal table edge fade cues strictly on real
+// scroll state so Column 1 is never washed out at rest (scrollX <= 1) and the right-edge
+// cue stays visible whenever off-screen columns remain to the right.
+func shouldShowGFMTableEdgeFades(scrollX, maxX float32) (showLeft, showRight bool) {
+	if math.IsNaN(float64(scrollX)) || math.IsNaN(float64(maxX)) || maxX <= 1 {
+		return false, false
+	}
+	return scrollX > 1, scrollX < maxX-1
+}
+
+func paintGFMTableEdgeFade(p *ui.Painter, b ui.Rect, base style.Color, fromLeft bool) {
+	if b.W <= 0 || b.H <= 0 {
+		return
+	}
+	const steps = 10
+	stepW := b.W / float32(steps)
+	for i := 0; i < steps; i++ {
+		t := float32(i+1) / float32(steps)
+		if fromLeft {
+			t = float32(steps-i) / float32(steps)
+		}
+		alpha := t * t * 0.90
+		x := b.X + float32(i)*stepW
+		w := stepW + 0.5
+		if i == steps-1 {
+			w = b.X + b.W - x
+		}
+		p.Fill(ui.Rect{X: x, Y: b.Y, W: w, H: b.H}, base.Alpha(alpha), 0)
+	}
+}
+
 func (v *View) ensureGFMTableScroll(tableKey string) *ui.ScrollState {
 	if v == nil {
 		return ui.NewScrollState()
@@ -381,9 +474,10 @@ func (v *View) ensureGFMTableScroll(tableKey string) *ui.ScrollState {
 	return st
 }
 
-// renderGFMPipeTableWidget draws a calm, horizontally-scrollable styled Markdown table
+// renderGFMPipeTableWidget draws a calm, wrap-first / scroll-second styled Markdown table
 // matching AsterLab's pure-paper design system (header tint, 1px hairlines, alternating
-// soft stripes, wrapping cells, and optional hover click-to-edit in Design mode).
+// soft stripes, proportional wrapping cells, horizontal ScrollView + thin visible scrollbar
+// + subtle edge-fade cues when wider than viewport, and hover click-to-edit in Design mode).
 func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *gfmTableBlock, editable bool, onEdit func()) {
 	if tbl == nil || len(tbl.Headers) == 0 {
 		return
@@ -393,19 +487,21 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 	padX := float32(tok.Spacing12)
 	padY := float32(tok.Spacing8) * 0.75
 
-	cellJustify := func(a gfmTableAlign) style.Attr {
+	cellTextAlign := func(a gfmTableAlign) style.Attr {
 		switch a {
 		case gfmAlignCenter:
-			return style.Justify(style.Center)
+			return style.TextAlign(style.Center)
 		case gfmAlignRight:
-			return style.Justify(style.End)
+			return style.TextAlign(style.End)
 		default:
-			return style.Justify(style.Start)
+			return style.TextAlign(style.Start)
 		}
 	}
 
 	outer := ui.Box().Key("gfm-tbl:" + tableKey).Style(
+		style.Position(style.Relative),
 		style.Width(style.Fill),
+		style.MinWidth(0),
 		style.Margin(float32(tok.Spacing4), 0, float32(tok.Spacing4), 0),
 		style.Radius(float32(tok.ControlRadius)),
 		style.BorderWidth(1),
@@ -413,24 +509,54 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 		style.Background(tok.Surface),
 		style.Overflow(style.Clip),
 	).Group()
+	outerSize := outer.Size()
+
+	type resolvedTableState struct {
+		cols      []float32
+		totalW    float32
+		overflows bool
+	}
+	resolvedLayout := ui.NewMemoFunc(func() resolvedTableState {
+		availW := outerSize.Get().Width - 2
+		cols, totalW, over := resolveGFMTableLayout(metrics, availW)
+		return resolvedTableState{cols: cols, totalW: totalW, overflows: over}
+	}, func(a, b resolvedTableState) bool {
+		return a.totalW == b.totalW && a.overflows == b.overflows && slices.Equal(a.cols, b.cols)
+	})
 
 	outer.Children(func() {
-		ui.Row().
+		ui.ScrollView().
+			Key("gfm-tbl-scroll:" + tableKey).
 			TrackScroll(scrollState).
+			ScrollbarAxes(true, false).
+			KeepScrollbars(true).
+			ScrollbarStyle(ui.ScrollbarStyle{
+				TrackWidth: 8,
+				ThumbWidth: 4,
+				MinLength:  28,
+				Thumb:      tok.TextMuted.Alpha(0.28),
+				Hover:      tok.TextMuted.Alpha(0.50),
+				Active:     tok.TextMuted.Alpha(0.70),
+			}).
 			Style(
-				style.Width(style.Fill),
-				style.AlignSelf(style.Stretch),
+				style.Direction(style.Horizontal),
 				style.Overflow(style.ScrollX),
+				style.Width(style.Fill),
+				style.MinWidth(0),
+				style.AlignSelf(style.Stretch),
+				style.Align(style.Start),
 			).
 			Children(func() {
 				ui.Column().
 					Role(ui.RoleTable).
-					Style(
-						style.Grow(1),
-						style.Basis(metrics.SumWidth),
-						style.Shrink(1),
-						style.MinWidth(metrics.SumMin),
-					).
+					Style(style.Dynamic(func() style.Attr {
+						st := resolvedLayout.Get()
+						attrs := style.Of(style.Width(st.totalW), style.NoShrink(true))
+						if st.overflows || scrollState.MaxX() > 1 {
+							attrs = style.Of(attrs, style.Padding(0, 0, float32(tok.Spacing8), 0))
+						}
+						return attrs
+					})).
 					Children(func() {
 						// Header row
 						ui.Row().Role(ui.RoleRow).Style(
@@ -439,24 +565,29 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 							style.Background(tok.Fill1.Alpha(0.75)),
 						).Children(func() {
 							for cIdx, h := range tbl.Headers {
+								cIdx := cIdx
 								var al gfmTableAlign
 								if cIdx < len(tbl.Aligns) {
 									al = tbl.Aligns[cIdx]
 								}
-								ui.Row().Role(ui.RoleCell).Style(
-									style.Grow(1),
-									style.Basis(metrics.Widths[cIdx]),
-									style.Shrink(1),
-									style.MinWidth(metrics.Mins[cIdx]),
-									style.Padding(padY, padX),
-									style.Align(style.Center),
-									cellJustify(al),
-								).Children(func() {
+								ui.Box().Role(ui.RoleColumnHeader).Style(style.Dynamic(func() style.Attr {
+									st := resolvedLayout.Get()
+									cw := metrics.Widths[cIdx]
+									if cIdx < len(st.cols) {
+										cw = st.cols[cIdx]
+									}
+									return style.Of(
+										style.Width(cw),
+										style.NoShrink(true),
+										style.Padding(padY, padX),
+										style.Justify(style.Center),
+									)
+								})).Children(func() {
 									ui.Text(formatGFMCellText(h)).Selectable().Style(
 										style.FontSize(float32(tok.TextMeta)),
 										style.FontWeight(style.Semibold),
 										style.TextColor(tok.Text),
-										style.MinWidth(0),
+										cellTextAlign(al),
 									)
 								})
 							}
@@ -475,6 +606,7 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 								style.Background(rowBg),
 							).Children(func() {
 								for cIdx := 0; cIdx < len(tbl.Headers); cIdx++ {
+									cIdx := cIdx
 									val := ""
 									if cIdx < len(row) {
 										val = row[cIdx]
@@ -483,20 +615,24 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 									if cIdx < len(tbl.Aligns) {
 										al = tbl.Aligns[cIdx]
 									}
-									ui.Row().Role(ui.RoleCell).Style(
-										style.Grow(1),
-										style.Basis(metrics.Widths[cIdx]),
-										style.Shrink(1),
-										style.MinWidth(metrics.Mins[cIdx]),
-										style.Padding(padY, padX),
-										style.Align(style.Start),
-										cellJustify(al),
-									).Children(func() {
+									ui.Box().Role(ui.RoleCell).Style(style.Dynamic(func() style.Attr {
+										st := resolvedLayout.Get()
+										cw := metrics.Widths[cIdx]
+										if cIdx < len(st.cols) {
+											cw = st.cols[cIdx]
+										}
+										return style.Of(
+											style.Width(cw),
+											style.NoShrink(true),
+											style.Padding(padY, padX),
+											style.Justify(style.Start),
+										)
+									})).Children(func() {
 										ui.Text(formatGFMCellText(val)).Selectable().Style(
 											style.FontSize(float32(tok.TextData)),
 											style.TextColor(tok.Text),
 											style.FontFeatures("tnum"),
-											style.MinWidth(0),
+											cellTextAlign(al),
 										)
 									})
 								}
@@ -504,6 +640,54 @@ func (v *View) renderGFMPipeTableWidget(tok theme.Tokens, tableKey string, tbl *
 						}
 					})
 			})
+
+		// Subtle left-edge fade cue strictly when overflowing AND scrolled right (X > 1).
+		ui.Show(func() bool {
+			showLeft, _ := shouldShowGFMTableEdgeFades(scrollState.X(), scrollState.MaxX())
+			return showLeft
+		}, func() {
+			ui.Box().
+				IgnoreInput(true).
+				AccessHidden(true).
+				Style(
+					style.Position(style.Absolute),
+					style.Top(0),
+					style.Bottom(0),
+					style.Left(0),
+					style.Width(gfmTableFadeScrimWidth),
+				).
+				Draw(func(p *ui.Painter, b ui.Rect) {
+					showLeft, _ := shouldShowGFMTableEdgeFades(scrollState.X(), scrollState.MaxX())
+					if !showLeft {
+						return
+					}
+					paintGFMTableEdgeFade(p, b, tok.Surface, true)
+				})
+		})
+
+		// Subtle right-edge fade cue whenever off-screen columns remain to the right.
+		ui.Show(func() bool {
+			_, showRight := shouldShowGFMTableEdgeFades(scrollState.X(), scrollState.MaxX())
+			return showRight
+		}, func() {
+			ui.Box().
+				IgnoreInput(true).
+				AccessHidden(true).
+				Style(
+					style.Position(style.Absolute),
+					style.Top(0),
+					style.Bottom(0),
+					style.Right(0),
+					style.Width(gfmTableFadeScrimWidth),
+				).
+				Draw(func(p *ui.Painter, b ui.Rect) {
+					_, showRight := shouldShowGFMTableEdgeFades(scrollState.X(), scrollState.MaxX())
+					if !showRight {
+						return
+					}
+					paintGFMTableEdgeFade(p, b, tok.Surface, false)
+				})
+		})
 
 		if editable && onEdit != nil {
 			editBtn := ui.ButtonBase().Key("gfm-tbl-edit:"+tableKey).
@@ -659,30 +843,13 @@ func (v *View) renderProseWithGFMTables(
 }
 
 // titleHasLeadingStepNumber reports whether a step heading title already begins with
-// explicit numbering such as "01 ", "1. ", "1.2 ", "二、", "步骤 1", or "Step 1"
-// so the renderer NEVER double-prefixes it (e.g. "1. 01 ..." or "2. 二、...").
+// an explicit step ordinal prefix such as "1. ", "1、", "1) ", "1）", "2.1 ", "01 ",
+// "二、", "步骤 1：", or "Step 1:" — never matching scientific quantities like
+// "48 h 成熟生物膜", "37°C 孵育", "5% 脱脂奶粉", "100 mL PBS", or "24 小时培养".
 func titleHasLeadingStepNumber(title string) bool {
 	t := strings.TrimSpace(title)
 	if t == "" {
 		return false
 	}
-	if LeadingStepNumberPrefixLen(t) > 0 {
-		return true
-	}
-	// Zero-padded / bare numeric labels like "01 配液", "02-孵育", "01·洗膜"
-	i := 0
-	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
-		i++
-	}
-	if i >= 2 && i < len(t) {
-		switch t[i] {
-		case ' ', '\t', '.', '-', ':', ')':
-			return true
-		}
-		rest := t[i:]
-		if strings.HasPrefix(rest, "、") || strings.HasPrefix(rest, "：") || strings.HasPrefix(rest, "）") || strings.HasPrefix(rest, "·") || strings.HasPrefix(rest, "—") {
-			return true
-		}
-	}
-	return false
+	return LeadingStepNumberPrefixLen(t) > 0
 }

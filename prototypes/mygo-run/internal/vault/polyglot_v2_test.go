@@ -26,13 +26,20 @@ func TestPolyglotScanTreeMdDefaultAndStrictHiding(t *testing.T) {
 		t.Fatalf("expected .md FileKindNote, got %+v", note)
 	}
 
-	// 2. Permanent `.asterml` compat alongside `.md`.
-	legacyExp, err := v.CreateExperiment("ExoGel-DM", "CCK8 药敏", "2026-08-02", sampleExpSource)
+	// 2. CreateExperiment defaults to `.md`, while explicit `.asterml` remains permanently compatible.
+	defaultExp, err := v.CreateExperiment("ExoGel-DM", "水凝胶成胶实验", "2026-08-02", sampleExpSource)
 	if err != nil {
-		t.Fatalf("CreateExperiment: %v", err)
+		t.Fatalf("CreateExperiment(default .md): %v", err)
+	}
+	if !strings.HasSuffix(defaultExp.RelPath, ".md") {
+		t.Fatalf("expected CreateExperiment default .md, got %q", defaultExp.RelPath)
+	}
+	legacyExp, err := v.CreateExperiment("ExoGel-DM", "CCK8 药敏.asterml", "2026-08-02", sampleExpSource)
+	if err != nil {
+		t.Fatalf("CreateExperiment(explicit .asterml): %v", err)
 	}
 	if !strings.HasSuffix(legacyExp.RelPath, ".asterml") {
-		t.Fatalf("expected .asterml compat, got %q", legacyExp.RelPath)
+		t.Fatalf("expected explicit .asterml compat, got %q", legacyExp.RelPath)
 	}
 
 	// 3. Polyglot data, image, and doc files inside nested project `data/` folder + hidden files.

@@ -1,6 +1,10 @@
 package kit
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"testing"
 	"time"
 
@@ -185,4 +189,161 @@ func TestContactSheetGridBatchesBadgesSelectionAndDarkroom(t *testing.T) {
 			t.Fatalf("expected OnItemClick item-2, got %q (darkroom=%v)", clickedID, darkroom)
 		}
 	}
+}
+
+func TestContactSheetGridContainFitAndCaptions(t *testing.T) {
+	// Build a 3:1 wide multi-panel figure: left third red, middle third green, right third blue.
+	// With ui.Contain, all three panels must remain visible (no square center-crop losing red/blue).
+	wideImg := makeThreePanelTestImage(t, 600, 200)
+
+	batches := []ContactSheetBatch{
+		{
+			ID:    "fig-batch",
+			Title: "2026-12-27 · HydroGel-Figures",
+			Items: []ContactSheetItem{
+				{
+					ID:         "fig-1",
+					Title:      "Fig1_Material_and_NIR_Release.png",
+					Caption:    "Fig1_Material_and_NIR_Release.png",
+					ContainFit: true,
+					Image:      wideImg,
+				},
+				{
+					ID:         "fig-2",
+					Title:      "Fig2_Biofilm_Eradication_Summary.png",
+					ContainFit: true,
+					Image:      wideImg,
+				},
+			},
+		},
+	}
+
+	for _, darkroom := range []bool{false, true} {
+		clicked := ""
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.SetTheme(theme.LightTheme())
+			tok := theme.GetTokens(c.Theme())
+			ContactSheetGrid(tok, batches, ContactSheetOptions{
+				Darkroom:     darkroom,
+				Columns:      2,
+				ContainFit:   true,
+				ShowCaptions: true,
+				OnItemClick: func(it ContactSheetItem) {
+					clicked = it.ID
+				},
+			})
+		}, 680, 420)
+		tt.Frame()
+
+		if !tt.HasText("Fig1_Material_and_NIR_Release.png") {
+			t.Fatalf("expected Fig1 filename caption visible (darkroom=%v), texts=%v", darkroom, tt.Texts())
+		}
+		if !tt.HasText("Fig2_Biofilm_Eradication_Summary.png") {
+			t.Fatalf("expected Fig2 filename caption visible (darkroom=%v), texts=%v", darkroom, tt.Texts())
+		}
+
+		// Pixel check on Fig1 tile: left panel must be red-dominant, center green-dominant, right blue-dominant.
+		rect, ok := tt.Find("Fig1_Material_and_NIR_Release.png")
+		if !ok || rect.W < 80 || rect.H < 60 {
+			t.Fatalf("expected Fig1 tile bounds (darkroom=%v), got ok=%v rect=%+v", darkroom, ok, rect)
+		}
+		shot := tt.Image()
+		// Thumbnail area sits in the top ~78% of the card; sample at vertical middle of the 4:3 thumbnail.
+		thumbH := rect.W * 0.75
+		midY := int(rect.Y + thumbH*0.5)
+		leftX := int(rect.X + rect.W*0.18)
+		midX := int(rect.X + rect.W*0.50)
+		rightX := int(rect.X + rect.W*0.82)
+
+		assertDominantChannel := func(name string, x, y int, want string) {
+			t.Helper()
+			r, g, b, _ := shot.At(x, y).RGBA()
+			r8, g8, b8 := int(r>>8), int(g>>8), int(b>>8)
+			switch want {
+			case "red":
+				if r8-g8 < 70 || r8-b8 < 70 {
+					t.Fatalf("darkroom=%v %s (%d,%d) expected red panel visible via ContainFit, got rgb=(%d,%d,%d)", darkroom, name, x, y, r8, g8, b8)
+				}
+			case "green":
+				if g8-r8 < 50 || g8-b8 < 40 {
+					t.Fatalf("darkroom=%v %s (%d,%d) expected green panel visible via ContainFit, got rgb=(%d,%d,%d)", darkroom, name, x, y, r8, g8, b8)
+				}
+			case "blue":
+				if b8-r8 < 70 || b8-g8 < 40 {
+					t.Fatalf("darkroom=%v %s (%d,%d) expected blue panel visible via ContainFit, got rgb=(%d,%d,%d)", darkroom, name, x, y, r8, g8, b8)
+				}
+			}
+		}
+		assertDominantChannel("left-panel", leftX, midY, "red")
+		assertDominantChannel("center-panel", midX, midY, "green")
+		assertDominantChannel("right-panel", rightX, midY, "blue")
+
+		if err := tt.Click("Fig2_Biofilm_Eradication_Summary.png"); err != nil {
+			t.Fatalf("click Fig2 tile (darkroom=%v): %v", darkroom, err)
+		}
+		tt.Frame()
+		if clicked != "fig-2" {
+			t.Fatalf("expected clicked=fig-2 (darkroom=%v), got %q", darkroom, clicked)
+		}
+	}
+}
+
+func TestDarkroomLightboxFormatBadgeSingleInstance(t *testing.T) {
+	open := true
+	st := DarkroomLightboxState{Zoom: 1.0}
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(theme.DarkTheme())
+		tok := theme.GetTokens(c.Theme())
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			DarkroomLightbox(tok, &open, &st, DarkroomLightboxProps{
+				Key:         "single-badge-lb",
+				Title:       "Fig4_Immunomodulation_and_Biosafety.png",
+				FormatBadge: "PNG",
+				MetaSummary: "3600 × 2700 · 01-HydroGel/figures",
+				Caption:     "Fig4_Immunomodulation_and_Biosafety.png",
+			})
+		})
+	}, 960, 640)
+	tt.Frame()
+
+	pngCount := 0
+	for _, txt := range tt.Texts() {
+		if txt == "PNG" {
+			pngCount++
+		}
+	}
+	if pngCount != 1 {
+		t.Fatalf("expected FormatBadge 'PNG' rendered exactly once (top bar only), got %d occurrences, texts=%v", pngCount, tt.Texts())
+	}
+	if !tt.HasText("3600 × 2700 · 01-HydroGel/figures · 100%") {
+		t.Fatalf("expected honest MetaSummary + zoom in footer, texts=%v", tt.Texts())
+	}
+}
+
+func makeThreePanelTestImage(t *testing.T, w, h int) ui.ImageSource {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			switch {
+			case x < w/3:
+				img.Set(x, y, color.RGBA{R: 220, G: 48, B: 48, A: 255})
+			case x < 2*w/3:
+				img.Set(x, y, color.RGBA{R: 48, G: 185, B: 80, A: 255})
+			default:
+				img.Set(x, y, color.RGBA{R: 48, G: 96, B: 225, A: 255})
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode wide test png: %v", err)
+	}
+	src, err := ui.DecodeImage(buf.Bytes())
+	if err != nil {
+		t.Fatalf("decode wide test png: %v", err)
+	}
+	return src
 }

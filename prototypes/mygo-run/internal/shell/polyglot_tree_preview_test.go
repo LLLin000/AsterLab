@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,13 +115,24 @@ func TestFileTreePinyinTagExtFilterAndPinnedSection(t *testing.T) {
 	if !tt.HasText("置顶 / 常用") {
 		t.Fatalf("expected top Pinned section rendered, texts=%v", tt.Texts())
 	}
+	// Bug #12: top-level project folder starts expanded while data/ subfolder starts collapsed.
+	if !sh.folderOpen["ExoGel-DM"] {
+		t.Fatalf("expected project folder ExoGel-DM expanded by default")
+	}
+	if sh.folderOpen["ExoGel-DM/data"] {
+		t.Fatalf("expected project data/ subfolder ExoGel-DM/data collapsed by default")
+	}
+	if tt.HasText("od450_raw.csv") {
+		t.Fatalf("expected od450_raw.csv hidden while ExoGel-DM/data is collapsed by default")
+	}
+
 	tt.Click("刷新文件树")
 	tt.Frame()
 	if !refreshed {
 		t.Fatalf("expected clicking 刷新文件树 button to invoke OnRefreshVault")
 	}
 
-	// Apply ext:csv filter -> only od450_raw.csv remains visible, 创面愈合记录 hidden.
+	// Apply ext:csv filter -> data/ auto-expands, only od450_raw.csv remains visible, 创面愈合记录 hidden.
 	sh.signalPool().String("tree-filter-query", &sh.TreeFilterQuery).Set("ext:csv")
 	tt.Frame()
 	tt.Frame()
@@ -129,6 +141,245 @@ func TestFileTreePinyinTagExtFilterAndPinnedSection(t *testing.T) {
 	}
 	if tt.HasText("创面愈合记录") {
 		t.Fatalf("expected 创面愈合记录 filtered out under ext:csv, texts=%v", tt.Texts())
+	}
+
+	// Clearing filter returns data/ to collapsed; clicking data expands it manually.
+	sh.signalPool().String("tree-filter-query", &sh.TreeFilterQuery).Set("")
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("od450_raw.csv") {
+		t.Fatalf("expected od450_raw.csv collapsed again after clearing filter")
+	}
+	if err := tt.Click("data"); err != nil {
+		t.Fatalf("click data folder: %v", err)
+	}
+	tt.Frame()
+	if !sh.folderOpen["ExoGel-DM/data"] || !tt.HasText("od450_raw.csv") {
+		t.Fatalf("expected clicking data folder to expand it and show od450_raw.csv, open=%v texts=%v", sh.folderOpen["ExoGel-DM/data"], tt.Texts())
+	}
+}
+
+func TestFolderLevelPinAndCustomDataDirDefaultCollapsed(t *testing.T) {
+	root := t.TempDir()
+	v, err := vault.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.SetProjectDataDir("HydroGel", "原始数据"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.CreateNote("HydroGel", "凝胶降解测试", "", "# 凝胶降解测试\n"); err != nil {
+		t.Fatal(err)
+	}
+	rawCSV := v.AbsPath("HydroGel/原始数据/degradation.csv")
+	if err := os.MkdirAll(filepath.Dir(rawCSV), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rawCSV, []byte("Day,MassPct\n1,98.2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tree, files, err := v.ScanTree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := &Shell{
+		VaultTree:   tree,
+		VaultFiles:  files,
+		PinnedNotes: []string{"HydroGel"},
+		folderOpen:  map[string]bool{"HydroGel": false},
+	}
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		sh.RenderNavigation()
+	}, 240, 720, ui.TesterOptions{})
+	tt.Frame()
+
+	// Verify custom data dir (IsDataDir=true) defaults to collapsed even after opening HydroGel.
+	if !tt.HasText("置顶 / 常用") || !tt.HasText("HydroGel") {
+		t.Fatalf("expected pinned folder HydroGel rendered in 置顶 / 常用, texts=%v", tt.Texts())
+	}
+	// Clicking pinned folder row expands HydroGel and selects it.
+	if err := tt.Click("HydroGel"); err != nil {
+		t.Fatalf("click pinned folder HydroGel: %v", err)
+	}
+	tt.Frame()
+	if !sh.folderOpen["HydroGel"] || sh.SelectedTreePath != "HydroGel" {
+		t.Fatalf("expected clicking pinned folder to select & expand HydroGel, open=%v sel=%q", sh.folderOpen["HydroGel"], sh.SelectedTreePath)
+	}
+	if sh.folderOpen["HydroGel/原始数据"] {
+		t.Fatalf("expected custom data dir 原始数据 collapsed by default")
+	}
+	if tt.HasText("degradation.csv") {
+		t.Fatalf("expected degradation.csv hidden while custom data dir is collapsed")
+	}
+
+	// Toggling pin removes folder from PinnedNotes cleanly.
+	sh.togglePinnedNote("HydroGel")
+	if sh.isPinnedNote("HydroGel") {
+		t.Fatalf("expected HydroGel unpinned after togglePinnedNote")
+	}
+	sh.togglePinnedNote("HydroGel")
+	if !sh.isPinnedNote("HydroGel") {
+		t.Fatalf("expected HydroGel re-pinned after second togglePinnedNote")
+	}
+}
+
+func TestSyncTabsWithVaultFilesPrunesOrphansAndPreservesDirtyAndTemplates(t *testing.T) {
+	dir := t.TempDir()
+	tplAbs := filepath.Join(dir, "templates", "CCK-8.md")
+	if err := os.MkdirAll(filepath.Dir(tplAbs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tplAbs, []byte("# CCK-8 模板\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dirtyPaths := map[string]bool{"proj/dirty_deleted.md": true}
+	sh := &Shell{
+		VaultPathInput: dir,
+		IsFileDirty:    func(rel string) bool { return dirtyPaths[rel] },
+		VaultTree: &vault.TreeNode{
+			RelPath: "",
+			IsDir:   true,
+			Children: []*vault.TreeNode{
+				{
+					RelPath: "proj",
+					Name:    "proj",
+					IsDir:   true,
+					Children: []*vault.TreeNode{
+						{RelPath: "proj/alive.md", Name: "alive.md"},
+						{RelPath: "proj/data/alive.csv", Name: "alive.csv"},
+					},
+				},
+			},
+		},
+		VaultFiles: []vault.FileEntry{
+			{RelPath: "proj/alive.md", FileKind: vault.FileKindNote},
+			{RelPath: "proj/data/alive.csv", IsAsset: true, FileKind: vault.FileKindData},
+		},
+	}
+	sh.EnsureTabs()
+	sh.OpenFileInPane(sh.ActivePaneID, "proj/alive.md", "Alive", ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "proj/deleted_note.md", "Deleted Note", ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "proj/data/alive.csv", "alive.csv", ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "proj/data/deleted.csv", "deleted.csv", ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "proj/dirty_deleted.md", "Dirty Deleted", ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "templates/CCK-8.md", "CCK-8 模板", ModeEdit, false)
+	sh.OpenFileInPane(sh.ActivePaneID, "templates/deleted_tpl.md", "Deleted Tpl", ModeEdit, false)
+
+	if !sh.SyncTabsWithVaultFiles() {
+		t.Fatalf("expected SyncTabsWithVaultFiles to prune missing tabs")
+	}
+
+	pane := sh.ActivePane()
+	gotPaths := map[string]bool{}
+	for _, tab := range pane.Tabs {
+		if tab.Kind == TabFile {
+			gotPaths[tab.FilePath] = true
+		}
+	}
+	for _, mustKeep := range []string{"proj/alive.md", "proj/data/alive.csv", "proj/dirty_deleted.md", "templates/CCK-8.md"} {
+		if !gotPaths[mustKeep] {
+			t.Fatalf("expected tab %q preserved, remaining=%v", mustKeep, gotPaths)
+		}
+	}
+	for _, mustDrop := range []string{"proj/deleted_note.md", "proj/data/deleted.csv", "templates/deleted_tpl.md"} {
+		if gotPaths[mustDrop] {
+			t.Fatalf("expected deleted orphan tab %q pruned, remaining=%v", mustDrop, gotPaths)
+		}
+	}
+	// History must also drop deleted paths so Back never resurrects orphan tabs.
+	for _, h := range sh.History {
+		if h.FilePath == "proj/deleted_note.md" || h.FilePath == "proj/data/deleted.csv" {
+			t.Fatalf("expected deleted file %q removed from nav history", h.FilePath)
+		}
+	}
+}
+
+func TestDesktopStatusBarPreviewAssetMetadataAndWideCSVScrollCue(t *testing.T) {
+	if !IsPreviewableAssetPath("ExoGel/data/od450.csv") || !IsPreviewableAssetPath("ExoGel/data/report.pdf") {
+		t.Fatalf("expected .csv and .pdf to be previewable asset paths")
+	}
+	if IsPreviewableAssetPath("ExoGel/day1.md") || IsPreviewableAssetPath("ExoGel/day1.asterml") || IsPreviewableAssetPath("") {
+		t.Fatalf("expected .md, .asterml, and empty path NOT previewable asset paths")
+	}
+
+	dir := t.TempDir()
+	// Create a 40-row x 7-column CSV file (wide enough to overflow a narrow viewport).
+	var sb strings.Builder
+	sb.WriteString("Well,Group,Replicate,OD450_Raw,Blank_Sub,Viability_Pct,Notes_Extended_Column\n")
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&sb, "W%02d,HydroGel-A,R%d,0.%03d,0.%03d,98.%d,Sample note for well %02d\n", i, (i%3)+1, 400+i, 350+i, i%10, i)
+	}
+	csvRel := "ExoGel/data/cck8_40x7.csv"
+	csvAbs := filepath.Join(dir, filepath.FromSlash(csvRel))
+	if err := os.MkdirAll(filepath.Dir(csvAbs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(csvAbs, []byte(sb.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pdfRel := "ExoGel/data/protocol.pdf"
+	pdfAbs := filepath.Join(dir, filepath.FromSlash(pdfRel))
+	if err := os.WriteFile(pdfAbs, []byte(strings.Repeat("%PDF-1.7\n", 160)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify desktop status bar shows honest CSV metadata instead of "0 步骤 · 0 模块".
+	var sh *Shell
+	sh = &Shell{
+		VaultPathInput:  dir,
+		StatusMetaLabel: "0 步骤 · 0 模块",
+		StatusSaveLabel: "实时已保存",
+		RenderTabContent: func(_ *PaneNode, tab WorkspaceTab) {
+			if IsPreviewableAssetPath(tab.FilePath) {
+				c := ui.Current()
+				tok := theme.GetTokens(ui.Untrack(c.Theme))
+				data := LoadFilePreview(tab.FilePath, filepath.Join(dir, filepath.FromSlash(tab.FilePath)), nil)
+				sh.RenderFilePreview(tok, data)
+			}
+		},
+	}
+	sh.EnsureTabs()
+	sh.OpenFileInPane(sh.ActivePaneID, csvRel, "cck8_40x7.csv", ModeEdit, false)
+
+	tt := render(sh.RenderSplitView, 720, 620)
+	tt.Frame()
+	tt.Frame()
+
+	if tt.HasText("0 步骤 · 0 模块") {
+		t.Fatalf("CSV preview status bar must NOT show '0 步骤 · 0 模块', texts=%v", tt.Texts())
+	}
+	if !tt.HasText("只读预览 · 40 行 × 7 列 · UTF-8") {
+		t.Fatalf("expected CSV preview status bar '只读预览 · 40 行 × 7 列 · UTF-8', texts=%v", tt.Texts())
+	}
+
+	// Verify wide CSV overflows horizontally and activates right-edge scroll cue logic.
+	st := sh.scrollStateFor("csv-preview:" + csvRel)
+	if st.MaxX() <= 1 {
+		t.Fatalf("expected 7-column CSV in 720px viewport to overflow horizontally (MaxX > 1), got MaxX=%.1f", st.MaxX())
+	}
+	if showL, showR := csvPreviewFadeVisibility(0, st.MaxX()); showL || !showR {
+		t.Fatalf("at X=0 expected (false, true), got (%v, %v)", showL, showR)
+	}
+	if showL, showR := csvPreviewFadeVisibility(st.MaxX()*0.5, st.MaxX()); !showL || !showR {
+		t.Fatalf("mid-scroll expected (true, true), got (%v, %v)", showL, showR)
+	}
+	if showL, showR := csvPreviewFadeVisibility(st.MaxX(), st.MaxX()); !showL || showR {
+		t.Fatalf("at MaxX expected (true, false), got (%v, %v)", showL, showR)
+	}
+
+	// Switch to PDF asset tab -> status bar shows PDF + file size, never "0 步骤 · 0 模块".
+	sh.OpenFileInPane(sh.ActivePaneID, pdfRel, "protocol.pdf", ModeEdit, false)
+	sh.Invalidate()
+	tt.Frame()
+	if tt.HasText("0 步骤 · 0 模块") {
+		t.Fatalf("PDF preview status bar must NOT show '0 步骤 · 0 模块', texts=%v", tt.Texts())
+	}
+	if !tt.HasText("只读预览 · PDF ·") {
+		t.Fatalf("expected PDF preview status bar metadata, texts=%v", tt.Texts())
 	}
 }
 
@@ -283,3 +534,100 @@ func TestCSV50RowReadOnlyPreviewAndHeavyFileMetadataCard(t *testing.T) {
 		}
 	}
 }
+
+func TestPolyglotUXPixelVerifyScreenshots(t *testing.T) {
+	shotDir := strings.TrimSpace(os.Getenv("ASTERLAB_SHOT_DIR"))
+	if shotDir == "" {
+		t.Skip("set ASTERLAB_SHOT_DIR to emit pixel verification screenshots")
+	}
+	if err := os.MkdirAll(shotDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	savePNG := func(name string, tt *ui.Tester) {
+		t.Helper()
+		img := tt.Image()
+		if img == nil {
+			t.Fatalf("nil screenshot image for %s", name)
+		}
+		f, err := os.Create(filepath.Join(shotDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, img); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	root := t.TempDir()
+	v, err := vault.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = v.CreateNote("ExoGel-DM", "MRSA 生物膜结晶紫定量", "2026-12-27", "---\ntitle: MRSA 生物膜结晶紫定量\ndate: 2026-12-27\n---\n\n# MRSA 生物膜结晶紫定量\n")
+	_, _ = v.CreateNote("ExoGel-DM", "水凝胶创面愈合记录", "", "# 水凝胶创面愈合记录\n")
+	var sb strings.Builder
+	sb.WriteString("Well,Group,Replicate,OD450_Raw,Blank_Sub,Viability_Pct,Temp_C,Notes_Extended_Column\n")
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&sb, "W%02d,HydroGel-A,R%d,0.%03d,0.%03d,98.%d,37.0,Sample note for well %02d\n", i, (i%3)+1, 400+i, 350+i, i%10, i)
+	}
+	csvRel := "ExoGel-DM/data/biofilm_od450_40x8.csv"
+	csvAbs := v.AbsPath(csvRel)
+	_ = os.MkdirAll(filepath.Dir(csvAbs), 0o755)
+	_ = os.WriteFile(csvAbs, []byte(sb.String()), 0o644)
+	tree, files, err := v.ScanTree()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var sh *Shell
+	sh = &Shell{
+		VaultPathInput:  root,
+		VaultTree:       tree,
+		VaultFiles:      files,
+		PinnedNotes:     []string{"ExoGel-DM", "ExoGel-DM/水凝胶创面愈合记录.md"},
+		StatusMetaLabel: "0 步骤 · 0 模块",
+		Experiments: []ExperimentItem{
+			{ID: "e1", Folder: "ExoGel-DM", FilePath: "ExoGel-DM/MRSA 生物膜结晶紫定量.md", Title: "MRSA 生物膜结晶紫定量", Date: "2026-12-27", Stage: StageReady},
+			{ID: "e2", Folder: "ExoGel-DM", FilePath: "ExoGel-DM/水凝胶创面愈合记录.md", Title: "水凝胶创面愈合记录", Date: "2026-12-26", Stage: StageReady},
+		},
+		RenderTabContent: func(_ *PaneNode, tab WorkspaceTab) {
+			if IsPreviewableAssetPath(tab.FilePath) {
+				c := ui.Current()
+				tok := theme.GetTokens(ui.Untrack(c.Theme))
+				data := LoadFilePreview(tab.FilePath, v.AbsPath(tab.FilePath), nil)
+				sh.RenderFilePreview(tok, data)
+			}
+		},
+	}
+	sh.EnsureTabs()
+	sh.OpenFileInPane(sh.ActivePaneID, csvRel, "biofilm_od450_40x8.csv", ModeEdit, false)
+
+	// 1. 244px sidebar (default collapsed data/, pinned folder + file, shortened filter placeholder)
+	ttSide := ui.NewTesterWith(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		sh.RenderNavigation()
+	}, 244, 720, ui.TesterOptions{})
+	ttSide.Frame()
+	savePNG("01_sidebar_244px.png", ttSide)
+
+	// 2. Full desktop window (1120x680) showing wide CSV preview + horizontal scrollbar + right fade cue + honest status bar
+	ttCSV := render(sh.RenderSplitView, 1120, 680)
+	ttCSV.Frame()
+	ttCSV.Frame()
+	savePNG("02_wide_csv_preview_status.png", ttCSV)
+
+	// 3. Ctrl+O Quick Switcher with mixed pinyin query "shengwm"
+	sh.PaletteOpen = true
+	sh.PaletteMode = ""
+	sh.PaletteQuery = "shengwm"
+	sh.signalPool().Bool("palette-open", &sh.PaletteOpen).Set(true)
+	sh.signalPool().String("palette-mode", &sh.PaletteMode).Set("")
+	sh.signalPool().String("palette-query", &sh.PaletteQuery).Set("shengwm")
+	sh.Invalidate()
+	ttCSV.Frame()
+	ttCSV.Frame()
+	savePNG("03_ctrl_o_pinyin_shengwm.png", ttCSV)
+}
+

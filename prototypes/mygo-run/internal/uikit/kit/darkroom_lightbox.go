@@ -352,21 +352,18 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 						}
 						buildMeta := func() {
 							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-								metaLine := props.MetaSummary
-								zoomStr := fmt.Sprintf("%.0f%%", st.Zoom*100)
-								if metaLine == "" {
-									metaLine = zoomStr
-								} else {
-									metaLine = metaLine + " · " + zoomStr
-								}
+								metaSummary := props.MetaSummary
 								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-									if props.FormatBadge != "" {
-										renderDarkroomBadge(tok, props.FormatBadge, "")
-									}
-									ui.Text(metaLine).Style(s.FontSize(float32(tok.TextData)), s.FontFeatures("tnum"), s.TextColor(tok.DarkroomText), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+									ui.Text(func() string {
+										zoomStr := fmt.Sprintf("%.0f%%", zoomSig.Get()*100)
+										if metaSummary == "" {
+											return zoomStr
+										}
+										return metaSummary + " · " + zoomStr
+									}).Style(s.FontSize(float32(tok.TextData)), s.FontFeatures("tnum"), s.TextColor(tok.DarkroomText), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 								})
 								if props.Caption != "" {
-									ui.Text(props.Caption).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.DarkroomMuted), s.SingleLine(true), s.Ellipsis("…"))
+									ui.Text(props.Caption).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.DarkroomMuted), s.SingleLine(true), s.Ellipsis("…")).TooltipTruncated()
 								}
 							})
 						}

@@ -43,8 +43,8 @@ func TestSprint5ZeroModalNewExperiment(t *testing.T) {
 	if tab == nil || tab.Kind != shell.TabFile || tab.Mode != shell.ModeEdit {
 		t.Fatalf("expected active Edit tab for new blank experiment, got %+v", tab)
 	}
-	if tab.FilePath != "肿瘤项目/未命名实验.asterml" {
-		t.Fatalf("expected 肿瘤项目/未命名实验.asterml, got %q", tab.FilePath)
+	if tab.FilePath != "肿瘤项目/未命名实验.md" {
+		t.Fatalf("expected 肿瘤项目/未命名实验.md, got %q", tab.FilePath)
 	}
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(tab.FilePath))); err != nil {
 		t.Fatalf("created file missing on disk: %v", err)
@@ -53,14 +53,14 @@ func TestSprint5ZeroModalNewExperiment(t *testing.T) {
 		t.Fatalf("expected SelectedTreePath=%q, got %q", tab.FilePath, a.shell.SelectedTreePath)
 	}
 
-	// 2. Second call in same folder picks unique name 未命名实验 2.asterml.
+	// 2. Second call in same folder picks unique name 未命名实验 2.md.
 	a.shell.OnVaultCreateFile("肿瘤项目", "")
 	if a.newExpOpen {
 		t.Fatalf("expected zero-modal on second creation")
 	}
 	tab2 := a.shell.ActiveTab()
-	if tab2 == nil || tab2.FilePath != "肿瘤项目/未命名实验 2.asterml" {
-		t.Fatalf("expected unique name 肿瘤项目/未命名实验 2.asterml, got %+v", tab2)
+	if tab2 == nil || tab2.FilePath != "肿瘤项目/未命名实验 2.md" {
+		t.Fatalf("expected unique name 肿瘤项目/未命名实验 2.md, got %+v", tab2)
 	}
 
 	// 3. OnCreate opens blank file directly with no modal.
@@ -69,8 +69,8 @@ func TestSprint5ZeroModalNewExperiment(t *testing.T) {
 		t.Fatalf("expected zero-modal on OnCreate")
 	}
 	tab3 := a.shell.ActiveTab()
-	if tab3 == nil || tab3.FilePath != "未命名实验.asterml" {
-		t.Fatalf("expected root 未命名实验.asterml from OnCreate, got %+v", tab3)
+	if tab3 == nil || tab3.FilePath != "未命名实验.md" {
+		t.Fatalf("expected root 未命名实验.md from OnCreate, got %+v", tab3)
 	}
 
 	// 4. OnCreateForDate pre-fills scheduled_date directly, zero modal.
@@ -450,7 +450,7 @@ func TestSprint5CommandPaletteTemplatesAndCages(t *testing.T) {
 			PaletteCages:       a.shell.PaletteCages,
 			OnOpenVivariumCage: a.shell.OnOpenVivariumCage,
 			PaletteOpen:        true,
-			PaletteMode:        "files",
+			PaletteMode:        "",
 			PaletteQuery:       query,
 		}
 		ttQ := ui.NewTester(func() {
@@ -472,3 +472,113 @@ func TestSprint5CommandPaletteTemplatesAndCages(t *testing.T) {
 		t.Fatalf("expected OnOpenVivariumCage(viv-cage-1), got %q", openedCageID)
 	}
 }
+
+func TestMDDefaultsModernTemplatesAndOrphanTabPruneOnExternalDelete(t *testing.T) {
+	a, root := newSprint5TestApp(t)
+
+	// 1. All 4 built-in seeded templates are pure `.md` using paired `<step>` blocks
+	//    with zero raw `{{title}}`/`{{date}}`/`{{time}}` placeholders and zero legacy `#@` / `kind: step`.
+	added, err := a.seedDefaultTemplatesIntoFolder()
+	if err != nil || added != 4 {
+		t.Fatalf("seedDefaultTemplatesIntoFolder = (%d, %v), want (4, nil)", added, err)
+	}
+	tpls, err := a.vault.ListTemplates()
+	if err != nil || len(tpls) != 4 {
+		t.Fatalf("ListTemplates = (%d, %v), want 4", len(tpls), err)
+	}
+	for _, tpl := range tpls {
+		if !strings.HasSuffix(tpl.RelPath, ".md") {
+			t.Fatalf("expected seeded template %q to use .md extension", tpl.RelPath)
+		}
+		rawBytes, rErr := os.ReadFile(tpl.AbsPath)
+		if rErr != nil {
+			t.Fatal(rErr)
+		}
+		src := string(rawBytes)
+		for _, forbidden := range []string{"{{title}}", "{{date}}", "{{time}}", "kind: step", "#@", "asterml:"} {
+			if strings.Contains(src, forbidden) {
+				t.Fatalf("seeded template %s leaked legacy token %q:\n%s", tpl.RelPath, forbidden, src)
+			}
+		}
+		doc, pErr := asterdoc.Parse(src)
+		if pErr != nil {
+			t.Fatalf("seeded template %s failed Parse: %v", tpl.RelPath, pErr)
+		}
+		tree := asterdoc.ParseStepTree(src, doc)
+		if len(tree.Roots) == 0 {
+			t.Fatalf("seeded template %s expected >=1 paired <step> root", tpl.RelPath)
+		}
+	}
+
+	// 2. Inserting a template into an active `.md` tab updates that `.md` tab directly
+	//    instead of creating a duplicate tab.
+	a.shell.OnVaultCreateFile("水凝胶", "")
+	mdTab := a.shell.ActiveTab()
+	if mdTab == nil || mdTab.FilePath != "水凝胶/未命名实验.md" {
+		t.Fatalf("expected active .md tab 水凝胶/未命名实验.md, got %+v", mdTab)
+	}
+	if err := a.insertTemplateIntoActiveDoc("templates/CCK-8 细胞活力测定.md"); err != nil {
+		t.Fatalf("insertTemplateIntoActiveDoc into .md tab: %v", err)
+	}
+	if got := a.activeDocRelPath(); got != "水凝胶/未命名实验.md" {
+		t.Fatalf("expected template inserted into active .md tab, got active=%q", got)
+	}
+
+	// 3. confirmCreateVaultExperiment interpolates {{title}}/{{date}}/{{time}} on custom templates and outputs `.md`.
+	customTplRel := "templates/自定义占位符模板.md"
+	customTpl := "---\ntitle: {{title}}\nstage: planned\n---\n\n# {{title}}\n\n时间：{{date}} {{time}}\n"
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(customTplRel)), []byte(customTpl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshVaultTreeAndCalendar()
+	a.openNewExperimentDialog("水凝胶", "2026-12-27")
+	a.newExpTitle = "水凝胶流变测试"
+	a.newExpTemplate = customTplRel
+	a.confirmCreateVaultExperiment()
+	createdTab := a.shell.ActiveTab()
+	if createdTab == nil || createdTab.FilePath != "水凝胶/水凝胶流变测试.md" {
+		t.Fatalf("expected created .md tab 水凝胶/水凝胶流变测试.md, got %+v", createdTab)
+	}
+	createdRaw, err := os.ReadFile(a.vault.AbsPath(createdTab.FilePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"{{title}}", "{{date}}", "{{time}}"} {
+		if strings.Contains(string(createdRaw), forbidden) {
+			t.Fatalf("confirmCreateVaultExperiment leaked %q:\n%s", forbidden, string(createdRaw))
+		}
+	}
+	if !strings.Contains(string(createdRaw), "# 水凝胶流变测试") || !strings.Contains(string(createdRaw), "2026-12-27") {
+		t.Fatalf("expected interpolated title & date in created doc:\n%s", string(createdRaw))
+	}
+
+	// 4. External file deletion on disk + syncVaultDiskChangesNow immediately prunes the orphan open tab.
+	a.syncVaultDiskChangesNow() // establish current signature
+	if err := os.Remove(a.vault.AbsPath(createdTab.FilePath)); err != nil {
+		t.Fatalf("external remove: %v", err)
+	}
+	if !a.syncVaultDiskChangesNow() {
+		t.Fatalf("expected syncVaultDiskChangesNow to detect external file deletion")
+	}
+	if a.isFileOpenInAnyPane(createdTab.FilePath) {
+		t.Fatalf("expected orphan tab %q pruned after external deletion", createdTab.FilePath)
+	}
+
+	// 5. Seeded AGENTS.md teaches pure .md + <step> + GFM pipe tables and removes obsolete syntax.
+	guideRaw, err := os.ReadFile(filepath.Join(root, vault.AgentGuideFileName))
+	if err != nil {
+		t.Fatalf("read AGENTS.md: %v", err)
+	}
+	guide := string(guideRaw)
+	for _, want := range []string{".md", "<step", "start_time", "duration", "GFM 管道表"} {
+		if !strings.Contains(guide, want) {
+			t.Errorf("vault AGENTS.md missing %q", want)
+		}
+	}
+	for _, obsolete := range []string{"#@", "##@", "暂不支持 Markdown 管道表"} {
+		if strings.Contains(guide, obsolete) {
+			t.Errorf("vault AGENTS.md still contains obsolete %q", obsolete)
+		}
+	}
+}
+

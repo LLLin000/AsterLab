@@ -262,6 +262,14 @@ func (s *Shell) togglePinnedNote(relPath string) {
 }
 
 func (s *Shell) findTreeLeafNode(relPath string) *vault.TreeNode {
+	node := s.findTreeNode(relPath)
+	if node == nil || node.IsDir {
+		return nil
+	}
+	return node
+}
+
+func (s *Shell) findTreeNode(relPath string) *vault.TreeNode {
 	if s == nil || s.VaultTree == nil {
 		return nil
 	}
@@ -275,7 +283,7 @@ func (s *Shell) findTreeLeafNode(relPath string) *vault.TreeNode {
 			if n == nil || isHiddenTreeNode(n) {
 				continue
 			}
-			if !n.IsDir && strings.Trim(strings.ReplaceAll(strings.TrimSpace(n.RelPath), "\\", "/"), "/") == norm {
+			if strings.Trim(strings.ReplaceAll(strings.TrimSpace(n.RelPath), "\\", "/"), "/") == norm {
 				return n
 			}
 			if n.IsDir {
@@ -504,6 +512,7 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 			if s.OnRefreshVault != nil {
 				s.OnRefreshVault()
 			}
+			s.SyncTabsWithVaultFiles()
 			s.Invalidate()
 		})
 		collapseIcon, collapseLabel := s.collapseAllFolderButtonMeta(true)
@@ -528,7 +537,7 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 		style.Gap(float32(tok.Spacing4)),
 	).Children(func() {
 		tb := components.TextBox(filterSig, components.TextBoxOptions{
-			Placeholder: "筛选文件名 / 拼音 / #标签 / ext:csv",
+			Placeholder: "筛选文件 · 拼音 · ext:csv",
 		})
 		tb.Key("tree-filter-input").Style(style.Grow(1), style.MinWidth(0))
 		if strings.TrimSpace(filterSig.Get()) != "" {
@@ -543,6 +552,22 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 	s.renderFileTreeScrollBody(tok)
 	s.renderVaultSwitcherFooter(tok)
+}
+
+// defaultFolderOpen reports whether a directory should start expanded on first view.
+// Top-level project folders start expanded; assets/ and project data/ subfolders
+// (matching IsDataDir or default "data") start collapsed so multi-project vaults stay scannable.
+func defaultFolderOpen(node *vault.TreeNode) bool {
+	if node == nil {
+		return false
+	}
+	if node.Name == vault.AssetsDirName || node.IsDataDir {
+		return false
+	}
+	if strings.Contains(node.RelPath, "/") && strings.EqualFold(node.Name, vault.DefaultDataDir) {
+		return false
+	}
+	return true
 }
 
 func (s *Shell) collectVaultFolderNodes() []*vault.TreeNode {
@@ -582,7 +607,7 @@ func (s *Shell) anyVaultFolderOpen() bool {
 	for _, n := range nodes {
 		open, seen := s.folderOpen[n.RelPath]
 		if !seen {
-			open = n.Name != vault.AssetsDirName
+			open = defaultFolderOpen(n)
 		}
 		if open {
 			return true
@@ -658,21 +683,30 @@ func (s *Shell) renderPinnedNotesSection(tok theme.Tokens, query string) {
 	}
 	var rows []pinnedRow
 	seen := map[string]bool{}
+	trimmedQuery := strings.TrimSpace(query)
 	for _, rawRel := range s.PinnedNotes {
 		rel := strings.Trim(strings.ReplaceAll(strings.TrimSpace(rawRel), "\\", "/"), "/")
 		if rel == "" || seen[rel] {
 			continue
 		}
-		node := s.findTreeLeafNode(rel)
+		node := s.findTreeNode(rel)
 		if node == nil {
 			continue
 		}
-		if strings.TrimSpace(query) != "" && !MatchesTreeFilter(node, query, s.tagsForRelPath(rel)) {
-			continue
+		if trimmedQuery != "" {
+			if node.IsDir {
+				if !matchesTreeFolderName(node, trimmedQuery) && !s.treeNodeHasFilterMatch(node, trimmedQuery) {
+					continue
+				}
+			} else if !MatchesTreeFilter(node, trimmedQuery, s.tagsForRelPath(rel)) {
+				continue
+			}
 		}
 		seen[rel] = true
 		disp := node.Name
-		if node.Entry != nil && !node.Entry.IsAsset && !node.Entry.IsTemplate {
+		if node.IsDir {
+			disp = treeFolderDisplayName(node)
+		} else if node.Entry != nil && !node.Entry.IsAsset && !node.Entry.IsTemplate {
 			if t := strings.TrimSpace(node.Entry.Title); t != "" {
 				disp = t
 			}
@@ -709,7 +743,7 @@ func (s *Shell) renderPinnedNotesSection(tok theme.Tokens, query string) {
 		})
 		for _, pr := range rows {
 			pr := pr
-			selected := s.SelectedTreePath == pr.rel || (activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == pr.rel)
+			selected := s.SelectedTreePath == pr.rel || (!pr.node.IsDir && activeTab != nil && activeTab.Kind == TabFile && activeTab.FilePath == pr.rel)
 			bg := style.Transparent
 			if selected {
 				bg = tok.SelectedRow
@@ -731,7 +765,18 @@ func (s *Shell) renderPinnedNotesSection(tok theme.Tokens, query string) {
 					if selected {
 						icoCol = tok.Text
 					}
-					ui.Icon(iconForTreeNode(pr.node)).Style(
+					var ico *ui.SVG
+					if pr.node.IsDir {
+						ico = lucide.Folder()
+						if s.isTemplateFolderRel(pr.rel) {
+							ico = lucide.BookOpen()
+						} else if pr.node.IsDataDir {
+							ico = lucide.Database()
+						}
+					} else {
+						ico = iconForTreeNode(pr.node)
+					}
+					ui.Icon(ico).Style(
 						style.Width(float32(tok.IconMd)),
 						style.Height(float32(tok.IconMd)),
 						style.TextColor(icoCol),
@@ -748,14 +793,25 @@ func (s *Shell) renderPinnedNotesSection(tok theme.Tokens, query string) {
 				})
 			})
 			row.OnClick(func() {
-				s.openTreeLeafNode(pr.node, pr.title)
+				if pr.node.IsDir {
+					s.SelectAndExpandFolder(pr.rel)
+				} else {
+					s.openTreeLeafNode(pr.node, pr.title)
+				}
 				s.Invalidate()
 			})
 			kit.ContextMenu(row, tok, func(m *kit.Menu) {
-				m.Item("打开").OnClick(func() {
-					s.openTreeLeafNode(pr.node, pr.title)
-					s.Invalidate()
-				})
+				if pr.node.IsDir {
+					m.Item("展开并定位").OnClick(func() {
+						s.SelectAndExpandFolder(pr.rel)
+						s.Invalidate()
+					})
+				} else {
+					m.Item("打开").OnClick(func() {
+						s.openTreeLeafNode(pr.node, pr.title)
+						s.Invalidate()
+					})
+				}
 				m.Item("取消置顶").OnClick(func() {
 					s.togglePinnedNote(pr.rel)
 					s.Invalidate()
@@ -881,6 +937,7 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 			if s.OnRefreshVault != nil {
 				s.OnRefreshVault()
 			}
+			s.SyncTabsWithVaultFiles()
 			s.Invalidate()
 		})
 		m.Item("在资源管理器中显示").Disabled(s.OnRevealInExplorer == nil).OnClick(func() {
@@ -910,8 +967,8 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	}
 	if node.IsDir {
 		if _, seen := s.folderOpen[node.RelPath]; !seen {
-			// Project folders start expanded; assets/ starts collapsed at bottom.
-			s.folderOpen[node.RelPath] = node.Name != vault.AssetsDirName
+			// Project folders start expanded; assets/ and data/ subfolders start collapsed.
+			s.folderOpen[node.RelPath] = defaultFolderOpen(node)
 		}
 		open := s.folderOpen[node.RelPath]
 		if filterQuery != "" {
@@ -1084,6 +1141,17 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				s.Invalidate()
 			})
 			if node.Name != vault.AssetsDirName {
+				if s.isPinnedNote(node.RelPath) {
+					m.Item("取消置顶").OnClick(func() {
+						s.togglePinnedNote(node.RelPath)
+						s.Invalidate()
+					})
+				} else {
+					m.Item("置顶到顶部").OnClick(func() {
+						s.togglePinnedNote(node.RelPath)
+						s.Invalidate()
+					})
+				}
 				if pinned, ok := s.findHomePin(vault.PinKindFolder, node.RelPath); ok {
 					pinID := pinned.ID
 					m.Item("取消固定主页").OnClick(func() {

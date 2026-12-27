@@ -41,7 +41,6 @@ import (
 )
 
 const releaseBlankTemplateDoc = `---
-asterml: "2.1"
 title: 空白实验
 stage: planned
 ---
@@ -49,8 +48,9 @@ stage: planned
 `
 
 func isBlankTemplateRelPath(rel string) bool {
-	sl := filepath.ToSlash(strings.TrimSpace(rel))
-	return sl == "空白实验.asterml" || strings.HasSuffix(sl, "/空白实验.asterml")
+	sl := strings.ToLower(filepath.ToSlash(strings.TrimSpace(rel)))
+	return sl == "空白实验.md" || strings.HasSuffix(sl, "/空白实验.md") ||
+		sl == "空白实验.asterml" || strings.HasSuffix(sl, "/空白实验.asterml")
 }
 
 func isLegacyBloatedBlankTemplate(src string) bool {
@@ -63,156 +63,117 @@ func isLegacyBloatedBlankTemplate(src string) bool {
 
 func defaultTemplateSeeds() map[string]string {
 	return map[string]string{
-		"空白实验.asterml": releaseBlankTemplateDoc,
+		"空白实验.md": releaseBlankTemplateDoc,
 	}
 }
 
 func classicWetLabTemplateSeeds() map[string]string {
 	return map[string]string{
-		"CCK-8 细胞活力测定.asterml": `---
-asterml: "2.1"
+		"CCK-8 细胞活力测定.md": `---
 title: CCK-8 细胞活力测定
 stage: planned
+tags: [CCK-8, 细胞活力]
 ---
 
-# {{title}}
+# CCK-8 细胞活力测定
 
-创建日期：{{date}} {{time}}
+> [!info] 测定要点
+> 96 孔板外围孔加入无菌 PBS 防止边缘蒸发，每组保留无细胞培养基空白对照用于扣本底。
 
-` + "```asterlab" + `
-kind: step
-id: step-seed
-schema: 1
-title: 01 细胞接种与贴壁
-blocks:
-  - kind: checklist
-    id: chk-seed
-    schema: 1
-    items:
-      - {id: c1, label: 消化计数并按 5×10³ cells/孔接种于 96 孔板（100 µL/孔）}
-      - {id: c2, label: 外围孔加入 100 µL PBS 防止边缘蒸发}
-      - {id: c3, label: 37 °C、5% CO₂ 培养箱过夜贴壁}
-` + "```" + `
+<step day="0" duration="45m" mode="hands_on">
+### 细胞接种与贴壁
 
-` + "```asterlab" + `
-kind: step
-id: step-treat
-schema: 1
-title: 02 加药处理与 CCK-8 显色
-blocks:
-  - kind: checklist
-    id: chk-treat
-    schema: 1
-    items:
-      - {id: t1, label: 按分组梯度配制药物工作液并更换培养基}
-      - {id: t2, label: 每孔加入 10 µL CCK-8 检测试剂，避光孵育 1–2 h}
-      - {id: t3, label: 酶标仪 450 nm 测定吸光度 OD 值并保存原始 CSV}
-` + "```" + `
+- [ ] 消化计数并按 $5 \times 10^3$ cells/孔接种于 96 孔板（100 µL/孔）
+- [ ] 外围孔加入 100 µL 无菌 PBS 防止边缘蒸发
+- [ ] 37 °C、5% CO₂ 培养箱过夜贴壁
+</step>
+
+<step day="1" duration="30m" mode="hands_on">
+### 加药处理与 CCK-8 显色
+
+- [ ] 按分组梯度配制药物工作液并更换培养基
+- [ ] 每孔加入 10 µL CCK-8 检测试剂，37 °C 避光孵育 1–2 h
+- [ ] 酶标仪 450 nm 测定吸光度 OD 值并保存原始 CSV
+</step>
 `,
-		"Western Blot 蛋白免疫印迹.asterml": `---
-asterml: "2.1"
+		"Western Blot 蛋白免疫印迹.md": `---
 title: Western Blot 蛋白免疫印迹
 stage: planned
+tags: [Western Blot, 蛋白免疫印迹]
 ---
 
-# {{title}}
+# Western Blot 蛋白免疫印迹
 
-创建日期：{{date}} {{time}}
+> [!info] 测定要点
+> 裂解全程冰上操作并现配蛋白酶/磷酸酶抑制剂；同一批膜优先完成内参显影核对。
 
-` + "```asterlab" + `
-kind: step
-id: step-wb-prep
-schema: 1
-title: 01 蛋白裂解与定量
-blocks:
-  - kind: checklist
-    id: chk-wb-prep
-    schema: 1
-    items:
-      - {id: w1, label: "预冷 PBS 润洗细胞后加入含蛋白酶/磷酸酶抑制剂的 RIPA 裂解液"}
-      - {id: w2, label: "4 °C 12000 rpm 离心 15 min，取上清 BCA 定量"}
-      - {id: w3, label: "加入 5× Loading Buffer，95 °C 变性 5 min"}
-` + "```" + `
+<step day="0" duration="1h" mode="hands_on">
+### 蛋白裂解与定量
 
-` + "```asterlab" + `
-kind: step
-id: step-wb-run
-schema: 1
-title: 02 电泳、转膜与孵育显影
-blocks:
-  - kind: checklist
-    id: chk-wb-run
-    schema: 1
-    items:
-      - {id: w4, label: 上样 20–30 µg 总蛋白，恒压电泳分离}
-      - {id: w5, label: 冰浴湿法转膜至 PVDF 膜，5% 脱脂奶粉室温封闭 1 h}
-      - {id: w6, label: 一抗 4 °C 过夜孵育，TBST 洗膜 3×10 min}
-      - {id: w7, label: 二抗室温孵育 1 h，洗膜后 ECL 化学发光显影}
-` + "```" + `
+- [ ] 预冷 PBS 润洗细胞后加入含蛋白酶/磷酸酶抑制剂的 RIPA 裂解液
+- [ ] 4 °C 12000 rpm 离心 15 min，取上清 BCA 定量
+- [ ] 加入 5× Loading Buffer，95 °C 变性 5 min
+</step>
+
+<step day="0" duration="3h" mode="hands_on">
+### 电泳、转膜与封闭
+
+- [ ] 上样 20–30 µg 总蛋白，恒压电泳分离
+- [ ] 冰浴湿法转膜至 PVDF 膜，5% 脱脂奶粉室温封闭 1 h
+- [ ] 稀释一抗，4 °C 摇床过夜孵育
+</step>
+
+<step day="1" duration="1h30m" mode="hands_on">
+### 洗膜、二抗孵育与显影
+
+- [ ] TBST 洗膜 3×10 min，室温孵育二抗 1 h
+- [ ] TBST 洗膜 3×10 min 后 ECL 化学发光显影并归档原图
+</step>
 `,
-		"RT-qPCR 相对定量.asterml": `---
-asterml: "2.1"
+		"RT-qPCR 相对定量.md": `---
 title: RT-qPCR 相对定量
 stage: planned
+tags: [RT-qPCR, 基因表达]
 ---
 
-# {{title}}
+# RT-qPCR 相对定量
 
-创建日期：{{date}} {{time}}
+> [!info] 测定要点
+> 全程使用无 RNase 耗材并冰上操作；每个靶基因设置无模板阴性对照（NTC）与至少 3 个复孔。
 
-` + "```asterlab" + `
-kind: step
-id: step-rna
-schema: 1
-title: 01 总 RNA 提取与逆转录
-blocks:
-  - kind: checklist
-    id: chk-rna
-    schema: 1
-    items:
-      - {id: q1, label: 按试剂盒提取总 RNA，测定 A260/A280 与浓度}
-      - {id: q2, label: 统一投入 1 µg 总 RNA 去除基因组 DNA 并完成逆转录}
-` + "```" + `
+<step day="0" duration="1h30m" mode="hands_on">
+### 总 RNA 提取与逆转录
 
-` + "```asterlab" + `
-kind: step
-id: step-qpcr
-schema: 1
-title: 02 qPCR 扩增与 ΔΔCt 分析
-blocks:
-  - kind: checklist
-    id: chk-qpcr
-    schema: 1
-    items:
-      - {id: q3, label: 配制 20 µL 反应体系（每组至少 3 个复孔，含 NTC 阴性对照）}
-      - {id: q4, label: 核对熔解曲线单峰，以 GAPDH/β-actin 为内参计算 2^-ΔΔCt}
-` + "```" + `
+- [ ] 按试剂盒提取总 RNA，测定 A260/A280 与浓度
+- [ ] 统一投入 1 µg 总 RNA 去除基因组 DNA 并完成逆转录
+</step>
+
+<step day="0" duration="2h" mode="hands_on">
+### qPCR 扩增与 ΔΔCt 分析
+
+- [ ] 配制 20 µL 反应体系（每组至少 3 个复孔，含 NTC 阴性对照）
+- [ ] 核对熔解曲线单峰，以 GAPDH/β-actin 为内参计算 $2^{-\Delta\Delta C_t}$
+</step>
 `,
-		"标准细胞换液与传代.asterml": `---
-asterml: "2.1"
+		"标准细胞换液与传代.md": `---
 title: 标准细胞换液与传代
 stage: planned
+tags: [细胞培养, 传代]
 ---
 
-# {{title}}
+# 标准细胞换液与传代
 
-创建日期：{{date}} {{time}}
+> [!info] 操台要点
+> 培养基与 PBS 提前 37 °C 水浴预温，记录传代比例、代次与汇合度。
 
-` + "```asterlab" + `
-kind: step
-id: step-passage
-schema: 1
-title: 01 细胞状态检查与传代
-blocks:
-  - kind: checklist
-    id: chk-passage
-    schema: 1
-    items:
-      - {id: p1, label: "镜检细胞汇合度与形态，确认无污染及支原体异常"}
-      - {id: p2, label: "弃旧培养基，预温 PBS 轻柔润洗 1–2 次"}
-      - {id: p3, label: "加入适量胰酶 37 °C 消化至细胞变圆脱离，完全培养基终止"}
-      - {id: p4, label: "1000 rpm 离心 3–5 min，重悬并按目标比例分瓶标记代次"}
-` + "```" + `
+<step day="0" duration="30m" mode="hands_on">
+### 细胞状态检查与传代
+
+- [ ] 镜检细胞汇合度与形态，确认无污染及支原体异常
+- [ ] 弃旧培养基，预温 PBS 轻柔润洗 1–2 次
+- [ ] 加入适量胰酶 37 °C 消化至细胞变圆脱离，完全培养基终止
+- [ ] 1000 rpm 离心 3–5 min，重悬并按目标比例分瓶标记代次
+</step>
 `,
 	}
 }
@@ -385,7 +346,7 @@ func buildRecentVaultEntries(cur string) (bool, []shell.RecentVaultEntry) {
 				}
 				if subEntries, sErr := os.ReadDir(cand); sErr == nil {
 					for _, se := range subEntries {
-						if !se.IsDir() && strings.HasSuffix(strings.ToLower(se.Name()), ".asterml") {
+						if !se.IsDir() && vault.IsNoteFileName(se.Name()) {
 							addPath(cand)
 							break
 						}
@@ -650,6 +611,12 @@ func (a *app) refreshVaultTreeAndCalendar() {
 	a.shell.TemplateFolder = a.vault.TemplateFolder()
 	a.shell.PinnedNotes = append([]string(nil), a.vault.Config.PinnedNotes...)
 	a.shell.TrashItems = a.vault.ListTrash()
+	if a.shell.PruneMissingFileTabs(func(rel string) bool {
+		_, statErr := os.Stat(a.vault.AbsPath(rel))
+		return statErr == nil
+	}) {
+		a.saveVaultWorkspace()
+	}
 	if a.vaultIndex != nil {
 		_ = a.vaultIndex.RefreshWithEntries(files)
 		a.vaultIndex.WarmSearchIndexAsync()
@@ -2099,7 +2066,7 @@ func (a *app) restoreVaultTrash(trashName string) {
 		return
 	}
 	a.refreshVaultTreeAndCalendar()
-	if strings.HasSuffix(strings.ToLower(restoredRel), ".asterml") {
+	if vault.IsNoteFileName(restoredRel) {
 		a.openVaultFileInActivePane(restoredRel, "")
 	}
 }
@@ -2622,6 +2589,19 @@ func (a *app) applyVaultDiskSignatures(nextVaultSig, nextPantrySig string) bool 
 	if vaultChanged {
 		if a.docStore != nil {
 			for _, rel := range a.docStore.ReloadAllExternalChangedRespectingDirty() {
+				a.resetLiveDraftCachesForFile(rel)
+			}
+			var gone []string
+			for rel, ld := range a.docStore.Docs {
+				if ld != nil && ld.Dirty {
+					continue
+				}
+				if _, statErr := os.Stat(a.vault.AbsPath(rel)); os.IsNotExist(statErr) {
+					gone = append(gone, rel)
+				}
+			}
+			for _, rel := range gone {
+				a.docStore.Evict(rel)
 				a.resetLiveDraftCachesForFile(rel)
 			}
 		}
@@ -3164,10 +3144,10 @@ func (a *app) createBlankExperimentAt(folderRel, dateYMD, startTimeHHMM string) 
 		return ""
 	}
 	baseStem := "未命名实验"
-	cand := filepath.Join(dirAbs, baseStem+".asterml")
+	cand := filepath.Join(dirAbs, baseStem+".md")
 	if _, stErr := os.Stat(cand); stErr == nil {
 		for n := 2; ; n++ {
-			c := filepath.Join(dirAbs, fmt.Sprintf("%s %d.asterml", baseStem, n))
+			c := filepath.Join(dirAbs, fmt.Sprintf("%s %d.md", baseStem, n))
 			if _, sErr := os.Stat(c); os.IsNotExist(sErr) {
 				cand = c
 				break
@@ -3175,10 +3155,10 @@ func (a *app) createBlankExperimentAt(folderRel, dateYMD, startTimeHHMM string) 
 		}
 	}
 	rel := a.vault.RelPath(cand)
-	title := strings.TrimSuffix(filepath.Base(cand), ".asterml")
+	title := strings.TrimSuffix(filepath.Base(cand), ".md")
 	nowRFC := time.Now().Format(time.RFC3339)
-	src := fmt.Sprintf("---\nasterml: %q\nid: %s\ntitle: %s\ncreated_at: %s\nstage: planned\n---\n\n",
-		asterdoc.EnvelopeFormatVersion, vault.NewExperimentDocID(), title, nowRFC)
+	src := fmt.Sprintf("---\nid: %s\ntitle: %s\ncreated_at: %s\nstage: planned\n---\n\n",
+		vault.NewExperimentDocID(), title, nowRFC)
 	if normDate := asterdoc.NormalizeDateYMD(dateYMD); normDate != "" {
 		src = asterdoc.SetFrontmatterMetadata(src, title, normDate, "planned")
 	}
@@ -3235,14 +3215,15 @@ func (a *app) seedDefaultTemplatesIntoFolder() (int, error) {
 	for _, name := range keys {
 		content := seeds[name]
 		fname := vault.SanitizeFileName(name)
-		if !strings.HasSuffix(strings.ToLower(fname), ".asterml") {
-			fname += ".asterml"
+		if !vault.IsNoteFileName(fname) {
+			fname += ".md"
 		}
 		target := filepath.Join(dir, fname)
 		if _, err := os.Stat(target); err == nil {
 			continue
 		}
-		clean, err := asterdoc.ClearExecutionDataForTemplate(content, strings.TrimSuffix(fname, ".asterml"))
+		stem := strings.TrimSuffix(fname, filepath.Ext(fname))
+		clean, err := asterdoc.ClearExecutionDataForTemplate(content, stem)
 		if err != nil {
 			clean = content
 		}
@@ -3284,6 +3265,7 @@ func stripTemplateFrontmatterUnsafeKeys(src string) string {
 			strings.HasPrefix(trim, "plan_snapshot:") ||
 			strings.HasPrefix(trim, "run_id:") ||
 			strings.HasPrefix(trim, "sealed:") ||
+			strings.HasPrefix(trim, "date:") ||
 			strings.HasPrefix(trim, "scheduled_date:") ||
 			strings.HasPrefix(trim, "start_time:")) {
 			continue
@@ -3393,9 +3375,9 @@ func (a *app) insertTemplateIntoActiveDoc(templateRelPath string) error {
 		cleanTpl = stripTemplateFrontmatterUnsafeKeys(inst)
 	}
 
-	// Ensure there is an open .asterml document tab; auto-create a blank one if none is open.
+	// Ensure there is an open note document tab (.md or .asterml); auto-create a blank .md one if none is open.
 	rel := a.activeDocRelPath()
-	if rel == "" || !strings.HasSuffix(strings.ToLower(rel), ".asterml") {
+	if rel == "" || !vault.IsNoteFileName(rel) {
 		folder := ""
 		if a.vault.Config.DefaultProjectDir != "" && a.vault.Config.DefaultProjectDir != "/" {
 			folder = a.vault.Config.DefaultProjectDir

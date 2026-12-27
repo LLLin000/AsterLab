@@ -11,13 +11,15 @@ import (
 	"asterlab-mygo-prototype/internal/theme"
 )
 
-// ContactSheetItem represents one square specimen/photo tile in a museum-style contact-sheet grid.
+// ContactSheetItem represents one specimen/photo/figure tile in a museum-style contact-sheet grid.
 type ContactSheetItem struct {
 	ID           string
 	Title        string
+	Caption      string
 	FormatBadge  string
 	RoleBadge    string
 	CapturedAt   string
+	ContainFit   bool
 	Image        ui.ImageSource
 	HeroMatchKey any
 	RenderThumb  func()
@@ -37,6 +39,8 @@ type ContactSheetBatch struct {
 type ContactSheetOptions struct {
 	Darkroom      bool
 	Columns       int
+	ContainFit    bool
+	ShowCaptions  bool
 	SelectedIDs   map[string]bool
 	SelectionOn   bool
 	ActiveHeroKey any
@@ -47,7 +51,8 @@ type ContactSheetOptions struct {
 
 // ContactSheetGrid renders a Halide / Apple Photos style responsive CSS-grid contact sheet
 // using MyGo's native RepeatAutoFit tracks, liquid-card hover micro-lift, bottom-right
-// translucent DNG/role badges, and optional DarkroomCanvas seamless background.
+// translucent DNG/role badges, optional uncropped ui.Contain scientific figure framing with
+// restrained 1-line captions, and optional DarkroomCanvas seamless background.
 func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts ContactSheetOptions) {
 	if ui.Current() == nil {
 		return
@@ -56,7 +61,9 @@ func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts Contac
 	canvasBg := tok.Canvas
 	primaryFg := tok.Text
 	mutedFg := tok.TextMuted
+	cardBg := tok.Surface
 	tileBg := tok.Elevated
+	borderCol := tok.BorderSubtle
 	dividerCol := tok.HairlineDivider
 	selAccent := tok.Accent
 	selCheckFg := tok.AccentText
@@ -64,13 +71,19 @@ func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts Contac
 		canvasBg = tok.DarkroomCanvas
 		primaryFg = tok.DarkroomText
 		mutedFg = tok.DarkroomMuted
+		cardBg = tok.DarkroomSurface
 		tileBg = tok.DarkroomElevated
+		borderCol = tok.DarkroomBorder
 		dividerCol = tok.DarkroomBorder
 		selAccent = tok.DarkroomText
 		selCheckFg = tok.DarkroomCanvas
 	}
 
-	tileGap := float32(tok.Spacing4) * 0.5
+	subGap := float32(tok.Spacing4) * 0.5
+	tileGap := subGap
+	if opts.ShowCaptions || opts.ContainFit {
+		tileGap = float32(tok.Spacing8)
+	}
 	minCardW := float32(tok.Spacing48)*2 + float32(tok.Spacing24)
 	gridCols := s.RepeatAutoFit(s.Fr(1).Min(minCardW))
 	if opts.Columns > 0 {
@@ -123,7 +136,7 @@ func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts Contac
 			ui.Column().Key("cs-batch-"+batchKey).Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing8))).Children(func() {
 				// Batch timeline header with tnum count + optional right-side action
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(tileGap)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(subGap)).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 							ui.Text(batch.Title).Style(
 								s.FontSize(float32(tok.TextData)),
@@ -199,37 +212,36 @@ func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts Contac
 						if lbl == "" {
 							lbl = itemKey
 						}
+						useContain := opts.ContainFit || item.ContainFit
+						captionText := item.Caption
+						if captionText == "" && opts.ShowCaptions {
+							captionText = item.Title
+						}
+						hasCaption := captionText != ""
 						selected := opts.SelectedIDs != nil && opts.SelectedIDs[item.ID]
 						tile := ui.ButtonBase().Key("cs-tile-" + itemKey).Label(lbl)
 						theme.ApplyLiquidCard(tile, tok)
-						tileAttrs := []s.Attr{
-							s.Width(s.Fill),
-							s.AspectRatio(1),
-							s.Overflow(s.Clip),
-							s.Radius(float32(tok.ControlRadius)),
-							s.Background(tileBg),
-							s.Pressed(s.Opacity(0.86)),
-						}
-						if opts.Darkroom {
-							tileAttrs = append(tileAttrs,
-								s.BorderWidth(0),
-								s.Hover(s.Background(tok.DarkroomElevated), s.Y(-1)),
-							)
-						}
-						tile.Style(tileAttrs...)
-						if item.HeroMatchKey != nil && item.HeroMatchKey != opts.ActiveHeroKey {
-							tile.Style(theme.HeroFlyTransition(item.HeroMatchKey))
-						} else if item.HeroMatchKey == nil {
-							tile.Style(theme.ContactSheetCardTransition())
-						}
-						tile.Children(func() {
+
+						renderThumbContent := func() {
 							if item.RenderThumb != nil {
 								ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 									item.RenderThumb()
 								})
 							} else if item.Image != nil {
 								imgSrc := item.Image
-								ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+								if useContain {
+									ui.Box().Style(
+										s.Width(s.Fill),
+										s.Height(s.Fill),
+										s.Padding(float32(tok.Spacing4)),
+										s.Align(s.Center),
+										s.Justify(s.Center),
+									).Children(func() {
+										ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+									})
+								} else {
+									ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+								}
 							} else {
 								ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 									ui.Icon(lucide.Image()).Style(s.Width(float32(tok.IconMd)), s.Height(float32(tok.IconMd)), s.TextColor(mutedFg))
@@ -286,7 +298,81 @@ func ContactSheetGrid(tok theme.Tokens, batches []ContactSheetBatch, opts Contac
 									})
 								}
 							}
-						})
+						}
+
+						var tileAttrs []s.Attr
+						if hasCaption {
+							tileAttrs = []s.Attr{
+								s.Width(s.Fill),
+								s.Padding(0),
+								s.Overflow(s.Clip),
+								s.Radius(float32(tok.ControlRadius)),
+								s.Background(cardBg),
+								s.BorderWidth(1),
+								s.BorderColor(borderCol),
+								s.Pressed(s.Opacity(0.86)),
+							}
+							if opts.Darkroom {
+								tileAttrs = append(tileAttrs,
+									s.Hover(s.Background(tok.DarkroomElevated), s.Y(-1)),
+								)
+							}
+						} else {
+							tileAttrs = []s.Attr{
+								s.Width(s.Fill),
+								s.AspectRatio(1),
+								s.Overflow(s.Clip),
+								s.Radius(float32(tok.ControlRadius)),
+								s.Background(tileBg),
+								s.Pressed(s.Opacity(0.86)),
+							}
+							if opts.Darkroom {
+								tileAttrs = append(tileAttrs,
+									s.BorderWidth(0),
+									s.Hover(s.Background(tok.DarkroomElevated), s.Y(-1)),
+								)
+							}
+						}
+						tile.Style(tileAttrs...)
+						if item.HeroMatchKey != nil && item.HeroMatchKey != opts.ActiveHeroKey {
+							tile.Style(theme.HeroFlyTransition(item.HeroMatchKey))
+						} else if item.HeroMatchKey == nil {
+							tile.Style(theme.ContactSheetCardTransition())
+						}
+						if hasCaption {
+							thumbAspect := float32(1)
+							if useContain {
+								thumbAspect = 4.0 / 3.0
+							}
+							tile.Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
+									ui.Box().Style(
+										s.Width(s.Fill),
+										s.AspectRatio(thumbAspect),
+										s.Overflow(s.Clip),
+										s.Background(tileBg),
+									).Children(renderThumbContent)
+									ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(borderCol))
+									ui.Row().Style(
+										s.Width(s.Fill),
+										s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+										s.Align(s.Center),
+										s.Background(cardBg),
+									).Children(func() {
+										ui.Text(captionText).Style(
+											s.FontSize(float32(tok.TextMeta)),
+											s.TextColor(primaryFg),
+											s.SingleLine(true),
+											s.Ellipsis("…"),
+											s.Grow(1),
+											s.MinWidth(0),
+										).TooltipTruncated()
+									})
+								})
+							})
+						} else {
+							tile.Children(renderThumbContent)
+						}
 
 						if selected {
 							col := selAccent

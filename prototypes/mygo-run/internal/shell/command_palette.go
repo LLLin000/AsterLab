@@ -3,11 +3,10 @@ package shell
 import (
 	"cmp"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
@@ -19,7 +18,6 @@ import (
 
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
-	"asterlab-mygo-prototype/internal/vault"
 )
 
 type paletteEntryKind uint8
@@ -176,51 +174,61 @@ func (s *Shell) triggerExternalReagentLookup(query string) {
 }
 
 type paletteEntry struct {
-	kind      paletteEntryKind
-	key       string
-	title     string
-	subtitle  string
-	keywords  string
-	shortcut  string
-	icon      *ui.SVG
-	tplPath   string
-	cageID    string
-	pantryID  string
-	lookupQ   string
-	exp       *ExperimentItem
-	runAct    func()
-	lowTitle  string
-	lowSub    string
-	lowKW     string
-	foldTitle string
-	foldSub   string
-	foldKW    string
-	foldMask  uint64
+	kind       paletteEntryKind
+	key        string
+	title      string
+	subtitle   string
+	keywords   string
+	shortcut   string
+	icon       *ui.SVG
+	tplPath    string
+	cageID     string
+	pantryID   string
+	lookupQ    string
+	exp        *ExperimentItem
+	runAct     func()
+	ftTitle    *PreparedFuzzyText
+	ftKW       *PreparedFuzzyText
+	ftKWPinyin *PreparedFuzzyText
+	ftSub      *PreparedFuzzyText
+	pyMask     uint64
 }
 
-func asciiAlnumMask(s string) uint64 {
-	var m uint64
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 'a' && c <= 'z' {
-			m |= 1 << (c - 'a')
-		} else if c >= '0' && c <= '9' {
-			m |= 1 << (26 + (c - '0'))
+func stripNoteExtsForPinyin(s string) string {
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return ""
+	}
+	for i, f := range fields {
+		ext := filepath.Ext(f)
+		if ext != "" && len(ext) <= 8 {
+			stem := strings.TrimSuffix(f, ext)
+			if stem != "" {
+				fields[i] = stem
+			}
 		}
 	}
-	return m
+	return strings.Join(fields, " ")
+}
+
+func preparePaletteEntry(e *paletteEntry) {
+	e.ftTitle = GetPreparedFuzzyText(e.title)
+	e.ftKW = GetPreparedFuzzyText(e.keywords)
+	if e.ftKW.HasCJK {
+		e.ftKWPinyin = GetPreparedFuzzyText(stripNoteExtsForPinyin(e.keywords))
+	} else {
+		e.ftKWPinyin = nil
+	}
+	e.ftSub = GetPreparedFuzzyText(e.subtitle)
+	e.pyMask = e.ftTitle.PinyinMask | e.ftKW.PinyinMask | e.ftSub.PinyinMask
+	if e.ftKWPinyin != nil {
+		e.pyMask |= e.ftKWPinyin.PinyinMask
+	}
 }
 
 func preparePaletteEntries(entries []paletteEntry) {
 	for i := range entries {
-		e := &entries[i]
-		e.lowTitle = strings.ToLower(e.title)
-		e.lowSub = strings.ToLower(e.subtitle)
-		e.lowKW = strings.ToLower(e.keywords)
-		e.foldTitle = vault.FoldSearchText(e.title)
-		e.foldSub = vault.FoldSearchText(e.subtitle)
-		e.foldKW = vault.FoldSearchText(e.keywords)
-		e.foldMask = asciiAlnumMask(e.foldTitle) | asciiAlnumMask(e.foldSub) | asciiAlnumMask(e.foldKW)
+		preparePaletteEntry(&entries[i])
 	}
 }
 
@@ -1525,7 +1533,7 @@ func isSecondaryHostCommand(cmd PaletteCommand) bool {
 func paletteGroupLabel(k paletteEntryKind) string {
 	switch k {
 	case paletteExperiment:
-		return "实验 (.asterml)"
+		return "笔记 / 实验"
 	case paletteTemplate:
 		return "实验模板"
 	case paletteCage:
@@ -1636,335 +1644,101 @@ func (s *Shell) executePaletteEntry(entry paletteEntry, split bool) {
 	s.Invalidate()
 }
 
-type paletteQueryTerm struct {
-	low      string
-	fold     string
-	runes    []rune
-	lowASCII bool
-	foldMask uint64
-}
-
-func isASCIIString(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= utf8.RuneSelf {
-			return false
-		}
-	}
-	return true
-}
-
-func hasASCIISubseq(hay, needle string) bool {
-	nl := len(needle)
-	if nl == 0 {
-		return true
-	}
-	if len(hay) < nl {
-		return false
-	}
-	j := 0
-	nb := needle[0]
-	for i := 0; i < len(hay); i++ {
-		if hay[i] == nb {
-			j++
-			if j == nl {
-				return true
-			}
-			nb = needle[j]
-		}
-	}
-	return false
-}
-
-func hasRuneSubseq(hay, needle []rune) bool {
-	nl := len(needle)
-	if nl == 0 {
-		return true
-	}
-	j := 0
-	nr := needle[0]
-	for _, r := range hay {
-		if r == nr {
-			j++
-			if j == nl {
-				return true
-			}
-			nr = needle[j]
-		}
-	}
-	return false
-}
+type paletteQueryTerm = SearchTerm
 
 func buildPaletteQueryTerms(rawQ string) []paletteQueryTerm {
-	if rawQ == "" {
-		return nil
-	}
-	fields := strings.Fields(rawQ)
-	terms := make([]paletteQueryTerm, len(fields))
-	for i, f := range fields {
-		low := strings.ToLower(f)
-		fold := vault.FoldSearchText(low)
-		terms[i] = paletteQueryTerm{
-			low:      low,
-			fold:     fold,
-			runes:    []rune(f),
-			lowASCII: isASCIIString(low),
-			foldMask: asciiAlnumMask(fold),
-		}
-	}
-	return terms
+	return ParseSearchQuery(rawQ).Terms
 }
 
-func paletteFieldMayFuzzyMatch(raw, low, fold string, t paletteQueryTerm) bool {
-	if raw == "" {
-		return false
+func paletteEntryExt(e *paletteEntry) string {
+	if e == nil {
+		return ""
 	}
-	if t.lowASCII {
-		if hasASCIISubseq(low, t.low) {
-			return true
+	if e.exp != nil && strings.TrimSpace(e.exp.FilePath) != "" {
+		return strings.ToLower(strings.TrimPrefix(filepath.Ext(e.exp.FilePath), "."))
+	}
+	if strings.TrimSpace(e.tplPath) != "" {
+		return strings.ToLower(strings.TrimPrefix(filepath.Ext(e.tplPath), "."))
+	}
+	return ""
+}
+
+func paletteMatchTermOnEntry(e *paletteEntry, t paletteQueryTerm) (int, int, bool) {
+	if t.Kind == SearchTermExt {
+		if paletteEntryExt(e) == t.Value {
+			return FuzzyTierExact, 0, true
 		}
-		if t.fold != "" && fold != "" && isASCIIString(t.fold) && hasASCIISubseq(fold, t.fold) {
-			return true
+		return 0, 0, false
+	}
+	// Single-cycle Bloom bitmask reject across title + keywords + subtitle (literal + pinyin).
+	if t.Mask != 0 && (e.pyMask&t.Mask) != t.Mask {
+		return 0, 0, false
+	}
+
+	best := -1 << 30
+	bestPos := 0
+	matched := false
+
+	if sc, pos, ok := fuzzyMatchSingleTerm(e.ftTitle, t); ok {
+		sc += 3000
+		if !matched || sc > best {
+			best, bestPos, matched = sc, pos, true
 		}
-		return false
 	}
-	if hasRuneSubseq([]rune(low), []rune(t.low)) {
-		return true
+	if e.ftKWPinyin != nil {
+		if sc, ok := matchLiteralOnlyTerm(e.ftKW, t); ok {
+			sc += 1200
+			if !matched || sc > best {
+				best, matched = sc, true
+			}
+		}
+		if sc, ok := FuzzyMatchTermPrepared(e.ftKWPinyin, t); ok {
+			sc += 1200
+			if !matched || sc > best {
+				best, matched = sc, true
+			}
+		}
+	} else if sc, ok := FuzzyMatchTermPrepared(e.ftKW, t); ok {
+		sc += 1200
+		if !matched || sc > best {
+			best, matched = sc, true
+		}
 	}
-	if t.fold != "" && fold != "" && hasRuneSubseq([]rune(fold), []rune(t.fold)) {
-		return true
+	if sc, ok := FuzzyMatchTermPrepared(e.ftSub, t); ok {
+		if !matched || sc > best {
+			best, matched = sc, true
+		}
 	}
-	return false
+	return best, bestPos, matched
 }
 
 func paletteScoreEntry(e *paletteEntry, terms []paletteQueryTerm) (int, bool) {
 	if len(terms) == 0 {
 		return 0, true
 	}
+	if e.ftTitle == nil {
+		preparePaletteEntry(e)
+	}
 	total := 0
+	prevPos := -1
 	for _, t := range terms {
-		// Single-cycle Bloom bitmask reject: if any ASCII letter/digit in the folded query
-		// is completely absent from title+subtitle+keywords, skip all string/fuzzy scans.
-		if t.foldMask != 0 && (e.foldMask&t.foldMask) != t.foldMask {
-			return 0, false
-		}
-		best := -1 << 30
-		matched := false
-
-		// Fast path: pre-computed lowercase & separator/scientific-folded exact/prefix/substring.
-		if t.low != "" {
-			if e.lowTitle == t.low {
-				best = 4500
-				matched = true
-			} else if strings.HasPrefix(e.lowTitle, t.low) {
-				best = 3200
-				matched = true
-			} else if idx := strings.Index(e.lowTitle, t.low); idx >= 0 {
-				if idx > 300 {
-					idx = 300
-				}
-				sc := 2200 - idx
-				if sc > best {
-					best = sc
-				}
-				matched = true
-			}
-		}
-		if t.fold != "" && e.foldTitle != "" {
-			var sc int
-			fMatched := false
-			if e.foldTitle == t.fold {
-				sc = 4200
-				fMatched = true
-			} else if strings.HasPrefix(e.foldTitle, t.fold) {
-				sc = 3000
-				fMatched = true
-			} else if idx := strings.Index(e.foldTitle, t.fold); idx >= 0 {
-				if idx > 300 {
-					idx = 300
-				}
-				sc = 2100 - idx
-				fMatched = true
-			}
-			if fMatched {
-				if !matched || sc > best {
-					best = sc
-				}
-				matched = true
-			}
-		}
-
-		// Keywords (catalog no, lot no, filename, folder, location) rank above subtitle.
-		if e.lowKW != "" {
-			if t.low != "" {
-				if idx := strings.Index(e.lowKW, t.low); idx >= 0 {
-					if idx > 200 {
-						idx = 200
-					}
-					sc := 950 - idx
-					if !matched || sc > best {
-						best = sc
-					}
-					matched = true
-				}
-			}
-			if t.fold != "" && e.foldKW != "" {
-				if idx := strings.Index(e.foldKW, t.fold); idx >= 0 {
-					if idx > 200 {
-						idx = 200
-					}
-					sc := 900 - idx
-					if !matched || sc > best {
-						best = sc
-					}
-					matched = true
-				}
-			}
-		}
-
-		// Subtitle (date, stage, summary, status, lot/catalog display).
-		if e.lowSub != "" {
-			if t.low != "" {
-				if idx := strings.Index(e.lowSub, t.low); idx >= 0 {
-					if idx > 200 {
-						idx = 200
-					}
-					sc := 650 - idx
-					if !matched || sc > best {
-						best = sc
-					}
-					matched = true
-				}
-			}
-			if t.fold != "" && e.foldSub != "" {
-				if idx := strings.Index(e.foldSub, t.fold); idx >= 0 {
-					if idx > 200 {
-						idx = 200
-					}
-					sc := 600 - idx
-					if !matched || sc > best {
-						best = sc
-					}
-					matched = true
-				}
-			}
-		}
-
-		// Fallback to rune-level fuzzy scoring ONLY after fast subsequence pre-filter passes.
-		if !matched {
-			var a, b, c int
-			var okA, okB, okC bool
-			if paletteFieldMayFuzzyMatch(e.title, e.lowTitle, e.foldTitle, t) {
-				a, okA = paletteFuzzyScore(e.title, t.runes)
-			}
-			if paletteFieldMayFuzzyMatch(e.subtitle, e.lowSub, e.foldSub, t) {
-				b, okB = paletteFuzzyScore(e.subtitle, t.runes)
-			}
-			if paletteFieldMayFuzzyMatch(e.keywords, e.lowKW, e.foldKW, t) {
-				c, okC = paletteFuzzyScore(e.keywords, t.runes)
-			}
-			if !okA && !okB && !okC {
+		sc, pos, ok := paletteMatchTermOnEntry(e, t)
+		if t.Negated {
+			if ok {
 				return 0, false
 			}
-			if okA {
-				a += 500
-				if a > best {
-					best = a
-				}
-			}
-			if okB && b > best {
-				best = b
-			}
-			if okC && c > best {
-				best = c
-			}
-		}
-		total += best
-	}
-	return total, true
-}
-
-func paletteFuzzyScore(text string, query []rune) (int, bool) {
-	if len(query) == 0 {
-		return 0, true
-	}
-	best, found := 0, false
-	var prev rune
-	pos := 0
-	for _, r := range text {
-		if paletteFoldEqual(r, query[0]) && paletteWordStart(prev, r, pos) {
-			if score, ok := paletteFuzzyFrom(text, query, pos); ok && (!found || score > best) {
-				best, found = score, true
-			}
-		}
-		prev, pos = r, pos+1
-	}
-	if found {
-		return best, true
-	}
-	return paletteFuzzyFrom(text, query, 0)
-}
-
-func paletteWordStart(prev, r rune, pos int) bool {
-	return pos == 0 || (!unicode.IsLetter(prev) && !unicode.IsDigit(prev)) || (unicode.IsLower(prev) && unicode.IsUpper(r))
-}
-
-func paletteFuzzyFrom(text string, query []rune, start int) (int, bool) {
-	n := utf8.RuneCountInString(text)
-	score, at, last, first := -n/4, 0, -2, -1
-	var prev rune
-	pos := 0
-	for _, r := range text {
-		if pos < start {
-			prev, pos = r, pos+1
 			continue
 		}
-		if paletteFoldEqual(r, query[at]) {
-			if first < 0 {
-				first = pos
-			}
-			score += 10 - pos
-			if paletteWordStart(prev, r, pos) {
-				score += 24
-			}
-			if pos == last+1 {
-				score += 14
-			}
-			last = pos
-			at++
-			if at == len(query) {
-				if first == 0 && last == len(query)-1 {
-					score += 2000
-					if n == len(query) {
-						score += 2000
-					}
-				}
-				return score, true
-			}
+		if !ok {
+			return 0, false
 		}
-		prev, pos = r, pos+1
-	}
-	return 0, false
-}
-
-func paletteFoldEqual(a, b rune) bool {
-	if a == b {
-		return true
-	}
-	if a < utf8.RuneSelf && b < utf8.RuneSelf {
-		if a >= 'A' && a <= 'Z' {
-			a += 'a' - 'A'
+		total += sc
+		if prevPos >= 0 && pos >= prevPos {
+			total += 100
 		}
-		if b >= 'A' && b <= 'Z' {
-			b += 'a' - 'A'
-		}
-		return a == b
+		prevPos = pos
 	}
-	for r := unicode.SimpleFold(a); r != a; r = unicode.SimpleFold(r) {
-		if r == b {
-			return true
-		}
-	}
-	return false
+	return total, true
 }
 
 type scoredPaletteEntry struct {

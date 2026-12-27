@@ -223,7 +223,7 @@ func TestObsidianVaultPantryAnd27InchVisualAudit(t *testing.T) {
 	sh.SetRightDrawer(false, 0)
 
 	// Verify the release blank template renders cleanly as a frameless whitepaper live-markdown canvas.
-	sh.OpenFileInPane(sh.ActivePaneID, "templates/空白实验.asterml", "空白实验", shell.ModeEdit, true)
+	sh.OpenFileInPane(sh.ActivePaneID, "templates/空白实验.md", "空白实验", shell.ModeEdit, true)
 	renderVisualPNGSteps(t, outDir, "desktop_27inch_blank_light.png", 2560, 1440, false, func() {
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {

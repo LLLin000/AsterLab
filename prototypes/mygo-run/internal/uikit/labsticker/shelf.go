@@ -60,13 +60,13 @@ type ShelfRenderOptions struct {
 	OnAddBoxInTier func(ShelfTier)
 }
 
-// SlotWidthDIP returns the natural horizontal footprint of a shelf slot so small tubes
-// cluster comfortably instead of stretching awkwardly across wide monitors.
+// SlotWidthDIP returns the natural horizontal footprint of a shelf slot so bottles and tubes
+// have comfortable label breathing room without stretching awkwardly across ultra-wide monitors.
 func SlotWidthDIP(item ShelfItem, metrics StickerMetrics) float32 {
 	if item.IsBox || item.Vessel == VesselPCRStrip || item.Vessel == VesselErlenmeyer250 || metrics.WidthDIP > 88 {
-		return 156
+		return 184
 	}
-	return 142
+	return 172
 }
 
 // RenderSticker renders a single white-bordered vessel sticker at its natural aspect.
@@ -115,8 +115,9 @@ func itemHeightDIP(item ShelfItem) float32 {
 	return h
 }
 
-// RenderShelfGrid arranges storage zones ergonomically: adjacent compact zones (<= 3 items)
-// pair into balanced side-by-side cabinet bays, while fuller zones span the cabinet width.
+// RenderShelfGrid arranges storage zones ergonomically: adjacent compact zones (<= 2 items)
+// pair into balanced side-by-side cabinet bays, while fuller zones span the cabinet width so
+// reagent labels stay readable without premature truncation.
 func RenderShelfGrid(tiers []ShelfTier, opts ShelfRenderOptions) {
 	c := ui.Current()
 	t := ui.Untrack(c.Theme)
@@ -124,7 +125,7 @@ func RenderShelfGrid(tiers []ShelfTier, opts ShelfRenderOptions) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(4))).Children(func() {
 		for i := 0; i < len(tiers); {
 			cur := tiers[i]
-			canPair := len(cur.Items) <= 3 && i+1 < len(tiers) && len(tiers[i+1].Items) <= 3
+			canPair := len(cur.Items) <= 2 && i+1 < len(tiers) && len(tiers[i+1].Items) <= 2
 			if canPair {
 				next := tiers[i+1]
 				// TODO(mygo 1.0): .Gap(t.Space(4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -169,9 +170,12 @@ func RenderShelfTierWithOptions(tier ShelfTier, opts ShelfRenderOptions) {
 	plankEdge := tok.BorderStrong.Mix(tok.TextMuted, 0.30)
 	railBg := tok.Elevated.Mix(tok.Canvas, 0.55)
 
-	maxPerShelf := 6
+	maxPerShelf := 5
+	minSlotW := float32(136)
+	maxSlotW := float32(248)
 	if opts.CompactCubby {
-		maxPerShelf = 3
+		maxPerShelf = 2
+		minSlotW = 148
 	}
 
 	// TODO(mygo 1.0): .Padding(t.Space(3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -260,12 +264,14 @@ func RenderShelfTierWithOptions(tier ShelfTier, opts ShelfRenderOptions) {
 					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					for _, s := range slots {
 						s := s
-						// TODO(mygo 1.0): .Width(s.slotW) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Padding(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// Balanced responsive flex footprint shared 1:1 with the label card below so
+						// bottles and labels stay pixel-aligned while using available wide-screen space.
 						slotBtn := ui.ButtonBase().Key("shelf-item-"+s.item.ID).Label(s.item.Name).
 							Style(
-								style.Width(s.slotW),
+								style.Grow(1),
+								style.Basis(s.slotW),
+								style.MinWidth(minSlotW),
+								style.MaxWidth(maxSlotW),
 								style.Justify(style.End),
 								style.Padding(t.Space(1), t.Space(0), t.Space(0), t.Space(0)),
 								style.Radius(float32(tok.ControlRadius)),
@@ -350,16 +356,13 @@ func RenderShelfTierWithOptions(tier ShelfTier, opts ShelfRenderOptions) {
 							lblPrefix = "打开盒子 "
 							lblSuffix = ""
 						}
-						// TODO(mygo 1.0): .Width(s.slotW) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Padding(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Radius(float32(tok.ControlRadius)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(tagBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Border(tagBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Shadow(tok.Text.Alpha(0.05)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						card := ui.ButtonBase().Key("shelf-lbl-"+s.item.ID).Label(lblPrefix+s.item.Name+lblSuffix).
 							Style(
-								style.Width(s.slotW),
-								style.Padding(t.Space(1), t.Space(1)),
+								style.Grow(1),
+								style.Basis(s.slotW),
+								style.MinWidth(minSlotW),
+								style.MaxWidth(maxSlotW),
+								style.Padding(t.Space(1), t.Space(2)),
 								style.Radius(float32(tok.ControlRadius)),
 								style.Background(tagBg),
 								style.BorderWidth(1),
@@ -373,31 +376,37 @@ func RenderShelfTierWithOptions(tier ShelfTier, opts ShelfRenderOptions) {
 								}
 							})
 						card.Children(func() {
-							// TODO(mygo 1.0): .Gap(t.Space(0)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(0))).Children(func() {
-								// TODO(mygo 1.0): .FontSize(float32(tok.TextMeta)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								// TODO(mygo 1.0): .TextColor(tok.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Text(s.item.Name).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+							ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space(0))).Children(func() {
+								ui.Text(s.item.Name).Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.FontWeight(style.Bold),
+									style.TextColor(tok.Text),
+									style.SingleLine(true),
+									style.Ellipsis("…"),
+									style.MinWidth(0),
+									style.MaxWidth(style.Fill),
+								).TooltipTruncated()
 								meta := strings.TrimSpace(s.item.MetaLine)
 								if meta == "" {
 									meta = spec.VolumeLabel
 								}
-								// TODO(mygo 1.0): .Gap(t.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Justify(style.Center), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
 									if s.item.IsBox {
-										// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Icon(lucide.Grid3x3()).Style(style.Width(t.Space(3)), style.Height(t.Space(3)), style.TextColor(tok.Accent))
+										ui.Icon(lucide.Grid3x3()).Style(style.Width(t.Space(3)), style.Height(t.Space(3)), style.TextColor(tok.Accent), style.NoShrink(true))
 									}
-									// TODO(mygo 1.0): .FontSize(t.Rem(.82)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									// TODO(mygo 1.0): .TextColor(metaColor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Text(meta).Style(style.FontSize(t.Rem(.82)), style.FontFeatures("tnum"), style.TextColor(metaColor), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+									ui.Text(meta).Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.FontFeatures("tnum"),
+										style.TextColor(metaColor),
+										style.SingleLine(true),
+										style.Ellipsis("…"),
+										style.MinWidth(0),
+									).TooltipTruncated()
 									if s.item.HasManual {
-										// TODO(mygo 1.0): .TextColor(tok.Accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Icon(lucide.FileText()).Style(style.Width(t.Space(3)), style.Height(t.Space(3)), style.TextColor(tok.Accent))
+										ui.Icon(lucide.FileText()).Style(style.Width(t.Space(3)), style.Height(t.Space(3)), style.TextColor(tok.Accent), style.NoShrink(true))
 									}
 									if s.item.HasURL {
-										// TODO(mygo 1.0): .TextColor(tok.TextMuted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-										ui.Icon(lucide.Link()).Style(style.Width(t.Space(3)), style.Height(t.Space(3)), style.TextColor(tok.TextMuted))
+										ui.Icon(lucide.Link()).Style(style.Width(t.Space(3)), style.Height(t.Space(3)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 									}
 								})
 							})

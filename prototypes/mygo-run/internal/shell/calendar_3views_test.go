@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LLLin000/AsterUI/geo"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/theme"
@@ -81,7 +82,7 @@ func TestCalendar3Views_ModeSwitchMonthWeekDayAndSpans(t *testing.T) {
 	if s.CalendarMode != 2 {
 		t.Fatalf("expected Day View active (mode=2), got %d", s.CalendarMode)
 	}
-	if !tt.HasText("2026 年 7 月 20 日 · 星期一") {
+	if !tt.HasText("2026 年 7 月 20 日 · 周一") {
 		t.Fatalf("expected readable Chinese Day View date heading, texts=%v", tt.Texts())
 	}
 	if !tt.HasText("接种建模") {
@@ -96,7 +97,7 @@ func TestCalendar3Views_ModeSwitchMonthWeekDayAndSpans(t *testing.T) {
 	if s.CalendarCursor != "2026-07-21" || s.SelectedDate != "2026-07-21" {
 		t.Fatalf("expected +1d to 2026-07-21, got cursor=%q sel=%q", s.CalendarCursor, s.SelectedDate)
 	}
-	if !tt.HasText("2026 年 7 月 21 日 · 星期二") || !tt.HasText("当日暂无已排期实验") {
+	if !tt.HasText("2026 年 7 月 21 日 · 周二") || !tt.HasText("当日暂无已排期实验") {
 		t.Fatalf("expected empty Day View on 2026-07-21, texts=%v", tt.Texts())
 	}
 
@@ -777,5 +778,447 @@ func TestCalendar3Views_DayViewMultiFrameResizeAndMoveDrag(t *testing.T) {
 		t.Fatalf("expected multi-frame move at=10:00, got calls=%+v step=%+v", atCalls, s.Experiments[0].DaySteps[0])
 	}
 }
+
+func saveTestShotIfEnv(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	dir := os.Getenv("ASTERLAB_BUGFIX_SHOT_DIR")
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, tt.Image()); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBug4_HomeHonestUntimedLabelCompletionRingAndOverdueWindow(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now0921 := time.Date(2026, 12, 27, 9, 21, 0, 0, loc)
+	now1000 := time.Date(2026, 12, 27, 10, 0, 0, 0, loc)
+	now1001 := time.Date(2026, 12, 27, 10, 1, 0, 0, loc)
+	now1800 := time.Date(2026, 12, 27, 18, 0, 0, 0, loc)
+
+	// Mirrors Shen Yan's sy_16 scenario:
+	// 1) 04 BMDM: dated today (2026-12-27), NO start_time (StartTimeSet=false), 2/2 checked items,
+	//    and VaultIndex populated PlannedAt=09:00 anchor with TimeConstraint="unscheduled".
+	// 2) 01 ExoGel: dated today (2026-12-27), timed 09:00-10:00 (DurationMin=60), active at 09:21,
+	//    pre-flagged by VaultIndex in OverdueIncomplete because PlannedAt(09:00) < now(09:21).
+	bmdmEntry := vault.AgendaEntry{
+		RelPath:        "proj/04_bmdm.md",
+		DocTitle:       "04 BMDM 巨噬细胞极化",
+		DocDate:        "2026-12-27",
+		Stage:          "planned",
+		StepID:         "s-bmdm",
+		StepTitle:      "加药诱导极化",
+		TimeConstraint: "unscheduled",
+		Status:         "pending",
+		PlannedAt:      time.Date(2026, 12, 27, 9, 0, 0, 0, loc), // date anchor from schedule.go
+		ChecksDone:     2,
+		ChecksTotal:    2,
+		ResumeStepID:   "s-bmdm",
+	}
+	bmdmUnfinished := bmdmEntry
+	bmdmUnfinished.ChecksDone = 0
+
+	exogelEntry := vault.AgendaEntry{
+		RelPath:        "proj/01_exogel.md",
+		DocTitle:       "01 ExoGel 水凝胶涂布",
+		DocDate:        "2026-12-27",
+		Stage:          string(StageInProgress),
+		StepID:         "s-coat",
+		StepTitle:      "紫外交联成胶",
+		TimeConstraint: "fixed",
+		Status:         "in_progress",
+		PlannedAt:      time.Date(2026, 12, 27, 9, 0, 0, 0, loc),
+		ChecksDone:     0,
+		ChecksTotal:    3,
+		ResumeStepID:   "s-coat",
+	}
+
+	yesterdayEntry := vault.AgendaEntry{
+		RelPath:      "proj/00_prev.md",
+		DocTitle:     "昨日未完实验",
+		DocDate:      "2026-12-26",
+		Stage:        string(StageInProgress),
+		StepID:       "s-prev",
+		StepTitle:    "样品固定",
+		Status:       "pending",
+		PlannedAt:    time.Date(2026, 12, 26, 15, 0, 0, 0, loc),
+		ChecksDone:   0,
+		ChecksTotal:  2,
+		ResumeStepID: "s-prev",
+	}
+
+	exps := []ExperimentItem{
+		{
+			ID:           "proj/04_bmdm.md",
+			FilePath:     "proj/04_bmdm.md",
+			Title:        "04 BMDM 巨噬细胞极化",
+			Date:         "2026-12-27",
+			StartTimeSet: false,
+			StartHour:    0,
+			Stage:        StageReady,
+			DaySteps: []CalendarDayStep{
+				{StepID: "s-bmdm", Title: "加药诱导极化", DateYMD: "2026-12-27", AtHHMM: "", StartMin: -1, HasDuration: false},
+			},
+		},
+		{
+			ID:           "proj/01_exogel.md",
+			FilePath:     "proj/01_exogel.md",
+			Title:        "01 ExoGel 水凝胶涂布",
+			Date:         "2026-12-27",
+			StartTimeSet: true,
+			StartHour:    9.0,
+			DurationMin:  60,
+			Stage:        StageInProgress,
+			DaySteps: []CalendarDayStep{
+				{StepID: "s-coat", Title: "紫外交联成胶", DateYMD: "2026-12-27", AtHHMM: "09:00", StartMin: 9 * 60, HasDuration: true, DurationMin: 60, ActionKind: "hands_on"},
+			},
+		},
+	}
+
+	// (a) Untimed experiment NEVER fabricates 09:00
+	tmBmdm := homeAgendaEntryTiming(bmdmEntry, exps, loc)
+	if tmBmdm.IsTimed {
+		t.Fatalf("untimed 04 BMDM must NOT report IsTimed=true (fabricated 09:00): %+v", tmBmdm)
+	}
+	if !tmBmdm.IsCompleted {
+		t.Fatalf("2/2 checked 04 BMDM must report IsCompleted=true: %+v", tmBmdm)
+	}
+
+	// (b) Completed 2/2 step renders geo.StatusDone (filled checkmark ring), NEVER hollow StatusPlanned
+	glyph, prog := resolveHomeEntryGlyphState("today", bmdmEntry, geo.StatusActive, exps, now0921)
+	if glyph != geo.StatusDone || prog != 1.0 {
+		t.Fatalf("expected 2/2 step glyph=StatusDone progress=1.0, got glyph=%v prog=%v", glyph, prog)
+	}
+
+	// (c) Overdue semantics:
+	// - 09:00-10:00 at 09:21 -> NOT overdue (in progress!)
+	if isHomeAgendaEntryOverdue(exogelEntry, exps, now0921) {
+		t.Fatalf("09:00-10:00 step at 09:21 MUST NOT be overdue")
+	}
+	if !isHomeAgendaEntryInProgressNow(exogelEntry, exps, now0921) {
+		t.Fatalf("09:00-10:00 step at 09:21 MUST be detected as in-progress")
+	}
+	// - 09:00-10:00 at exact 10:00 -> NOT overdue (strictly after endAt)
+	if isHomeAgendaEntryOverdue(exogelEntry, exps, now1000) {
+		t.Fatalf("09:00-10:00 step at exact 10:00 MUST NOT be overdue")
+	}
+	// - 09:00-10:00 at 10:01 -> OVERDUE
+	if !isHomeAgendaEntryOverdue(exogelEntry, exps, now1001) {
+		t.Fatalf("09:00-10:00 step at 10:01 MUST be overdue")
+	}
+	// - Untimed item on today -> NEVER overdue today even at 18:00
+	if isHomeAgendaEntryOverdue(bmdmUnfinished, exps, now1800) {
+		t.Fatalf("untimed item on today MUST NEVER be overdue today")
+	}
+	// - Yesterday's unfinished item -> OVERDUE
+	if !isHomeAgendaEntryOverdue(yesterdayEntry, exps, now0921) {
+		t.Fatalf("yesterday unfinished item MUST be overdue")
+	}
+
+	// Full Shell + HomeAgendaForDate + headless UI render at 09:21
+	s := &Shell{
+		TodayDate:   "2026-12-27",
+		HomeDate:    "2026-12-27",
+		CurrentHour: 9.35, // 09:21
+		Experiments: exps,
+		HomeAgendaForDate: func(targetDate, now time.Time) vault.DayAgendaProjection {
+			return vault.DayAgendaProjection{
+				TargetDate:        targetDate.Format("2006-01-02"),
+				DateActions:       []vault.AgendaEntry{bmdmEntry, exogelEntry},
+				OverdueIncomplete: []vault.AgendaEntry{exogelEntry}, // simulates VaultIndex pre-filter
+			}
+		},
+	}
+	ag0921 := s.resolveHomeAgenda(now0921, now0921)
+	if len(ag0921.OverdueIncomplete) != 0 {
+		t.Fatalf("expected 0 overdue at 09:21 while 09:00-10:00 is active, got %+v", ag0921.OverdueIncomplete)
+	}
+	cand0921 := selectHomeResumeCandidateAt(ag0921, ag0921, s.Experiments, now0921)
+	if cand0921 == nil || cand0921.IsOverdue || cand0921.Badge != "进行中" || cand0921.RelPath != "proj/01_exogel.md" {
+		t.Fatalf("expected active 进行中 spotlight for 01 ExoGel at 09:21, got %+v", cand0921)
+	}
+
+	tt := render(s.RenderSplitView, 1280, 860)
+	tt.Frame()
+	tt.Frame()
+	saveTestShotIfEnv(t, tt, "bug4_home_0921.png")
+
+	if tt.HasText("需要处理") || tt.HasText("已逾期") {
+		t.Fatalf("active 09:00-10:00 step at 09:21 must NOT render red 需要处理/已逾期 on Home: texts=%v", tt.Texts())
+	}
+	if !tt.HasText("进行中") || !tt.HasText("待定时") || !tt.HasText("2/2") {
+		t.Fatalf("expected Home to show 进行中, 待定时, and 2/2: texts=%v", tt.Texts())
+	}
+	if _, okDone := tt.Find("Done"); !okDone {
+		t.Fatalf("expected completed 2/2 step to render filled Done glyph on Home")
+	}
+	if _, okPlanned := tt.Find("Planned"); okPlanned {
+		t.Fatalf("completed 2/2 step must NOT render hollow Planned circle on Home")
+	}
+
+	// Verify 10:01 switches 01 ExoGel into overdue cleanly
+	ag1001 := s.resolveHomeAgenda(now1001, now1001)
+	if len(ag1001.OverdueIncomplete) != 1 || ag1001.OverdueIncomplete[0].RelPath != "proj/01_exogel.md" {
+		t.Fatalf("expected 01 ExoGel overdue at 10:01 after 10:00 end, got %+v", ag1001.OverdueIncomplete)
+	}
+}
+
+func TestBug8_CalendarPendingCountDropsImmediatelyAfterUntimedDrag(t *testing.T) {
+	var setRel, setDate, setHHMM string
+	var setCalls int
+
+	s := &Shell{
+		TodayDate:      "2026-12-27",
+		SelectedDate:   "2026-12-27",
+		CalendarCursor: "2026-12-27",
+		CalendarMode:   1, // Week View
+		VaultFiles: []vault.FileEntry{
+			{RelPath: "proj/01_exogel.md", Name: "01_exogel", Title: "01 ExoGel 水凝胶", Date: "2026-12-27", Status: "in_progress"},
+			{RelPath: "proj/04_bmdm.md", Name: "04_bmdm", Title: "04 BMDM 极化", Date: "2026-12-27", Status: "planned"},
+			{RelPath: "notes/05_lit.md", Name: "05_lit", Title: "05 文献笔记", Date: "", Status: ""},
+		},
+		Experiments: []ExperimentItem{
+			{
+				ID:           "proj/01_exogel.md",
+				FilePath:     "proj/01_exogel.md",
+				Title:        "01 ExoGel 水凝胶",
+				Date:         "2026-12-27",
+				StartTimeSet: true,
+				StartHour:    9.0,
+				DurationMin:  60,
+				Stage:        StageInProgress,
+				DaySteps: []CalendarDayStep{
+					{StepID: "e1", Title: "涂布成胶", DateYMD: "2026-12-27", AtHHMM: "09:00", StartMin: 9 * 60, HasDuration: true, DurationMin: 60, ActionKind: "hands_on"},
+				},
+			},
+			{
+				ID:           "proj/04_bmdm.md",
+				FilePath:     "proj/04_bmdm.md",
+				Title:        "04 BMDM 极化",
+				Date:         "2026-12-27",
+				StartTimeSet: false,
+				StartHour:    0,
+				DurationMin:  45,
+				Stage:        StageReady,
+				DaySteps: []CalendarDayStep{
+					{StepID: "b1", Title: "加药诱导极化", DateYMD: "2026-12-27", AtHHMM: "", StartMin: -1, HasDuration: true, DurationMin: 45, ActionKind: "hands_on"},
+				},
+			},
+		},
+		TodayAgenda: vault.TodayAgendaProjection{
+			TodayActions: []vault.AgendaEntry{
+				{RelPath: "proj/01_exogel.md", DocTitle: "01 ExoGel 水凝胶", DocDate: "2026-12-27", Stage: string(StageInProgress)},
+				{RelPath: "proj/04_bmdm.md", DocTitle: "04 BMDM 极化", DocDate: "2026-12-27", Stage: "planned"},
+			},
+			// Plain undated note in VaultIndex.TodayAgenda.Unscheduled must NOT keep 待安排 stuck at 1!
+			Unscheduled: []vault.DocRef{
+				{RelPath: "notes/05_lit.md", Title: "05 文献笔记", Date: "", Status: ""},
+			},
+		},
+		OnCalendarSetStartTime: func(relPath, dateYMD, startHHMM string) {
+			setCalls++
+			setRel = relPath
+			setDate = dateYMD
+			setHHMM = startHHMM
+		},
+	}
+	s.OpenCalendarTab()
+
+	tt := render(s.page, 1280, 860)
+	tt.Frame()
+	tt.Frame()
+
+	// Before drag: only dated untimed 04 BMDM counts -> 待安排 1 (plain note 05 文献笔记 excluded)
+	if !tt.HasText("今日操作 2 · 未完成 0 · 待安排 1") {
+		t.Fatalf("expected top summary strip '今日操作 2 · 未完成 0 · 待安排 1' before drag, texts=%v", tt.Texts())
+	}
+
+	pillRect, okPill := tt.Find("04 BMDM 极化")
+	axisRect, okAxis := tt.Find("周视图时间轴")
+	if !okPill || !okAxis {
+		t.Fatalf("missing untimed pill or week axis: pill=%v axis=%v", okPill, okAxis)
+	}
+	rowH := axisRect.H / float32(22-7+1)
+	from := rectCenter(pillRect)
+	to := ui.Point{X: from.X, Y: axisRect.Y + 3.0*rowH} // 07:00 + 3h = 10:00
+
+	tt.Drag(from, to)
+	tt.Frame()
+	saveTestShotIfEnv(t, tt, "bug8_week_after_drag_1000.png")
+
+	if setCalls != 1 || setRel != "proj/04_bmdm.md" || setDate != "2026-12-27" || setHHMM != "10:00" {
+		t.Fatalf("OnCalendarSetStartTime = (%d, %q, %q, %q), want (1, proj/04_bmdm.md, 2026-12-27, 10:00)", setCalls, setRel, setDate, setHHMM)
+	}
+	if !s.Experiments[1].StartTimeSet || s.Experiments[1].StartHour != 10.0 {
+		t.Fatalf("expected 04 BMDM StartTimeSet=true StartHour=10.0 immediately, got %+v", s.Experiments[1])
+	}
+	if s.Experiments[1].DaySteps[0].AtHHMM != "10:00" || s.Experiments[1].DaySteps[0].StartMin != 10*60 {
+		t.Fatalf("expected 04 BMDM DaySteps[0] refreshed to 10:00 immediately, got %+v", s.Experiments[1].DaySteps[0])
+	}
+	if tt.HasText("待安排") {
+		t.Fatalf("expected 待安排 immediately omitted once all dated items are timed, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("今日操作 2 · 未完成 0") {
+		t.Fatalf("expected clean top summary strip '今日操作 2 · 未完成 0', texts=%v", tt.Texts())
+	}
+
+	// Verify Day View landDayUntimedEntry also drops 待安排 immediately on next frame
+	sDay := &Shell{
+		TodayDate:      "2026-12-27",
+		SelectedDate:   "2026-12-27",
+		CalendarCursor: "2026-12-27",
+		CalendarMode:   2,
+		Experiments: []ExperimentItem{
+			{
+				ID:           "proj/untimed.md",
+				FilePath:     "proj/untimed.md",
+				Title:        "06 细胞计数",
+				Date:         "2026-12-27",
+				StartTimeSet: false,
+				StartHour:    0,
+				Stage:        StageReady,
+			},
+		},
+		TodayAgenda: vault.TodayAgendaProjection{
+			TodayActions: []vault.AgendaEntry{
+				{RelPath: "proj/untimed.md", DocTitle: "06 细胞计数", DocDate: "2026-12-27"},
+			},
+		},
+	}
+	sDay.OpenCalendarTab()
+	ttDay := render(sDay.page, 1280, 860)
+	ttDay.Frame()
+	if !ttDay.HasText("待安排 1") {
+		t.Fatalf("expected Day View strip 待安排 1 before click, texts=%v", ttDay.Texts())
+	}
+	if err := ttDay.Click("待定时 06 细胞计数"); err != nil {
+		t.Fatalf("click Day View untimed pill failed: %v", err)
+	}
+	ttDay.Frame()
+	if ttDay.HasText("待安排") || !sDay.Experiments[0].StartTimeSet {
+		t.Fatalf("expected Day View landDayUntimedEntry to clear 待安排 immediately: startSet=%v texts=%v", sDay.Experiments[0].StartTimeSet, ttDay.Texts())
+	}
+}
+
+func TestBug11b_DayViewHeadingNoClipAndWeekViewShortCardTimeVisible(t *testing.T) {
+	// Part A: Day View heading uses compact "周日" and NEVER clips on 1280px desktop with left sidebar open
+	sDay := &Shell{
+		TodayDate:      "2026-12-27",
+		SelectedDate:   "2026-12-27",
+		CalendarCursor: "2026-12-27",
+		CalendarMode:   2,
+		Experiments: []ExperimentItem{
+			{
+				ID:           "proj/03_huvec.md",
+				FilePath:     "proj/03_huvec.md",
+				Title:        "03 HUVEC-CD31 免疫荧光染色",
+				Date:         "2026-12-27",
+				StartTimeSet: true,
+				StartHour:    14.0,
+				DurationMin:  75,
+				Stage:        StageReady,
+				DaySteps: []CalendarDayStep{
+					{StepID: "s1", Title: "一抗孵育与洗片", DateYMD: "2026-12-27", AtHHMM: "14:00", StartMin: 14 * 60, HasDuration: true, DurationMin: 75, ActionKind: "hands_on"},
+				},
+			},
+		},
+		OnCreateForDate: func(string) {},
+		OnImport:        func() {},
+	}
+	sDay.SetLeftExpanded(true)
+	sDay.OpenCalendarTab()
+	ttDay := render(sDay.RenderSplitView, 1280, 860)
+	ttDay.Frame()
+	ttDay.Frame()
+	saveTestShotIfEnv(t, ttDay, "bug11b_day_heading_1280.png")
+
+	wantHeading := "2026 年 12 月 27 日 · 周日"
+	if ttDay.HasText("星期日") {
+		t.Fatalf("Day View heading must use compact 周日 instead of 星期日: texts=%v", ttDay.Texts())
+	}
+	hdrRect, okHdr := ttDay.Find(wantHeading)
+	modeRect, okMode := ttDay.Find("日历视图")
+	newBtnRect, okNew := ttDay.Find("+ 新建实验")
+	if !okHdr || !okMode || !okNew {
+		t.Fatalf("missing Day View toolbar elements: hdr=%v mode=%v newBtn=%v texts=%v", okHdr, okMode, okNew, ttDay.Texts())
+	}
+	if hdrRect.W < 180 {
+		t.Fatalf("Day View heading appears squeezed/clipped: rect=%+v", hdrRect)
+	}
+	if hdrRect.X+hdrRect.W > modeRect.X {
+		t.Fatalf("Day View heading collides with center mode switch: hdr=%+v mode=%+v", hdrRect, modeRect)
+	}
+	if modeRect.X+modeRect.W > newBtnRect.X {
+		t.Fatalf("Day View mode switch collides with right actions: mode=%+v newBtn=%+v", modeRect, newBtnRect)
+	}
+
+	// Part B: Week View 60m (1h) & 75m (1h15m) short cards with long Chinese titles NEVER slice bottom time line
+	longTitle75 := "03 HUVEC-CD31 免疫荧光染色与血管管腔形成定量评估实验记录"
+	longTitle60 := "02 L929 细胞毒性筛选与 CCK-8 梯度配液读数标准流程"
+	sWeek := &Shell{
+		TodayDate:      "2026-12-27",
+		SelectedDate:   "2026-12-27",
+		CalendarCursor: "2026-12-27",
+		CalendarMode:   1,
+		Experiments: []ExperimentItem{
+			{
+				ID:           "proj/02_cck8.md",
+				FilePath:     "proj/02_cck8.md",
+				Title:        longTitle60,
+				Date:         "2026-12-27",
+				StartTimeSet: true,
+				StartHour:    11.0,
+				DurationMin:  60,
+				Stage:        StageInProgress,
+			},
+			{
+				ID:           "proj/03_huvec.md",
+				FilePath:     "proj/03_huvec.md",
+				Title:        longTitle75,
+				Date:         "2026-12-27",
+				StartTimeSet: true,
+				StartHour:    14.0,
+				DurationMin:  75,
+				Stage:        StageReady,
+			},
+		},
+	}
+	sWeek.SetLeftExpanded(true)
+	sWeek.OpenCalendarTab()
+	ttWeek := render(sWeek.RenderSplitView, 1280, 860)
+	ttWeek.Frame()
+	ttWeek.Frame()
+	saveTestShotIfEnv(t, ttWeek, "bug11b_week_short_cards_1280.png")
+
+	for _, tc := range []struct {
+		title string
+		meta  string
+	}{
+		{longTitle60, "11:00 · 1h"},
+		{longTitle75, "14:00 · 1h15m"},
+	} {
+		cardRect, okCard := ttWeek.Find(tc.title)
+		metaRect, okMeta := ttWeek.Find(tc.meta)
+		if !okCard || !okMeta {
+			t.Fatalf("missing Week View card %q or time meta %q: card=%v meta=%v texts=%v", tc.title, tc.meta, okCard, okMeta, ttWeek.Texts())
+		}
+		if metaRect.Y < cardRect.Y || metaRect.Y+metaRect.H > cardRect.Y+cardRect.H {
+			t.Fatalf("Week View time meta %q sliced outside card bounds: meta=%+v card=%+v", tc.meta, metaRect, cardRect)
+		}
+	}
+}
+
 
 

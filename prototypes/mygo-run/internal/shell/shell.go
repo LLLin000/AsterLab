@@ -6,6 +6,7 @@ package shell
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -689,6 +690,7 @@ type Shell struct {
 	// active tab's file from VaultPathInput, not dirty, no reload callback).
 	NousDocSource          func() string
 	NousDocDirty           func() bool
+	IsFileDirty            func(relPath string) bool
 	NousActiveSelection    func() string
 	OnNousCommitted        func(newSource string)
 	OnNousInsertAsterML    func(asterml string) error
@@ -703,6 +705,8 @@ type Shell struct {
 	nousDockedSettings     *ui.Signal[bool]
 	nousStaticOrb          bool
 	lastScientificPageCtx  asternous.ActivePageContext
+	lastSyncedVaultTree    *vault.TreeNode
+	previewMetaByPath      map[string]string
 	RenderTabContent        func(*PaneNode, WorkspaceTab)
 	RenderOutlineFooter     func(tok theme.Tokens)
 	RenderMobileMaterials   func(tok theme.Tokens)
@@ -1591,6 +1595,20 @@ func (s *Shell) page() {
 func (s *Shell) renderPage() {
 	c := ui.Current()
 	s.EnsureTabs()
+	if s.VaultTree != nil {
+		if s.lastSyncedVaultTree == nil {
+			s.lastSyncedVaultTree = s.VaultTree
+		} else if s.lastSyncedVaultTree != s.VaultTree {
+			s.lastSyncedVaultTree = s.VaultTree
+			if c != nil {
+				c.Post(func() {
+					if s.SyncTabsWithVaultFiles() {
+						s.Invalidate()
+					}
+				})
+			}
+		}
+	}
 	s.SyncThemeLook()
 	s.ensureCommandRegistry()
 	s.registerShellOverlays()
@@ -1652,10 +1670,11 @@ func (s *Shell) renderPage() {
 func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 	tab := s.ActiveTab()
 	isFileTab := tab != nil && tab.Kind == TabFile
+	isPreviewTab := isFileTab && IsPreviewableAssetPath(tab.FilePath)
 	saveLbl := "实时已保存"
 	warnLbl := ""
 	metaLbl := ""
-	if isFileTab {
+	if isFileTab && !isPreviewTab {
 		saveLbl = firstNonEmptyStr(s.StatusSaveLabel, "实时已保存")
 		warnLbl = s.StatusWarnLabel
 		metaLbl = s.StatusMetaLabel
@@ -1666,32 +1685,57 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 		style.Background(tok.RailBackground),
 		style.Align(style.Center), style.Gap(float32(tok.Spacing12)),
 	).Children(func() {
-		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-			statusState := geo.StatusDone
-			if warnLbl != "" {
-				statusState = geo.StatusBlocked
+		if isPreviewTab {
+			previewMeta := s.previewStatusMetaForPath(tab.FilePath)
+			previewIcon := lucide.FileText()
+			if vault.ClassifyFileKind(tab.FilePath) == vault.FileKindData {
+				previewIcon = lucide.Table()
+			} else if vault.ClassifyFileKind(tab.FilePath) == vault.FileKindImage {
+				previewIcon = lucide.Image()
 			}
-			geo.StatusGlyph(tok.Tokens, statusState,
-				geo.WithStatusSize(12),
-				geo.WithStatusLabel(saveLbl),
-			)
-			ui.Text(saveLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
-		})
-		if warnLbl != "" {
-			ui.Text("· "+warnLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning), style.SingleLine(true))
-		}
-		if isFileTab {
-			metaSig := s.StatusMetaSignal()
-			ui.Text(func() string {
-				if v := metaSig.Get(); v != "" {
-					return v
+			ui.Row().Key("status-preview-meta").Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Icon(previewIcon).Style(
+					style.Width(float32(tok.IconSm)),
+					style.Height(float32(tok.IconSm)),
+					style.TextColor(tok.TextMuted),
+					style.NoShrink(true),
+				)
+				ui.Text(previewMeta).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+					style.NoShrink(true),
+				)
+			})
+		} else {
+			ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+				statusState := geo.StatusDone
+				if warnLbl != "" {
+					statusState = geo.StatusBlocked
 				}
-				return s.StatusMetaLabel
-			}).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
-		} else if metaLbl != "" {
-			ui.Text(metaLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
+				geo.StatusGlyph(tok.Tokens, statusState,
+					geo.WithStatusSize(12),
+					geo.WithStatusLabel(saveLbl),
+				)
+				ui.Text(saveLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+			})
+			if warnLbl != "" {
+				ui.Text("· "+warnLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Warning), style.SingleLine(true))
+			}
+			if isFileTab {
+				metaSig := s.StatusMetaSignal()
+				ui.Text(func() string {
+					if v := metaSig.Get(); v != "" {
+						return v
+					}
+					return s.StatusMetaLabel
+				}).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
+			} else if metaLbl != "" {
+				ui.Text(metaLbl).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
+			}
 		}
-		if isFileTab && s.CurrentDocRelPath != "" {
+		if isFileTab && !isPreviewTab && s.CurrentDocRelPath != "" {
 			blockingCnt, warnCnt := 0, 0
 			for _, d := range s.CurrentDiagnostics {
 				if d.Severity == "blocking" {
@@ -3367,3 +3411,41 @@ func (s *Shell) SetStatusMeta(label string) {
 	}
 	sig.Set(label)
 }
+
+func (s *Shell) cachePreviewStatusMeta(relPath, meta string) {
+	if s == nil {
+		return
+	}
+	norm := normalizeTabRelPath(relPath)
+	if norm == "" || strings.TrimSpace(meta) == "" {
+		return
+	}
+	if s.previewMetaByPath == nil {
+		s.previewMetaByPath = make(map[string]string, 8)
+	}
+	s.previewMetaByPath[norm] = meta
+}
+
+func (s *Shell) previewStatusMetaForPath(relPath string) string {
+	norm := normalizeTabRelPath(relPath)
+	if s != nil && norm != "" && s.previewMetaByPath != nil {
+		if meta, ok := s.previewMetaByPath[norm]; ok && meta != "" {
+			return meta
+		}
+	}
+	if s != nil && norm != "" && strings.TrimSpace(s.VaultPathInput) != "" {
+		abs := filepath.Join(strings.TrimSpace(s.VaultPathInput), filepath.FromSlash(norm))
+		if _, err := os.Stat(abs); err == nil {
+			data := LoadFilePreview(norm, abs, nil)
+			meta := FormatPreviewStatusMeta(data)
+			s.cachePreviewStatusMeta(norm, meta)
+			return meta
+		}
+	}
+	extBadge := strings.ToUpper(strings.TrimPrefix(filepath.Ext(norm), "."))
+	if extBadge == "" {
+		extBadge = "FILE"
+	}
+	return fmt.Sprintf("只读预览 · %s", extBadge)
+}
+

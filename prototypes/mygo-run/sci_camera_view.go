@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	_ "image/gif"
+	_ "image/jpeg"
 	"image/png"
 	"math"
 	"os"
@@ -14,6 +16,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	_ "golang.org/x/image/tiff"
+	_ "golang.org/x/image/webp"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -140,6 +145,12 @@ type labGalleryState struct {
 	imgInvertCache map[string]ui.ImageSource
 	imgInvertOrder []string
 	dhashCache     map[string]uint64
+	dimCache       map[string]imageDimEntry
+}
+
+type imageDimEntry struct {
+	w, h int
+	ok   bool
 }
 
 func (g *labGalleryState) batchMorphState(key string) *kit.MorphActionState {
@@ -208,9 +219,51 @@ func (a *app) ensureLabGallery() *labGalleryState {
 			imgErr:         map[string]bool{},
 			imgInvertCache: map[string]ui.ImageSource{},
 			dhashCache:     map[string]uint64{},
+			dimCache:       map[string]imageDimEntry{},
 		}
 	}
 	return a.labGallery
+}
+
+func (g *labGalleryState) cachedImageDimensions(path string) (int, int, bool) {
+	cleanPath := strings.TrimSpace(path)
+	if cleanPath == "" {
+		return 0, 0, false
+	}
+	info, err := os.Stat(cleanPath)
+	if err != nil {
+		return 0, 0, false
+	}
+	cacheKey := fmt.Sprintf("%s|%d|%d", cleanPath, info.ModTime().UnixNano(), info.Size())
+	if g != nil {
+		g.imgMu.Lock()
+		if g.dimCache == nil {
+			g.dimCache = map[string]imageDimEntry{}
+		}
+		if entry, ok := g.dimCache[cacheKey]; ok {
+			g.imgMu.Unlock()
+			return entry.w, entry.h, entry.ok
+		}
+		g.imgMu.Unlock()
+	}
+
+	var entry imageDimEntry
+	if f, openErr := os.Open(cleanPath); openErr == nil {
+		cfg, _, decErr := image.DecodeConfig(f)
+		_ = f.Close()
+		if decErr == nil && cfg.Width > 0 && cfg.Height > 0 {
+			entry = imageDimEntry{w: cfg.Width, h: cfg.Height, ok: true}
+		}
+	}
+	if g != nil {
+		g.imgMu.Lock()
+		if len(g.dimCache) >= 256 {
+			g.dimCache = map[string]imageDimEntry{}
+		}
+		g.dimCache[cacheKey] = entry
+		g.imgMu.Unlock()
+	}
+	return entry.w, entry.h, entry.ok
 }
 
 func (g *labGalleryState) cachedDHash(path string) uint64 {
@@ -2186,14 +2239,96 @@ func labPhotoDateYMD(it scicamera.GalleryItem) string {
 	return "未归档日期"
 }
 
+func firstNonEmptyGalleryStr(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func formatBadgeForExt(path string) string {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(path))) {
+	case ".png":
+		return "PNG"
+	case ".tif", ".tiff":
+		return "TIFF"
+	case ".webp":
+		return "WEBP"
+	case ".svg":
+		return "SVG"
+	case ".jpg", ".jpeg":
+		return "JPG"
+	case ".bmp":
+		return "BMP"
+	case ".gif":
+		return "GIF"
+	case ".dng":
+		return "DNG"
+	default:
+		return ""
+	}
+}
+
 func labPhotoFormatBadge(it scicamera.GalleryItem) string {
-	if it.HasRaw && it.PreviewAbs != "" {
+	previewPath := firstNonEmptyGalleryStr(it.PreviewAbs, it.PreviewRel, it.RelPath)
+	rawPath := firstNonEmptyGalleryStr(it.RawAbs, it.RawRel)
+	hasRaw := it.HasRaw || strings.EqualFold(filepath.Ext(rawPath), ".dng")
+	if hasRaw && previewPath != "" && !strings.EqualFold(filepath.Ext(previewPath), ".dng") {
 		return "RAW+JPG"
 	}
-	if it.HasRaw {
+	if hasRaw {
 		return "DNG"
 	}
-	return "JPG"
+	if badge := formatBadgeForExt(previewPath); badge != "" {
+		return badge
+	}
+	if badge := formatBadgeForExt(rawPath); badge != "" {
+		return badge
+	}
+	rawFmt := strings.ToLower(strings.TrimSpace(it.Meta.Raw.Format))
+	if strings.HasPrefix(rawFmt, "file_") {
+		if badge := formatBadgeForExt("." + strings.TrimPrefix(rawFmt, "file_")); badge != "" {
+			return badge
+		}
+	}
+	return ""
+}
+
+func labPhotoMetaSummary(g *labGalleryState, it scicamera.GalleryItem) string {
+	hasCameraTelemetry := it.Meta.Exposure.ISO > 0 || it.Meta.Exposure.ShutterS > 0 || it.Meta.Exposure.WBKelvinEst > 0
+	if hasCameraTelemetry {
+		if it.Meta.Exposure.WBKelvinEst > 0 {
+			return fmt.Sprintf("ISO %.0f · %s · %.0fK · 清晰度 %.0f",
+				it.Meta.Exposure.ISO,
+				formatShutterShort(it.Meta.Exposure.ShutterS),
+				it.Meta.Exposure.WBKelvinEst,
+				it.Meta.Calibration.BlurLaplacianScore,
+			)
+		}
+		return fmt.Sprintf("ISO %.0f · %s · 清晰度 %.0f",
+			it.Meta.Exposure.ISO,
+			formatShutterShort(it.Meta.Exposure.ShutterS),
+			it.Meta.Calibration.BlurLaplacianScore,
+		)
+	}
+	var parts []string
+	if w, h, ok := g.cachedImageDimensions(it.PreviewAbs); ok {
+		parts = append(parts, fmt.Sprintf("%d × %d", w, h))
+	}
+	proj := strings.TrimSpace(it.Project)
+	sub := strings.TrimSpace(it.SubFolder)
+	if proj != "" && sub != "" {
+		parts = append(parts, proj+"/"+sub)
+	} else if proj != "" {
+		parts = append(parts, proj)
+	} else if sub != "" {
+		parts = append(parts, sub)
+	} else if expID := strings.TrimSpace(it.Meta.Experiment.ExperimentID); expID != "" {
+		parts = append(parts, expID)
+	}
+	return strings.Join(parts, " · ")
 }
 
 func labItemDisplayFilename(it scicamera.GalleryItem) string {
@@ -2650,8 +2785,8 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 			})
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(borderCol))
 
-			// Scrollable Gallery Body (4px tight square grids; zero filter strip)
-			tileGap := float32(tok.Spacing4)
+			// Scrollable Gallery Body (8px card grid with crisp filename captions; zero filter strip)
+			tileGap := float32(tok.Spacing8)
 			ui.ScrollView().Key("gal-body-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Background(canvasBg)).Children(func() {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16), safeRight+float32(tok.Spacing16), safeBottom+float32(tok.Spacing24), safeLeft+float32(tok.Spacing16)), style.Background(canvasBg)).Children(func() {
 					if isBooth {
@@ -2674,43 +2809,73 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 								it := it
 								tileHover := ui.NewSignal(false)
 								imgSrc := g.cachedThumb(it.PreviewAbs)
-								tileBg := canvasBg
-								if imgSrc == nil {
-									tileBg = elevatedBg
+								tileBg := elevatedBg
+								captionName := labItemDisplayFilename(it)
+								openBoothItem := func() {
+									if asOverlay && g.pickerMode {
+										mygo.Haptics.Selection()
+										a.commitLabGalleryPickerSelection(it)
+										return
+									}
+									g.selectedID = it.LabPhotoID
+									g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
+									g.compareMode = false
+									g.tagDrawerOpen = false
+									g.lightboxOpen = true
+									if a.shell != nil {
+										a.shell.SyncNousContext()
+									}
+									mygo.Haptics.Selection()
+									a.invalidateUI()
 								}
 								wrap := ui.Box().Key("cs-wrap-"+it.LabPhotoID).
-									Style(style.Width(style.Fill), style.AspectRatio(1), style.Overflow(style.Clip), style.Radius(float32(tok.ControlRadius)), style.Background(tileBg)).
+									Style(
+										style.Width(style.Fill),
+										style.Overflow(style.Clip),
+										style.Radius(float32(tok.ControlRadius)),
+										style.Background(surfaceBg),
+										style.BorderWidth(1),
+										style.BorderColor(borderCol),
+									).
 									OnHover(func(in bool) { tileHover.Set(in) })
 								wrap.Children(func() {
-									tile := ui.ButtonBase().Key("cs-tile-"+it.LabPhotoID).
-										Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0), style.Padding(0), style.Overflow(style.Clip), style.Background(tileBg), style.Pressed(style.Opacity(0.86))).
-										Label(it.LabPhotoID)
-									tile.Style(theme.ContactSheetCardTransition())
-									tile.Children(func() {
-										if imgSrc != nil {
-											ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Cover).Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0))
-										} else {
-											ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-												ui.Icon(lucide.Image()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(mutedCol))
-											})
-										}
-									})
-									tile.OnClick(func() {
-										if asOverlay && g.pickerMode {
-											mygo.Haptics.Selection()
-											a.commitLabGalleryPickerSelection(it)
-											return
-										}
-										g.selectedID = it.LabPhotoID
-										g.lightboxState = kit.DarkroomLightboxState{Zoom: 1.0}
-										g.compareMode = false
-										g.tagDrawerOpen = false
-										g.lightboxOpen = true
-										if a.shell != nil {
-											a.shell.SyncNousContext()
-										}
-										mygo.Haptics.Selection()
-										a.invalidateUI()
+									ui.Column().Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+										tile := ui.ButtonBase().Key("cs-tile-"+it.LabPhotoID).
+											Style(style.Width(style.Fill), style.AspectRatio(1), style.Padding(0), style.Overflow(style.Clip), style.Background(tileBg), style.Pressed(style.Opacity(0.86))).
+											Label(it.LabPhotoID)
+										tile.Style(theme.ContactSheetCardTransition())
+										tile.Children(func() {
+											if imgSrc != nil {
+												ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Cover).Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0))
+											} else {
+												ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+													ui.Icon(lucide.Image()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(mutedCol))
+												})
+											}
+										})
+										tile.OnClick(openBoothItem)
+
+										ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(borderCol))
+										capBtn := ui.ButtonBase().Key("cs-cap-"+it.LabPhotoID).
+											Style(
+												style.Width(style.Fill),
+												style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+												style.Background(surfaceBg),
+												style.Hover(style.Background(elevatedBg)),
+												style.Align(style.Center),
+											).
+											Label("查看 " + captionName).
+											OnClick(openBoothItem)
+										capBtn.Children(func() {
+											ui.Text(captionName).Style(
+												style.FontSize(float32(tok.TextMeta)),
+												style.TextColor(textCol),
+												style.SingleLine(true),
+												style.Ellipsis("…"),
+												style.Grow(1),
+												style.MinWidth(0),
+											).TooltipTruncated()
+										})
 									})
 
 									if !(asOverlay && g.pickerMode) {
@@ -2821,70 +2986,122 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 									}
 								})
 
-								ui.Box().Key("cs-grid-"+batch.ID).Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(tileGap)).Children(func() {
-									for _, stack := range batch.Stacks {
+								darkroomTileGap := float32(tok.Spacing8)
+								ui.Box().Key("cs-grid-"+batch.ID).Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(darkroomTileGap)).Children(func() {
+									for idx, stack := range batch.Stacks {
 										stack := stack
 										cov := stack.Cover
 										isBurst := len(stack.Items) > 1
 										isPicked := strings.TrimSpace(cov.Meta.Experiment.PickStatus) == scicamera.PickStatusPick
 										tileHover := ui.NewSignal(false)
 										imgSrc := g.cachedThumb(cov.PreviewAbs)
-										tileBg := canvasBg
-										if imgSrc == nil {
-											tileBg = elevatedBg
+										cardBg := surfaceBg
+										thumbBg := elevatedBg
+										if useDarkChrome {
+											cardBg = tok.DarkroomSurface
+											thumbBg = tok.DarkroomElevated
 										}
+										captionName := labItemDisplayFilename(cov)
 
-										wrap := ui.Box().Key("cs-wrap-"+cov.LabPhotoID).
-											Style(style.Width(style.Fill), style.AspectRatio(1), style.Overflow(style.Clip), style.Radius(float32(tok.ControlRadius)), style.Background(tileBg)).
+										wrap := ui.Box().Key(fmt.Sprintf("cs-wrap-%d-%s", idx, cov.LabPhotoID)).
+											Style(
+												style.Width(style.Fill),
+												style.Overflow(style.Clip),
+												style.Radius(float32(tok.ControlRadius)),
+												style.Background(cardBg),
+												style.BorderWidth(1),
+												style.BorderColor(borderCol),
+											).
 											OnHover(func(in bool) { tileHover.Set(in) })
 										wrap.Children(func() {
-											tile := ui.ButtonBase().Key("cs-tile-"+cov.LabPhotoID).
-												Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0), style.Padding(0), style.Overflow(style.Clip), style.Background(tileBg), style.Pressed(style.Opacity(0.86))).
+											tile := ui.ButtonBase().Key(fmt.Sprintf("cs-tile-%d-%s", idx, cov.LabPhotoID)).
+												Style(
+													style.Width(style.Fill),
+													style.Padding(0),
+													style.Overflow(style.Clip),
+													style.Background(cardBg),
+													style.Hover(style.Background(elevatedBg)),
+													style.Pressed(style.Opacity(0.86)),
+												).
 												Label(cov.LabPhotoID)
 											tile.Style(theme.ContactSheetCardTransition())
 											tile.Children(func() {
-												if imgSrc != nil {
-													ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Cover).Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0))
-												} else {
-													ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-														ui.Icon(lucide.Image()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(mutedCol))
-													})
-												}
+												ui.Column().Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+													ui.Box().Style(
+														style.Width(style.Fill),
+														style.AspectRatio(4.0/3.0),
+														style.Overflow(style.Clip),
+														style.Background(thumbBg),
+													).Children(func() {
+														if imgSrc != nil {
+															ui.Box().Style(
+																style.Width(style.Fill),
+																style.Height(style.Fill),
+																style.Padding(float32(tok.Spacing4)),
+																style.Align(style.Center),
+																style.Justify(style.Center),
+															).Children(func() {
+																ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(style.Fill))
+															})
+														} else {
+															ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+																ui.Icon(lucide.Image()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(mutedCol))
+															})
+														}
 
-												// Minimal corner badges ONLY: ★ picked cover & ×N burst count (zero extra text over image)
-												if isPicked {
-													ui.Row().Style(
-														style.Position(style.Absolute),
-														style.Top(float32(tok.Spacing4)),
-														style.Left(float32(tok.Spacing4)),
-														style.Padding(0, float32(tok.Spacing4)),
-														style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-														style.Background(darkTok.DarkroomBadgeBg),
-													).IgnoreInput(true).Children(func() {
-														ui.Text("★").Style(
-															style.FontSize(float32(tok.TextMeta)),
-															style.TextColor(darkTok.DarkroomText),
-															style.SingleLine(true),
-														)
+														// Minimal corner badges ONLY: ★ picked cover & ×N burst count (zero extra text over image)
+														if isPicked {
+															ui.Row().Style(
+																style.Position(style.Absolute),
+																style.Top(float32(tok.Spacing4)),
+																style.Left(float32(tok.Spacing4)),
+																style.Padding(0, float32(tok.Spacing4)),
+																style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+																style.Background(darkTok.DarkroomBadgeBg),
+															).IgnoreInput(true).Children(func() {
+																ui.Text("★").Style(
+																	style.FontSize(float32(tok.TextMeta)),
+																	style.TextColor(darkTok.DarkroomText),
+																	style.SingleLine(true),
+																)
+															})
+														}
+														if isBurst {
+															ui.Row().Style(
+																style.Position(style.Absolute),
+																style.Bottom(float32(tok.Spacing4)),
+																style.Right(float32(tok.Spacing4)),
+																style.Padding(0, float32(tok.Spacing4)),
+																style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
+																style.Background(darkTok.DarkroomBadgeBg),
+															).IgnoreInput(true).Children(func() {
+																ui.Textf("×%d", len(stack.Items)).Style(
+																	style.FontSize(float32(tok.TextMeta)),
+																	style.FontFeatures("tnum"),
+																	style.TextColor(darkTok.DarkroomText),
+																	style.SingleLine(true),
+																)
+															})
+														}
 													})
-												}
-												if isBurst {
+
+													ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(borderCol))
 													ui.Row().Style(
-														style.Position(style.Absolute),
-														style.Bottom(float32(tok.Spacing4)),
-														style.Right(float32(tok.Spacing4)),
-														style.Padding(0, float32(tok.Spacing4)),
-														style.Radius(tok.InnerControlRadius(tok.Spacing4/2)),
-														style.Background(darkTok.DarkroomBadgeBg),
-													).IgnoreInput(true).Children(func() {
-														ui.Textf("×%d", len(stack.Items)).Style(
+														style.Width(style.Fill),
+														style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+														style.Align(style.Center),
+														style.Background(cardBg),
+													).Children(func() {
+														ui.Text(captionName).Style(
 															style.FontSize(float32(tok.TextMeta)),
-															style.FontFeatures("tnum"),
-															style.TextColor(darkTok.DarkroomText),
+															style.TextColor(textCol),
 															style.SingleLine(true),
-														)
+															style.Ellipsis("…"),
+															style.Grow(1),
+															style.MinWidth(0),
+														).TooltipTruncated()
 													})
-												}
+												})
 											})
 											tile.OnClick(func() {
 												if asOverlay && g.pickerMode {
@@ -3031,19 +3248,7 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 			caption += " · 反色预览"
 		}
 
-		metaSummary := fmt.Sprintf("ISO %.0f · %s · 清晰度 %.0f",
-			it.Meta.Exposure.ISO,
-			formatShutterShort(it.Meta.Exposure.ShutterS),
-			it.Meta.Calibration.BlurLaplacianScore,
-		)
-		if it.Meta.Exposure.WBKelvinEst > 0 {
-			metaSummary = fmt.Sprintf("ISO %.0f · %s · %.0fK · 清晰度 %.0f",
-				it.Meta.Exposure.ISO,
-				formatShutterShort(it.Meta.Exposure.ShutterS),
-				it.Meta.Exposure.WBKelvinEst,
-				it.Meta.Calibration.BlurLaplacianScore,
-			)
-		}
+		metaSummary := labPhotoMetaSummary(g, it)
 
 		exportLabel := "导出原片"
 		if it.HasRaw {
@@ -3637,7 +3842,9 @@ func (a *app) renderBurstStackStrip(tok theme.Tokens, darkChrome bool, g *labGal
 								if isRejected {
 									op = 0.42
 								}
-								ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Cover).Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0), style.Opacity(op))
+								ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(float32(tok.Spacing4)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+									ui.Image(func() ui.ImageSource { return imgSrc }).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(style.Fill), style.Opacity(op))
+								})
 							} else {
 								ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 									ui.Icon(lucide.Image()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(mutedCol))

@@ -5414,7 +5414,7 @@ func (a *app) insertReagentRefInActiveDoc(p shell.ExternalReagentPreview) {
 		return
 	}
 	tab := a.shell.ActiveTab()
-	if tab == nil || tab.FilePath == "" || !strings.HasSuffix(strings.ToLower(tab.FilePath), ".asterml") {
+	if tab == nil || tab.FilePath == "" || !vault.IsNoteFileName(tab.FilePath) {
 		a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "请先打开一个实验记录文档再插入 @试剂"})
 		return
 	}
@@ -5851,7 +5851,7 @@ func main() {
 			if a.vault == nil {
 				return
 			}
-			stem := strings.TrimSuffix(filepath.Base(relPath), ".asterml")
+			stem := strings.TrimSuffix(filepath.Base(relPath), filepath.Ext(relPath))
 			if _, err := a.vault.SaveAsTemplate(relPath, stem); err != nil {
 				a.syncErr = fmt.Sprintf("保存为模板失败：%v", err)
 			} else {
@@ -6730,7 +6730,7 @@ func main() {
 	})
 	if !testing.Testing() {
 		_ = mygo.App.RegisterURLScheme("asterlab")
-		mygo.App.SetOpenFileExtensions(".asterml")
+		mygo.App.SetOpenFileExtensions(".md", ".asterml")
 	}
 	mygo.App.OnOpenURL(func(rawURL string) {
 		rawURL = strings.TrimSpace(rawURL)
@@ -6753,7 +6753,7 @@ func main() {
 	})
 	mygo.App.OnOpenFile(func(filePath string) {
 		filePath = strings.TrimSpace(filePath)
-		if filePath == "" || !strings.EqualFold(filepath.Ext(filePath), ".asterml") {
+		if filePath == "" || !vault.IsNoteFileName(filePath) {
 			return
 		}
 		mygo.RunOnMain(func() {

@@ -3626,7 +3626,7 @@ func renderMobilePantryCardList(
 									Exhausted:       si.Status == labsticker.StatusExhausted,
 								})
 								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(0))).Children(func() {
-									ui.Text(si.Name).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"))
+									ui.Text(si.Name).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0)).TooltipTruncated()
 									sub := firstNonEmptyStr(si.MetaLine, si.Location)
 									if si.IsBox && si.OccupancyText != "" && !strings.Contains(sub, si.OccupancyText) {
 										if sub != "" {
@@ -3636,7 +3636,7 @@ func renderMobilePantryCardList(
 										}
 									}
 									if sub != "" {
-										ui.Text(sub).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+										ui.Text(sub).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0)).TooltipTruncated()
 									}
 								})
 								if !si.IsBox {
@@ -3947,9 +3947,9 @@ func renderPantryTableView(w *Workspace, tok theme.Tokens) {
 			})
 			nameBtn.Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Center), s.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-					ui.Text(item.Name).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+					ui.Text(item.Name).Style(s.FontSize(float32(tok.TextBody)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0)).TooltipTruncated()
 					if len(subParts) > 0 {
-						ui.Text(strings.Join(subParts, " · ")).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+						ui.Text(strings.Join(subParts, " · ")).Style(s.FontSize(float32(tok.TextMeta)), s.FontFeatures("tnum"), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0)).TooltipTruncated()
 					}
 				})
 			})
