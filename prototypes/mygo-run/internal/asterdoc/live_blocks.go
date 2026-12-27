@@ -679,7 +679,14 @@ func (v *View) renderProseWithRichBlocks(
 							style.Padding(0, 0, 0, indentPx),
 							style.Gap(float32(tok.Spacing8)),
 						).Children(func() {
+							minBoxSz := float32(14)
+							if v.MobileCompact {
+								minBoxSz = 18
+							}
 							boxSz := float32(tok.Spacing12) + 2
+							if boxSz < minBoxSz {
+								boxSz = minBoxSz
+							}
 							chkAttrs := []style.Attr{
 								style.Width(boxSz),
 								style.Height(boxSz),

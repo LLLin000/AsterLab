@@ -347,6 +347,22 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 
 	switch st.Mode {
 	case 0:
+		bindBenchTextBox := func(key string, sig *ui.Signal[string], dst *string, opts ...components.TextBoxOptions) {
+			var opt components.TextBoxOptions
+			if len(opts) > 0 {
+				opt = opts[0]
+			}
+			el := components.TextBox(sig, opt)
+			el.Key(key)
+			guardTextInputIME(el)
+			el.OnChange(func() {
+				if ui.Untrack(el.Composing) {
+					return
+				}
+				*dst = sig.Peek()
+				bumpRes()
+			})
+		}
 		soluteSig := w.pool().String("bc-solute", &st.SoluteName)
 		mwSig := w.pool().String("bc-mw", &st.MolWeight)
 		concSig := w.pool().String("bc-molar-conc", &st.MolarConc)
@@ -354,17 +370,11 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("溶质 / 药物名称").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(soluteSig, components.TextBoxOptions{Placeholder: "如 万古霉素"}).OnChange(func() {
-					st.SoluteName = soluteSig.Peek()
-					bumpRes()
-				})
+				bindBenchTextBox("bc-solute", soluteSig, &st.SoluteName, components.TextBoxOptions{Placeholder: "如 万古霉素"})
 			})
 			ui.Column().Style(style.Width(float32(tok.Spacing48)*2.5), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("分子量 MW (g/mol)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(mwSig, components.TextBoxOptions{Placeholder: "如 1449.25"}).OnChange(func() {
-					st.MolWeight = mwSig.Peek()
-					bumpRes()
-				})
+				bindBenchTextBox("bc-mw", mwSig, &st.MolWeight, components.TextBoxOptions{Placeholder: "如 1449.25"})
 			})
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -372,10 +382,7 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 				ui.Text("目标母液摩尔浓度").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						components.TextBox(concSig).OnChange(func() {
-							st.MolarConc = concSig.Peek()
-							bumpRes()
-						})
+						bindBenchTextBox("bc-molar-conc", concSig, &st.MolarConc)
 					})
 					benchUnitSelect(w, "bc-molar-unit", &st.MolarUnit, []string{"M", "mM", "uM"}, float32(tok.Spacing48)*1.7, bumpRes)
 				})
@@ -384,10 +391,7 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 				ui.Text("配制终体积").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						components.TextBox(volSig).OnChange(func() {
-							st.MolVol = volSig.Peek()
-							bumpRes()
-						})
+						bindBenchTextBox("bc-molar-vol", volSig, &st.MolVol)
 					})
 					benchUnitSelect(w, "bc-molvol-unit", &st.MolVolUnit, []string{"mL", "uL"}, float32(tok.Spacing48)*1.7, bumpRes)
 				})
@@ -424,6 +428,22 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 		})
 
 	case 1:
+		bindBenchTextBox := func(key string, sig *ui.Signal[string], dst *string, opts ...components.TextBoxOptions) {
+			var opt components.TextBoxOptions
+			if len(opts) > 0 {
+				opt = opts[0]
+			}
+			el := components.TextBox(sig, opt)
+			el.Key(key)
+			guardTextInputIME(el)
+			el.OnChange(func() {
+				if ui.Untrack(el.Composing) {
+					return
+				}
+				*dst = sig.Peek()
+				bumpRes()
+			})
+		}
 		dilNameSig := w.pool().String("bc-dil-name", &st.DilName)
 		dilStockSig := w.pool().String("bc-dil-stock", &st.DilStockVal)
 		dilFinalSig := w.pool().String("bc-dil-final", &st.DilFinalVal)
@@ -431,10 +451,7 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*4), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("试剂 / 工作液名称").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(dilNameSig).OnChange(func() {
-					st.DilName = dilNameSig.Peek()
-					bumpRes()
-				})
+				bindBenchTextBox("bc-dil-name", dilNameSig, &st.DilName)
 			})
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -442,10 +459,7 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 				ui.Text("母液浓度 (C₁)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						components.TextBox(dilStockSig).OnChange(func() {
-							st.DilStockVal = dilStockSig.Peek()
-							bumpRes()
-						})
+						bindBenchTextBox("bc-dil-stock", dilStockSig, &st.DilStockVal)
 					})
 					benchUnitSelect(w, "bc-dil-stock-u", &st.DilStockUnit, []string{"mg/mL", "ug/mL", "ng/mL", "M", "mM", "uM", "nM"}, float32(tok.Spacing48)*2.1, bumpRes)
 				})
@@ -454,10 +468,7 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 				ui.Text("目标终浓度 (C₂)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						components.TextBox(dilFinalSig).OnChange(func() {
-							st.DilFinalVal = dilFinalSig.Peek()
-							bumpRes()
-						})
+						bindBenchTextBox("bc-dil-final", dilFinalSig, &st.DilFinalVal)
 					})
 					benchUnitSelect(w, "bc-dil-final-u", &st.DilFinalUnit, []string{"mg/mL", "ug/mL", "ng/mL", "M", "mM", "uM", "nM"}, float32(tok.Spacing48)*2.1, bumpRes)
 				})
@@ -466,10 +477,7 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 				ui.Text("配制终体积 (V₂)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						components.TextBox(dilVolSig).OnChange(func() {
-							st.DilFinalVol = dilVolSig.Peek()
-							bumpRes()
-						})
+						bindBenchTextBox("bc-dil-vol", dilVolSig, &st.DilFinalVol)
 					})
 					benchUnitSelect(w, "bc-dil-vol-u", &st.DilVolUnit, []string{"mL", "uL"}, float32(tok.Spacing48)*1.6, bumpRes)
 				})
@@ -515,6 +523,22 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 		})
 
 	case 2:
+		bindBenchTextBox := func(key string, sig *ui.Signal[string], dst *string, opts ...components.TextBoxOptions) {
+			var opt components.TextBoxOptions
+			if len(opts) > 0 {
+				opt = opts[0]
+			}
+			el := components.TextBox(sig, opt)
+			el.Key(key)
+			guardTextInputIME(el)
+			el.OnChange(func() {
+				if ui.Untrack(el.Composing) {
+					return
+				}
+				*dst = sig.Peek()
+				bumpRes()
+			})
+		}
 		cellNameSig := w.pool().String("bc-cell-name", &st.CellName)
 		cellStockSig := w.pool().String("bc-cell-stock", &st.CellStock)
 		cpwSig := w.pool().String("bc-cell-cpw", &st.CellsPerWell)
@@ -524,19 +548,13 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("细胞名称").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(cellNameSig).OnChange(func() {
-					st.CellName = cellNameSig.Peek()
-					bumpRes()
-				})
+				bindBenchTextBox("bc-cell-name", cellNameSig, &st.CellName)
 			})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("计数原始细胞密度").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						components.TextBox(cellStockSig).OnChange(func() {
-							st.CellStock = cellStockSig.Peek()
-							bumpRes()
-						})
+						bindBenchTextBox("bc-cell-stock", cellStockSig, &st.CellStock)
 					})
 					benchUnitSelect(w, "bc-cell-stock-u", &st.CellStockUnit, []string{"×10⁴/mL", "×10⁶/mL"}, float32(tok.Spacing48)*2.1, bumpRes)
 				})
@@ -545,31 +563,19 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2.5), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("目标细胞数 / 孔").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(cpwSig).OnChange(func() {
-					st.CellsPerWell = cpwSig.Peek()
-					bumpRes()
-				})
+				bindBenchTextBox("bc-cell-cpw", cpwSig, &st.CellsPerWell)
 			})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("铺板孔数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(wcSig).OnChange(func() {
-					st.WellCount = wcSig.Peek()
-					bumpRes()
-				})
+				bindBenchTextBox("bc-cell-wc", wcSig, &st.WellCount)
 			})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2.2), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("每孔体系 (µL)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(vpwSig).OnChange(func() {
-					st.VolPerWellUL = vpwSig.Peek()
-					bumpRes()
-				})
+				bindBenchTextBox("bc-cell-vpw", vpwSig, &st.VolPerWellUL)
 			})
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("移液余量 (%)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(exSig).OnChange(func() {
-					st.CellExcessPct = exSig.Peek()
-					bumpRes()
-				})
+				bindBenchTextBox("bc-cell-ex", exSig, &st.CellExcessPct)
 			})
 		})
 		ui.DynamicOn(resRev.Get, func(uint64) {
@@ -610,30 +616,37 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 		})
 
 	case 3:
+		bindBenchTextBox := func(key string, sig *ui.Signal[string], dst *string, opts ...components.TextBoxOptions) {
+			var opt components.TextBoxOptions
+			if len(opts) > 0 {
+				opt = opts[0]
+			}
+			el := components.TextBox(sig, opt)
+			el.Key(key)
+			guardTextInputIME(el)
+			el.OnChange(func() {
+				if ui.Untrack(el.Composing) {
+					return
+				}
+				*dst = sig.Peek()
+				bumpRes()
+			})
+		}
 		mmTitleSig := w.pool().String("bc-mm-title", &st.MMTitle)
 		mmReactSig := w.pool().String("bc-mm-react", &st.MMReactions)
 		mmExSig := w.pool().String("bc-mm-excess", &st.MMExcessPct)
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.5), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("预混液体系名称").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(mmTitleSig).OnChange(func() {
-					st.MMTitle = mmTitleSig.Peek()
-					bumpRes()
-				})
+				bindBenchTextBox("bc-mm-title", mmTitleSig, &st.MMTitle)
 			})
 			ui.Column().Style(style.Width(float32(tok.Spacing48)*2), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("反应孔数 N").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(mmReactSig).OnChange(func() {
-					st.MMReactions = mmReactSig.Peek()
-					bumpRes()
-				})
+				bindBenchTextBox("bc-mm-react", mmReactSig, &st.MMReactions)
 			})
 			ui.Column().Style(style.Width(float32(tok.Spacing48)*2), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text("死体积余量 (%)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-				components.TextBox(mmExSig).OnChange(func() {
-					st.MMExcessPct = mmExSig.Peek()
-					bumpRes()
-				})
+				bindBenchTextBox("bc-mm-excess", mmExSig, &st.MMExcessPct)
 			})
 		})
 		for i := range st.MMComponents {
@@ -644,16 +657,10 @@ func dilutionView(w *Workspace, tok theme.Tokens) {
 			rowTplSig := w.pool().Bool(fmt.Sprintf("bc-mm-tpl-%d", i), &row.IsTemplate)
 			ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Align(style.Center)).Children(func() {
 				ui.Box().Style(style.Grow(2), style.MinWidth(0)).Children(func() {
-					components.TextBox(rowNameSig, components.TextBoxOptions{Placeholder: "组分名称"}).OnChange(func() {
-						row.Name = rowNameSig.Peek()
-						bumpRes()
-					})
+					bindBenchTextBox(fmt.Sprintf("bc-mm-name-%d", i), rowNameSig, &row.Name, components.TextBoxOptions{Placeholder: "组分名称"})
 				})
 				ui.Box().Style(style.Width(float32(tok.Spacing48) * 2.2)).Children(func() {
-					components.TextBox(rowPerWellSig, components.TextBoxOptions{Placeholder: "单孔 µL"}).OnChange(func() {
-						row.PerWellUL = rowPerWellSig.Peek()
-						bumpRes()
-					})
+					bindBenchTextBox(fmt.Sprintf("bc-mm-pw-%d", i), rowPerWellSig, &row.PerWellUL, components.TextBoxOptions{Placeholder: "单孔 µL"})
 				})
 				components.Checkbox(rowTplSig, "单孔独加(不进Mix)").OnChange(func() {
 					row.IsTemplate = rowTplSig.Peek()

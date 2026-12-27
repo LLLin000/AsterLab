@@ -282,7 +282,7 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 						}
 						components.Select(catSig, catOpts, opts.CategoryLabel).Style(style.Grow(1), style.MinWidth(0))
 						if opts.Close != nil {
-							components.IconButton(lucide.X(), "关闭设置", components.ButtonGhost).OnClick(opts.Close)
+							components.IconButton(lucide.X(), "关闭设置", components.ButtonGhost).Key("settings-close-btn").OnClick(opts.Close)
 						}
 					})
 					components.TextBox(qSig, components.TextBoxOptions{Placeholder: opts.SearchPlaceholder}).Key("settings-search-narrow").Style(style.Width(style.Fill))
@@ -305,7 +305,7 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 					ui.Row().Style(style.Width(style.Fill), style.MinHeight(t.Space(10)), style.NoShrink(true), style.Align(style.Center), style.Padding(float32(tok.Spacing8), float32(tok.Spacing16)), style.Background(style.Transparent), style.BorderWidth(0, 0, 1, 0), style.BorderColor(tok.HairlineDivider)).Children(func() {
 						ui.Text(headingTitle).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 						if opts.Close != nil {
-							components.IconButton(lucide.X(), "关闭设置", components.ButtonGhost).OnClick(opts.Close)
+							components.IconButton(lucide.X(), "关闭设置", components.ButtonGhost).Key("settings-close-btn").OnClick(opts.Close)
 						}
 					})
 				}

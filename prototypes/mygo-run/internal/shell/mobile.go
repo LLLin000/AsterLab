@@ -100,11 +100,16 @@ type mobileExtraState struct {
 	dockHideTarget              float32
 	dockSwipeX                  *ui.Signal[ui.Point]
 	nudges                      map[string]*ui.Animated
-	intSigs                     map[string]*ui.Signal[int]
-	strChoiceSigs               map[string]*ui.Signal[string]
-	boolSigs                    map[string]*ui.Signal[bool]
+	intSigs                     map[string]*syncedSignal[int]
+	strChoiceSigs               map[string]*syncedSignal[string]
+	boolSigs                    map[string]*syncedSignal[bool]
 	selectSigs                  map[string]any
 	swipeStates                 map[string]*mobile.SwipeState
+}
+
+type syncedSignal[T comparable] struct {
+	sig        *ui.Signal[T]
+	lastSynced T
 }
 
 var (
@@ -135,9 +140,9 @@ func (s *Shell) mobileExtra() *mobileExtraState {
 			editToolbarScroll: ui.NewScrollState(),
 			dockSwipeX:        ui.NewSignal(ui.Point{}),
 			nudges:            map[string]*ui.Animated{},
-			intSigs:           map[string]*ui.Signal[int]{},
-			strChoiceSigs:     map[string]*ui.Signal[string]{},
-			boolSigs:          map[string]*ui.Signal[bool]{},
+			intSigs:           map[string]*syncedSignal[int]{},
+			strChoiceSigs:     map[string]*syncedSignal[string]{},
+			boolSigs:          map[string]*syncedSignal[bool]{},
 			selectSigs:        map[string]any{},
 			swipeStates:       map[string]*mobile.SwipeState{},
 		}
@@ -146,73 +151,78 @@ func (s *Shell) mobileExtra() *mobileExtraState {
 	return st
 }
 
-func (s *Shell) intSignal(key string, val int, onChange func(int)) *ui.Signal[int] {
-	st := s.mobileExtra()
+func syncPooledShellSignal[T comparable](m *map[string]*syncedSignal[T], key string, val T, onChange func(T)) *ui.Signal[T] {
 	mobileExtraMu.Lock()
-	if st.intSigs == nil {
-		st.intSigs = map[string]*ui.Signal[int]{}
+	if *m == nil {
+		*m = map[string]*syncedSignal[T]{}
 	}
-	sig, ok := st.intSigs[key]
+	entry, ok := (*m)[key]
 	if !ok {
-		sig = ui.NewSignal(val)
-		st.intSigs[key] = sig
+		entry = &syncedSignal[T]{
+			sig:        ui.NewSignal(val),
+			lastSynced: val,
+		}
+		(*m)[key] = entry
+	}
+	syncPending := false
+	if ok && val != entry.lastSynced {
+		entry.lastSynced = val
+		syncPending = entry.sig.Peek() != val
+	} else if ok && entry.sig.Peek() != val {
+		// External state may differ from signal if signal was updated elsewhere.
+		syncPending = true
+		entry.lastSynced = val
 	}
 	mobileExtraMu.Unlock()
-	if ok && sig.Peek() != val {
-		sig.Set(val)
+
+	// Sync external value inside ui.Watch's apply callback (which runs outside the owned
+	// render scope in MyGo's reactive runtime), preventing OwnedWrites warnings while
+	// keeping immediate same-frame signal consistency.
+	if syncPending || onChange != nil {
+		if kit.SafeCurrentContext() != nil {
+			initialized := false
+			suppressSync := false
+			ui.Watch(entry.sig.Get, func(cur, _ T) {
+				if !initialized {
+					initialized = true
+					if syncPending && entry.sig.Peek() != val {
+						suppressSync = true
+						entry.sig.Set(val)
+					}
+					return
+				}
+				if suppressSync && cur == val {
+					suppressSync = false
+					return
+				}
+				suppressSync = false
+				mobileExtraMu.Lock()
+				entry.lastSynced = cur
+				mobileExtraMu.Unlock()
+				if onChange != nil {
+					onChange(cur)
+				}
+			})
+		} else if syncPending && entry.sig.Peek() != val {
+			entry.sig.Set(val)
+		}
 	}
-	if onChange != nil {
-		ui.Watch(sig.Get, func(cur, _ int) {
-			onChange(cur)
-		})
-	}
-	return sig
+	return entry.sig
+}
+
+func (s *Shell) intSignal(key string, val int, onChange func(int)) *ui.Signal[int] {
+	st := s.mobileExtra()
+	return syncPooledShellSignal(&st.intSigs, key, val, onChange)
 }
 
 func (s *Shell) strChoiceSignal(key string, val string, onChange func(string)) *ui.Signal[string] {
 	st := s.mobileExtra()
-	mobileExtraMu.Lock()
-	if st.strChoiceSigs == nil {
-		st.strChoiceSigs = map[string]*ui.Signal[string]{}
-	}
-	sig, ok := st.strChoiceSigs[key]
-	if !ok {
-		sig = ui.NewSignal(val)
-		st.strChoiceSigs[key] = sig
-	}
-	mobileExtraMu.Unlock()
-	if ok && sig.Peek() != val {
-		sig.Set(val)
-	}
-	if onChange != nil {
-		ui.Watch(sig.Get, func(cur, _ string) {
-			onChange(cur)
-		})
-	}
-	return sig
+	return syncPooledShellSignal(&st.strChoiceSigs, key, val, onChange)
 }
 
 func (s *Shell) boolSignal(key string, val bool, onChange func(bool)) *ui.Signal[bool] {
 	st := s.mobileExtra()
-	mobileExtraMu.Lock()
-	if st.boolSigs == nil {
-		st.boolSigs = map[string]*ui.Signal[bool]{}
-	}
-	sig, ok := st.boolSigs[key]
-	if !ok {
-		sig = ui.NewSignal(val)
-		st.boolSigs[key] = sig
-	}
-	mobileExtraMu.Unlock()
-	if ok && sig.Peek() != val {
-		sig.Set(val)
-	}
-	if onChange != nil {
-		ui.Watch(sig.Get, func(cur, _ bool) {
-			onChange(cur)
-		})
-	}
-	return sig
+	return syncPooledShellSignal(&st.boolSigs, key, val, onChange)
 }
 
 // shellSharedPill mirrors craft.SharedPill with synchronous OnChange invocation in OnClick

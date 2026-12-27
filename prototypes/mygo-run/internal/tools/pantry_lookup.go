@@ -80,6 +80,36 @@ type pantryLookupState struct {
 	prevByField map[string]string
 	// Suppress re-entrancy when programmatic signal sync triggers OnChange.
 	suppressSniff bool
+	// rev drives fine-grained reactive updates for lookup chips and inline diff cards
+	// without issuing a coarse Workspace.Invalidate() while the user is typing.
+	rev *ui.Signal[uint64]
+}
+
+func (w *Workspace) pantryLookupRevSignal() *ui.Signal[uint64] {
+	if w == nil {
+		return ui.NewSignal[uint64](0)
+	}
+	st := &w.pantryLookup
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.rev == nil {
+		st.rev = ui.NewSignal[uint64](0)
+	}
+	return st.rev
+}
+
+func (w *Workspace) bumpPantryLookupRev() {
+	if w == nil {
+		return
+	}
+	st := &w.pantryLookup
+	st.mu.Lock()
+	sig := st.rev
+	st.mu.Unlock()
+	if sig == nil {
+		return
+	}
+	sig.Update(func(n uint64) uint64 { return n + 1 })
 }
 
 func (w *Workspace) resetPantryLookupState() {
@@ -107,6 +137,7 @@ func (w *Workspace) resetPantryLookupState() {
 	if cancel != nil {
 		cancel()
 	}
+	w.bumpPantryLookupRev()
 }
 
 // DismissPantryLookupDiff hides the inline Diff preview card if open.
@@ -122,7 +153,7 @@ func (w *Workspace) DismissPantryLookupDiff() bool {
 	st.errMsg = ""
 	st.mu.Unlock()
 	if wasOpen {
-		w.Invalidate()
+		w.bumpPantryLookupRev()
 	}
 	return wasOpen
 }
@@ -194,7 +225,12 @@ func (w *Workspace) syncPantryFieldSignals() {
 func (w *Workspace) pantryTextBoxWithSniff(key, field string, ptr *string, opts components.TextBoxOptions, extra func()) *ui.TextInputElement {
 	sig := w.pool().String(key, ptr)
 	el := components.TextBox(sig, opts)
+	el.Key(key)
+	guardTextInputIME(el)
 	el.OnChange(func() {
+		if ui.Untrack(el.Composing) {
+			return
+		}
 		prev := ""
 		if ptr != nil {
 			prev = *ptr
@@ -227,17 +263,22 @@ func (w *Workspace) handlePantryFieldInput(field, prev, raw string) {
 
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
+		cleared := false
 		st.mu.Lock()
 		if st.chipField == field {
 			st.chipField = ""
 			st.chipLabel = ""
 			st.query = ""
 			st.lastHint = ReagentInputHint{}
+			cleared = true
 		}
 		if st.prevByField != nil {
 			st.prevByField[field] = ""
 		}
 		st.mu.Unlock()
+		if cleared {
+			w.bumpPantryLookupRev()
+		}
 		return
 	}
 
@@ -280,7 +321,7 @@ func (w *Workspace) handlePantryFieldInput(field, prev, raw string) {
 		st.diffOpen = true
 		st.mu.Unlock()
 		w.syncPantryFieldSignals()
-		w.Invalidate()
+		w.bumpPantryLookupRev()
 		return
 
 	case "url":
@@ -289,6 +330,7 @@ func (w *Workspace) handlePantryFieldInput(field, prev, raw string) {
 			targetURL = trimmed
 		}
 		anchor := field
+		openedCompliance := false
 		if field == "name" || field == "catalog" {
 			w.pantryDraftMeta.ProductURL = targetURL
 			if hint.CatalogNo != "" && strings.TrimSpace(w.pantryDraftMeta.CatalogNo) == "" {
@@ -302,7 +344,10 @@ func (w *Workspace) handlePantryFieldInput(field, prev, raw string) {
 			} else if field == "catalog" {
 				w.pantryDraftMeta.CatalogNo = ""
 			}
-			w.pantryS5().moreComplianceOpen = true
+			if !w.pantryS5().moreComplianceOpen {
+				w.pantryS5().moreComplianceOpen = true
+				openedCompliance = true
+			}
 			anchor = field
 			w.syncPantryFieldSignals()
 		}
@@ -314,7 +359,11 @@ func (w *Workspace) handlePantryFieldInput(field, prev, raw string) {
 		st.lastHint = hint
 		st.errMsg = ""
 		st.mu.Unlock()
-		w.Invalidate()
+		if openedCompliance {
+			w.Invalidate()
+		} else {
+			w.bumpPantryLookupRev()
+		}
 		return
 
 	case "catalog_no", "cas", "rrid":
@@ -331,25 +380,29 @@ func (w *Workspace) handlePantryFieldInput(field, prev, raw string) {
 			}
 			st.prevByField[field] = raw
 			st.mu.Unlock()
-			w.Invalidate()
+			w.bumpPantryLookupRev()
 			return
 		}
 	}
 
-	// Plain custom name or non-lookupable string: keep trailing chip hidden (0 noise).
+	// Plain custom name or non-lookupable string: keep trailing chip hidden (0 noise, 0 modal rebuild).
+	cleared := false
 	st.mu.Lock()
 	if st.chipField == field {
 		st.chipField = ""
 		st.chipLabel = ""
 		st.query = ""
 		st.lastHint = hint
+		cleared = true
 	}
 	if st.prevByField == nil {
 		st.prevByField = map[string]string{}
 	}
 	st.prevByField[field] = raw
 	st.mu.Unlock()
-	w.Invalidate()
+	if cleared {
+		w.bumpPantryLookupRev()
+	}
 }
 
 func (w *Workspace) pantryChipForField(field string) (label string, loading bool, show bool) {
@@ -386,7 +439,7 @@ func (w *Workspace) TriggerPantryLookup(field string) {
 		if cancel != nil {
 			cancel()
 		}
-		w.Invalidate()
+		w.bumpPantryLookupRev()
 		return
 	}
 	query := strings.TrimSpace(st.query)
@@ -415,7 +468,7 @@ func (w *Workspace) TriggerPantryLookup(field string) {
 	st.diffOpen = false
 	lookupFn := w.Callbacks.LookupReagent
 	st.mu.Unlock()
-	w.Invalidate()
+	w.bumpPantryLookupRev()
 
 	go func() {
 		res, err := lookupFn(ctx, query)
@@ -442,7 +495,7 @@ func (w *Workspace) TriggerPantryLookup(field string) {
 				st.diffOpen = true
 			}
 			st.mu.Unlock()
-			w.Invalidate()
+			w.bumpPantryLookupRev()
 		}
 		if w.viewCtx != nil {
 			w.viewCtx.Post(applyResult)
@@ -694,7 +747,7 @@ func (w *Workspace) applyReagentPreview(p ReagentLookupPreview, overwrite bool) 
 	}
 
 	if w.PantryID == "" && !w.pantryVesselUserPicked && w.pantryDraftMeta.CustomStickerRel == "" {
-		w.pantryDraftMeta.VesselID = SuggestPantryVesselIDWithProfile(
+		w.setDraftVesselID(SuggestPantryVesselIDWithProfile(
 			w.PantryName,
 			w.PantryLocation,
 			w.pantryDraftMeta.VolumeNote,
@@ -703,7 +756,7 @@ func (w *Workspace) applyReagentPreview(p ReagentLookupPreview, overwrite bool) 
 			w.pantryDraftMeta.RemainingQty,
 			w.pantryDraftMeta.QtyUnit,
 			p.LightSensitive,
-		)
+		))
 	}
 	return filled
 }
@@ -834,40 +887,46 @@ func (w *Workspace) buildLookupDiffRows(p ReagentLookupPreview) []diffFieldRow {
 }
 
 func (w *Workspace) renderPantryLookupTrailingChip(tok theme.Tokens, field string) {
-	label, loading, show := w.pantryChipForField(field)
-	if !show {
+	if w == nil {
 		return
 	}
-	// When offline and no lookup service can go online, still allow local URL/cache check.
-	chipText := "✦ " + label
-	if loading {
-		chipText = label
-	}
-	fg := tok.Accent
-	bg := tok.AccentSoftBg
-	if loading {
-		fg = tok.TextMuted
-		bg = tok.RecessedWell
-	}
-	btn := ui.ButtonBase().Key("pantry-lookup-chip-"+field).Label(chipText).
-		Style(
-			s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-			s.Radius(float32(tok.PillRadius)),
-			s.Background(bg),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-			s.NoShrink(true),
-		).
-		OnClick(func() {
-			w.TriggerPantryLookup(field)
+	revSig := w.pantryLookupRevSignal()
+	ui.DynamicOn(revSig.Get, func(uint64) {
+		label, loading, show := w.pantryChipForField(field)
+		if !show {
+			return
+		}
+		// When offline and no lookup service can go online, still allow local URL/cache check.
+		chipText := "✦ " + label
+		if loading {
+			chipText = label
+		}
+		fg := tok.Accent
+		bg := tok.AccentSoftBg
+		if loading {
+			fg = tok.TextMuted
+			bg = tok.RecessedWell
+		}
+		btn := ui.ButtonBase().Key("pantry-lookup-chip-"+field).Label(chipText).
+			Style(
+				s.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+				s.Radius(float32(tok.PillRadius)),
+				s.Background(bg),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.NoShrink(true),
+			).
+			OnClick(func() {
+				w.TriggerPantryLookup(field)
+			})
+		btn.Children(func() {
+			ui.Text(chipText).Style(
+				s.FontSize(float32(tok.TextMeta)),
+				s.FontWeight(s.Medium),
+				s.TextColor(fg),
+				s.SingleLine(true),
+			)
 		})
-	btn.Children(func() {
-		ui.Text(chipText).Style(
-			s.FontSize(float32(tok.TextMeta)),
-			s.FontWeight(s.Medium),
-			s.TextColor(fg),
-			s.SingleLine(true),
-		)
 	})
 }
 
@@ -875,166 +934,169 @@ func (w *Workspace) renderPantryLookupDiffCardIfAnchored(tok theme.Tokens, field
 	if w == nil {
 		return
 	}
-	st := &w.pantryLookup
-	st.mu.Lock()
-	open := st.diffOpen && st.anchorField == field
-	errMsg := st.errMsg
-	var p *ReagentLookupPreview
-	if st.preview != nil {
-		cp := *st.preview
-		p = &cp
-	}
-	st.mu.Unlock()
-	if !open {
-		return
-	}
+	revSig := w.pantryLookupRevSignal()
+	ui.DynamicOn(revSig.Get, func(uint64) {
+		st := &w.pantryLookup
+		st.mu.Lock()
+		open := st.diffOpen && st.anchorField == field
+		errMsg := st.errMsg
+		var p *ReagentLookupPreview
+		if st.preview != nil {
+			cp := *st.preview
+			p = &cp
+		}
+		st.mu.Unlock()
+		if !open {
+			return
+		}
 
-	ui.Column().Key("pantry-lookup-diff-"+field).Style(
-		s.Width(s.Fill),
-		s.Padding(float32(tok.Spacing12)),
-		s.Radius(float32(tok.PanelRadius)),
-		s.Background(tok.Elevated),
-		s.BorderWidth(1),
-		s.BorderColor(tok.BorderSubtle),
-		s.Gap(float32(tok.Spacing8)),
-	).Children(func() {
-		if errMsg != "" && p == nil {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Icon(lucide.Search()).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.TextMuted), s.NoShrink(true))
-				ui.Text(errMsg).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0))
-				components.Button("忽略", components.ButtonGhost).Key("pantry-lookup-dismiss").OnClick(func() {
-					w.DismissPantryLookupDiff()
+		ui.Column().Key("pantry-lookup-diff-"+field).Style(
+			s.Width(s.Fill),
+			s.Padding(float32(tok.Spacing12)),
+			s.Radius(float32(tok.PanelRadius)),
+			s.Background(tok.Elevated),
+			s.BorderWidth(1),
+			s.BorderColor(tok.BorderSubtle),
+			s.Gap(float32(tok.Spacing8)),
+		).Children(func() {
+			if errMsg != "" && p == nil {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Icon(lucide.Search()).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.TextMuted), s.NoShrink(true))
+					ui.Text(errMsg).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0))
+					components.Button("忽略", components.ButtonGhost).Key("pantry-lookup-dismiss").OnClick(func() {
+						w.DismissPantryLookupDiff()
+					})
 				})
-			})
-			return
-		}
-		if p == nil {
-			return
-		}
+				return
+			}
+			if p == nil {
+				return
+			}
 
-		// Header: title + transparent adapter pill + optional biosample kind + cache flag
-		isBio := strings.TrimSpace(p.ItemType) == "biosample"
-		cardTitle := "试剂档案预演"
-		if isBio {
-			cardTitle = "生物样本预演"
-		}
-		adapterLabel := firstNonEmptyStr(strings.TrimSpace(p.AdapterName), strings.TrimSpace(p.SourceLabel))
-		adapterDot := lookupAdapterDotColor(tok, *p)
-		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-			ui.Icon(lucide.Sparkles()).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.Accent), s.NoShrink(true))
-			ui.Text(cardTitle).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Semibold), s.TextColor(tok.Text), s.NoShrink(true))
+			// Header: title + transparent adapter pill + optional biosample kind + cache flag
+			isBio := strings.TrimSpace(p.ItemType) == "biosample"
+			cardTitle := "试剂档案预演"
 			if isBio {
-				bioTag := firstNonEmptyStr(strings.TrimSpace(p.SampleKind), "生物样本")
-				components.Badge(bioTag, components.BadgeNeutral).Key("pantry-lookup-biosample-tag")
+				cardTitle = "生物样本预演"
 			}
-			if adapterLabel != "" {
-				ui.Row().Key("pantry-lookup-adapter-pill").Style(
-					s.Align(s.Center),
-					s.Gap(float32(tok.Spacing4)),
-					s.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-					s.Radius(float32(tok.PillRadius)),
-					s.Background(tok.RecessedWell),
-					s.NoShrink(true),
-				).Children(func() {
-					ui.Box().Style(
-						s.Width(float32(tok.Spacing4)*1.5),
-						s.Height(float32(tok.Spacing4)*1.5),
+			adapterLabel := firstNonEmptyStr(strings.TrimSpace(p.AdapterName), strings.TrimSpace(p.SourceLabel))
+			adapterDot := lookupAdapterDotColor(tok, *p)
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Icon(lucide.Sparkles()).Style(s.Width(float32(tok.IconSm)), s.Height(float32(tok.IconSm)), s.TextColor(tok.Accent), s.NoShrink(true))
+				ui.Text(cardTitle).Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Semibold), s.TextColor(tok.Text), s.NoShrink(true))
+				if isBio {
+					bioTag := firstNonEmptyStr(strings.TrimSpace(p.SampleKind), "生物样本")
+					components.Badge(bioTag, components.BadgeNeutral).Key("pantry-lookup-biosample-tag")
+				}
+				if adapterLabel != "" {
+					ui.Row().Key("pantry-lookup-adapter-pill").Style(
+						s.Align(s.Center),
+						s.Gap(float32(tok.Spacing4)),
+						s.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
 						s.Radius(float32(tok.PillRadius)),
-						s.Background(adapterDot),
+						s.Background(tok.RecessedWell),
 						s.NoShrink(true),
-					)
-					ui.Text(adapterLabel).Style(
-						s.FontSize(float32(tok.TextMeta)),
-						s.TextColor(tok.TextMuted),
-						s.SingleLine(true),
-					)
-				})
-			}
-			if p.FromCache {
-				ui.Text("缓存").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.NoShrink(true))
-			}
-			ui.Spacer()
-		})
-
-		if p.NeedsTextPaste {
-			noticeText := firstNonEmptyStr(strings.TrimSpace(p.Notice), "该官网启用了反爬保护，可在浏览器复制商品页文字后直接粘贴到此框，本地离线解析填入。")
-			ui.Row().Key("pantry-lookup-botwall-notice").Style(
-				s.Width(s.Fill),
-				s.Padding(float32(tok.Spacing8)),
-				s.Radius(float32(tok.ControlRadius)),
-				s.Background(tok.RecessedWell),
-				s.Align(s.Center),
-				s.Gap(float32(tok.Spacing8)),
-			).Children(func() {
-				ui.Text(noticeText).
-					Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0))
-			})
-		} else if notice := strings.TrimSpace(p.Notice); notice != "" {
-			ui.Text(notice).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-		}
-
-		rows := w.buildLookupDiffRows(*p)
-		if len(rows) > 0 {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4))).Children(func() {
-				for _, r := range rows {
-					dotColor := tok.Success
-					if r.Provenance == "kb_model" {
-						dotColor = tok.Warning
-					}
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+					).Children(func() {
 						ui.Box().Style(
 							s.Width(float32(tok.Spacing4)*1.5),
 							s.Height(float32(tok.Spacing4)*1.5),
 							s.Radius(float32(tok.PillRadius)),
-							s.Background(dotColor),
+							s.Background(adapterDot),
 							s.NoShrink(true),
 						)
-						ui.Text(r.Label).Style(
-							s.Width(float32(tok.Spacing48)*1.3),
+						ui.Text(adapterLabel).Style(
 							s.FontSize(float32(tok.TextMeta)),
 							s.TextColor(tok.TextMuted),
 							s.SingleLine(true),
-							s.NoShrink(true),
 						)
-						ui.Text(r.Value).Style(
-							s.FontSize(float32(tok.TextMeta)),
-							s.FontWeight(s.Medium),
-							s.TextColor(tok.Text),
-							s.Grow(1),
-							s.MinWidth(0),
-							s.SingleLine(true),
-							s.Ellipsis("…"),
-						)
-						if r.Occupied {
-							ui.Text("保留当前").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.NoShrink(true))
+					})
+				}
+				if p.FromCache {
+					ui.Text("缓存").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.NoShrink(true))
+				}
+				ui.Spacer()
+			})
+
+			if p.NeedsTextPaste {
+				noticeText := firstNonEmptyStr(strings.TrimSpace(p.Notice), "该官网启用了反爬保护，可在浏览器复制商品页文字后直接粘贴到此框，本地离线解析填入。")
+				ui.Row().Key("pantry-lookup-botwall-notice").Style(
+					s.Width(s.Fill),
+					s.Padding(float32(tok.Spacing8)),
+					s.Radius(float32(tok.ControlRadius)),
+					s.Background(tok.RecessedWell),
+					s.Align(s.Center),
+					s.Gap(float32(tok.Spacing8)),
+				).Children(func() {
+					ui.Text(noticeText).
+						Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0))
+				})
+			} else if notice := strings.TrimSpace(p.Notice); notice != "" {
+				ui.Text(notice).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+			}
+
+			rows := w.buildLookupDiffRows(*p)
+			if len(rows) > 0 {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4))).Children(func() {
+					for _, r := range rows {
+						dotColor := tok.Success
+						if r.Provenance == "kb_model" {
+							dotColor = tok.Warning
 						}
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Box().Style(
+								s.Width(float32(tok.Spacing4)*1.5),
+								s.Height(float32(tok.Spacing4)*1.5),
+								s.Radius(float32(tok.PillRadius)),
+								s.Background(dotColor),
+								s.NoShrink(true),
+							)
+							ui.Text(r.Label).Style(
+								s.Width(float32(tok.Spacing48)*1.3),
+								s.FontSize(float32(tok.TextMeta)),
+								s.TextColor(tok.TextMuted),
+								s.SingleLine(true),
+								s.NoShrink(true),
+							)
+							ui.Text(r.Value).Style(
+								s.FontSize(float32(tok.TextMeta)),
+								s.FontWeight(s.Medium),
+								s.TextColor(tok.Text),
+								s.Grow(1),
+								s.MinWidth(0),
+								s.SingleLine(true),
+								s.Ellipsis("…"),
+							)
+							if r.Occupied {
+								ui.Text("保留当前").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.NoShrink(true))
+							}
+						})
+					}
+				})
+			}
+
+			// Provenance legend + action row
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
+				if len(rows) > 0 {
+					ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Box().Style(s.Width(float32(tok.Spacing4)*1.5), s.Height(float32(tok.Spacing4)*1.5), s.Radius(float32(tok.PillRadius)), s.Background(tok.Success))
+						ui.Text("API/规则").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+						ui.Box().Style(s.Width(float32(tok.Spacing4)*1.5), s.Height(float32(tok.Spacing4)*1.5), s.Radius(float32(tok.PillRadius)), s.Background(tok.Warning))
+						ui.Text("KB 解析").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+					})
+				}
+				ui.Spacer()
+				components.Button("忽略", components.ButtonGhost).Key("pantry-lookup-dismiss").OnClick(func() {
+					w.DismissPantryLookupDiff()
+				})
+				if len(rows) > 0 {
+					components.Button("覆写全部", components.ButtonSecondary).Key("pantry-lookup-overwrite").OnClick(func() {
+						w.ApplyPantryLookup(true)
+					})
+					components.Button("填入空字段", components.ButtonPrimary).Key("pantry-lookup-fill-empty").OnClick(func() {
+						w.ApplyPantryLookup(false)
 					})
 				}
 			})
-		}
-
-		// Provenance legend + action row
-		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-			if len(rows) > 0 {
-				ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Box().Style(s.Width(float32(tok.Spacing4)*1.5), s.Height(float32(tok.Spacing4)*1.5), s.Radius(float32(tok.PillRadius)), s.Background(tok.Success))
-					ui.Text("API/规则").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-					ui.Box().Style(s.Width(float32(tok.Spacing4)*1.5), s.Height(float32(tok.Spacing4)*1.5), s.Radius(float32(tok.PillRadius)), s.Background(tok.Warning))
-					ui.Text("KB 解析").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-				})
-			}
-			ui.Spacer()
-			components.Button("忽略", components.ButtonGhost).Key("pantry-lookup-dismiss").OnClick(func() {
-				w.DismissPantryLookupDiff()
-			})
-			if len(rows) > 0 {
-				components.Button("覆写全部", components.ButtonSecondary).Key("pantry-lookup-overwrite").OnClick(func() {
-					w.ApplyPantryLookup(true)
-				})
-				components.Button("填入空字段", components.ButtonPrimary).Key("pantry-lookup-fill-empty").OnClick(func() {
-					w.ApplyPantryLookup(false)
-				})
-			}
 		})
 	})
 }
@@ -1110,5 +1172,6 @@ func (w *Workspace) parseManualPDFForLookup(srcPath, fileName string) {
 	st.preview = &preview
 	st.diffOpen = true
 	st.mu.Unlock()
+	w.bumpPantryLookupRev()
 	w.Invalidate()
 }

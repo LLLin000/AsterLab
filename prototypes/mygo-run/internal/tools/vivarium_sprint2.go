@@ -233,7 +233,7 @@ func (w *Workspace) SaveVivariumBatchDraft() bool {
 	}
 	w.vivS2().batchTotalCount = 0
 	w.vivariumDialogErr = ""
-	w.vivariumDirtyConfirmOpen = false
+	w.setVivariumDirtyConfirm(false)
 	w.vivariumInitialSnapshot = ""
 	w.VivariumDialogOpen = false
 	if w.Callbacks.OnToast != nil {
@@ -276,7 +276,7 @@ func renderVivariumBatchSplitSection(w *Workspace, tok theme.Tokens, mobile bool
 		return
 	}
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	st := w.vivS2()
 	limit := vivarium.DensityLimitForSpecies(string(w.vivariumDraft.Species))
 	curTotal := st.batchTotalCount
@@ -806,7 +806,7 @@ func renderVivariumBulkFloatingBar(w *Workspace, tok theme.Tokens) {
 					ui.Text("选择体内日程模板（批量写入所选笼位并同步日历）").
 						Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
 					ui.Box().Style(style.Width(float32(tok.Spacing48) * 2.6)).Children(func() {
-						components.TextBox(w.pool().String("viv-tpl-start", &st.tplStartDate), components.TextBoxOptions{Placeholder: "D0 YYYY-MM-DD"})
+						guardTextInputIME(components.TextBox(w.pool().String("viv-tpl-start", &st.tplStartDate), components.TextBoxOptions{Placeholder: "D0 YYYY-MM-DD"})).Key("viv-tpl-start")
 					})
 				})
 
@@ -849,10 +849,10 @@ func renderVivariumBulkFloatingBar(w *Workspace, tok theme.Tokens) {
 					chosenTpl.Offsets = st.customOffsets
 					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Box().Style(style.Width(float32(tok.Spacing48) * 1.4)).Children(func() {
-							components.TextBox(w.pool().String("viv-custom-day", &st.customOffsetDays), components.TextBoxOptions{Placeholder: "D天"})
+							guardTextInputIME(components.TextBox(w.pool().String("viv-custom-day", &st.customOffsetDays), components.TextBoxOptions{Placeholder: "D天"})).Key("viv-custom-day")
 						})
 						ui.Box().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2.4)).Children(func() {
-							components.TextBox(w.pool().String("viv-custom-name", &st.customOffsetName), components.TextBoxOptions{Placeholder: "如 D5 血常规/称重"})
+							guardTextInputIME(components.TextBox(w.pool().String("viv-custom-name", &st.customOffsetName), components.TextBoxOptions{Placeholder: "如 D5 血常规/称重"})).Key("viv-custom-name")
 						})
 						components.Button("+ 添加偏移", components.ButtonSecondary).OnClick(func() {
 							day, err := strconv.Atoi(strings.TrimSpace(st.customOffsetDays))
@@ -980,10 +980,10 @@ func renderVivariumSidePeekSprint2(w *Workspace, tok theme.Tokens, cg *VivariumC
 			})
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing8))).Children(func() {
 				ui.Box().Style(style.Width(float32(tok.Spacing48) * 1.8)).Children(func() {
-					components.TextBox(w.pool().String("viv-att-animal", &st.attritionAnimalID), components.TextBoxOptions{Placeholder: "个体如 #2"})
+					guardTextInputIME(components.TextBox(w.pool().String("viv-att-animal", &st.attritionAnimalID), components.TextBoxOptions{Placeholder: "个体如 #2"})).Key("viv-att-animal")
 				})
 				ui.Box().Style(style.Width(float32(tok.Spacing48) * 2.4)).Children(func() {
-					components.TextBox(w.pool().String("viv-att-date", &st.attritionDate), components.TextBoxOptions{Placeholder: "YYYY-MM-DD"})
+					guardTextInputIME(components.TextBox(w.pool().String("viv-att-date", &st.attritionDate), components.TextBoxOptions{Placeholder: "YYYY-MM-DD"})).Key("viv-att-date")
 				})
 				components.Button(func() string {
 					if st.attritionSex == "F" {
@@ -999,13 +999,16 @@ func renderVivariumSidePeekSprint2(w *Workspace, tok theme.Tokens, cg *VivariumC
 					w.Invalidate()
 				})
 			})
-			components.TextBox(w.pool().String("viv-att-note", &st.attritionNote), components.TextBoxOptions{Placeholder: "备注原因（如达人道终点、异常离群）"})
+			guardTextInputIME(components.TextBox(w.pool().String("viv-att-note", &st.attritionNote), components.TextBoxOptions{Placeholder: "备注原因（如达人道终点、异常离群）"})).Key("viv-att-note")
 			ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
 				components.Button("取消", components.ButtonGhost).OnClick(func() {
 					st.attritionOpen = false
 					w.Invalidate()
 				})
 				components.Button("确认记录减员", components.ButtonPrimary).Key("viv-att-save").OnClick(func() {
+					if !w.allowQuickAction("viv-att-save:" + cg.ID) {
+						return
+					}
 					if w.RecordVivariumAttrition(cg.ID, vivarium.AttritionRecord{
 						AnimalID: strings.TrimSpace(st.attritionAnimalID),
 						Cause:    st.attritionCause,
@@ -1298,7 +1301,7 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 	}
 
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	sa := c.SafeArea().Peek()
 	topSafe, rightSafe, bottomSafe, leftSafe := sa.Top, sa.Right, sa.Bottom, sa.Left
 
@@ -1623,8 +1626,15 @@ func renderVivariumWeighOverlay(w *Workspace, tok theme.Tokens) {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 						ui.Text("系数 (mL/kg):").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 						ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-							components.TextBox(w.pool().String("viv-custom-mlkg", &st.weighCustomMLPerKg), components.TextBoxOptions{Placeholder: "如 10 (=0.1 mL/10g)"}).
-								OnChange(func() { w.Invalidate() })
+							mlkgBox := components.TextBox(w.pool().String("viv-custom-mlkg", &st.weighCustomMLPerKg), components.TextBoxOptions{Placeholder: "如 10 (=0.1 mL/10g)"})
+							mlkgBox.Key("viv-custom-mlkg")
+							guardTextInputIME(mlkgBox)
+							mlkgBox.OnChange(func() {
+								if ui.Untrack(mlkgBox.Composing) {
+									return
+								}
+								w.Invalidate()
+							})
 						})
 					})
 				}
@@ -2224,7 +2234,7 @@ func renderVivariumHarvestOverlay(w *Workspace, tok theme.Tokens) {
 		return
 	}
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	sa := c.SafeArea().Peek()
 	topSafe, rightSafe, bottomSafe, leftSafe := sa.Top, sa.Right, sa.Bottom, sa.Left
 
@@ -2391,7 +2401,7 @@ func renderVivariumHarvestOverlay(w *Workspace, tok theme.Tokens) {
 					if st.harvestAddingTissue {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 							ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-								components.TextBox(w.pool().String("viv-harv-custom-t", &st.harvestCustomTissue), components.TextBoxOptions{Placeholder: "输入组织名（如 脾脏、肾脏）"}).Style(style.MinHeight(t.Space(11)))
+								guardTextInputIME(components.TextBox(w.pool().String("viv-harv-custom-t", &st.harvestCustomTissue), components.TextBoxOptions{Placeholder: "输入组织名（如 脾脏、肾脏）"})).Key("viv-harv-custom-t").Style(style.MinHeight(t.Space(11)))
 							})
 							components.Button("添加", components.ButtonPrimary).Style(style.MinHeight(t.Space(11))).OnClick(func() {
 								nm := strings.TrimSpace(st.harvestCustomTissue)

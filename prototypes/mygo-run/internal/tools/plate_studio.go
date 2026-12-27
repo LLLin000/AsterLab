@@ -659,13 +659,22 @@ func miniZoomForGrid(rows, cols int, topology string) float32 {
 }
 
 func plateView(w *Workspace, tok theme.Tokens) {
-	ui.DynamicOn(w.ensureRev().Get, func(uint64) {
-		c := ui.Current()
-		tok = theme.GetTokens(c.Theme())
+	c := ui.Current()
+	type plateKey struct {
+		rev    uint64
+		dark   bool
+		preset string
+	}
+	ui.DynamicOn(func() plateKey {
+		tk := theme.GetTokens(c.Theme())
+		return plateKey{rev: w.ensureRev().Get(), dark: tk.Dark, preset: tk.Preset}
+	}, func(plateKey) {
+		t := ui.Untrack(c.Theme)
+		tok = theme.GetTokens(t)
 		if w.plateDoc == nil || w.plateView == nil {
 			w.initPlateStudio()
 		}
-		dark := c.Theme() != nil && c.Theme().Dark
+		dark := t != nil && t.Dark
 		mobileLayout := isMobileToolsLayout()
 		if w.plateView != nil {
 			w.plateView.MobileCompact = mobileLayout

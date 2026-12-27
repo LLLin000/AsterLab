@@ -460,12 +460,28 @@ func normalizeHomeProjection(proj vault.DayAgendaProjection, experiments []Exper
 	for _, d := range proj.DateCompleted {
 		seenDone[agendaEntryKey(d)] = true
 	}
+	// Deduplicate entries already promoted to OverdueIncomplete out of DateActions
+	// so a step scheduled earlier today never appears in both "今日" and "需要处理".
+	seenOverdue := make(map[string]bool, len(proj.OverdueIncomplete))
+	if len(proj.OverdueIncomplete) > 0 {
+		dedupOv := make([]vault.AgendaEntry, 0, len(proj.OverdueIncomplete))
+		for _, ov := range proj.OverdueIncomplete {
+			k := agendaEntryKey(ov)
+			if seenOverdue[k] || seenDone[k] {
+				continue
+			}
+			seenOverdue[k] = true
+			dedupOv = append(dedupOv, ov)
+		}
+		proj.OverdueIncomplete = dedupOv
+	}
 	if len(proj.DateActions) > 0 {
 		pending := make([]vault.AgendaEntry, 0, len(proj.DateActions))
+		seenAction := make(map[string]bool, len(proj.DateActions))
 		for _, a := range proj.DateActions {
+			k := agendaEntryKey(a)
 			tm := homeAgendaEntryTiming(a, experiments, loc)
 			if tm.IsCompleted {
-				k := agendaEntryKey(a)
 				if !seenDone[k] {
 					a.Status = string(StageCompleted)
 					proj.DateCompleted = append(proj.DateCompleted, a)
@@ -473,6 +489,10 @@ func normalizeHomeProjection(proj vault.DayAgendaProjection, experiments []Exper
 				}
 				continue
 			}
+			if seenOverdue[k] || seenAction[k] {
+				continue
+			}
+			seenAction[k] = true
 			pending = append(pending, a)
 		}
 		proj.DateActions = pending
@@ -531,8 +551,10 @@ func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProj
 		seenOverdueRel[ov.RelPath] = true
 		seenOverdueKey[agendaEntryKey(ov)] = true
 	}
-	// Promote timed today actions whose [startAt, endAt] has strictly ended into overdue.
-	if targetYMD == nowYMD {
+	// Promote timed today actions whose [startAt, endAt] has strictly ended into overdue
+	// and remove them from DateActions so they appear in only one Home section.
+	if targetYMD == nowYMD && len(proj.DateActions) > 0 {
+		remainingToday := make([]vault.AgendaEntry, 0, len(proj.DateActions))
 		for _, a := range proj.DateActions {
 			k := agendaEntryKey(a)
 			if seenOverdueKey[k] {
@@ -542,8 +564,11 @@ func (s *Shell) resolveHomeAgenda(targetDate, now time.Time) vault.DayAgendaProj
 				proj.OverdueIncomplete = append(proj.OverdueIncomplete, a)
 				seenOverdueRel[a.RelPath] = true
 				seenOverdueKey[k] = true
+				continue
 			}
+			remainingToday = append(remainingToday, a)
 		}
+		proj.DateActions = remainingToday
 	}
 	// Ensure any today item filtered out of OverdueIncomplete (e.g. active within window)
 	// still surfaces in today's DateActions when not already listed.
@@ -1043,13 +1068,7 @@ func (s *Shell) renderHomeHeader(tok theme.Tokens, today time.Time, isMobile boo
 			})
 			components.Tooltip(quickBtn, "快速跳转 (Ctrl+O)")
 			quickBtn.OnClick(func() {
-				s.GlobalSearchOpen = false
-				s.PaletteMode = ""
-				s.signalPool().String("palette-mode", &s.PaletteMode).Set("")
-				s.PaletteOpen = true
-				s.PaletteCursor = 0
-				s.resetExternalLookupState()
-				s.Invalidate()
+				s.openPalette("")
 			})
 		}
 		ui.Box().Key("home-new-exp-cta-wrap").Style(style.NoShrink(true)).Children(func() {

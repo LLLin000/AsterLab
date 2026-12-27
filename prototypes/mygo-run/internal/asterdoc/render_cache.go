@@ -2,14 +2,38 @@ package asterdoc
 
 import (
 	"container/list"
+	"math"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
+
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
+
+	"asterlab-mygo-prototype/internal/labguide"
 )
 
 const renderCacheMaxEntries = 256
+
+type fatalSafetyCacheKey struct {
+	hash   uint64
+	length int
+}
+
+type materialsCacheKey struct {
+	sourceHash uint64
+	sourceLen  int
+	pantryHash uint64
+	asOfDay    int
+}
+
+type inlineCalcLineCacheKey struct {
+	lineHash   uint64
+	lineLen    int
+	pantryHash uint64
+}
 
 type segmentCacheKey struct {
 	hash          uint64
@@ -98,15 +122,18 @@ func (c *boundedLRU[K, V]) clear() {
 }
 
 var (
-	renderCacheMu   sync.Mutex
-	segCache        = newBoundedLRU[segmentCacheKey, []DocSegment](renderCacheMaxEntries)
-	baseSegCache    = newBoundedLRU[docCacheKey, baseSegmentsVal](renderCacheMaxEntries)
-	stepCache       = newBoundedLRU[stepTreeCacheKey, *StepTree](renderCacheMaxEntries)
-	outlineCache    = newBoundedLRU[docCacheKey, []*OutlineNode](renderCacheMaxEntries)
-	relCache        = newBoundedLRU[docCacheKey, []ResolvedRelation](renderCacheMaxEntries)
-	sciGraphCache   = newBoundedLRU[docCacheKey, *SciGraph](renderCacheMaxEntries)
-	svgMetricsCache = newBoundedLRU[uint64, svgMetricsCacheVal](renderCacheMaxEntries)
-	latexASTCache   = newBoundedLRU[string, latexCacheVal](renderCacheMaxEntries)
+	renderCacheMu    sync.Mutex
+	segCache         = newBoundedLRU[segmentCacheKey, []DocSegment](renderCacheMaxEntries)
+	baseSegCache     = newBoundedLRU[docCacheKey, baseSegmentsVal](renderCacheMaxEntries)
+	stepCache        = newBoundedLRU[stepTreeCacheKey, *StepTree](renderCacheMaxEntries)
+	outlineCache     = newBoundedLRU[docCacheKey, []*OutlineNode](renderCacheMaxEntries)
+	relCache         = newBoundedLRU[docCacheKey, []ResolvedRelation](renderCacheMaxEntries)
+	sciGraphCache    = newBoundedLRU[docCacheKey, *SciGraph](renderCacheMaxEntries)
+	svgMetricsCache     = newBoundedLRU[uint64, svgMetricsCacheVal](renderCacheMaxEntries)
+	latexASTCache       = newBoundedLRU[string, latexCacheVal](renderCacheMaxEntries)
+	fatalSafetyCache    = newBoundedLRU[fatalSafetyCacheKey, []labguide.FatalOrderAlert](renderCacheMaxEntries)
+	materialsCache      = newBoundedLRU[materialsCacheKey, []labguide.MaterialRow](64)
+	inlineCalcLineCache = newBoundedLRU[inlineCalcLineCacheKey, []inlineCalcLineMatch](2048)
 
 	renderCacheHits     atomic.Uint64
 	renderCacheMisses   atomic.Uint64
@@ -190,6 +217,9 @@ func ResetRenderCaches() {
 	sciGraphCache.clear()
 	svgMetricsCache.clear()
 	latexASTCache.clear()
+	fatalSafetyCache.clear()
+	materialsCache.clear()
+	inlineCalcLineCache.clear()
 	renderCacheMu.Unlock()
 	hashMemoMu.Lock()
 	clear(hashMemoRing[:])
@@ -341,6 +371,75 @@ func CachedSplitDocumentSegments(source string, doc *Document, activeByteOffset 
 	return res
 }
 
+// extractStepOpenAttrTitle extracts an explicit `title="..."` or `title='...'`
+// attribute from a `<step ...>` opening tag span in source.
+func extractStepOpenAttrTitle(source string, openStart, openEnd int) string {
+	if openStart < 0 || openEnd <= openStart || openEnd > len(source) {
+		return ""
+	}
+	tag := source[openStart:openEnd]
+	low := strings.ToLower(tag)
+	pos := 0
+	for {
+		idx := strings.Index(low[pos:], "title")
+		if idx < 0 {
+			return ""
+		}
+		abs := pos + idx
+		// Ensure word boundary before "title".
+		if abs > 0 {
+			prev := low[abs-1]
+			if (prev >= 'a' && prev <= 'z') || (prev >= '0' && prev <= '9') || prev == '_' || prev == '-' {
+				pos = abs + 5
+				continue
+			}
+		}
+		j := abs + 5
+		for j < len(tag) && (tag[j] == ' ' || tag[j] == '\t') {
+			j++
+		}
+		if j >= len(tag) || tag[j] != '=' {
+			pos = abs + 5
+			continue
+		}
+		j++
+		for j < len(tag) && (tag[j] == ' ' || tag[j] == '\t') {
+			j++
+		}
+		if j >= len(tag) {
+			return ""
+		}
+		quote := tag[j]
+		if quote == '"' || quote == '\'' {
+			j++
+			end := strings.IndexByte(tag[j:], quote)
+			if end < 0 {
+				return ""
+			}
+			return strings.TrimSpace(tag[j : j+end])
+		}
+		end := j
+		for end < len(tag) && tag[end] != ' ' && tag[end] != '\t' && tag[end] != '>' {
+			end++
+		}
+		return strings.TrimSpace(tag[j:end])
+	}
+}
+
+func applyExplicitStepTagTitles(source string, tree *StepTree) {
+	if tree == nil || source == "" {
+		return
+	}
+	for _, sn := range tree.Flat {
+		if sn == nil || !sn.IsStepTag {
+			continue
+		}
+		if explicit := extractStepOpenAttrTitle(source, sn.OpenTagStart, sn.OpenTagEnd); explicit != "" {
+			sn.Title = explicit
+		}
+	}
+}
+
 // CachedParseStepTree memoizes ParseStepTreeExcludingLine across frames.
 func CachedParseStepTree(source string, doc *Document, excludeOff int) *StepTree {
 	h, ln, mods := docKeyParts(source, doc)
@@ -356,6 +455,7 @@ func CachedParseStepTree(source string, doc *Document, excludeOff int) *StepTree
 
 	renderCacheMisses.Add(1)
 	res := ParseStepTreeExcludingLine(source, doc, excludeOff)
+	applyExplicitStepTagTitles(source, res)
 
 	renderCacheMu.Lock()
 	stepCache.put(key, res)
@@ -378,9 +478,148 @@ func CachedParseDocumentOutline(source string, doc *Document) []*OutlineNode {
 
 	renderCacheMisses.Add(1)
 	res := ParseDocumentOutline(source, doc)
+	if len(res) > 0 && strings.Contains(strings.ToLower(source), "<step") {
+		if stTree := CachedParseStepTree(source, doc, -1); stTree != nil {
+			for _, n := range res {
+				if n == nil || !n.IsStep {
+					continue
+				}
+				if sn := stTree.ByID[n.ID]; sn != nil && sn.IsStepTag {
+					if explicit := extractStepOpenAttrTitle(source, sn.OpenTagStart, sn.OpenTagEnd); explicit != "" {
+						n.Title = StripLeadingStepNumber(coreasterdoc.StripHeadingAsterComment(explicit))
+					}
+				}
+			}
+		}
+	}
 
 	renderCacheMu.Lock()
 	outlineCache.put(key, res)
+	renderCacheMu.Unlock()
+	return res
+}
+
+// CachedScanFatalSafetyRules memoizes labguide.ScanFatalSafetyRules per text chunk
+// so tab switches and untouched segment renders avoid rescanning unchanged prose.
+func CachedScanFatalSafetyRules(text string) []labguide.FatalOrderAlert {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	key := fatalSafetyCacheKey{
+		hash:   fastSourceHashCached(text),
+		length: len(text),
+	}
+	renderCacheMu.Lock()
+	if cached, ok := fatalSafetyCache.get(key); ok {
+		renderCacheMu.Unlock()
+		renderCacheHits.Add(1)
+		return cached
+	}
+	renderCacheMu.Unlock()
+
+	renderCacheMisses.Add(1)
+	alerts := labguide.ScanFatalSafetyRules(text)
+
+	renderCacheMu.Lock()
+	fatalSafetyCache.put(key, alerts)
+	renderCacheMu.Unlock()
+	return alerts
+}
+
+func hashPantrySnapshots(pantry []labguide.PantryStockSnapshot) uint64 {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	var h uint64 = offset64
+	mixStr := func(s string) {
+		for i := 0; i < len(s); i++ {
+			h ^= uint64(s[i])
+			h *= prime64
+		}
+		h ^= 0xfe
+		h *= prime64
+	}
+	mixU64 := func(v uint64) {
+		h ^= v
+		h *= prime64
+	}
+	mixU64(uint64(len(pantry)))
+	for i := range pantry {
+		p := &pantry[i]
+		mixStr(p.ID)
+		mixStr(p.Name)
+		mixStr(p.Location)
+		mixStr(p.BoxSlot)
+		mixStr(p.ExpiresOn)
+		mixStr(p.Status)
+		mixStr(p.Notes)
+		mixStr(p.QtyUnit)
+		mixU64(math.Float64bits(p.RemainingQty))
+		mixU64(math.Float64bits(p.LowStockThreshold))
+		mixU64(math.Float64bits(p.MolecularWeight))
+	}
+	return h
+}
+
+// CachedBuildMaterialsTable memoizes labguide.BuildMaterialsTable by
+// (docSource, pantry snapshot, calendar day) so switching back to large docs
+// (e.g. Mega2000) or re-rendering the floating steno bookmark does not rescan
+// 2,000+ lines of regexes on every mount.
+func CachedBuildMaterialsTable(docSource string, pantry []labguide.PantryStockSnapshot, asOf time.Time) []labguide.MaterialRow {
+	if strings.TrimSpace(docSource) == "" {
+		return nil
+	}
+	if asOf.IsZero() {
+		asOf = time.Now()
+	}
+	dayKey := asOf.Year()*10000 + int(asOf.Month())*100 + asOf.Day()
+	key := materialsCacheKey{
+		sourceHash: fastSourceHashCached(docSource),
+		sourceLen:  len(docSource),
+		pantryHash: hashPantrySnapshots(pantry),
+		asOfDay:    dayKey,
+	}
+	renderCacheMu.Lock()
+	if cached, ok := materialsCache.get(key); ok {
+		renderCacheMu.Unlock()
+		renderCacheHits.Add(1)
+		return cached
+	}
+	renderCacheMu.Unlock()
+
+	renderCacheMisses.Add(1)
+	rows := labguide.BuildMaterialsTable(docSource, pantry, asOf)
+
+	renderCacheMu.Lock()
+	materialsCache.put(key, rows)
+	renderCacheMu.Unlock()
+	return rows
+}
+
+func cachedDetectInlineCalcsOnLine(lineText string, pantry []labguide.PantryStockSnapshot, pantryHash uint64) []inlineCalcLineMatch {
+	trimmed := strings.TrimSpace(lineText)
+	if trimmed == "" || strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "#") {
+		return nil
+	}
+	key := inlineCalcLineCacheKey{
+		lineHash:   FastSourceHash("", lineText),
+		lineLen:    len(lineText),
+		pantryHash: pantryHash,
+	}
+	renderCacheMu.Lock()
+	if cached, ok := inlineCalcLineCache.get(key); ok {
+		renderCacheMu.Unlock()
+		renderCacheHits.Add(1)
+		return cached
+	}
+	renderCacheMu.Unlock()
+
+	renderCacheMisses.Add(1)
+	res := detectInlineCalcsOnLine(lineText, pantry)
+
+	renderCacheMu.Lock()
+	inlineCalcLineCache.put(key, res)
 	renderCacheMu.Unlock()
 	return res
 }

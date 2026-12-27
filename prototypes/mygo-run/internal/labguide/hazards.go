@@ -355,6 +355,12 @@ type compiledChem struct {
 	keys        []string
 	keyIsASCII  []bool
 	isShortCode []bool
+	keyBucket   []uint8
+	chemMask    [4]uint64
+}
+
+func chemBigramBucket(b0, b1 byte) uint8 {
+	return uint8((uint16(b0)*131 + uint16(b1)) & 255)
 }
 
 var compiledChems []compiledChem
@@ -389,6 +395,12 @@ func init() {
 			ascii := isPureASCII(k)
 			cc.keyIsASCII = append(cc.keyIsASCII, ascii)
 			cc.isShortCode = append(cc.isShortCode, ascii && len(k) <= 4)
+			var bkt uint8
+			if len(k) >= 2 {
+				bkt = chemBigramBucket(k[0], k[1])
+				cc.chemMask[bkt>>6] |= uint64(1) << (bkt & 63)
+			}
+			cc.keyBucket = append(cc.keyBucket, bkt)
 		}
 		compiledChems = append(compiledChems, cc)
 	}
@@ -491,11 +503,22 @@ func ScanLineHazards(text string) []HazardInfo {
 		return nil
 	}
 	lower := strings.ToLower(text)
+	if len(lower) < 2 {
+		return nil
+	}
+	var lineMask [4]uint64
+	for i := 0; i+1 < len(lower); i++ {
+		b := chemBigramBucket(lower[i], lower[i+1])
+		lineMask[b>>6] |= uint64(1) << (b & 63)
+	}
 	var out []HazardInfo
-	seen := make(map[string]bool)
+	var seen map[string]bool
 	for i := range compiledChems {
 		cc := &compiledChems[i]
-		if seen[cc.info.CanonicalName] {
+		if (lineMask[0]&cc.chemMask[0])|(lineMask[1]&cc.chemMask[1])|(lineMask[2]&cc.chemMask[2])|(lineMask[3]&cc.chemMask[3]) == 0 {
+			continue
+		}
+		if seen != nil && seen[cc.info.CanonicalName] {
 			continue
 		}
 		for j, k := range cc.keys {
@@ -503,7 +526,14 @@ func ScanLineHazards(text string) []HazardInfo {
 			if len(k) < 2 {
 				continue
 			}
+			b := cc.keyBucket[j]
+			if (lineMask[b>>6] & (uint64(1) << (b & 63))) == 0 {
+				continue
+			}
 			if containsKey(lower, k, cc.keyIsASCII[j], cc.isShortCode[j]) {
+				if seen == nil {
+					seen = make(map[string]bool, 4)
+				}
 				seen[cc.info.CanonicalName] = true
 				out = append(out, cloneHazard(cc.info))
 				break
@@ -518,7 +548,9 @@ type fatalRule struct {
 	title  string
 	detail string
 	re     *regexp.Regexp
-	negate bool // skip if line contains safety negation words like 切勿/不要/never/do not
+	needA  []string // necessary lowercase substring set A (must match >=1 before regex runs)
+	needB  []string // necessary lowercase substring set B (must match >=1 before regex runs)
+	negate bool     // skip if line contains safety negation words like 切勿/不要/never/do not
 }
 
 var reNegationCue = regexp.MustCompile(`(?i)(切勿|严禁|禁止|不要|勿将|勿把|勿在|不得|避免|不可|绝不|千万别|\bnever\b|\bdo\s+not\b|\bdon't\b|\bavoid\b|\bforbid|\bprohibit)`)
@@ -529,7 +561,9 @@ var fatalRules = []fatalRule{
 		id:     "fatal-water-into-acid",
 		title:  "稀释浓酸顺序危险",
 		detail: "切勿将水倒入浓硫酸/浓盐酸/浓硝酸，应将浓酸沿杯壁缓慢加入水中并散热。",
-		re: regexp.MustCompile(`(?i)((?:将|把|往|向)?(?:纯|蒸馏|去离子|冷|冰)?水\s*(?:缓慢|慢慢|快速|直接|逐滴)?\s*(?:加|倒|注|滴)入\s*(?:浓)?(?:硫酸|盐酸|硝酸|王水|发烟硫酸|强酸|h2so4|hcl|hno3)|(?:往|向)(?:浓)?(?:硫酸|盐酸|硝酸|强酸|h2so4|hcl|hno3)(?:中|里)?\s*(?:加|倒|注|滴)(?:入)?\s*(?:纯|蒸馏|去离子|冷|冰)?水|\b(?:add|pour|put|dump|squirt)\s+(?:the\s+)?(?:di\s+|distilled\s+|deionized\s+|cold\s+|ice\s+)?water\s+(?:in)?to\s+(?:conc(?:entrated)?\.?\s+)?(?:h2so4|hcl|hno3|sulfuric\s+acid|hydrochloric\s+acid|nitric\s+acid|strong\s+acid|oleum)\b)`),
+		re:     regexp.MustCompile(`(?i)((?:将|把|往|向)?(?:纯|蒸馏|去离子|冷|冰)?水\s*(?:缓慢|慢慢|快速|直接|逐滴)?\s*(?:加|倒|注|滴)入\s*(?:浓)?(?:硫酸|盐酸|硝酸|王水|发烟硫酸|强酸|h2so4|hcl|hno3)|(?:往|向)(?:浓)?(?:硫酸|盐酸|硝酸|强酸|h2so4|hcl|hno3)(?:中|里)?\s*(?:加|倒|注|滴)(?:入)?\s*(?:纯|蒸馏|去离子|冷|冰)?水|\b(?:add|pour|put|dump|squirt)\s+(?:the\s+)?(?:di\s+|distilled\s+|deionized\s+|cold\s+|ice\s+)?water\s+(?:in)?to\s+(?:conc(?:entrated)?\.?\s+)?(?:h2so4|hcl|hno3|sulfuric\s+acid|hydrochloric\s+acid|nitric\s+acid|strong\s+acid|oleum)\b)`),
+		needA:  []string{"水", "water"},
+		needB:  []string{"硫酸", "盐酸", "硝酸", "王水", "强酸", "h2so4", "hcl", "hno3", "acid", "oleum"},
 		negate: true,
 	},
 	{
@@ -537,6 +571,8 @@ var fatalRules = []fatalRule{
 		title:  "次氯酸钠禁与强酸或氨水混用",
 		detail: "84消毒液/次氯酸钠与盐酸、洁厕灵或氨水混合会释放剧毒氯气或氯胺。",
 		re:     regexp.MustCompile(`(?i)((84消毒液|84液|次氯酸钠|漂白水|漂白粉|naclo|bleach).*(盐酸|硫酸|硝酸|强酸|洁厕灵|氨水|hcl|h2so4|nh4oh)|(盐酸|硫酸|硝酸|强酸|洁厕灵|氨水|hcl|h2so4|nh4oh).*(84消毒液|84液|次氯酸钠|漂白水|漂白粉|naclo|bleach))`),
+		needA:  []string{"84消毒液", "84液", "次氯酸钠", "漂白水", "漂白粉", "naclo", "bleach"},
+		needB:  []string{"盐酸", "硫酸", "硝酸", "强酸", "洁厕灵", "氨水", "hcl", "h2so4", "nh4oh"},
 		negate: true,
 	},
 	{
@@ -544,6 +580,8 @@ var fatalRules = []fatalRule{
 		title:  "叠氮化钠禁接触酸或重金属",
 		detail: "叠氮化钠遇酸生成剧毒叠氮酸，遇铜/铅管道形成爆炸性叠氮化物。",
 		re:     regexp.MustCompile(`(?i)((叠氮化钠|nan3|sodium azide).*(盐酸|硫酸|硝酸|强酸|醋酸|重金属|铜管|铅管|下水道|hcl|h2so4|hno3)|(盐酸|硫酸|硝酸|强酸|重金属).*(叠氮化钠|nan3|sodium azide))`),
+		needA:  []string{"叠氮化钠", "nan3", "sodium azide"},
+		needB:  []string{"盐酸", "硫酸", "硝酸", "强酸", "醋酸", "重金属", "铜管", "铅管", "下水道", "hcl", "h2so4", "hno3"},
 		negate: true,
 	},
 	{
@@ -551,6 +589,8 @@ var fatalRules = []fatalRule{
 		title:  "易燃溶剂禁接触明火或高温设备",
 		detail: "乙醚、丙酮、甲醇、正己烷等挥发易燃，严禁靠近明火、烘箱、电炉或灭菌锅。",
 		re:     regexp.MustCompile(`(?i)((乙醚|丙酮|甲醇|乙醇|正己烷|石油醚|四氢呋喃|diethyl ether|acetone|methanol|ethanol|hexane|thf).*(明火|酒精灯|本生灯|电炉|烘箱|高温烘干|高压灭菌|灭菌锅|open flame|bunsen|oven|autoclave)|(明火|酒精灯|本生灯|电炉|烘箱|高压灭菌|灭菌锅|open flame|bunsen|oven|autoclave).*(乙醚|丙酮|甲醇|正己烷|石油醚|diethyl ether|acetone|hexane|thf))`),
+		needA:  []string{"乙醚", "丙酮", "甲醇", "乙醇", "正己烷", "石油醚", "四氢呋喃", "diethyl ether", "acetone", "methanol", "ethanol", "hexane", "thf"},
+		needB:  []string{"明火", "酒精灯", "本生灯", "电炉", "烘箱", "高温烘干", "高压灭菌", "灭菌锅", "open flame", "bunsen", "oven", "autoclave"},
 		negate: true,
 	},
 	{
@@ -558,6 +598,8 @@ var fatalRules = []fatalRule{
 		title:  "密闭玻璃瓶严禁高压灭菌",
 		detail: "高压灭菌前须将瓶盖松开半圈，完全拧紧密封有爆裂飞溅风险。",
 		re:     regexp.MustCompile(`(?i)((拧紧|完全密封|密封|密闭|tightly\s+cap|sealed).*(玻璃瓶|试剂瓶|蓝盖瓶|锥形瓶|bottle).*(高压灭菌|灭菌锅|autoclave)|(高压灭菌|灭菌锅|autoclave).*(拧紧|完全密封|密闭|tightly\s+cap|sealed).*(玻璃瓶|试剂瓶|蓝盖瓶|bottle|盖))`),
+		needA:  []string{"高压灭菌", "灭菌锅", "autoclave"},
+		needB:  []string{"拧紧", "密封", "密闭", "tightly", "sealed"},
 		negate: true,
 	},
 	{
@@ -565,6 +607,8 @@ var fatalRules = []fatalRule{
 		title:  "液氮冻存管复苏前须防炸管",
 		detail: "从液氮取出的冻存管直接拧紧水浴易因内压骤增炸裂，操作时请佩戴面罩或松盖泄压。",
 		re:     regexp.MustCompile(`(?i)((液氮|ln2|liquid nitrogen).*(未松盖|不松盖|直接|拧紧).*(水浴|解冻|thaw)|(冻存管|cryovial).*(未松盖|不松盖).*(水浴|解冻|thaw))`),
+		needA:  []string{"液氮", "ln2", "liquid nitrogen", "冻存管", "cryovial"},
+		needB:  []string{"水浴", "解冻", "thaw"},
 		negate: true,
 	},
 	{
@@ -572,6 +616,8 @@ var fatalRules = []fatalRule{
 		title:  "高氯酸与有机物存在爆炸风险",
 		detail: "高氯酸为极强氧化酸，遇乙醇、丙酮等有机物或普通通风橱加热易剧烈爆炸。",
 		re:     regexp.MustCompile(`(?i)((高氯酸|hclo4|perchloric).*(有机物|乙醇|丙酮|甲醇|甘油|木质|加热|蒸馏|organic|ethanol|acetone|methanol|heat)|(有机物|乙醇|丙酮|甲醇|甘油).*(高氯酸|hclo4|perchloric))`),
+		needA:  []string{"高氯酸", "hclo4", "perchloric"},
+		needB:  []string{"有机物", "乙醇", "丙酮", "甲醇", "甘油", "木质", "加热", "蒸馏", "organic", "ethanol", "acetone", "methanol", "heat"},
 		negate: true,
 	},
 	{
@@ -579,6 +625,8 @@ var fatalRules = []fatalRule{
 		title:  "氢氟酸腐蚀玻璃并具剧毒",
 		detail: "氢氟酸严禁用玻璃器皿盛装，操作须备葡萄糖酸钙急救凝胶并戴专用手套。",
 		re:     regexp.MustCompile(`(?i)((氢氟酸|hf|hydrofluoric).*(玻璃瓶|玻璃杯|烧杯|量筒|试管|glass)|(玻璃瓶|玻璃烧杯|普通玻璃).*(氢氟酸|hf|hydrofluoric))`),
+		needA:  []string{"氢氟酸", "hf", "hydrofluoric"},
+		needB:  []string{"玻璃", "烧杯", "量筒", "试管", "glass"},
 		negate: true,
 	},
 	{
@@ -586,6 +634,8 @@ var fatalRules = []fatalRule{
 		title:  "活泼金属/氢化铝锂禁遇水",
 		detail: "金属钠、金属钾、氢化铝锂遇水或醇剧烈放氢起火甚至爆炸。",
 		re:     regexp.MustCompile(`(?i)((金属钠|金属钾|氢化铝锂|lialh4|正丁基锂|叔丁基锂|sodium metal|potassium metal).*(加水|倒入水|用水洗|水冲|water|乙醇)|(用水|水洗|水淬).*(金属钠|金属钾|氢化铝锂|lialh4|正丁基锂|叔丁基锂))`),
+		needA:  []string{"金属钠", "金属钾", "氢化铝锂", "lialh4", "正丁基锂", "叔丁基锂", "sodium metal", "potassium metal"},
+		needB:  []string{"水", "water", "乙醇"},
 		negate: true,
 	},
 	{
@@ -593,6 +643,8 @@ var fatalRules = []fatalRule{
 		title:  "食人鱼洗液严禁接触有机溶剂",
 		detail: "硫酸与过氧化氢混合液遇丙酮、乙醇等有机物或密封存放可瞬间爆炸。",
 		re:     regexp.MustCompile(`(?i)((食人鱼|piranha).*(丙酮|乙醇|甲醇|有机溶剂|密封|拧紧|acetone|ethanol|methanol|organic|seal)|(丙酮|乙醇|有机溶剂|密封).*(食人鱼|piranha))`),
+		needA:  []string{"食人鱼", "piranha"},
+		needB:  []string{"丙酮", "乙醇", "甲醇", "有机溶剂", "密封", "拧紧", "acetone", "ethanol", "methanol", "organic", "seal"},
 		negate: true,
 	},
 	{
@@ -600,6 +652,8 @@ var fatalRules = []fatalRule{
 		title:  "苯酚/氯仿/TRIzol 禁高温明火或开放操作",
 		detail: "苯酚、氯仿及 TRIzol 易挥发产生有毒蒸汽，严禁加热敞开或在通风橱外操作。",
 		re:     regexp.MustCompile(`(?i)((苯酚|氯仿|trizol|chloroform|phenol).*(未开通风橱|通风橱外|加热|烘箱|微波炉|明火|heat|microwave|oven)|(烘箱|微波炉|明火|通风橱外).*(苯酚|氯仿|trizol|chloroform|phenol))`),
+		needA:  []string{"苯酚", "氯仿", "trizol", "chloroform", "phenol"},
+		needB:  []string{"未开通风橱", "通风橱外", "加热", "烘箱", "微波炉", "明火", "heat", "microwave", "oven"},
 		negate: true,
 	},
 	{
@@ -607,6 +661,8 @@ var fatalRules = []fatalRule{
 		title:  "醚类溶剂严禁蒸干",
 		detail: "乙醚、THF、二氧六环浓缩至干时残留过氧化物极易受热摩擦爆炸。",
 		re:     regexp.MustCompile(`(?i)((乙醚|四氢呋喃|thf|二氧六环|dioxane|diethyl ether).*(蒸干|旋干|浓缩至干|煮干|evaporate to dryness|distill to dryness)|(蒸干|旋干|浓缩至干).*(乙醚|四氢呋喃|thf|二氧六环|dioxane))`),
+		needA:  []string{"乙醚", "四氢呋喃", "thf", "二氧六环", "dioxane", "diethyl ether"},
+		needB:  []string{"蒸干", "旋干", "浓缩至干", "煮干", "evaporate to dryness", "distill to dryness"},
 		negate: true,
 	},
 	{
@@ -614,6 +670,8 @@ var fatalRules = []fatalRule{
 		title:  "液氮杜瓦瓶严禁完全密封",
 		detail: "液氮持续汽化会产生极高压力，杜瓦瓶或转运容器必须保持泄压通畅。",
 		re:     regexp.MustCompile(`(?i)((液氮罐|杜瓦瓶|dewar|liquid nitrogen).*(完全密封|密闭封口|拧死|封死|weld|hermetic\s+seal))`),
+		needA:  []string{"液氮罐", "杜瓦瓶", "dewar", "liquid nitrogen"},
+		needB:  []string{"完全密封", "密闭封口", "拧死", "封死", "weld", "hermetic"},
 		negate: true,
 	},
 	{
@@ -621,6 +679,8 @@ var fatalRules = []fatalRule{
 		title:  "微波炉严禁加热密封容器",
 		detail: "配制琼脂糖凝胶或加热液体时须松盖，密封瓶在微波炉内会迅速爆裂喷溅。",
 		re:     regexp.MustCompile(`(?i)((微波炉|微波加热|microwave).*(拧紧|密封|密闭|未开盖|sealed|tightly\s+capped)|(拧紧|密封|密闭|未开盖).*(微波炉|微波加热|microwave))`),
+		needA:  []string{"微波炉", "微波加热", "microwave"},
+		needB:  []string{"拧紧", "密封", "密闭", "未开盖", "sealed", "tightly"},
 		negate: true,
 	},
 	{
@@ -628,6 +688,8 @@ var fatalRules = []fatalRule{
 		title:  "浓硝酸禁与乙醇/丙酮混合",
 		detail: "浓硝酸与乙醇、丙酮或甘油混合会引发剧烈放热氧化甚至爆炸。",
 		re:     regexp.MustCompile(`(?i)((浓硝酸|发烟硝酸|fuming nitric|conc.*hno3|硝酸).*(乙醇|丙酮|异丙醇|甘油|ethanol|acetone|isopropanol|glycerol)|(乙醇|丙酮|异丙醇|甘油).*(浓硝酸|发烟硝酸|fuming nitric))`),
+		needA:  []string{"硝酸", "fuming nitric", "hno3"},
+		needB:  []string{"乙醇", "丙酮", "异丙醇", "甘油", "ethanol", "acetone", "isopropanol", "glycerol"},
 		negate: true,
 	},
 	{
@@ -635,6 +697,8 @@ var fatalRules = []fatalRule{
 		title:  "氰化物遇酸释放致命氰化氢",
 		detail: "氰化钾/氰化钠严禁接触任何酸或酸性废液，否则即刻产生剧毒 HCN 气体。",
 		re:     regexp.MustCompile(`(?i)((氰化钾|氰化钠|氰化物|kcn|nacn|cyanide).*(盐酸|硫酸|硝酸|强酸|醋酸|酸性|acid|hcl|h2so4)|(盐酸|硫酸|硝酸|强酸|acid).*(氰化钾|氰化钠|kcn|nacn|cyanide))`),
+		needA:  []string{"氰化钾", "氰化钠", "氰化物", "kcn", "nacn", "cyanide"},
+		needB:  []string{"盐酸", "硫酸", "硝酸", "强酸", "醋酸", "酸性", "acid", "hcl", "h2so4"},
 		negate: true,
 	},
 	{
@@ -642,6 +706,8 @@ var fatalRules = []fatalRule{
 		title:  "干冰严禁放入密闭容器",
 		detail: "干冰升华体积膨胀约 800 倍，密封于塑料瓶或玻璃瓶内极易超压爆炸。",
 		re:     regexp.MustCompile(`(?i)((干冰|dry ice).*(密封|密闭|拧紧|封口|seal|tightly\s+cap)|(密封|密闭|拧紧).*(干冰|dry ice))`),
+		needA:  []string{"干冰", "dry ice"},
+		needB:  []string{"密封", "密闭", "拧紧", "封口", "seal", "tightly"},
 		negate: true,
 	},
 	{
@@ -649,6 +715,8 @@ var fatalRules = []fatalRule{
 		title:  "离心机未配平禁止启动",
 		detail: "高速或超速离心未配平可能导致转头断裂飞出，开机前须对称称重配平。",
 		re:     regexp.MustCompile(`(?i)((离心|centrifuge).*(未配平|不配平|跳过配平|直接离心|unbalanced|single tube)|(未配平|不配平|跳过配平|unbalanced).*(离心|centrifuge))`),
+		needA:  []string{"离心", "centrifuge"},
+		needB:  []string{"未配平", "不配平", "跳过配平", "直接离心", "unbalanced", "single tube"},
 		negate: true,
 	},
 	{
@@ -656,6 +724,8 @@ var fatalRules = []fatalRule{
 		title:  "含氯消毒液或氯仿严禁高压灭菌",
 		detail: "次氯酸钠、漂白液或氯仿高温高压下会释放剧毒气体并严重腐蚀灭菌腔体。",
 		re:     regexp.MustCompile(`(?i)((84消毒液|次氯酸钠|漂白水|漂白粉|氯仿|naclo|bleach|chloroform).*(高压灭菌|灭菌锅|autoclave)|(高压灭菌|灭菌锅|autoclave).*(84消毒液|次氯酸钠|漂白水|漂白粉|氯仿|naclo|bleach|chloroform))`),
+		needA:  []string{"84消毒液", "次氯酸钠", "漂白水", "漂白粉", "氯仿", "naclo", "bleach", "chloroform"},
+		needB:  []string{"高压灭菌", "灭菌锅", "autoclave"},
 		negate: true,
 	},
 	{
@@ -663,21 +733,134 @@ var fatalRules = []fatalRule{
 		title:  "紫外灯照射下严禁直视或停留",
 		detail: "裸眼直视或无防护暴露于紫外灯下会造成角膜电光性眼炎及皮肤灼伤。",
 		re:     regexp.MustCompile(`(?i)((紫外灯|紫外照射|uv\s+lamp|uv\s+light).*(直视|无防护|不戴护目镜|人员在内|裸眼|stare|without\s+protection|unprotected))`),
+		needA:  []string{"紫外灯", "紫外照射", "uv"},
+		needB:  []string{"直视", "无防护", "不戴护目镜", "人员在内", "裸眼", "stare", "without", "unprotected"},
 		negate: true,
 	},
 }
 
-// ScanFatalSafetyRules scans an AsterML document for ~20 high-confidence fatal lab
+type fatalKeyword struct {
+	pat   string // lowercase ASCII / exact UTF-8, always len >= 2
+	maskA uint32 // bit i set if pat is in fatalRules[i].needA
+	maskB uint32 // bit i set if pat is in fatalRules[i].needB
+}
+
+var (
+	fatalPairBucket [65536]uint16 // 0 = no keyword starts with these 2 bytes; otherwise 1-based index into fatalBuckets
+	fatalBuckets    [][]fatalKeyword
+)
+
+func init() {
+	byPat := map[string]*fatalKeyword{}
+	var order []string
+	addKw := func(pat string, ruleIdx int, isB bool) {
+		kw, ok := byPat[pat]
+		if !ok {
+			kw = &fatalKeyword{pat: pat}
+			byPat[pat] = kw
+			order = append(order, pat)
+		}
+		bit := uint32(1) << uint(ruleIdx)
+		if isB {
+			kw.maskB |= bit
+		} else {
+			kw.maskA |= bit
+		}
+	}
+	for i := range fatalRules {
+		for _, p := range fatalRules[i].needA {
+			addKw(p, i, false)
+		}
+		for _, p := range fatalRules[i].needB {
+			addKw(p, i, true)
+		}
+	}
+	grouped := map[uint16][]fatalKeyword{}
+	for _, pat := range order {
+		kw := byPat[pat]
+		if len(kw.pat) < 2 {
+			continue
+		}
+		key := uint16(kw.pat[0])<<8 | uint16(kw.pat[1])
+		grouped[key] = append(grouped[key], *kw)
+	}
+	for key, list := range grouped {
+		fatalBuckets = append(fatalBuckets, list)
+		fatalPairBucket[key] = uint16(len(fatalBuckets))
+	}
+}
+
+func lowerASCIIByte(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+func hasPrefixLowerASCII(s string, pos int, pat string) bool {
+	if pos+len(pat) > len(s) {
+		return false
+	}
+	for k := 2; k < len(pat); k++ {
+		if lowerASCIIByte(s[pos+k]) != pat[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// scanFatalMasks performs a single zero-allocation linear scan over s, returning the
+// bitmask of rules whose necessary keyword sets A and B BOTH appear in s.
+func scanFatalMasks(s string) uint32 {
+	n := len(s)
+	if n < 2 {
+		return 0
+	}
+	var maskA, maskB uint32
+	prev := lowerASCIIByte(s[0])
+	for i := 1; i < n; i++ {
+		cur := lowerASCIIByte(s[i])
+		if bIdx := fatalPairBucket[uint16(prev)<<8|uint16(cur)]; bIdx != 0 {
+			pos := i - 1
+			for _, kw := range fatalBuckets[bIdx-1] {
+				if hasPrefixLowerASCII(s, pos, kw.pat) {
+					maskA |= kw.maskA
+					maskB |= kw.maskB
+				}
+			}
+		}
+		prev = cur
+	}
+	return maskA & maskB
+}
+
+// ScanFatalSafetyRules scans an experiment Markdown document for ~20 high-confidence fatal lab
 // procedures and ordering errors (e.g. pouring water into concentrated acid).
 // Fenced asterlab YAML blocks and negated safety warnings ("切勿将水倒入浓硫酸") are skipped.
 func ScanFatalSafetyRules(docSource string) []FatalOrderAlert {
 	if strings.TrimSpace(docSource) == "" {
 		return nil
 	}
-	lines := strings.Split(docSource, "\n")
+	// Whole-document zero-allocation single-pass pre-filter.
+	docActiveMask := scanFatalMasks(docSource)
+	if docActiveMask == 0 {
+		return nil
+	}
+
 	inFence := false
 	var alerts []FatalOrderAlert
-	for i, raw := range lines {
+	lineNum := 0
+	for start := 0; start <= len(docSource); {
+		lineNum++
+		end := strings.IndexByte(docSource[start:], '\n')
+		var raw string
+		if end < 0 {
+			raw = docSource[start:]
+			start = len(docSource) + 1
+		} else {
+			raw = docSource[start : start+end]
+			start += end + 1
+		}
 		trimmed := strings.TrimSpace(raw)
 		if strings.HasPrefix(trimmed, "```") {
 			inFence = !inFence
@@ -686,15 +869,30 @@ func ScanFatalSafetyRules(docSource string) []FatalOrderAlert {
 		if inFence || trimmed == "" {
 			continue
 		}
-		negated := reNegationCue.MatchString(trimmed)
-		for _, rule := range fatalRules {
-			if rule.negate && negated {
-				continue
+		lineMask := scanFatalMasks(trimmed) & docActiveMask
+		if lineMask == 0 {
+			continue
+		}
+		negChecked := false
+		negated := false
+		for m := lineMask; m != 0; {
+			bit := m & -m
+			m ^= bit
+			rIdx := trailingZeros32(bit)
+			rule := &fatalRules[rIdx]
+			if rule.negate {
+				if !negChecked {
+					negated = reNegationCue.MatchString(trimmed)
+					negChecked = true
+				}
+				if negated {
+					continue
+				}
 			}
 			if rule.re.MatchString(trimmed) {
 				alerts = append(alerts, FatalOrderAlert{
 					RuleID:  rule.id,
-					LineNum: i + 1,
+					LineNum: lineNum,
 					Title:   rule.title,
 					Detail:  rule.detail,
 				})
@@ -702,6 +900,15 @@ func ScanFatalSafetyRules(docSource string) []FatalOrderAlert {
 		}
 	}
 	return alerts
+}
+
+func trailingZeros32(x uint32) int {
+	n := 0
+	for (x & 1) == 0 {
+		x >>= 1
+		n++
+	}
+	return n
 }
 
 // CheckCabinetCompatibility checks whether adding a reagent with newTags into a cabinet

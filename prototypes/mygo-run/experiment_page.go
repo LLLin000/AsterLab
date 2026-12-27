@@ -893,6 +893,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		if a.shell == nil {
 			return
 		}
+		a.flushPendingProseSync(false)
 		if tab.Mode == shell.ModeSource && m != shell.ModeSource {
 			_ = a.flushSourceEditorForTab(pane.ID, tab.ID, tab.FilePath, true)
 		}
@@ -1013,6 +1014,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "保存失败：" + err.Error()})
 				return
 			}
+			a.flushPendingProseSync(false)
 			a.clearEmergencyDraft(tab.FilePath)
 			ld.NotifySaved(a.vault, false)
 			if a.vaultIndex != nil {
@@ -1779,6 +1781,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 
 		// 4. Unified Edit / Read Document Canvas (Single Source of Truth)
 		a.ensureLiveViewsMap()
+		a.pruneClosedTabViews()
 		doc := ld.Parsed
 		viewKey := pane.ID + "|" + tab.ID + "|" + tab.FilePath
 		v := a.liveViews[viewKey]
@@ -1851,21 +1854,40 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		}
 		v.OnOpenVaultLink = func(relPath string) {
 			resolved := strings.TrimSpace(relPath)
+			trimNoteSuffix := func(s string) string {
+				low := strings.ToLower(s)
+				switch {
+				case strings.HasSuffix(low, ".md"):
+					return s[:len(s)-len(".md")]
+				case strings.HasSuffix(low, ".asterml"):
+					return s[:len(s)-len(".asterml")]
+				default:
+					return s
+				}
+			}
 			if a.shell != nil && resolved != "" {
+				resolvedNoExt := trimNoteSuffix(resolved)
 				for _, f := range a.shell.VaultFiles {
 					if f.RelPath == resolved {
 						resolved = f.RelPath
 						break
 					}
-					noExt := strings.TrimSuffix(f.RelPath, filepath.Ext(f.RelPath))
-					base := strings.TrimSuffix(filepath.Base(f.RelPath), filepath.Ext(f.RelPath))
-					if noExt == resolved || base == resolved || f.Title == resolved {
+					noExt := trimNoteSuffix(f.RelPath)
+					base := trimNoteSuffix(filepath.Base(f.RelPath))
+					if noExt == resolved || noExt == resolvedNoExt || base == resolved || base == resolvedNoExt || f.Title == resolved {
 						resolved = f.RelPath
 						break
 					}
 				}
 			}
 			a.openVaultFileInActivePane(resolved, "")
+		}
+		v.OnToggleMode = func() {
+			if tab.Mode == shell.ModeLab {
+				setTabMode(shell.ModeEdit)
+			} else {
+				setTabMode(shell.ModeLab)
+			}
 		}
 		nextLabMode := !isTemplate && tab.Mode == shell.ModeLab
 		if v.LabMode != nextLabMode {
@@ -2102,6 +2124,41 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 			applyLiveSource(nextSrc)
 			v.Doc = ld.Parsed
+		}
+		v.OnLiveProseChange = func(nextSrc string) {
+			if isSealed {
+				if a.shell != nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "记录已锁定，只读状态下不可修改"})
+				}
+				return
+			}
+			if isTemplateReadOnly {
+				if a.shell != nil {
+					a.shell.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "模板处于只读预览，点击「编辑母版」后方可修改"})
+				}
+				return
+			}
+			if v.LabMode && nextSrc != ld.Source {
+				base, err := a.ensureExecutionStartedAndPinned(tab.FilePath, ld.Source)
+				if err != nil {
+					if a.shell != nil {
+						a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: err.Error()})
+					}
+					return
+				}
+				baseFM, _, _ := asterdoc.ScanFrontmatter(base)
+				curFM, _, _ := asterdoc.ScanFrontmatter(nextSrc)
+				if strings.TrimSpace(curFM.PlanSnapshot) == "" && strings.TrimSpace(baseFM.PlanSnapshot) != "" {
+					nextSrc = asterdoc.SetFrontmatterPlanSnapshot(nextSrc, baseFM.PlanSnapshot)
+				}
+				if (curFM.Stage == "" || curFM.Stage == "planned") && baseFM.Stage == "in_progress" {
+					nextSrc = asterdoc.SetFrontmatterMetadata(nextSrc, "", curFM.ScheduledDate, "in_progress")
+				}
+			}
+			if nextSrc == ld.Source {
+				return
+			}
+			_ = a.commitLiveProseEdit(tab.FilePath, nextSrc, v)
 		}
 		v.OnAppendStepObservation = func(stepID, kind, content string) {
 			if isSealed {
@@ -2975,6 +3032,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								return false
 							}).OnPaste(func(text string) bool {
 								cleaned := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", " "), "\n", " ")
+								cleaned = strings.ReplaceAll(strings.ReplaceAll(cleaned, "\ufeff", ""), "\u200b", "")
 								if cleaned != text {
 									selStart, selEnd := ti.TextSelection()
 									ti.ReplaceText(selStart, selEnd, cleaned)
@@ -2988,6 +3046,17 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									a.invalidateUI()
 								}
 							})
+							isActiveTabNow := a.shell == nil || (pane.ID == a.shell.ActivePaneID && pane.ActiveTabID == tab.ID)
+							if isActiveTabNow && a.consumePendingFocusTitle(tab.FilePath) {
+								ti.AutoFocus(ui.FocusOptions{PreventScroll: true})
+								if c != nil {
+									c.Post(func() {
+										if ti.Valid() {
+											ti.Focus(ui.FocusOptions{PreventScroll: true})
+										}
+									})
+								}
+							}
 						} else {
 							roTitleSize := float32(tok.TextPage)
 							roLineH := float32(1.35)
@@ -2996,6 +3065,10 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								roLineH = 1.28
 							}
 							ui.Text(docTitle).Style(style.FontSize(roTitleSize), style.FontWeight(style.Semibold), style.LineHeight(roLineH), style.TextColor(tok.Text))
+							isActiveTabNow := a.shell == nil || (pane.ID == a.shell.ActivePaneID && pane.ActiveTabID == tab.ID)
+							if isActiveTabNow && !isSealed && !isTemplateReadOnly && a.consumePendingFocusTitle(tab.FilePath) {
+								v.RequestFocusTailProse()
+							}
 						}
 
 						// Obsidian Properties: borderless soft gray card on Mobile (matching iOS Obsidian), quiet single-line strip on Desktop

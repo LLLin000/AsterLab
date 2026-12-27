@@ -1950,7 +1950,7 @@ func (idx *VaultIndex) SearchFullText(query string, limit int) []SearchHit {
 			modTime = d.ModTimeUnix
 		}
 		if strings.TrimSpace(title) == "" {
-			title = strings.TrimSuffix(filepath.Base(rf.designRel), filepath.Ext(rf.designRel))
+			title = trimNoteExt(filepath.Base(rf.designRel))
 		}
 		for _, ent := range rf.entries {
 			allMatch := true

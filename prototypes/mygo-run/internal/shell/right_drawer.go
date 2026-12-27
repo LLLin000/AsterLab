@@ -1090,7 +1090,101 @@ func cleanOutlineTitle(raw string) string {
 	return strings.TrimSpace(strings.ReplaceAll(raw, "`", ""))
 }
 
+func (s *Shell) renderDrawerAssetSummary(tok theme.Tokens, tab *WorkspaceTab) {
+	if tab == nil {
+		return
+	}
+	relPath := normalizeTabRelPath(tab.FilePath)
+	fileName := filepath.Base(relPath)
+	if fileName == "" || fileName == "." {
+		fileName = tab.Title
+	}
+	meta := s.previewStatusMetaForPath(relPath)
+	extBadge := strings.ToUpper(strings.TrimPrefix(filepath.Ext(fileName), "."))
+	if extBadge == "" {
+		extBadge = "文件"
+	}
+	ui.Column().Key("rd-sec-asset-summary").Style(
+		style.Width(style.Fill),
+		style.Gap(float32(tok.Spacing8)),
+	).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+			ui.Text("文件概览").Style(
+				style.FontSize(float32(tok.TextData)),
+				style.FontWeight(style.Semibold),
+				style.TextColor(tok.Text),
+				style.SingleLine(true),
+			)
+			ui.Spacer()
+			components.Badge(extBadge)
+		})
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing8)),
+			style.Radius(float32(tok.ControlRadius)),
+			style.Background(tok.Elevated),
+			style.BorderWidth(1),
+			style.BorderColor(tok.BorderSubtle),
+			style.Gap(float32(tok.Spacing4)),
+		).Children(func() {
+			ui.Text(fileName).Style(
+				style.FontSize(float32(tok.TextData)),
+				style.FontWeight(style.Medium),
+				style.TextColor(tok.Text),
+				style.SingleLine(true),
+				style.Ellipsis("…"),
+			).TooltipTruncated()
+			if meta != "" {
+				ui.Text(meta).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+				)
+			}
+			if relPath != "" && relPath != fileName {
+				ui.Text(relPath).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+				).TooltipTruncated()
+			}
+		})
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing4))).Children(func() {
+			components.Button("用系统软件打开", components.ButtonGhost).Key("rd-asset-open-sys").OnClick(func() {
+				s.triggerOpenSystemFile(relPath)
+			})
+			components.Button("发给 AsterNous 分析", components.ButtonGhost).Key("rd-asset-send-nous").OnClick(func() {
+				s.triggerSendFileToNous(relPath)
+			})
+		})
+	})
+}
+
 func (s *Shell) renderDrawerDocGuide(tok theme.Tokens, forceExpandLinks bool) {
+	if tab := s.ActiveTab(); tab != nil && tab.Kind == TabFile && IsPreviewableAssetPath(tab.FilePath) {
+		s.renderDrawerAssetSummary(tok, tab)
+		linksCount := s.docLinksItemCount()
+		if linksCount == 0 {
+			return
+		}
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+		linksOpen := true
+		if s.drawerLinksToggled && !forceExpandLinks {
+			linksOpen = s.drawerLinksExpanded
+		}
+		s.renderDrawerCollapsibleSection(tok, "rd-sec-links", "关联", linksCount, linksOpen, func() {
+			s.drawerLinksToggled = true
+			s.drawerLinksExpanded = !linksOpen
+			s.Invalidate()
+		}, func() {
+			s.renderDrawerLinksAndDiagnostics(tok)
+		})
+		return
+	}
+
 	outlineOpen := !s.drawerOutlineCollapsed
 	outlineBadgeCount := len(s.OutlineSteps)
 	if s.OutlineOnlySteps {

@@ -607,6 +607,81 @@ func countScheduledCalendarExperiments(allExps []ExperimentItem) int {
 	return len(seen)
 }
 
+// calendarDensityToolbarScale returns a >= 1.0 multiplier reflecting spacing density
+// (e.g. comfortable density widens gaps, paddings, and controls).
+func calendarDensityToolbarScale(tok theme.Tokens) float32 {
+	if tok.Spacing16 > 0 {
+		scale := float32(tok.Spacing16) / 16.0
+		if scale > 1.0 {
+			return scale
+		}
+	}
+	return 1.0
+}
+
+// calendarToolbarNarrowBreakpoint returns the minimum inner toolbar width (DIPs)
+// required to keep the 3-column desktop calendar toolbar on a single row without
+// overlapping [月 | 周 | 日], < 今天 >, + 新建实验, or ⋯.
+func calendarToolbarNarrowBreakpoint(mode int, tok theme.Tokens) float32 {
+	scale := calendarDensityToolbarScale(tok)
+	switch mode {
+	case 1: // Week view adds the "MM/DD - MM/DD" range label on the left
+		return 820 * scale
+	case 2: // Day view shows full "YYYY 年 M 月 D 日 · 周X" heading on the left
+		return 830 * scale
+	default: // Month view
+		return 720 * scale
+	}
+}
+
+// isCalendarToolbarNarrow reports whether availW (inner toolbar width in DIPs)
+// should switch to the calm 2-row toolbar layout.
+func isCalendarToolbarNarrow(availW float32, mode int, tok theme.Tokens) bool {
+	return availW > 0 && availW < calendarToolbarNarrowBreakpoint(mode, tok)
+}
+
+// estimateCalendarPaneWidth estimates the inner desktop calendar content width from
+// window width and live sidebar/drawer width signals (used on frame 0 before col.Size() settles).
+func (s *Shell) estimateCalendarPaneWidth(tok theme.Tokens, winW, padH float32) float32 {
+	if winW <= 0 {
+		return 0
+	}
+	paneW := winW
+	if s.leftSidebarW != nil {
+		// Subtract desktop left ribbon + right tool rail only when rendered inside SplitView chrome.
+		paneW -= 84
+		if s.LeftExpanded() {
+			leftW := float32(244)
+			if s.leftSidebarW != nil {
+				if w := s.leftSidebarW.Peek(); w > 0 {
+					leftW = w
+				}
+			} else if winW < 1100 {
+				leftW = 220
+			}
+			paneW -= leftW
+		}
+		if s.RightOpen {
+			rightW := s.desktopRightDrawerWidth(tok, winW)
+			if s.RightTab == 3 && s.rightNousW != nil {
+				if w := s.rightNousW.Peek(); w > 0 {
+					rightW = w
+				}
+			} else if s.RightTab != 3 && s.rightDrawerW != nil {
+				if w := s.rightDrawerW.Peek(); w > 0 {
+					rightW = w
+				}
+			}
+			paneW -= rightW
+		}
+	}
+	paneW -= padH * 2
+	if paneW < 0 {
+		return 0
+	}
+	return paneW
+}
+
 func (s *Shell) calendarHomeBody(
 
 	tok theme.Tokens,
@@ -649,40 +724,34 @@ func (s *Shell) calendarHomeBody(
 		if mobileMode {
 			s.renderMobileCalendarToolbar(tok, &cursor, today, todayYMD, &selDateYMD)
 		} else {
-			// 1. Balanced 3-Column Calendar Toolbar:
-			// UI-16: Left & Right tracks share equal Grow(1) so the center "月 | 周" segmented control
-			// stays mathematically fixed in position regardless of date title width.
-			// Below 760px pane width (e.g. 900x600 window), split into 2 calm rows so controls never crush.
-			winW := ui.Current().Size().Peek().Width
-			paneW := winW
-			if winW > 0 {
-				if s.LeftExpanded() {
-					leftW := float32(284)
-					if winW < 1100 {
-						leftW = 220
-					}
-					paneW -= leftW
-				}
-				if s.RightOpen {
-					paneW -= s.desktopRightDrawerWidth(tok, winW)
-				}
-				paneW -= 40
-			}
-			narrowThresh := float32(760)
-			if s.CalendarMode == 2 {
-				narrowThresh = 880
-			}
-			narrowToolbar := paneW > 0 && paneW < narrowThresh
-
+			// 1. Balanced 3-Column Calendar Toolbar (GEO-01):
+			// Measure live container width via col.Size() + live sidebar width signals and scale
+			// narrow breakpoints by UI density so [月 | 周 | 日], < 今天 >, + 新建实验, and ⋯
+			// never collide or clip at 1024x720@1.5x or 1440x900 with expanded sidebars.
 			modeSig := s.intSignal("cal-mode-desktop", s.CalendarMode, nil)
 
-			renderLeftNav := func() {
-				ui.Row().Style(style.Align(style.Baseline), style.Gap(float32(tok.Spacing8)), style.NoShrink(true)).Children(func() {
+			renderLeftNav := func(allowTitleShrink bool) {
+				titleRowAttrs := []style.Attr{style.Align(style.Baseline), style.Gap(float32(tok.Spacing8))}
+				titleTextAttrs := []style.Attr{
+					style.FontSize(float32(tok.TextPage)),
+					style.FontWeight(style.Semibold),
+					style.TextColor(tok.Text),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+				}
+				if allowTitleShrink {
+					titleRowAttrs = append(titleRowAttrs, style.Shrink(1), style.MinWidth(0))
+					titleTextAttrs = append(titleTextAttrs, style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0))
+				} else {
+					titleRowAttrs = append(titleRowAttrs, style.NoShrink(true))
+					titleTextAttrs = append(titleTextAttrs, style.NoShrink(true))
+				}
+				ui.Row().Style(titleRowAttrs...).Children(func() {
 					if s.CalendarMode == 2 {
 						dayHeading := fmt.Sprintf("%d 年 %d 月 %d 日 · 周%s", cursor.Year(), cursor.Month(), cursor.Day(), weekdayCNShort(cursor.Weekday()))
-						ui.Text(dayHeading).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
+						ui.Text(dayHeading).Style(titleTextAttrs...)
 					} else {
-						ui.Text(cursor.Format("2006 年 01 月")).Style(style.FontSize(float32(tok.TextPage)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
+						ui.Text(cursor.Format("2006 年 01 月")).Style(titleTextAttrs...)
 						if s.CalendarMode == 1 {
 							wStart := cursor.AddDate(0, 0, -weekdayMondayIndex(cursor.Weekday()))
 							wEnd := wStart.AddDate(0, 0, 6)
@@ -708,7 +777,7 @@ func (s *Shell) calendarHomeBody(
 						s.CalendarCursor = cursor.Format("2006-01-02")
 						s.Invalidate()
 					})
-					components.Button("今天", components.ButtonOutline).OnClick(func() {
+					components.Button("今天", components.ButtonOutline).Style(style.NoShrink(true)).OnClick(func() {
 						s.calAnimDir = 0
 						s.selectCalendarDate(todayYMD)
 						s.CalendarCursor = todayYMD
@@ -764,18 +833,19 @@ func (s *Shell) calendarHomeBody(
 					s.Invalidate()
 				})
 				if searchGrow {
-					tb.Style(style.Grow(1), style.MinWidth(0))
+					tb.Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*2))
 				} else {
-					tb.Style(style.Width(float32(tok.Spacing48)*3))
+					tb.Style(style.Width(float32(tok.Spacing48)*3), style.Shrink(1), style.MinWidth(float32(tok.Spacing48)*2))
 				}
 				if s.OnCreateForDate != nil || s.OnCreate != nil {
-					components.Button("+ 新建实验", components.ButtonPrimary).OnClick(func() {
+					components.Button("+ 新建实验", components.ButtonPrimary).Style(style.NoShrink(true)).OnClick(func() {
 						s.triggerCreateForDate(selDateYMD)
 						s.Invalidate()
 					})
 				}
 				if s.OnOpenTemplatePicker != nil || s.OnImport != nil || s.OnCreateReagentForDate != nil || s.OnCreateAnimalForDate != nil {
 					moreBtn := components.IconButton(lucide.Ellipsis(), "更多创建方式", components.ButtonGhost)
+					moreBtn.Style(style.NoShrink(true))
 					s.shellMenuButton(moreBtn, func(m *shellMenu) {
 						if s.OnOpenTemplatePicker != nil {
 							m.Item("从模板创建实验…").OnClick(func() {
@@ -801,29 +871,56 @@ func (s *Shell) calendarHomeBody(
 				}
 			}
 
-			if narrowToolbar {
-				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(float32(tok.Spacing8))).Children(func() {
-						ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(renderLeftNav)
-						renderModeSwitch()
-					})
-					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						renderRightActions(true)
-					})
-				})
-			} else {
-				leftGrow := float32(1)
-				if s.CalendarMode == 2 {
-					leftGrow = 1.45
+			isNarrowToolbar := func() bool {
+				// Subscribe to live sidebar signals so dragging splitters re-evaluates immediately.
+				if s.LeftExpanded() && s.leftSidebarW != nil {
+					_ = s.leftSidebarW.Get()
 				}
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
-					ui.Row().Style(style.Grow(leftGrow), style.MinWidth(0), style.Justify(style.Start), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(renderLeftNav)
-					ui.Row().Style(style.NoShrink(true), style.Align(style.Center)).Children(renderModeSwitch)
-					ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						renderRightActions(false)
-					})
-				})
+				if s.RightOpen {
+					if s.RightTab == 3 && s.rightNousW != nil {
+						_ = s.rightNousW.Get()
+					} else if s.rightDrawerW != nil {
+						_ = s.rightDrawerW.Get()
+					}
+				}
+				availW := col.Size().Get().Width
+				if availW > 0 {
+					availW -= padH * 2
+				} else {
+					availW = s.estimateCalendarPaneWidth(tok, ui.Current().Size().Get().Width, padH)
+				}
+				return isCalendarToolbarNarrow(availW, s.CalendarMode, tok)
 			}
+
+			ui.DynamicOn(isNarrowToolbar, func(narrowToolbar bool) {
+				if narrowToolbar {
+					ui.Column().Key("cal-toolbar-narrow").Style(style.Width(style.Fill), style.NoShrink(true), style.Gap(float32(tok.Spacing8))).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+								renderLeftNav(true)
+							})
+							ui.Row().Style(style.NoShrink(true), style.Align(style.Center)).Children(renderModeSwitch)
+						})
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+							renderRightActions(true)
+						})
+					})
+				} else {
+					leftGrow := float32(1)
+					if s.CalendarMode == 2 {
+						leftGrow = 1.45
+					}
+					ui.Row().Key("cal-toolbar-wide").Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing12))).Children(func() {
+						ui.Row().Style(style.Grow(leftGrow), style.MinWidth(0), style.Overflow(style.Clip), style.Justify(style.Start), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+							renderLeftNav(false)
+						})
+						ui.Row().Style(style.NoShrink(true), style.Align(style.Center)).Children(renderModeSwitch)
+						ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Overflow(style.Clip), style.Justify(style.End), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+							renderRightActions(false)
+						})
+					})
+				}
+			})
 		}
 
 		// 3-Domain Schedule Layer Bar: Experiment × Reagent × Harvest Cryo × Vivarium
@@ -1195,7 +1292,7 @@ func (s *Shell) renderMobileAgendaView(
 			dayCard.Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16), float32(tok.Spacing8), float32(tok.Spacing16)), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 					dayLbl := fmt.Sprintf("%d月%d日 · 周%s", day.Month(), day.Day(), weekdayCNShort(day.Weekday()))
-					ui.Text(dayLbl).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"))
+					ui.Text(dayLbl).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
 					if isToday {
 						kit.Badge("今天", components.BadgeDanger)
 					}
@@ -1203,7 +1300,7 @@ func (s *Shell) renderMobileAgendaView(
 						kit.Badge(fmt.Sprintf("%d 项", totalCnt), components.BadgeNeutral)
 					}
 					ui.Spacer()
-					components.Button("+ 安排", components.ButtonGhost).OnClick(func() {
+					components.Button("+ 安排", components.ButtonGhost).Style(style.NoShrink(true)).OnClick(func() {
 						s.selectCalendarDate(ymd)
 						s.triggerCreateForDate(ymd)
 						s.Invalidate()
@@ -4269,22 +4366,24 @@ func (s *Shell) renderTodayAgendaStrip(tok theme.Tokens) {
 	ag := s.TodayAgenda
 	overdue := s.filterHomeOverdue(ag.OverdueIncomplete, nowAtToday)
 	unsched := s.resolveCalendarUnscheduled()
-	total := len(ag.TodayActions) + len(overdue) + len(ag.Waiting) + len(unsched)
-	if total == 0 {
-		return
-	}
-	dayProj := vault.DayAgendaProjection{
+	dayProj := normalizeHomeProjection(vault.DayAgendaProjection{
 		TargetDate:        today.Format("2006-01-02"),
 		DateActions:       ag.TodayActions,
 		OverdueIncomplete: overdue,
 		Waiting:           ag.Waiting,
 		Unscheduled:       unsched,
+	}, s.Experiments, nowAtToday.Location())
+	overdue = dayProj.OverdueIncomplete
+	todayActions := dayProj.DateActions
+	total := len(todayActions) + len(overdue) + len(dayProj.Waiting) + len(unsched)
+	if total == 0 {
+		return
 	}
 	ui.Column().Key("cal-today-agenda").Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(float32(tok.Spacing8))).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 			ui.Text("今日实验").Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 			summaryParts := []string{
-				fmt.Sprintf("今日操作 %d", len(ag.TodayActions)),
+				fmt.Sprintf("今日操作 %d", len(todayActions)),
 				fmt.Sprintf("未完成 %d", len(overdue)),
 			}
 			if len(ag.Waiting) > 0 {
@@ -4316,6 +4415,11 @@ func (s *Shell) renderTodayAgendaStrip(tok theme.Tokens) {
 			}
 			if topAction != nil {
 				lbl := "继续运行：" + topAction.DocTitle
+				displayLbl := lbl
+				isMob := s.PeekMobileLayout()
+				if isMob {
+					displayLbl = "继续运行"
+				}
 				resumeBtn := ui.ButtonBase().Key("cal-today-resume-btn").Label(lbl).Style(
 					style.MinWidth(0),
 					style.MaxWidth(style.Fill),
@@ -4338,11 +4442,11 @@ func (s *Shell) renderTodayAgendaStrip(tok theme.Tokens) {
 					})
 					s.Invalidate()
 				})
-				if s.PeekMobileLayout() {
-					resumeBtn.Style(style.Grow(1))
+				if isMob {
+					resumeBtn.Style(style.NoShrink(true), style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)))
 				}
 				resumeBtn.Children(func() {
-					ui.Text(lbl).Style(
+					ui.Text(displayLbl).Style(
 						style.FontSize(float32(tok.TextData)),
 						style.FontWeight(style.Medium),
 						style.TextColor(tok.Text),

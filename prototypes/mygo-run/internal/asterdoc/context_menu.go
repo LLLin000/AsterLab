@@ -13,7 +13,7 @@ type asterMenuItem = kit.MenuItem
 func asterContextMenu(target ui.Element, build func(m *asterMenu)) {
 	var tok theme.Tokens
 	if c := ui.Current(); c != nil {
-		tok = theme.GetTokens(c.Theme())
+		tok = theme.GetTokens(ui.Untrack(c.Theme))
 		// Note: ui.Menu in MyGo v1.0.0-beta.14 accepts style.Attr only (no Element.Material hook),
 		// so desktop menus use a translucent frosted surface + dark-mode TopLitBorder via craft.ContextMenu.
 		if w := c.Size().Peek().Width; w == 0 || w >= 680 {

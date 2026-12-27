@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -38,6 +39,130 @@ import (
 )
 
 const runPreviewSentinel = "__preview__"
+
+const runMutationCooldown = 350 * time.Millisecond
+
+type runOpAdvanceGuardState struct {
+	lastOpID   string
+	lastRealAt time.Time
+	lastUINow  time.Time
+	hasUINow   bool
+}
+
+type runLifecycleCooldownState struct {
+	lastRealAt time.Time
+	lastUINow  time.Time
+	hasUINow   bool
+}
+
+var (
+	runMutationGuardMu       sync.Mutex
+	runOpAdvanceGuardByRun   = map[string]runOpAdvanceGuardState{}
+	runLifecycleCooldownByID = map[string]runLifecycleCooldownState{}
+)
+
+func tryCurrentUI() (ctx *ui.Context) {
+	defer func() {
+		if recover() != nil {
+			ctx = nil
+		}
+	}()
+	return ui.Current()
+}
+
+// allowRunOpAdvance prevents rapid double-clicks on "完成当前操作" / "跳过" / "确认按计划"
+// from advancing two consecutive operations in a single double-tap gesture.
+func allowRunOpAdvance(run *asterdoc.ScientificRun, opID string) bool {
+	if run == nil || strings.TrimSpace(opID) == "" {
+		return false
+	}
+	// Reject if target operation is already completed or skipped.
+	for i := range run.Operations {
+		if run.Operations[i].OperationID == opID {
+			eff := asterdoc.EffectiveRunOperationStatus(run.Operations[i])
+			if eff == asterdoc.RunOpCompleted || eff == asterdoc.RunOpSkipped {
+				return false
+			}
+			break
+		}
+	}
+	nowReal := time.Now()
+	c := tryCurrentUI()
+	var nowUI time.Time
+	hasUI := false
+	if c != nil {
+		nowUI = c.Now()
+		hasUI = true
+	}
+	runMutationGuardMu.Lock()
+	defer runMutationGuardMu.Unlock()
+	prev := runOpAdvanceGuardByRun[run.RunID]
+	if prev.lastOpID == opID {
+		return false
+	}
+	if !prev.lastRealAt.IsZero() && nowReal.Sub(prev.lastRealAt) < runMutationCooldown {
+		if !prev.hasUINow || !hasUI || nowUI.Sub(prev.lastUINow) < runMutationCooldown {
+			return false
+		}
+	}
+	runOpAdvanceGuardByRun[run.RunID] = runOpAdvanceGuardState{
+		lastOpID:   opID,
+		lastRealAt: nowReal,
+		lastUINow:  nowUI,
+		hasUINow:   hasUI,
+	}
+	return true
+}
+
+func clearRunOpAdvanceCooldown(runID string) {
+	if strings.TrimSpace(runID) == "" {
+		return
+	}
+	runMutationGuardMu.Lock()
+	if st, ok := runOpAdvanceGuardByRun[runID]; ok {
+		st.lastRealAt = time.Time{}
+		st.hasUINow = false
+		runOpAdvanceGuardByRun[runID] = st
+	}
+	runMutationGuardMu.Unlock()
+}
+
+func allowRunLifecycleAction(actionKey string) bool {
+	if strings.TrimSpace(actionKey) == "" {
+		return true
+	}
+	nowReal := time.Now()
+	c := tryCurrentUI()
+	var nowUI time.Time
+	hasUI := false
+	if c != nil {
+		nowUI = c.Now()
+		hasUI = true
+	}
+	runMutationGuardMu.Lock()
+	defer runMutationGuardMu.Unlock()
+	prev := runLifecycleCooldownByID[actionKey]
+	if !prev.lastRealAt.IsZero() && nowReal.Sub(prev.lastRealAt) < runMutationCooldown {
+		if !prev.hasUINow || !hasUI || nowUI.Sub(prev.lastUINow) < runMutationCooldown {
+			return false
+		}
+	}
+	runLifecycleCooldownByID[actionKey] = runLifecycleCooldownState{
+		lastRealAt: nowReal,
+		lastUINow:  nowUI,
+		hasUINow:   hasUI,
+	}
+	return true
+}
+
+func clearRunLifecycleActionCooldown(actionKey string) {
+	if strings.TrimSpace(actionKey) == "" {
+		return
+	}
+	runMutationGuardMu.Lock()
+	delete(runLifecycleCooldownByID, actionKey)
+	runMutationGuardMu.Unlock()
+}
 
 // runReadoutPreviewByOp caches the last plate-readout preview per Run operation (key: baseKey).
 var runReadoutPreviewByOp = map[string]asterdoc.RunPlateReadoutPreview{}
@@ -652,6 +777,7 @@ func (a *app) renderRunStepGroupedSelector(tok theme.Tokens, relPath string, run
 	}
 
 	selectOp := func(opID string) {
+		clearRunOpAdvanceCooldown(run.RunID)
 		run.ActiveOperationID = opID
 		bumpRunConsoleRev(run.RunID)
 		if !a.saveUpdatedRun(relPath, run) {
@@ -1015,6 +1141,7 @@ func (a *app) renderMobilePocketBenchNav(tok theme.Tokens, relPath string, run *
 
 	allOpsOpenSig := getRunBoolSig("mob-bench-all-ops:"+run.RunID, false)
 	selectOp := func(opID string) {
+		clearRunOpAdvanceCooldown(run.RunID)
 		run.ActiveOperationID = opID
 		bumpRunConsoleRev(run.RunID)
 		if !a.saveUpdatedRun(relPath, run) {
@@ -1743,15 +1870,26 @@ func (a *app) activeRunForDesign(relPath string) *asterdoc.ScientificRun {
 		a.activeRunByDoc = map[string]string{}
 	}
 	selected := strings.TrimSpace(a.activeRunByDoc[relPath])
-	if selected == "" || selected == runPreviewSentinel {
+	if selected == runPreviewSentinel {
 		return nil
 	}
-	run, err := a.vault.LoadRun(selected)
-	if err != nil || run == nil {
+	if selected != "" {
+		run, err := a.vault.LoadRun(selected)
+		if err == nil && run != nil {
+			return run
+		}
 		a.activeRunByDoc[relPath] = ""
-		return nil
 	}
-	return run
+	// Cold restart / fresh tab open: if this experiment has an active running Run on disk,
+	// automatically restore it so the live timer and execution controls appear immediately.
+	runs := a.loadRunsForDesign(relPath)
+	for _, r := range runs {
+		if r != nil && r.Status == asterdoc.RunStatusRunning {
+			a.activeRunByDoc[relPath] = r.RunID
+			return r
+		}
+	}
+	return nil
 }
 
 func (a *app) selectedReviewRunForDesign(relPath string) *asterdoc.ScientificRun {
@@ -1858,6 +1996,12 @@ func (a *app) completeRunAndSyncStage(relPath string, run *asterdoc.ScientificRu
 	if a.rejectIfSealedForRun(relPath) {
 		return false
 	}
+	if run == nil || run.Status == asterdoc.RunStatusCompleted || run.Status == asterdoc.RunStatusTerminated {
+		return false
+	}
+	if !allowRunLifecycleAction("complete:" + run.RunID) {
+		return false
+	}
 	if err := asterdoc.CompleteRun(run, time.Now()); err != nil {
 		a.setRunError(relPath, err.Error())
 		a.invalidateUI()
@@ -1893,6 +2037,15 @@ func (a *app) startNewRunForDesign(relPath, curSource string) {
 		a.invalidateUI()
 		return
 	}
+	if strings.TrimSpace(curSource) == "" {
+		a.setRunError(relPath, "实验设计正文为空，无法开始执行")
+		a.invalidateUI()
+		return
+	}
+	actionKey := "start:" + normalizeVaultRelPath(relPath)
+	if !allowRunLifecycleAction(actionKey) {
+		return
+	}
 	stagedSource := curSource
 	stageTransitioned := false
 	if strings.TrimSpace(curSource) != "" {
@@ -1921,6 +2074,7 @@ func (a *app) startNewRunForDesign(relPath, curSource string) {
 	nextNum := a.vault.NextRunNumber(relPath)
 	run, err := asterdoc.StartScientificRun(relPath, stagedSource, nextNum, time.Now())
 	if err != nil {
+		clearRunLifecycleActionCooldown(actionKey)
 		a.setRunError(relPath, err.Error())
 		a.invalidateUI()
 		return
@@ -2054,7 +2208,7 @@ func (a *app) renderModeLabRunStrip(relPath, curSource string, runs []*asterdoc.
 	if activeRun != nil {
 		return
 	}
-	tok := theme.GetTokens(ui.Current().Theme())
+	tok := theme.GetTokens(ui.Untrack(ui.Current().Theme))
 	ui.Column().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.MaxWidth(980)).Children(func() {
 			strip := ui.Column().Key("lab-run-strip:"+relPath).Style(
@@ -2138,7 +2292,7 @@ func (a *app) renderScientificRunConsole(relPath, currentDesignSource string, ru
 }
 
 func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource string, run *asterdoc.ScientificRun, rev uint64, setTabMode func(shell.ViewMode)) {
-	tok := theme.GetTokens(ui.Current().Theme())
+	tok := theme.GetTokens(ui.Untrack(ui.Current().Theme))
 	errMsg := ""
 	if a.runErrByDoc != nil {
 		errMsg = strings.TrimSpace(a.runErrByDoc[relPath])
@@ -2320,6 +2474,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 									if a.rejectIfSealedForRun(relPath) {
 										return
 									}
+									clearRunOpAdvanceCooldown(run.RunID)
 									if err := asterdoc.PauseRun(run, time.Now()); err != nil {
 										a.setRunError(relPath, err.Error())
 										a.invalidateUI()
@@ -2341,6 +2496,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 									if a.rejectIfSealedForRun(relPath) {
 										return
 									}
+									clearRunOpAdvanceCooldown(run.RunID)
 									if err := asterdoc.ResumeRun(run, time.Now()); err != nil {
 										a.setRunError(relPath, err.Error())
 										a.invalidateUI()
@@ -3075,7 +3231,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 }
 
 func (a *app) renderRunSeedingPanel(relPath string, run *asterdoc.ScientificRun, op *asterdoc.RunOperationRecord) {
-	tok := theme.GetTokens(ui.Current().Theme())
+	tok := theme.GetTokens(ui.Untrack(ui.Current().Theme))
 	baseKey := run.RunID + ":" + op.OperationID
 
 	defaultSq := ""
@@ -3230,7 +3386,7 @@ func (a *app) renderRunRatioPanel(op *asterdoc.RunOperationRecord) {
 	if op.RatioDerived == nil {
 		return
 	}
-	tok := theme.GetTokens(ui.Current().Theme())
+	tok := theme.GetTokens(ui.Untrack(ui.Current().Theme))
 	rd := op.RatioDerived
 	ratioCard := ui.Column().Key("run-ratio:"+op.OperationID).Style(
 		style.Width(style.Fill),
@@ -3409,7 +3565,7 @@ func (a *app) renderRunPlatePanel(relPath string, run *asterdoc.ScientificRun, o
 	if a.renderWave4RunGelLanesPanel(relPath, run, op, plate) {
 		return
 	}
-	tok := theme.GetTokens(ui.Current().Theme())
+	tok := theme.GetTokens(ui.Untrack(ui.Current().Theme))
 	coreP := &coreasterdoc.Plate{
 		Kind:          plate.Kind,
 		ID:            plate.ID,
@@ -4876,7 +5032,7 @@ func (a *app) renderMobilePrecisionTimerRing(
 }
 
 func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificRun, op *asterdoc.RunOperationRecord) {
-	tok := theme.GetTokens(ui.Current().Theme())
+	tok := theme.GetTokens(ui.Untrack(ui.Current().Theme))
 	mobileRun := runHeatmapMobile()
 	baseKey := run.RunID + ":" + op.OperationID
 	allOpsFinished := len(run.Operations) > 0
@@ -4963,6 +5119,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 				)
 				theme.ApplyTactilePress(devBtn)
 				devBtn.OnClick(func() {
+					clearRunOpAdvanceCooldown(run.RunID)
 					a.recordRunDeviation(relPath, run, op.OperationID, "deviation", noteSig, noteDraftKey, noteFBKey)
 				})
 				if op.Status != asterdoc.RunOpCompleted {
@@ -4975,6 +5132,9 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 					theme.ApplyTactilePress(skipBtn)
 					skipBtn.OnClick(func() {
 						if a.rejectIfSealedForRun(relPath) {
+							return
+						}
+						if !allowRunOpAdvance(run, op.OperationID) {
 							return
 						}
 						if err := asterdoc.SkipRunOperation(run, op.OperationID, noteSig.Peek(), time.Now()); err != nil {
@@ -4999,6 +5159,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 					if a.rejectIfSealedForRun(relPath) {
 						return
 					}
+					clearRunOpAdvanceCooldown(run.RunID)
 					var actualPtr *float64
 					var mode asterdoc.RunActualConfirmation
 					if showVol {
@@ -5041,6 +5202,9 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 					}
 					if allOpsFinished {
 						a.completeRunAndSyncStage(relPath, run)
+						return
+					}
+					if !allowRunOpAdvance(run, op.OperationID) {
 						return
 					}
 					var actualPtr *float64
@@ -5107,6 +5271,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 				devBtn := components.Button("记录偏离", components.ButtonSecondary).Key("run-submit-dev:" + baseKey).Style(style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)))
 				theme.ApplyTactilePress(devBtn)
 				devBtn.OnClick(func() {
+					clearRunOpAdvanceCooldown(run.RunID)
 					a.recordRunDeviation(relPath, run, op.OperationID, "deviation", noteSig, noteDraftKey, noteFBKey)
 				})
 				if op.Status == asterdoc.RunOpCompleted {
@@ -5119,6 +5284,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 						if a.rejectIfSealedForRun(relPath) {
 							return
 						}
+						clearRunOpAdvanceCooldown(run.RunID)
 						var actualPtr *float64
 						var mode asterdoc.RunActualConfirmation
 						if showVol {
@@ -5147,6 +5313,9 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 						if a.rejectIfSealedForRun(relPath) {
 							return
 						}
+						if !allowRunOpAdvance(run, op.OperationID) {
+							return
+						}
 						if err := asterdoc.CompleteRunOperationWithConfirm(run, op.OperationID, asterdoc.ActualConfirmedAsPlanned, nil, noteSig.Peek(), time.Now()); err != nil {
 							a.setRunError(relPath, err.Error())
 							a.invalidateUI()
@@ -5159,6 +5328,9 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 					theme.ApplyTactilePress(skipBtn)
 					skipBtn.OnClick(func() {
 						if a.rejectIfSealedForRun(relPath) {
+							return
+						}
+						if !allowRunOpAdvance(run, op.OperationID) {
 							return
 						}
 						if err := asterdoc.SkipRunOperation(run, op.OperationID, noteSig.Peek(), time.Now()); err != nil {
@@ -5180,6 +5352,9 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 					theme.ApplyTactilePress(doneBtn)
 					doneBtn.OnClick(func() {
 						if a.rejectIfSealedForRun(relPath) {
+							return
+						}
+						if !allowRunOpAdvance(run, op.OperationID) {
 							return
 						}
 						var actualPtr *float64
@@ -5469,7 +5644,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 
 	rev := asterdoc.BuildRunReviewSummary(selectedRun, currentDesignSource)
 	kpis := asterdoc.ComputeRunReviewKPIs(rev, selectedRun)
-	tok := theme.GetTokens(ui.Current().Theme())
+	tok := theme.GetTokens(ui.Untrack(ui.Current().Theme))
 	frozenDoc, _ := asterdoc.Parse(selectedRun.FrozenDesignSource)
 	reviewReadOnly := rev.Status == asterdoc.RunStatusCompleted || rev.Status == asterdoc.RunStatusTerminated
 	revProvOpenSig := a.runInputSig("rev-prov-open:"+selectedRun.RunID, "0")

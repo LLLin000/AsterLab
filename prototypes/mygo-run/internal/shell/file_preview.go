@@ -112,6 +112,14 @@ func FormatFileSizeZH(n int64) string {
 // counting exact TotalRows and TotalCols. For `.pdf` / `.xlsx` / `.txt` / other files,
 // builds a calm metadata card with size, modified time, and backlinks.
 func LoadFilePreview(relPath, absPath string, backlinks []vault.LinkRef) FilePreviewData {
+	return LoadFilePreviewWithLimit(relPath, absPath, backlinks, MaxCSVPreviewRows)
+}
+
+// LoadFilePreviewWithLimit behaves like LoadFilePreview but caps tabular preview rows at maxRows.
+func LoadFilePreviewWithLimit(relPath, absPath string, backlinks []vault.LinkRef, maxRows int) FilePreviewData {
+	if maxRows <= 0 {
+		maxRows = MaxCSVPreviewRows
+	}
 	normRel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "/")
 	name := filepath.Base(normRel)
 	if name == "" || name == "." {
@@ -145,14 +153,17 @@ func LoadFilePreview(relPath, absPath string, backlinks []vault.LinkRef) FilePre
 		if ext == ".tsv" {
 			delim = '\t'
 		}
-		parseTabularPreview(absPath, delim, &out)
+		parseTabularPreview(absPath, delim, maxRows, &out)
 	case ".txt":
 		loadPlainTextSnippet(absPath, &out)
 	}
 	return out
 }
 
-func parseTabularPreview(absPath string, delim rune, out *FilePreviewData) {
+func parseTabularPreview(absPath string, delim rune, maxRows int, out *FilePreviewData) {
+	if maxRows <= 0 {
+		maxRows = MaxCSVPreviewRows
+	}
 	f, err := os.Open(absPath)
 	if err != nil {
 		out.ParseErr = fmt.Sprintf("无法打开表格文件：%v", err)
@@ -190,7 +201,7 @@ func parseTabularPreview(absPath string, delim rune, out *FilePreviewData) {
 		if len(rec) > maxCols {
 			maxCols = len(rec)
 		}
-		if validUTF8 && rowIdx <= MaxCSVPreviewRows {
+		if validUTF8 && rowIdx <= maxRows {
 			for _, cell := range rec {
 				if !utf8.ValidString(cell) {
 					validUTF8 = false
@@ -202,7 +213,7 @@ func parseTabularPreview(absPath string, delim rune, out *FilePreviewData) {
 			out.Headers = append([]string(nil), rec...)
 		} else {
 			out.TotalRows++
-			if len(out.Rows) < MaxCSVPreviewRows {
+			if len(out.Rows) < maxRows {
 				out.Rows = append(out.Rows, append([]string(nil), rec...))
 			}
 		}
@@ -398,7 +409,57 @@ func paintCSVPreviewEdgeFade(p *ui.Painter, b ui.Rect, base style.Color, fromLef
 	}
 }
 
+const csvPreviewLoadMoreStep = 100
+
+type csvPreviewCacheEntry struct {
+	absPath   string
+	limit     int
+	sizeBytes int64
+	modTime   time.Time
+	data      FilePreviewData
+}
+
+func (s *Shell) resolveCSVPreviewData(data FilePreviewData) (FilePreviewData, int) {
+	limit := MaxCSVPreviewRows
+	norm := normalizeTabRelPath(data.RelPath)
+	if s != nil && norm != "" && s.csvPreviewLimit != nil {
+		if saved := s.csvPreviewLimit[norm]; saved > limit {
+			limit = saved
+		}
+	}
+	if limit <= len(data.Rows) || data.TotalRows <= len(data.Rows) || strings.TrimSpace(data.AbsPath) == "" {
+		return data, limit
+	}
+	if s != nil && s.csvPreviewCache != nil {
+		if ent, ok := s.csvPreviewCache[norm]; ok &&
+			ent.absPath == data.AbsPath &&
+			ent.limit == limit &&
+			ent.sizeBytes == data.SizeBytes &&
+			ent.modTime.Equal(data.ModTime) {
+			return ent.data, limit
+		}
+	}
+	expanded := LoadFilePreviewWithLimit(data.RelPath, data.AbsPath, data.Backlinks, limit)
+	if expanded.ParseErr == "" && len(expanded.Rows) > len(data.Rows) {
+		if s != nil {
+			if s.csvPreviewCache == nil {
+				s.csvPreviewCache = make(map[string]csvPreviewCacheEntry, 4)
+			}
+			s.csvPreviewCache[norm] = csvPreviewCacheEntry{
+				absPath:   data.AbsPath,
+				limit:     limit,
+				sizeBytes: data.SizeBytes,
+				modTime:   data.ModTime,
+				data:      expanded,
+			}
+		}
+		return expanded, limit
+	}
+	return data, limit
+}
+
 func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) {
+	data, currentLimit := s.resolveCSVPreviewData(data)
 	metaSummary := fmt.Sprintf("%d 行 × %d 列 · %s", data.TotalRows, data.TotalCols, FormatFileSizeZH(data.SizeBytes))
 	scrollState := s.scrollStateFor("csv-preview:" + data.RelPath)
 
@@ -461,7 +522,7 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 		}
 
 		// Horizontally and vertically scrollable styled read-only table with native
-		// dual-axis scrollbars and subtle edge fade cues when columns overflow viewport width.
+		// dual-axis scrollbars, sticky column headers on vertical scroll, and subtle edge fades.
 		ui.Box().Key("csv-preview-scroll-wrap").Style(
 			style.Width(style.Fill),
 			style.Grow(1),
@@ -484,13 +545,14 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 					style.Overflow(style.ScrollBoth),
 				).Children(func() {
 				ui.Column().Style(
-					style.Padding(float32(tok.Spacing16)),
+					style.Padding(0, float32(tok.Spacing16), float32(tok.Spacing16), float32(tok.Spacing16)),
 					style.Gap(float32(tok.Spacing12)),
 					style.Align(style.Start),
 					style.NoShrink(true),
 				).Children(func() {
 					if data.TotalCols == 0 && len(data.Headers) == 0 {
 						ui.Text("当前表格为空").Style(
+							style.Padding(float32(tok.Spacing16), 0),
 							style.FontSize(float32(tok.TextBody)),
 							style.TextColor(tok.TextMuted),
 						)
@@ -507,15 +569,21 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 
 					ui.Column().Key("csv-preview-table").Style(
 						style.Width(totalTableW),
+						style.Margin(float32(tok.Spacing12), 0, 0, 0),
 						style.NoShrink(true),
 						style.Radius(float32(tok.PanelRadius)),
 						style.BorderWidth(1),
 						style.BorderColor(tok.BorderSubtle),
 						style.Background(tok.Surface),
 					).Children(func() {
-						// Table Header Row
-						ui.Row().Style(
+						// Sticky Table Header Row: locks to scroll viewport top during vertical scroll
+						// while staying horizontally aligned with data columns.
+						ui.Row().Key("csv-preview-header").Style(
 							style.Width(style.Fill),
+							style.Position(style.Sticky),
+							style.Top(0),
+							style.ZIndex(2),
+							style.NoShrink(true),
 							style.Background(tok.Elevated),
 							style.BorderWidth(0, 0, 1, 0),
 							style.BorderColor(tok.BorderSubtle),
@@ -578,7 +646,7 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 							}
 						})
 
-						// Table Data Rows (capped at MaxCSVPreviewRows = 50)
+						// Table Data Rows (default 50, expandable via footer Load More)
 						for ri, row := range data.Rows {
 							rowBg := tok.Surface
 							if ri%2 == 1 {
@@ -650,17 +718,6 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 							})
 						}
 					})
-
-					// Calm footer note
-					footerNote := fmt.Sprintf("共 %d 行（只读预览）", data.TotalRows)
-					if data.TotalRows > len(data.Rows) {
-						footerNote = fmt.Sprintf("仅展示前 %d 行 · 共 %d 行（只读预览）", len(data.Rows), data.TotalRows)
-					}
-					ui.Text(footerNote).Key("csv-preview-footer").Style(
-						style.FontSize(float32(tok.TextMeta)),
-						style.TextColor(tok.TextMuted),
-						style.FontFeatures("tnum"),
-					)
 				})
 			})
 
@@ -724,6 +781,67 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 					})
 			})
 		})
+
+		// Fixed bottom footer bar OUTSIDE horizontal scroll container so scrolling right never clips it.
+		if data.TotalCols > 0 || len(data.Headers) > 0 {
+			footerNote := fmt.Sprintf("共 %d 行（只读预览）", data.TotalRows)
+			if data.TotalRows > len(data.Rows) {
+				footerNote = fmt.Sprintf("仅展示前 %d 行 · 共 %d 行（只读预览）", len(data.Rows), data.TotalRows)
+			}
+			normPath := normalizeTabRelPath(data.RelPath)
+			ui.Row().Key("csv-preview-footer-bar").Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing8), float32(tok.Spacing16)),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing8)),
+				style.Background(tok.Surface),
+				style.BorderWidth(1, 0, 0, 0),
+				style.BorderColor(tok.HairlineDivider),
+				style.NoShrink(true),
+			).Children(func() {
+				ui.Text(footerNote).Key("csv-preview-footer").Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+					style.Grow(1),
+					style.MinWidth(0),
+				)
+				if data.TotalRows > MaxCSVPreviewRows && strings.TrimSpace(data.AbsPath) != "" {
+					if len(data.Rows) < data.TotalRows {
+						components.Button(fmt.Sprintf("加载更多 (+%d 行)", csvPreviewLoadMoreStep), components.ButtonGhost).
+							Key("csv-preview-load-more").
+							Style(style.NoShrink(true)).
+							OnClick(func() {
+								if s.csvPreviewLimit == nil {
+									s.csvPreviewLimit = make(map[string]int, 4)
+								}
+								nextLimit := currentLimit + csvPreviewLoadMoreStep
+								if nextLimit > data.TotalRows {
+									nextLimit = data.TotalRows
+								}
+								s.csvPreviewLimit[normPath] = nextLimit
+								s.Invalidate()
+							})
+					}
+					if currentLimit > MaxCSVPreviewRows {
+						components.Button(fmt.Sprintf("重置 %d 行", MaxCSVPreviewRows), components.ButtonGhost).
+							Key("csv-preview-reset-rows").
+							Style(style.NoShrink(true)).
+							OnClick(func() {
+								if s.csvPreviewLimit != nil {
+									delete(s.csvPreviewLimit, normPath)
+								}
+								if s.csvPreviewCache != nil {
+									delete(s.csvPreviewCache, normPath)
+								}
+								s.Invalidate()
+							})
+					}
+				}
+			})
+		}
 	})
 }
 

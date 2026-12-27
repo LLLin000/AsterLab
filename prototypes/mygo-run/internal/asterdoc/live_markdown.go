@@ -75,7 +75,11 @@ type liveEditorEntry struct {
 	wasFocused         bool
 	parkingFocus       bool
 	docOffset          int
+	spanStart          int
+	spanEnd            int
+	hasSpan            bool
 	baseRepls          []editor.Replacement
+	hasContentRepls    bool
 	lastNLTextSig      string
 	mobileTouchPending bool
 	mobileTouchSwiped  bool
@@ -91,6 +95,328 @@ type liveEditorEntry struct {
 	stepID             string
 	edEl               ui.Element
 	onCommit           func(nextText string) (ownedSource string)
+}
+
+type liveEditorWatchKey struct {
+	ver       uint64
+	composing bool
+	activeLn  int
+	focused   bool
+}
+
+type liveFrameDecorCtx struct {
+	stepTree          *StepTree
+	resolvedBySpan    map[int]ResolvedRelation
+	usedAnchors       map[string]bool
+	pairedCloseStarts map[int]bool
+}
+
+type wikiBracketMatch struct {
+	start       int
+	end         int
+	isEmbed     bool
+	targetStart int
+	targetEnd   int
+	aliasStart  int
+	aliasEnd    int
+}
+
+// scanLineWikiBrackets finds `[[target]]`, `[[target|alias]]`, and `![[embed]]`
+// spans on a single line while allowing single `]` inside target or alias
+// (e.g. `[[GelMA+10% (Batch #2) [final] & pH7.4]]`, `[[file [v2]|Alias [1]]]`).
+func scanLineWikiBrackets(line string) []wikiBracketMatch {
+	if !strings.Contains(line, "[[") {
+		return nil
+	}
+	var out []wikiBracketMatch
+	n := len(line)
+	for i := 0; i+3 < n; {
+		idx := strings.Index(line[i:], "[[")
+		if idx < 0 {
+			break
+		}
+		openPos := i + idx
+		start := openPos
+		isEmbed := false
+		if openPos > 0 && line[openPos-1] == '!' {
+			isEmbed = true
+			start = openPos - 1
+		}
+		innerStart := openPos + 2
+		closeIdx := strings.Index(line[innerStart:], "]]")
+		if closeIdx < 0 {
+			break
+		}
+		innerEnd := innerStart + closeIdx
+		// If the target or alias itself ends with `]` (e.g. `[[note [final]]]`),
+		// advance so the final two `]` close the wikilink while inner `]` stays inside.
+		for innerEnd+2 < n && line[innerEnd+2] == ']' {
+			innerEnd++
+		}
+		// If another `[[` appears before `]]`, advance to the later `[[` so
+		// unmatched `[[ foo [[bar]]` still matches `[[bar]]`.
+		if nested := strings.Index(line[innerStart:innerEnd], "[["); nested >= 0 {
+			i = innerStart + nested
+			continue
+		}
+		end := innerEnd + 2
+		targetStart, targetEnd := innerStart, innerEnd
+		aliasStart, aliasEnd := -1, -1
+		if pipe := strings.IndexByte(line[innerStart:innerEnd], '|'); pipe >= 0 {
+			targetEnd = innerStart + pipe
+			aliasStart = innerStart + pipe + 1
+			aliasEnd = innerEnd
+		}
+		if strings.TrimSpace(line[targetStart:targetEnd]) != "" {
+			out = append(out, wikiBracketMatch{
+				start:       start,
+				end:         end,
+				isEmbed:     isEmbed,
+				targetStart: targetStart,
+				targetEnd:   targetEnd,
+				aliasStart:  aliasStart,
+				aliasEnd:    aliasEnd,
+			})
+		}
+		i = end
+	}
+	return out
+}
+
+// trimWikiNoteExt strips only recognized note extensions (`.md`, `.asterml`) from
+// a wikilink target display name so decimal names like `pH7.4` are preserved intact.
+func trimWikiNoteExt(target string) string {
+	base := filepath.Base(strings.TrimSpace(target))
+	lower := strings.ToLower(base)
+	switch {
+	case strings.HasSuffix(lower, ".md"):
+		return base[:len(base)-len(".md")]
+	case strings.HasSuffix(lower, ".asterml"):
+		return base[:len(base)-len(".asterml")]
+	default:
+		return base
+	}
+}
+
+// stripInvisibleArtifacts removes UTF-8 BOM (\ufeff) and zero-width spaces (\u200b)
+// that commonly leak from PDF/browser copy-paste and corrupt Markdown syntax on disk.
+func stripInvisibleArtifacts(s string) (string, bool) {
+	if !strings.Contains(s, "\ufeff") && !strings.Contains(s, "\u200b") {
+		return s, false
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == '\ufeff' || r == '\u200b' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String(), true
+}
+
+// proseNeedsStructuralRebuild reports whether a prose edit introduced or removed
+// block-level Markdown / step / rich-block syntax that requires View to re-segment.
+func proseNeedsStructuralRebuild(prevText, nextText string) bool {
+	hasBlockSyntax := func(s string) bool {
+		if strings.Contains(s, "```") ||
+			strings.Contains(s, "<step") ||
+			strings.Contains(s, "</step") ||
+			strings.Contains(s, "![[") ||
+			strings.Contains(s, "[^") ||
+			strings.Contains(s, "<!-- aster:") ||
+			strings.Contains(s, "#@") {
+			return true
+		}
+		if strings.Contains(s, "|") && hasGFMPipeTable(s) {
+			return true
+		}
+		if strings.Contains(s, "---") || strings.Contains(s, "***") || strings.Contains(s, "___") {
+			return true
+		}
+		if strings.Contains(s, "#") || strings.Contains(s, ">") || strings.Contains(s, "$$") {
+			return hasRichBlockInProse(s)
+		}
+		return false
+	}
+	return hasBlockSyntax(prevText) || hasBlockSyntax(nextText)
+}
+
+func (v *View) shiftSpansAfterEdit(editedKey string, oldEnd, delta int) {
+	if v == nil || delta == 0 || len(v.liveEditors) == 0 {
+		return
+	}
+	for otherKey, other := range v.liveEditors {
+		if otherKey == editedKey || other == nil {
+			continue
+		}
+		if other.docOffset >= oldEnd {
+			other.docOffset += delta
+			if other.lastDocOffset >= oldEnd {
+				other.lastDocOffset += delta
+			}
+			for i := range other.semanticCues {
+				if other.semanticCues[i].Kind == inlineCueLegacyDilution {
+					other.semanticCues[i].LegacyGlobalStart += delta
+					other.semanticCues[i].LegacyGlobalEnd += delta
+				}
+			}
+		}
+		if other.hasSpan && other.spanStart >= oldEnd {
+			other.spanStart += delta
+			other.spanEnd += delta
+		}
+	}
+}
+
+func mixHash64(h, x uint64) uint64 {
+	h ^= x + 0x9e3779b97f4a7c15 + (h << 6) + (h >> 2)
+	return h
+}
+
+func (v *View) prepareLiveFrameCache(src string, stepTree *StepTree, resolvedBySpan map[int]ResolvedRelation, fnDoc *FootnoteDoc) {
+	if v == nil {
+		return
+	}
+	pantrySnaps := v.pantrySnapshotsForInlineCalc()
+	pantryByKey := make(map[string]PantryMentionItem, len(v.PantryCompletionItems)*2)
+	var envHash uint64 = 14695981039346656037
+	for _, pm := range v.PantryCompletionItems {
+		envHash = mixHash64(envHash, FastSourceHash(pm.ID+"|"+pm.Status+"|"+pm.Location+"|"+pm.LabelCode, ""))
+		if pm.LabelCode != "" {
+			pantryByKey[pm.LabelCode] = pm
+		}
+		if pm.ID != "" {
+			pantryByKey[pm.ID] = pm
+		}
+		if pm.Name != "" {
+			pantryByKey[pm.Name] = pm
+		}
+	}
+	for _, ps := range pantrySnaps {
+		envHash = mixHash64(envHash, FastSourceHash(fmt.Sprintf("%s|%s|%.6g|%s|%s|%s|%s", ps.ID, ps.Name, ps.RemainingQty, ps.QtyUnit, ps.Status, ps.ExpiresOn, ps.Notes), ""))
+	}
+	if v.openDilutionPopoverKey != "" {
+		envHash = mixHash64(envHash, FastSourceHash(v.openDilutionPopoverKey, ""))
+	}
+	if v.fatalBannerRevSig != nil {
+		envHash = mixHash64(envHash, uint64(v.fatalBannerRevSig.Peek()+1))
+	}
+
+	var fnHash uint64
+	hasFN := fnDoc != nil && len(fnDoc.Entries) > 0
+	if hasFN {
+		fnHash = mixHash64(uint64(len(fnDoc.Entries)), FastSourceHash(v.pillHoveredFNID+"|"+v.railHoveredFNID+"|"+v.editingFootnoteID+"|"+v.openFootnotePopoverID, ""))
+		for _, fe := range fnDoc.Entries {
+			fnHash = mixHash64(fnHash, FastSourceHash(fe.ID, fe.Body)^uint64(fe.Number))
+		}
+	}
+
+	var relHash uint64
+	if len(resolvedBySpan) > 0 {
+		relHash = uint64(len(resolvedBySpan))
+		for sp, rr := range resolvedBySpan {
+			itemH := uint64(sp) ^ FastSourceHash(rr.SourceKind, strings.Join(rr.Issues, ";"))
+			for _, ctx := range rr.Contexts {
+				itemH ^= FastSourceHash(ctx.ObjectID, ctx.SubTarget)
+			}
+			relHash ^= itemH
+		}
+	}
+
+	pairedCloseStarts := map[int]bool{}
+	var stepMetaHash uint64
+	if stepTree != nil && len(stepTree.Flat) > 0 {
+		stepMetaHash = uint64(len(stepTree.Flat))
+		for _, sn := range stepTree.Flat {
+			if sn == nil {
+				continue
+			}
+			stepMetaHash = mixHash64(stepMetaHash, FastSourceHash(sn.ID+"|"+sn.Number+"|"+sn.SourceKind, sn.Title))
+			if sn.IsStepTag && sn.CloseTagStart >= sn.OpenTagEnd && sn.CloseTagEnd > sn.CloseTagStart {
+				pairedCloseStarts[sn.CloseTagStart] = true
+			}
+		}
+	}
+
+	usedAnchors := map[string]bool{}
+	if v.Doc != nil && len(v.Doc.Modules) > 0 {
+		flatMods, _ := flattenModules(v.Doc.Modules)
+		for _, fm := range flatMods {
+			if fm.Kind == "timer" && strings.EqualFold(textValue(fm.Data, "mode"), "window") {
+				if anc := strings.TrimSpace(strings.TrimPrefix(textValue(fm.Data, "anchor"), "#")); anc != "" {
+					usedAnchors[anc] = true
+				}
+			}
+		}
+	}
+
+	v.frameCacheActive = true
+	v.frameCacheDocPtr = v.Doc
+	v.frameEnvHash = envHash
+	v.frameFootnotesHash = fnHash
+	v.frameRelationsHash = relHash
+	v.frameStepMetaHash = stepMetaHash
+	v.framePantrySnaps = pantrySnaps
+	v.framePantryByKey = pantryByKey
+	v.frameDocFN = fnDoc
+	v.frameDocHasFootnotes = hasFN
+	v.frameStepTree = stepTree
+	v.frameResolvedBySpan = resolvedBySpan
+	v.frameUsedAnchors = usedAnchors
+	v.framePairedCloseStarts = pairedCloseStarts
+}
+
+func (v *View) ensureLiveFrameCache() {
+	if v == nil {
+		return
+	}
+	if v.frameCacheActive && v.frameCacheDocPtr == v.Doc {
+		return
+	}
+	var src string
+	var stepTree *StepTree
+	var resolvedBySpan map[int]ResolvedRelation
+	var fnDoc *FootnoteDoc
+	if v.Doc != nil {
+		src = v.Doc.Source
+		stepTree = CachedParseStepTree(src, v.Doc, -1)
+		rels := CachedResolveRelations(v.Doc)
+		if len(rels) > 0 {
+			resolvedBySpan = make(map[int]ResolvedRelation, len(rels))
+			for _, rr := range rels {
+				if rr.SourceKind == "inline" {
+					resolvedBySpan[rr.SpanStart] = rr
+				}
+			}
+		}
+		if HasFootnotes(src) {
+			fnDoc = v.parsedFootnotes()
+		}
+	}
+	v.prepareLiveFrameCache(src, stepTree, resolvedBySpan, fnDoc)
+}
+
+func (v *View) segmentDepHash(segText string, docOffset int) uint64 {
+	h := v.frameEnvHash
+	if strings.Contains(segText, "[^") {
+		h = mixHash64(h, v.frameFootnotesHash)
+	}
+	if strings.Contains(segText, "{@") {
+		h = mixHash64(h, v.frameRelationsHash)
+		h = mixHash64(h, uint64(docOffset+1))
+	}
+	if strings.Contains(segText, "#") {
+		h = mixHash64(h, v.frameStepMetaHash)
+	}
+	if strings.Contains(segText, "[!") || strings.Contains(segText, "<step") || strings.Contains(segText, "</step") || strings.Contains(segText, "<STEP") || strings.Contains(segText, "</STEP") {
+		h = mixHash64(h, v.frameStepMetaHash)
+		h = mixHash64(h, uint64(docOffset+1))
+	}
+	if strings.Contains(segText, "{{@") && v.Doc != nil {
+		h = mixHash64(h, FastSourceHash("", v.Doc.Source))
+	}
+	return h
 }
 
 const (
@@ -109,7 +435,6 @@ var (
 	reMDItalic        = regexp.MustCompile(`(?:^|[^*])\*([^*\r\n]+?)\*(?:[^*]|$)`)
 	reMDCode          = regexp.MustCompile("`([^`\r\n]+?)`")
 	reMDStrike        = regexp.MustCompile(`~~([^~\r\n]+?)~~`)
-	reWikiBracket     = regexp.MustCompile(`(!?)\[\[([^\]|\r\n]+?)(?:\|([^\]\r\n]*))?\]\]`)
 	reMDInlineMention = regexp.MustCompile(`\[@([^\]\r\n]+)\]\((asterlab://(?:pantry\?code|vivarium\?cage)=[^)\r\n]+|#[A-Za-z0-9_.:-]+)\)`)
 	reMDFootnoteRef   = regexp.MustCompile(`\[\^([^\s\]\r\n]+)\]`)
 	reMDDisplayMath   = regexp.MustCompile(`^\s*\$\$(.+?)\$\$\s*$`)
@@ -304,6 +629,31 @@ func computeLivePreviewDecorationsFull(
 	onLocatePantry func(code string),
 	onOpenVault func(relPath string),
 ) (styles []editor.LineStyle, repls []editor.Replacement, diags []editor.Diagnostic) {
+	styles, repls, diags, _ = computeLivePreviewDecorationsCore(
+		text, activeLine, focused, t, tok, doc, docOffset, allowCheckToggle,
+		pantryByKey, fnHooks, calloutHooks, onToggleCheck, onClickTarget, onLocatePantry, onOpenVault, nil,
+	)
+	return styles, repls, diags
+}
+
+func computeLivePreviewDecorationsCore(
+	text string,
+	activeLine int,
+	focused bool,
+	t *ui.Theme,
+	tok theme.Tokens,
+	doc *Document,
+	docOffset int,
+	allowCheckToggle bool,
+	pantryByKey map[string]PantryMentionItem,
+	fnHooks *liveFootnoteHooks,
+	calloutHooks *liveCalloutHooks,
+	onToggleCheck func(start, end int, checked bool),
+	onClickTarget func(objID, sub string),
+	onLocatePantry func(code string),
+	onOpenVault func(relPath string),
+	frameCtx *liveFrameDecorCtx,
+) (styles []editor.LineStyle, repls []editor.Replacement, diags []editor.Diagnostic, inlays []editor.Inlay) {
 	fontFamily := "sans-serif"
 	if t != nil && t.Font != "" {
 		fontFamily = t.Font
@@ -317,7 +667,7 @@ func computeLivePreviewDecorationsFull(
 	activeCalloutFolded := false
 
 	calloutEndLine := map[int]int{}
-	{
+	if strings.Contains(text, "[!") {
 		curHdr := -1
 		scanFence := false
 		scanTicks := 0
@@ -349,12 +699,19 @@ func computeLivePreviewDecorationsFull(
 		}
 	}
 
-	var resolvedAll []ResolvedRelation
 	var stepTree *StepTree
-	usedAnchors := map[string]bool{}
-	if doc != nil {
-		resolvedAll = CachedResolveRelations(doc)
+	var resolvedBySpan map[int]ResolvedRelation
+	var usedAnchors map[string]bool
+	var pairedCloseStarts map[int]bool
+	if frameCtx != nil {
+		stepTree = frameCtx.stepTree
+		resolvedBySpan = frameCtx.resolvedBySpan
+		usedAnchors = frameCtx.usedAnchors
+		pairedCloseStarts = frameCtx.pairedCloseStarts
+	} else if doc != nil {
+		resolvedAll := CachedResolveRelations(doc)
 		stepTree = CachedParseStepTree(doc.Source, doc, -1)
+		usedAnchors = map[string]bool{}
 		flatMods, _ := flattenModules(doc.Modules)
 		for _, fm := range flatMods {
 			if fm.Kind == "timer" && strings.EqualFold(textValue(fm.Data, "mode"), "window") {
@@ -363,11 +720,59 @@ func computeLivePreviewDecorationsFull(
 				}
 			}
 		}
+		if len(resolvedAll) > 0 {
+			resolvedBySpan = make(map[int]ResolvedRelation, len(resolvedAll))
+			for _, rr := range resolvedAll {
+				if rr.SourceKind == "inline" {
+					resolvedBySpan[rr.SpanStart] = rr
+				}
+			}
+		}
+		if stepTree != nil && len(stepTree.Flat) > 0 {
+			pairedCloseStarts = map[int]bool{}
+			for _, sn := range stepTree.Flat {
+				if sn != nil && sn.IsStepTag && sn.CloseTagStart >= sn.OpenTagEnd && sn.CloseTagEnd > sn.CloseTagStart {
+					pairedCloseStarts[sn.CloseTagStart] = true
+				}
+			}
+		}
 	}
-	resolvedBySpan := make(map[int]ResolvedRelation, len(resolvedAll))
-	for _, rr := range resolvedAll {
-		if rr.SourceKind == "inline" {
-			resolvedBySpan[rr.SpanStart] = rr
+
+	// Fallback local pairing table when computing standalone decorations without a Document.
+	var localPairedOpen map[int]bool
+	var localPairedClose map[int]bool
+	hasStepTagsInSeg := strings.Contains(text, "<step") || strings.Contains(text, "</step") ||
+		strings.Contains(text, "<STEP") || strings.Contains(text, "</STEP")
+	if stepTree == nil && hasStepTagsInSeg {
+		localPairedOpen = map[int]bool{}
+		localPairedClose = map[int]bool{}
+		var openStack []int
+		sf := false
+		st := 0
+		for li, rl := range lines {
+			lt := strings.TrimRight(rl, "\r\n")
+			tr := strings.TrimSpace(lt)
+			if !sf {
+				if tk := countLeadingBackticks(tr); tk >= 3 {
+					sf = true
+					st = tk
+					continue
+				}
+			} else {
+				if isClosingBacktickFence(tr, st) {
+					sf = false
+					st = 0
+				}
+				continue
+			}
+			if reStepTagOpenLine.MatchString(lt) {
+				openStack = append(openStack, li)
+			} else if reStepTagCloseLine.MatchString(lt) && len(openStack) > 0 {
+				openLi := openStack[len(openStack)-1]
+				openStack = openStack[:len(openStack)-1]
+				localPairedOpen[openLi] = true
+				localPairedClose[li] = true
+			}
 		}
 	}
 
@@ -375,6 +780,7 @@ func computeLivePreviewDecorationsFull(
 		lineText := strings.TrimRight(rawLine, "\r\n")
 		trimmed := strings.TrimSpace(lineText)
 		isActive := focused && lineIdx == activeLine
+		lineReplStart := len(repls)
 
 		if !inCodeFence {
 			if ticks := countLeadingBackticks(trimmed); ticks >= 3 {
@@ -392,29 +798,96 @@ func computeLivePreviewDecorationsFull(
 			continue
 		}
 
-		// 1a-step-tag. Paired `<step ...>` / `</step>` lines -> 0-height invisible on non-active lines
-		// so researchers never see raw XML tag chrome during normal editing or reading.
-		if reStepTagOpenLine.MatchString(lineText) || reStepTagCloseLine.MatchString(lineText) {
-			if !isActive {
-				styles = append(styles, editor.LineStyle{
-					Line:       lineIdx,
-					Font:       editor.Font{Family: fontFamily, Size: 1},
-					LineHeight: 0.01,
-				})
-				repls = append(repls, editor.Replacement{
-					Start: lineStart,
-					End:   lineStart + len(lineText),
-					Text:  "",
-				})
+		// 1a-step-tag. Paired `<step ...>` / `</step>` lines -> 0-height invisible on non-active lines.
+		// Unclosed `<step ...>` or stray `</step>` tags stay visible with an inline warning hint
+		// so authors immediately notice broken step tags instead of losing them silently.
+		if hasStepTagsInSeg && (strings.Contains(lineText, "<") && strings.Contains(lineText, ">")) {
+			if reStepTagOpenLine.MatchString(lineText) {
+				absLineOff := docOffset + lineStart
+				paired := false
+				if stepTree != nil {
+					if sn := stepTree.ByLineStart[absLineOff]; sn != nil && sn.IsStepTag && sn.CloseTagStart >= sn.OpenTagEnd && sn.CloseTagEnd > sn.CloseTagStart {
+						paired = true
+					}
+				} else if localPairedOpen != nil {
+					paired = localPairedOpen[lineIdx]
+				}
+				if paired {
+					if !isActive {
+						styles = append(styles, editor.LineStyle{
+							Line:       lineIdx,
+							Font:       editor.Font{Family: fontFamily, Size: 1},
+							LineHeight: 0.01,
+						})
+						repls = append(repls, editor.Replacement{
+							Start: lineStart,
+							End:   lineStart + len(lineText),
+							Text:  "",
+						})
+					}
+				} else {
+					diags = append(diags, editor.Diagnostic{
+						Start:    lineStart,
+						End:      lineStart + len(lineText),
+						Severity: editor.SeverityWarning,
+						Message:  "未闭合的步骤标签：请补全 </step>",
+						Source:   "步骤结构校验",
+					})
+					inlays = append(inlays, editor.Inlay{
+						Offset:   lineStart + len(lineText),
+						Text:     "  ⚠ 未闭合步骤标签，请补全 </step>",
+						Trailing: true,
+						Ellipsis: "…",
+					})
+				}
+				lineStart += len(rawLine)
+				continue
 			}
-			lineStart += len(rawLine)
-			continue
-		}
-		if sm := reStepTagSingleLn.FindStringSubmatchIndex(lineText); sm != nil && !isActive {
-			repls = append(repls,
-				editor.Replacement{Start: lineStart + sm[2], End: lineStart + sm[3], Text: ""},
-				editor.Replacement{Start: lineStart + sm[6], End: lineStart + sm[7], Text: ""},
-			)
+			if reStepTagCloseLine.MatchString(lineText) {
+				absLineOff := docOffset + lineStart
+				paired := false
+				if stepTree != nil {
+					paired = pairedCloseStarts[absLineOff]
+				} else if localPairedClose != nil {
+					paired = localPairedClose[lineIdx]
+				}
+				if paired {
+					if !isActive {
+						styles = append(styles, editor.LineStyle{
+							Line:       lineIdx,
+							Font:       editor.Font{Family: fontFamily, Size: 1},
+							LineHeight: 0.01,
+						})
+						repls = append(repls, editor.Replacement{
+							Start: lineStart,
+							End:   lineStart + len(lineText),
+							Text:  "",
+						})
+					}
+				} else {
+					diags = append(diags, editor.Diagnostic{
+						Start:    lineStart,
+						End:      lineStart + len(lineText),
+						Severity: editor.SeverityWarning,
+						Message:  "未配对的结束标签：缺少对应的 <step>",
+						Source:   "步骤结构校验",
+					})
+					inlays = append(inlays, editor.Inlay{
+						Offset:   lineStart + len(lineText),
+						Text:     "  ⚠ 未配对的结束标签",
+						Trailing: true,
+						Ellipsis: "…",
+					})
+				}
+				lineStart += len(rawLine)
+				continue
+			}
+			if sm := reStepTagSingleLn.FindStringSubmatchIndex(lineText); sm != nil && !isActive {
+				repls = append(repls,
+					editor.Replacement{Start: lineStart + sm[2], End: lineStart + sm[3], Text: ""},
+					editor.Replacement{Start: lineStart + sm[6], End: lineStart + sm[7], Text: ""},
+				)
+			}
 		}
 
 		// 1a-meta. Standalone `<!-- aster:step ... -->` / `<!-- aster:section -->` metadata line -> 0-height invisible on non-active lines.
@@ -857,7 +1330,7 @@ func computeLivePreviewDecorationsFull(
 			activeCalloutFolded = false
 		}
 
-		// 2. Task list `- [ ]` / `- [x]` -> Sleek 14x14 optically-centered checkbox + true multi-level indent (UI-04a)
+		// 2. Task list `- [ ]` / `- [x]` -> Sleek optically-centered checkbox (>=14dp desktop, >=18dp mobile) + true multi-level indent (UI-04a)
 		// Keep interactive checkbox rendered even on the active line so newly inserted/clicked checklists never flash raw `- [ ]`.
 		if m := reMDTask.FindStringSubmatchIndex(lineText); m != nil {
 			{
@@ -866,16 +1339,27 @@ func computeLivePreviewDecorationsFull(
 				checked := lineText[m[6]:m[7]] != " "
 				boxStart := lineStart + m[0]
 				boxEnd := lineStart + m[1]
+				minBoxSz := float32(14)
+				if fnHooks != nil && fnHooks.mobileCompact {
+					minBoxSz = 18
+				}
+				boxSz := float32(tok.Spacing12) + 2 // crisp 14dp optical checkbox matching 14dp body text
+				if boxSz < minBoxSz {
+					boxSz = minBoxSz
+				}
+				chkColW := float32(tok.Spacing24) - 2
+				if minW := boxSz + float32(tok.Spacing8); chkColW < minW {
+					chkColW = minW
+				}
 				repls = append(repls, editor.Replacement{
 					Start:       boxStart,
 					End:         boxEnd,
-					Width:       indentPx + float32(tok.Spacing24) - 2,
+					Width:       indentPx + chkColW,
 					Interactive: allowCheckToggle,
 					Label:       map[bool]string{true: "已完成", false: "未完成"}[checked],
 					Content: func(e ui.Element, r editor.Replacement) {
 						e.Children(func() {
 							ui.Row().Style(style.Align(style.Center), style.Justify(style.Start), style.Padding(0, float32(tok.Spacing4), 0, indentPx)).Children(func() {
-								boxSz := float32(tok.Spacing12) + 2 // crisp 14dp optical checkbox matching 14dp body text
 								chkAttrs := []style.Attr{
 									style.Width(boxSz),
 									style.Height(boxSz),
@@ -957,34 +1441,43 @@ func computeLivePreviewDecorationsFull(
 
 		// 3. Inline Markdown syntax hiding on non-active lines (**bold**, `code`, ~~strike~~, *italic*)
 		if !isActive {
-			for _, m := range reMDBold.FindAllStringSubmatchIndex(lineText, -1) {
-				repls = append(repls,
-					editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 2},
-					editor.Replacement{Start: lineStart + m[1] - 2, End: lineStart + m[1]},
-				)
-			}
-			for _, m := range reMDStrike.FindAllStringSubmatchIndex(lineText, -1) {
-				repls = append(repls,
-					editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 2},
-					editor.Replacement{Start: lineStart + m[1] - 2, End: lineStart + m[1]},
-				)
-			}
-			for _, m := range reMDCode.FindAllStringSubmatchIndex(lineText, -1) {
-				repls = append(repls,
-					editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 1},
-					editor.Replacement{Start: lineStart + m[1] - 1, End: lineStart + m[1]},
-				)
-			}
-			for _, m := range reMDItalic.FindAllStringSubmatchIndex(lineText, -1) {
-				// m[2]..m[3] is the inner text; '*' sits immediately before m[2] and after m[3]
-				if m[2] > 0 && m[3] < len(lineText) {
+			if strings.Contains(lineText, "**") {
+				for _, m := range reMDBold.FindAllStringSubmatchIndex(lineText, -1) {
 					repls = append(repls,
-						editor.Replacement{Start: lineStart + m[2] - 1, End: lineStart + m[2]},
-						editor.Replacement{Start: lineStart + m[3], End: lineStart + m[3] + 1},
+						editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 2},
+						editor.Replacement{Start: lineStart + m[1] - 2, End: lineStart + m[1]},
 					)
 				}
 			}
-			codeSpans := reMDCode.FindAllStringSubmatchIndex(lineText, -1)
+			if strings.Contains(lineText, "~~") {
+				for _, m := range reMDStrike.FindAllStringSubmatchIndex(lineText, -1) {
+					repls = append(repls,
+						editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 2},
+						editor.Replacement{Start: lineStart + m[1] - 2, End: lineStart + m[1]},
+					)
+				}
+			}
+			var codeSpans [][]int
+			if strings.IndexByte(lineText, '`') >= 0 {
+				codeSpans = reMDCode.FindAllStringSubmatchIndex(lineText, -1)
+				for _, m := range codeSpans {
+					repls = append(repls,
+						editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 1},
+						editor.Replacement{Start: lineStart + m[1] - 1, End: lineStart + m[1]},
+					)
+				}
+			}
+			if strings.IndexByte(lineText, '*') >= 0 {
+				for _, m := range reMDItalic.FindAllStringSubmatchIndex(lineText, -1) {
+					// m[2]..m[3] is the inner text; '*' sits immediately before m[2] and after m[3]
+					if m[2] > 0 && m[3] < len(lineText) {
+						repls = append(repls,
+							editor.Replacement{Start: lineStart + m[2] - 1, End: lineStart + m[2]},
+							editor.Replacement{Start: lineStart + m[3], End: lineStart + m[3] + 1},
+						)
+					}
+				}
+			}
 			inCodeSpan := func(pos int) bool {
 				for _, cs := range codeSpans {
 					if pos >= cs[0] && pos < cs[1] {
@@ -997,26 +1490,26 @@ func computeLivePreviewDecorationsFull(
 			for _, cs := range codeSpans {
 				occupiedRanges = append(occupiedRanges, [2]int{cs[0], cs[1]})
 			}
-			for _, m := range reWikiBracket.FindAllStringSubmatchIndex(lineText, -1) {
-				if inCodeSpan(m[0]) {
+			for _, wm := range scanLineWikiBrackets(lineText) {
+				if inCodeSpan(wm.start) {
 					continue
 				}
-				occupiedRanges = append(occupiedRanges, [2]int{m[0], m[1]})
-				isEmbed := m[2] >= 0 && m[3] > m[2]
-				target := strings.TrimSpace(lineText[m[4]:m[5]])
+				occupiedRanges = append(occupiedRanges, [2]int{wm.start, wm.end})
+				isEmbed := wm.isEmbed
+				target := strings.TrimSpace(lineText[wm.targetStart:wm.targetEnd])
 				disp := target
-				if m[6] >= 0 && strings.TrimSpace(lineText[m[6]:m[7]]) != "" {
-					disp = strings.TrimSpace(lineText[m[6]:m[7]])
+				if wm.aliasStart >= 0 && strings.TrimSpace(lineText[wm.aliasStart:wm.aliasEnd]) != "" {
+					disp = strings.TrimSpace(lineText[wm.aliasStart:wm.aliasEnd])
 				} else if !isEmbed {
-					disp = strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
+					disp = trimWikiNoteExt(target)
 				}
 				if !isEmbed && onOpenVault != nil && target != "" {
 					docRel := target
 					pillLabel := firstNonEmpty(disp, target)
 					pillW := estimateInlinePillWidth(pillLabel, float32(tok.TextMeta), true)
 					repls = append(repls, editor.Replacement{
-						Start:       lineStart + m[0],
-						End:         lineStart + m[1],
+						Start:       lineStart + wm.start,
+						End:         lineStart + wm.end,
 						Width:       pillW,
 						Interactive: true,
 						Label:       pillLabel,
@@ -1043,19 +1536,20 @@ func computeLivePreviewDecorationsFull(
 					continue
 				}
 				// Hide `[[` and `]]` (and leading `!` if inline)
-				openEnd := m[4]
-				closeStart := m[5]
-				if m[6] >= 0 {
+				openEnd := wm.targetStart
+				closeStart := wm.targetEnd
+				if wm.aliasStart >= 0 {
 					// Keep alias display if present
-					openEnd = m[6]
-					closeStart = m[7]
+					openEnd = wm.aliasStart
+					closeStart = wm.aliasEnd
 				}
 				repls = append(repls,
-					editor.Replacement{Start: lineStart + m[0], End: lineStart + openEnd},
-					editor.Replacement{Start: lineStart + closeStart, End: lineStart + m[1]},
+					editor.Replacement{Start: lineStart + wm.start, End: lineStart + openEnd},
+					editor.Replacement{Start: lineStart + closeStart, End: lineStart + wm.end},
 				)
 			}
-			for _, m := range reMDInlineMention.FindAllStringSubmatchIndex(lineText, -1) {
+			if strings.Contains(lineText, "[@") {
+				for _, m := range reMDInlineMention.FindAllStringSubmatchIndex(lineText, -1) {
 				if inCodeSpan(m[0]) || (m[1] < len(lineText) && lineText[m[1]] == '{') {
 					continue
 				}
@@ -1163,57 +1657,61 @@ func computeLivePreviewDecorationsFull(
 					})
 				}
 			}
+			}
 			// Live Inline Committed Legacy Dilution / Molarity Tokens (`@Akt-Ab [1:1000 · 5 mL → 5 μL + 4.995 mL]`)
 			// Smoothly folded into pure plain text (zero box, zero dot, zero click hijack);
 			// Ctrl+Hover shows the above-line whisper bar and Ctrl+Click opens the recipe card.
-			if dilMatches := extractCommittedDilutionTokens(lineText); len(dilMatches) > 0 && calloutHooks != nil {
-				for _, dm := range dilMatches {
-					if inCodeSpan(dm.Start) {
-						continue
-					}
-					occupiedRanges = append(occupiedRanges, [2]int{dm.Start, dm.End})
-					dmCap := dm
-					refLabel, shortRes := formatCollapsedLegacyToken(dmCap.Token)
-					dispText := refLabel
-					if shortRes != "" {
-						if dispText != "" {
-							dispText += " · " + shortRes
-						} else {
-							dispText = shortRes
+			if calloutHooks != nil && strings.IndexByte(lineText, '[') >= 0 {
+				if dilMatches := extractCommittedDilutionTokens(lineText); len(dilMatches) > 0 {
+					for _, dm := range dilMatches {
+						if inCodeSpan(dm.Start) {
+							continue
 						}
-					}
-					if dispText == "" {
-						dispText = dmCap.Token
-					}
-					if strings.HasPrefix(dispText, "@") {
-						repls = append(repls,
-							editor.Replacement{
+						occupiedRanges = append(occupiedRanges, [2]int{dm.Start, dm.End})
+						dmCap := dm
+						refLabel, shortRes := formatCollapsedLegacyToken(dmCap.Token)
+						dispText := refLabel
+						if shortRes != "" {
+							if dispText != "" {
+								dispText += " · " + shortRes
+							} else {
+								dispText = shortRes
+							}
+						}
+						if dispText == "" {
+							dispText = dmCap.Token
+						}
+						if strings.HasPrefix(dispText, "@") {
+							repls = append(repls,
+								editor.Replacement{
+									Start: lineStart + dm.Start,
+									End:   lineStart + dm.Start + 1,
+									Text:  "@",
+									Color: tok.TextMuted.Alpha(0.55),
+								},
+								editor.Replacement{
+									Start: lineStart + dm.Start + 1,
+									End:   lineStart + dm.End,
+									Text:  strings.TrimPrefix(dispText, "@"),
+									Color: tok.Text,
+									Label: dmCap.Token,
+								},
+							)
+						} else {
+							repls = append(repls, editor.Replacement{
 								Start: lineStart + dm.Start,
-								End:   lineStart + dm.Start + 1,
-								Text:  "@",
-								Color: tok.TextMuted.Alpha(0.55),
-							},
-							editor.Replacement{
-								Start: lineStart + dm.Start + 1,
 								End:   lineStart + dm.End,
-								Text:  strings.TrimPrefix(dispText, "@"),
+								Text:  dispText,
 								Color: tok.Text,
 								Label: dmCap.Token,
-							},
-						)
-					} else {
-						repls = append(repls, editor.Replacement{
-							Start: lineStart + dm.Start,
-							End:   lineStart + dm.End,
-							Text:  dispText,
-							Color: tok.Text,
-							Label: dmCap.Token,
-						})
+							})
+						}
 					}
 				}
 			}
 			// Live Inline Scientific Primitives (`{{@param.od600}}`, `{{@calc.id.key}}`, `{{@timer.id}}`, `{{@group.id}}`, `{{@plate.id:A5}}`)
-			if sciMatches := reMDInlineSciRef.FindAllStringSubmatchIndex(lineText, -1); len(sciMatches) > 0 {
+			if strings.Contains(lineText, "{{@") {
+				if sciMatches := reMDInlineSciRef.FindAllStringSubmatchIndex(lineText, -1); len(sciMatches) > 0 {
 				var sciGraph *SciGraph
 				if doc != nil {
 					sciGraph = BuildSciGraph(doc)
@@ -1360,22 +1858,25 @@ func computeLivePreviewDecorationsFull(
 					})
 				}
 			}
+			}
 			// Bare `@试剂名` mentions: pure-paper Markdown typography — fade only `@` to
 			// TextMuted.Alpha(0.55) while keeping the reagent name in normal tok.Text.
 			// Zero box, zero fill, zero border, zero dot, zero click hijack.
-			if bareMatches := findBareAtReagentMatches(lineText, occupiedRanges); len(bareMatches) > 0 {
-				for _, bm := range bareMatches {
-					repls = append(repls, editor.Replacement{
-						Start: lineStart + bm.Start,
-						End:   lineStart + bm.Start + 1,
-						Text:  "@",
-						Color: tok.TextMuted.Alpha(0.55),
-						Label: "@" + bm.Name,
-					})
+			if strings.IndexByte(lineText, '@') >= 0 {
+				if bareMatches := findBareAtReagentMatches(lineText, occupiedRanges); len(bareMatches) > 0 {
+					for _, bm := range bareMatches {
+						repls = append(repls, editor.Replacement{
+							Start: lineStart + bm.Start,
+							End:   lineStart + bm.Start + 1,
+							Text:  "@",
+							Color: tok.TextMuted.Alpha(0.55),
+							Label: "@" + bm.Name,
+						})
+					}
 				}
 			}
 			// Obsidian/Tufte inline Markdown footnote superscript pills `[^1]` on non-active lines
-			if reFootnoteDefLine.FindStringIndex(lineText) == nil {
+			if strings.Contains(lineText, "[^") && reFootnoteDefLine.FindStringIndex(lineText) == nil {
 				for _, m := range reMDFootnoteRef.FindAllStringSubmatchIndex(lineText, -1) {
 					if inCodeSpan(m[0]) || (m[1] < len(lineText) && lineText[m[1]] == ':') {
 						continue
@@ -1476,157 +1977,163 @@ func computeLivePreviewDecorationsFull(
 			}
 			// Obsidian-style inline LaTeX (`$...$`) on non-active lines (skipping code spans & currency like $10)
 			var mathSpans [][]int
-			for _, m := range reMDInlineMath.FindAllStringSubmatchIndex(lineText, -1) {
-				if inCodeSpan(m[0]) || inCodeSpan(m[1]-1) {
-					continue
-				}
-				// Skip `$$` display delimiters
-				if (m[0] > 0 && lineText[m[0]-1] == '$') || (m[1] < len(lineText) && lineText[m[1]] == '$') {
-					continue
-				}
-				inner := lineText[m[2]:m[3]]
-				if !looksLikeInlineLatex(inner) {
-					continue
-				}
-				mathSpans = append(mathSpans, []int{m[0], m[1]})
-				expr := strings.TrimSpace(inner)
-				pretty := formatLatexInlinePretty(expr)
-				parsedNode, pErr := ParseLatexMath(expr)
-				// Use 2D RenderMathNode when scimath parses cleanly AND contains no unsupported TeX macros;
-				// otherwise render native raised/lowered superscript/subscript spans (UI-01).
-				use2D := pErr == nil && parsedNode != nil &&
-					!strings.Contains(expr, `\approx`) && !strings.Contains(expr, `\text`) &&
-					!strings.Contains(expr, `\%`) && !strings.Contains(expr, `\sim`) &&
-					!strings.Contains(expr, `\circ`) && !strings.Contains(expr, `\degree`) &&
-					!strings.Contains(expr, `\pm`) && !strings.Contains(expr, `\le`) &&
-					!strings.Contains(expr, `\ge`) && !strings.Contains(expr, `\ne`) &&
-					!strings.Contains(expr, `\infty`) && !strings.Contains(expr, `\to`) &&
-					!strings.Contains(expr, `\right`) && !strings.Contains(expr, `\left`) &&
-					!reLatexOpCmd.MatchString(expr)
-				chipW := measureInlineLatexNodeWidth(tok, expr, pretty, parsedNode, use2D, float32(tok.TextBody)-0.5)
-				repls = append(repls, editor.Replacement{
-					Start: lineStart + m[0],
-					End:   lineStart + m[1],
-					Width: chipW,
-					Label: pretty,
-					Content: func(e ui.Element, r editor.Replacement) {
-						e.Children(func() {
-							ui.Row().Style(
-								style.Align(style.Center),
-								style.Padding(0, float32(tok.Spacing4)*0.75),
-								style.Radius(float32(tok.ControlRadius)*0.75),
-								style.Background(tok.AccentSoftBg.Alpha(0.55)),
-							).Children(func() {
-								if use2D {
-									RenderMathNode(tok, parsedNode, float32(tok.TextBody)-0.5, tok.Text)
-								} else {
-									renderNativeScriptRow(tok, expr, float32(tok.TextBody)-0.5, tok.Text, true, false)
-								}
+			if strings.IndexByte(lineText, '$') >= 0 {
+				for _, m := range reMDInlineMath.FindAllStringSubmatchIndex(lineText, -1) {
+					if inCodeSpan(m[0]) || inCodeSpan(m[1]-1) {
+						continue
+					}
+					// Skip `$$` display delimiters
+					if (m[0] > 0 && lineText[m[0]-1] == '$') || (m[1] < len(lineText) && lineText[m[1]] == '$') {
+						continue
+					}
+					inner := lineText[m[2]:m[3]]
+					if !looksLikeInlineLatex(inner) {
+						continue
+					}
+					mathSpans = append(mathSpans, []int{m[0], m[1]})
+					expr := strings.TrimSpace(inner)
+					pretty := formatLatexInlinePretty(expr)
+					parsedNode, pErr := ParseLatexMath(expr)
+					// Use 2D RenderMathNode when scimath parses cleanly AND contains no unsupported TeX macros;
+					// otherwise render native raised/lowered superscript/subscript spans (UI-01).
+					use2D := pErr == nil && parsedNode != nil &&
+						!strings.Contains(expr, `\approx`) && !strings.Contains(expr, `\text`) &&
+						!strings.Contains(expr, `\%`) && !strings.Contains(expr, `\sim`) &&
+						!strings.Contains(expr, `\circ`) && !strings.Contains(expr, `\degree`) &&
+						!strings.Contains(expr, `\pm`) && !strings.Contains(expr, `\le`) &&
+						!strings.Contains(expr, `\ge`) && !strings.Contains(expr, `\ne`) &&
+						!strings.Contains(expr, `\infty`) && !strings.Contains(expr, `\to`) &&
+						!strings.Contains(expr, `\right`) && !strings.Contains(expr, `\left`) &&
+						!reLatexOpCmd.MatchString(expr)
+					chipW := measureInlineLatexNodeWidth(tok, expr, pretty, parsedNode, use2D, float32(tok.TextBody)-0.5)
+					repls = append(repls, editor.Replacement{
+						Start: lineStart + m[0],
+						End:   lineStart + m[1],
+						Width: chipW,
+						Label: pretty,
+						Content: func(e ui.Element, r editor.Replacement) {
+							e.Children(func() {
+								ui.Row().Style(
+									style.Align(style.Center),
+									style.Padding(0, float32(tok.Spacing4)*0.75),
+									style.Radius(float32(tok.ControlRadius)*0.75),
+									style.Background(tok.AccentSoftBg.Alpha(0.55)),
+								).Children(func() {
+									if use2D {
+										RenderMathNode(tok, parsedNode, float32(tok.TextBody)-0.5, tok.Text)
+									} else {
+										renderNativeScriptRow(tok, expr, float32(tok.TextBody)-0.5, tok.Text, true, false)
+									}
+								})
 							})
-						})
-					},
-				})
+						},
+					})
+				}
 			}
 			// UI-01: Plain scientific powers (`10^-3`, `10^8`, `cm^2`) outside code/math spans render with native raised superscripts.
-			inMathSpan := func(pos int) bool {
-				for _, ms := range mathSpans {
-					if pos >= ms[0] && pos < ms[1] {
-						return true
+			if strings.IndexByte(lineText, '^') >= 0 {
+				inMathSpan := func(pos int) bool {
+					for _, ms := range mathSpans {
+						if pos >= ms[0] && pos < ms[1] {
+							return true
+						}
 					}
+					return false
 				}
-				return false
-			}
-			for _, m := range rePlainSciPower.FindAllStringIndex(lineText, -1) {
-				if inCodeSpan(m[0]) || inMathSpan(m[0]) {
-					continue
-				}
-				rawPow := lineText[m[0]:m[1]]
-				prettyPow := formatLatexInlinePretty(rawPow)
-				powW := measureInlineLatexWidth(tok, rawPow, prettyPow, false, float32(tok.TextBody)) - float32(tok.Spacing4)
-				if powW < float32(tok.Spacing20) {
-					powW = float32(tok.Spacing20)
-				}
-				repls = append(repls, editor.Replacement{
-					Start: lineStart + m[0],
-					End:   lineStart + m[1],
-					Width: powW,
-					Label: prettyPow,
-					Content: func(e ui.Element, r editor.Replacement) {
-						e.Children(func() {
-							ui.Row().Style(style.Align(style.Center)).Children(func() {
-								renderNativeScriptRow(tok, rawPow, float32(tok.TextBody), tok.Text, false, false)
+				for _, m := range rePlainSciPower.FindAllStringIndex(lineText, -1) {
+					if inCodeSpan(m[0]) || inMathSpan(m[0]) {
+						continue
+					}
+					rawPow := lineText[m[0]:m[1]]
+					prettyPow := formatLatexInlinePretty(rawPow)
+					powW := measureInlineLatexWidth(tok, rawPow, prettyPow, false, float32(tok.TextBody)) - float32(tok.Spacing4)
+					if powW < float32(tok.Spacing20) {
+						powW = float32(tok.Spacing20)
+					}
+					repls = append(repls, editor.Replacement{
+						Start: lineStart + m[0],
+						End:   lineStart + m[1],
+						Width: powW,
+						Label: prettyPow,
+						Content: func(e ui.Element, r editor.Replacement) {
+							e.Children(func() {
+								ui.Row().Style(style.Align(style.Center)).Children(func() {
+									renderNativeScriptRow(tok, rawPow, float32(tok.TextBody), tok.Text, false, false)
+								})
 							})
-						})
-					},
-				})
+						},
+					})
+				}
 			}
 		}
 
 		// 4. Inline `{@...}` scientific relation attributes (diagnostics always; chip replacement on non-active lines)
-		lineRels := ExtractInlineRelations(lineText, true)
-		for _, ir := range lineRels {
-			if ir.AttrEnd <= ir.AttrStart {
-				continue
-			}
-			localAttrStart := lineStart + ir.AttrStart
-			localAttrEnd := lineStart + ir.AttrEnd
-			globalSpanStart := docOffset + lineStart + ir.SpanStart
-			rr, hasResolved := resolvedBySpan[globalSpanStart]
-			hasIssue := hasResolved && len(rr.Issues) > 0
-			if hasIssue {
-				diags = append(diags, editor.Diagnostic{
-					Start:    localAttrStart,
-					End:      localAttrEnd,
-					Severity: editor.SeverityWarning,
-					Message:  strings.Join(rr.Issues, "；"),
-					Source:   "科学关联校验",
-				})
-			}
-			if !isActive {
-				chipLabel := formatRelationChipLabel(ir, rr, hasResolved)
-				chipW := estimateChipWidth(chipLabel, float32(tok.TextMeta))
-				bgCol := tok.AccentSoftBg
-				fgCol := tok.Accent
-				bdCol := tok.Accent.Alpha(0.35)
+		if strings.Contains(lineText, "{@") {
+			lineRels := ExtractInlineRelations(lineText, true)
+			for _, ir := range lineRels {
+				if ir.AttrEnd <= ir.AttrStart {
+					continue
+				}
+				localAttrStart := lineStart + ir.AttrStart
+				localAttrEnd := lineStart + ir.AttrEnd
+				globalSpanStart := docOffset + lineStart + ir.SpanStart
+				rr, hasResolved := resolvedBySpan[globalSpanStart]
+				hasIssue := hasResolved && len(rr.Issues) > 0
 				if hasIssue {
-					bgCol = tok.Warning.Alpha(0.14)
-					fgCol = tok.Warning
-					bdCol = tok.Warning.Alpha(0.55)
+					diags = append(diags, editor.Diagnostic{
+						Start:    localAttrStart,
+						End:      localAttrEnd,
+						Severity: editor.SeverityWarning,
+						Message:  strings.Join(rr.Issues, "；"),
+						Source:   "科学关联校验",
+					})
 				}
-				var clickObj, clickSub string
-				if len(rr.Contexts) > 0 {
-					clickObj = rr.Contexts[0].ObjectID
-					clickSub = rr.Contexts[0].SubTarget
-				} else if len(ir.Targets) > 0 {
-					clickObj = ir.Targets[0].ObjectID
-					if len(ir.Targets[0].SubTargets) > 0 {
-						clickSub = ir.Targets[0].SubTargets[0]
+				if !isActive {
+					chipLabel := formatRelationChipLabel(ir, rr, hasResolved)
+					chipW := estimateChipWidth(chipLabel, float32(tok.TextMeta))
+					bgCol := tok.AccentSoftBg
+					fgCol := tok.Accent
+					bdCol := tok.Accent.Alpha(0.35)
+					if hasIssue {
+						bgCol = tok.Warning.Alpha(0.14)
+						fgCol = tok.Warning
+						bdCol = tok.Warning.Alpha(0.55)
 					}
-				}
-				repls = append(repls, editor.Replacement{
-					Start:       localAttrStart,
-					End:         localAttrEnd,
-					Width:       chipW,
-					Interactive: true,
-					Label:       chipLabel,
-					Content: func(e ui.Element, r editor.Replacement) {
-						e.Children(func() {
-							ui.Row().Style(style.Align(style.Center)).Children(func() {
-								pill := ui.ButtonBase().
-									Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(bgCol), style.BorderWidth(1), style.BorderColor(bdCol)).
-									KeepFocus().Label(chipLabel)
-								pill.Children(func() {
-									ui.Text(chipLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fgCol), style.SingleLine(true))
-								})
-								pill.OnClick(func() {
-									if onClickTarget != nil && clickObj != "" {
-										onClickTarget(clickObj, clickSub)
-									}
+					var clickObj, clickSub string
+					if len(rr.Contexts) > 0 {
+						clickObj = rr.Contexts[0].ObjectID
+						clickSub = rr.Contexts[0].SubTarget
+					} else if len(ir.Targets) > 0 {
+						clickObj = ir.Targets[0].ObjectID
+						if len(ir.Targets[0].SubTargets) > 0 {
+							clickSub = ir.Targets[0].SubTargets[0]
+						}
+					}
+					repls = append(repls, editor.Replacement{
+						Start:       localAttrStart,
+						End:         localAttrEnd,
+						Width:       chipW,
+						Interactive: true,
+						Label:       chipLabel,
+						Content: func(e ui.Element, r editor.Replacement) {
+							e.Children(func() {
+								ui.Row().Style(style.Align(style.Center)).Children(func() {
+									pill := ui.ButtonBase().
+										Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(bgCol), style.BorderWidth(1), style.BorderColor(bdCol)).
+										KeepFocus().Label(chipLabel)
+									pill.Children(func() {
+										ui.Text(chipLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fgCol), style.SingleLine(true))
+									})
+									pill.OnClick(func() {
+										if onClickTarget != nil && clickObj != "" {
+											onClickTarget(clickObj, clickSub)
+										}
+									})
 								})
 							})
-						})
-					},
-				})
+						},
+					})
+				}
 			}
 		}
 
@@ -1634,8 +2141,14 @@ func computeLivePreviewDecorationsFull(
 		// numeric tokens (`\d[.,]\d`) as atomic inline spans on non-active prose lines so
 		// MyGo soft-wrap never breaks right after `.` or `,` flanked by digits.
 		if !isActive && !reMDHeading.MatchString(lineText) && strings.ContainsAny(lineText, ".,") {
-			codeSpansNum := reMDCode.FindAllStringIndex(lineText, -1)
-			boldSpansNum := reMDBold.FindAllStringSubmatchIndex(lineText, -1)
+			var codeSpansNum [][]int
+			if strings.IndexByte(lineText, '`') >= 0 {
+				codeSpansNum = reMDCode.FindAllStringIndex(lineText, -1)
+			}
+			var boldSpansNum [][]int
+			if strings.Contains(lineText, "**") {
+				boldSpansNum = reMDBold.FindAllStringSubmatchIndex(lineText, -1)
+			}
 			lineEnd := lineStart + len(lineText)
 			for _, nm := range reAtomicNumberToken.FindAllStringIndex(lineText, -1) {
 				absStart := lineStart + nm[0]
@@ -1656,8 +2169,8 @@ func computeLivePreviewDecorationsFull(
 				if openURL := strings.LastIndex(before, "]("); openURL >= 0 && strings.IndexByte(before[openURL:], ')') < 0 {
 					continue
 				}
-				// Skip if overlapping any existing replacement on this line
-				for _, er := range repls {
+				// Skip if overlapping any existing replacement on this line (O(1) slice from lineReplStart)
+				for _, er := range repls[lineReplStart:] {
 					if er.End <= lineStart || er.Start >= lineEnd {
 						continue
 					}
@@ -1706,7 +2219,7 @@ func computeLivePreviewDecorationsFull(
 
 		lineStart += len(rawLine)
 	}
-	return styles, repls, diags
+	return styles, repls, diags, inlays
 }
 
 func listIndentLevel(ws string) int {
@@ -1989,7 +2502,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		!strings.HasPrefix(key, "blk-raw:") &&
 		!strings.HasPrefix(key, "blk-prose:") &&
 		!strings.HasPrefix(key, "step-hdr:") &&
-		!(entry != nil && entry.state != nil && entry.state.Focused()) &&
+		!(entry != nil && entry.state != nil && ui.Untrack(entry.state.Focused)) &&
 		hasGFMPipeTable(norm) {
 		v.renderProseWithGFMTables(key, a11yLabel, norm, docOffset, readOnly, allowCheckToggle, placeholder, stepID, isTail, onCommit, onBlur)
 		return
@@ -1999,7 +2512,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		!strings.HasPrefix(key, "blk-prose:") &&
 		!strings.HasPrefix(key, "step-hdr:") &&
 		v.pendingFocusLiveKey != key &&
-		!(entry != nil && entry.state != nil && entry.state.Focused()) &&
+		!(entry != nil && entry.state != nil && ui.Untrack(entry.state.Focused)) &&
 		hasRichBlockInProse(norm) {
 		v.renderProseWithRichBlocks(key, a11yLabel, norm, docOffset, readOnly, allowCheckToggle, placeholder, stepID, isTail, onCommit, onBlur)
 		return
@@ -2022,58 +2535,44 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			NoScrollPastEnd: true,
 			Placeholder:     placeholder,
 			Label:           a11yLabel,
+			Bindings: []editor.Binding{
+				{Mods: ui.Cmd, Key: ui.KeyE, Command: editor.NoCommand},
+			},
 		}
 		entry = &liveEditorEntry{
 			state:             st,
 			syncedText:        norm,
+			lastVersion:       ^uint64(0),
 			lastActiveLn:      -1,
 			toolbarSlashStart: -1,
 			docOffset:         docOffset,
 		}
 		v.liveEditors[key] = entry
 	}
-	wasLiveFocused := entry.state != nil && entry.state.Focused()
-	rebuiltFocused := false
-	if entry.mounted {
-		rebuiltFocused = !readOnly && (wasLiveFocused || (v.lastFocusedLiveKey == key && entry.wasFocused))
-		oldSt := entry.state
-		sels := oldSt.Selections()
-		fresh := &editor.State{
-			Buffer:          oldSt.Buffer,
-			SoftWrap:        true,
-			LineNumbers:     editor.LineNumbersOff,
-			FitContent:      true,
-			NoScrollbars:    true,
-			NoActiveLine:    true,
-			NoIndentGuides:  true,
-			NoFolding:       true,
-			NoAutoClose:     true,
-			NoScrollPastEnd: true,
-			Placeholder:     placeholder,
-			Label:           a11yLabel,
-			ReadOnly:        readOnly,
-		}
-		if len(sels) > 0 {
-			fresh.SetSelections(sels...)
-		}
-		entry.state = fresh
-		entry.lastVersion = ^uint64(0)
-		entry.lastActiveLn = -1
-		entry.lastNLTextSig = ""
-	}
+	wasMounted := entry.mounted
+	wasLiveFocused := entry.state != nil && ui.Untrack(entry.state.Focused)
+	// Preserve mounted entry.state across frames instead of reconstructing a fresh
+	// editor.State (which wipes IME MarkedRange/Composing and throws away shaped lines).
+	rebuiltFocused := wasMounted && !readOnly && v.pendingFocusLiveKey == "" && (wasLiveFocused || (v.lastFocusedLiveKey == key && entry.wasFocused))
 	entry.docOffset = docOffset
 	entry.stepID = stepID
 	entry.onCommit = onCommit
 	st := entry.state
 	st.Label = a11yLabel
+	if len(st.Bindings) == 0 {
+		st.Bindings = []editor.Binding{
+			{Mods: ui.Cmd, Key: ui.KeyE, Command: editor.NoCommand},
+		}
+	}
 	entry.mounted = true
 	if isTail && !readOnly {
 		v.lastActiveTailKey = key
 	}
 
 	// Sync external edits (Undo/Redo, Agent CLI writes, or Command Bus mutations) into buffer.
-	// NEVER rebuild st.Buffer when v.Doc.Source matches the commit this editor itself just emitted
-	// (prevents cursor jumping to offset 0 after first char or Enter).
+	// NEVER rebuild or mutate st.Buffer while IME composition is active (st.Composing()==true)
+	// or when v.Doc.Source matches the commit this editor itself just emitted.
+	isComposing := ui.Untrack(st.Composing)
 	curBuf := strings.ReplaceAll(st.Buffer.String(), "\r\n", "\n")
 	curDocSrc := ""
 	if v.Doc != nil {
@@ -2086,13 +2585,10 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	if curDocSrc != "" {
 		entry.lastDocSrcForUndo = curDocSrc
 	}
-	if (entry.forceSync || (norm != entry.syncedText && curBuf == entry.syncedText && !isSelfCommit)) && !entry.toolbarSlashActive {
+	if !isComposing && (entry.forceSync || (norm != entry.syncedText && curBuf == entry.syncedText && !isSelfCommit)) && !entry.toolbarSlashActive {
 		entry.forceSync = false
-		st.Buffer = editor.NewBuffer(norm)
-		if lang := editor.LanguageFor("note.md"); lang != nil {
-			st.Buffer.SetLanguage(lang)
-		}
-		if cur := st.Cursor(); cur > len(norm) {
+		st.Buffer.Reset(norm)
+		if cur := ui.Untrack(st.Cursor); cur > len(norm) {
 			st.Select(len(norm), len(norm))
 		}
 		entry.syncedText = norm
@@ -2112,7 +2608,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 	}
 	runDocUndo := func(park func()) bool {
-		if readOnly || v.OnDocUndo == nil {
+		if readOnly || v.OnDocUndo == nil || ui.Untrack(st.Composing) {
 			return false
 		}
 		if !entry.toolbarSlashActive && onCommit != nil {
@@ -2136,7 +2632,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		return true
 	}
 	runDocRedo := func(park func()) bool {
-		if readOnly || v.OnDocRedo == nil {
+		if readOnly || v.OnDocRedo == nil || ui.Untrack(st.Composing) {
 			return false
 		}
 		entry.docUndoPreferred = false
@@ -2182,10 +2678,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						}
 						nextAll := full[:sStart] + tokStr + full[sEnd:]
 						nextCur := sStart + len(tokStr)
-						st.Buffer = editor.NewBuffer(nextAll)
-						if lang := editor.LanguageFor("note.md"); lang != nil {
-							st.Buffer.SetLanguage(lang)
-						}
+						st.Buffer.Reset(nextAll)
 						st.Select(nextCur, nextCur)
 						entry.syncedText = nextAll
 						entry.lastVersion = ^uint64(0)
@@ -2301,6 +2794,14 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}
 		}
+		// Never intercept key/text events while IME composition is active (prevents leaked Enter/Escape/Backspace from corrupting preedit).
+		if ui.Untrack(st.Composing) && (ev.Kind == editor.InputKeyDown || ev.Kind == editor.InputText || ev.Kind == editor.InputCommand) {
+			return false
+		}
+		if ev.Kind == editor.InputKeyDown && ev.Mods == ui.Cmd && ev.Key == ui.KeyE && v.OnToggleMode != nil {
+			v.OnToggleMode()
+			return true
+		}
 		if ev.Kind == editor.InputKeyDown && ev.Mods == ui.Cmd && ev.Key == ui.KeyF && v.OnOpenFind != nil {
 			v.OnOpenFind()
 			return true
@@ -2311,14 +2812,19 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		if !readOnly && ev.Kind == editor.InputKeyDown && ((ev.Mods == (ui.Cmd|ui.Shift) && ev.Key == ui.KeyZ) || (ev.Mods == ui.Cmd && ev.Key == ui.KeyY)) && v.OnDocRedo != nil {
 			return runDocRedo(nil)
 		}
+		if !readOnly && ev.Kind == editor.InputText && ev.Text != "" {
+			if cleaned, stripped := stripInvisibleArtifacts(ev.Text); stripped {
+				if cleaned != "" {
+					st.Insert(cleaned)
+				}
+				return true
+			}
+		}
 		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyTab && ev.Mods == 0 && !entry.slashPopupActive {
 			full := st.Buffer.String()
-			cur := min(max(0, st.Cursor()), len(full))
+			cur := min(max(0, ui.Untrack(st.Cursor)), len(full))
 			if nextAll, nextCur, _, matched := v.tryCommitInlineDilution(full, cur); matched {
-				st.Buffer = editor.NewBuffer(nextAll)
-				if lang := editor.LanguageFor("note.md"); lang != nil {
-					st.Buffer.SetLanguage(lang)
-				}
+				st.Buffer.Reset(nextAll)
 				st.Select(nextCur, nextCur)
 				entry.syncedText = nextAll
 				entry.lastVersion = ^uint64(0)
@@ -2333,7 +2839,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == 0 {
 			full := st.Buffer.String()
-			cur := min(max(0, st.Cursor()), len(full))
+			cur := min(max(0, ui.Untrack(st.Cursor)), len(full))
 			lnStart := strings.LastIndexByte(full[:cur], '\n') + 1
 			lnEnd := len(full)
 			if nl := strings.IndexByte(full[cur:], '\n'); nl >= 0 {
@@ -2353,16 +2859,16 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				return true
 			}
 		}
-		if !readOnly && ((ev.Kind == editor.InputText && ev.Text == "/") || (ev.Kind == editor.InputKeyDown && ev.Mods == 0 && (ev.Key == ui.KeySlash || ev.Text == "/"))) {
+		if !readOnly && ((ev.Kind == editor.InputText && strings.Contains(ev.Text, "/")) || (ev.Kind == editor.InputKeyDown && ev.Mods == 0 && (ev.Key == ui.KeySlash || ev.Text == "/"))) {
 			entry.dismissedSlashVer = 0
 			entry.slashPopupActive = true
 			entry.mentionPopupActive = false
 			c.Post(func() {
-				if entry.state == nil {
+				if entry.state == nil || ui.Untrack(entry.state.Composing) {
 					return
 				}
 				bufNow := entry.state.Buffer.String()
-				curNow := entry.state.Cursor()
+				curNow := ui.Untrack(entry.state.Cursor)
 				if slashStart, q, ok := ShouldTriggerSlashAt(bufNow, curNow); ok && len(v.effectiveSlashItems()) > 0 {
 					if v.MobileCompact {
 						entry.state.ShowCompletions(-1, nil)
@@ -2374,16 +2880,16 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			})
 		}
-		if !readOnly && ((ev.Kind == editor.InputText && ev.Text == "@") || (ev.Kind == editor.InputKeyDown && ev.Text == "@")) {
+		if !readOnly && ((ev.Kind == editor.InputText && strings.Contains(ev.Text, "@")) || (ev.Kind == editor.InputKeyDown && ev.Text == "@")) {
 			entry.dismissedSlashVer = 0
 			entry.slashPopupActive = false
 			entry.mentionPopupActive = true
 			c.Post(func() {
-				if entry.state == nil {
+				if entry.state == nil || ui.Untrack(entry.state.Composing) {
 					return
 				}
 				bufNow := entry.state.Buffer.String()
-				curNow := entry.state.Cursor()
+				curNow := ui.Untrack(entry.state.Cursor)
 				if atStart, wrapped, ok := findRelationAtTrigger(bufNow, curNow); ok {
 					items := v.buildRelationTargetCompletions(wrapped)
 					if len(items) > 0 {
@@ -2404,7 +2910,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					v.lastFocusedLiveKey = ""
 					c.Post(func() { v.invalidate() })
 				}
-			} else if !v.MobileCompact || st.Focused() {
+			} else if !v.MobileCompact || ui.Untrack(st.Focused) {
 				if v.lastFocusedLiveKey != "" && v.lastFocusedLiveKey != key {
 					c.Post(func() { v.invalidate() })
 				}
@@ -2686,7 +3192,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 
 	// Unified Completions: `/` Slash commands, `{@` scientific target refs, `[[` Vault links
 	st.OnCompletion = func(req editor.CompletionRequest) {
-		if readOnly {
+		if readOnly || ui.Untrack(st.Composing) {
 			return
 		}
 		triggerPopupAtCursor(st.Buffer.String(), req.Offset)
@@ -2697,26 +3203,27 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		v.renderStyledCompletionMenu(panel, m)
 	}
 
-	// Compute effective focus BEFORE completion checks so freshly rebuilt editor.State
-	// (which always reports st.Focused()==false until mounted) still opens/keeps slash menus.
-	activeLine := st.CursorPos().Line
-	focused := st.Focused() || rebuiltFocused
-	if focused && !readOnly {
+	// Compute effective focus BEFORE completion checks using untracked reads so parent
+	// ui.Dynamic scopes never subscribe to cursor moves or IME composition ticks.
+	activeLine := ui.Untrack(st.CursorPos).Line
+	focused := ui.Untrack(st.Focused) || rebuiltFocused
+	if focused && !readOnly && v.pendingFocusLiveKey == "" {
 		v.lastFocusedLiveKey = key
 	}
 
-	// Detect live edits and handle Slash command sentinel execution
-	if curBuf != entry.syncedText {
+	// Detect live edits and handle Slash command sentinel execution (never during IME composition).
+	if !isComposing && curBuf != entry.syncedText {
 		prevSynced := entry.syncedText
 		if nextClean, slashCmd, slashPos, matched := extractSlashSentinel(curBuf, v.effectiveSlashItems()); matched {
 			entry.toolbarSlashActive = false
 			entry.toolbarSlashStart = -1
 			entry.toolbarSlashLen = 0
 			entry.slashPopupActive = false
-			st.Buffer = editor.NewBuffer(nextClean)
-			if lang := editor.LanguageFor("note.md"); lang != nil {
-				st.Buffer.SetLanguage(lang)
+			entry.wasFocused = false
+			if v.lastFocusedLiveKey == key {
+				v.lastFocusedLiveKey = ""
 			}
+			st.Buffer.Reset(nextClean)
 			entry.syncedText = nextClean
 			entry.lastVersion = ^uint64(0)
 			entry.lastActiveLn = -1
@@ -2737,6 +3244,15 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			}
 			return
 		}
+		if cleaned, stripped := stripInvisibleArtifacts(curBuf); stripped {
+			curOff := min(max(0, ui.Untrack(st.Cursor)), len(curBuf))
+			adjPrefix, _ := stripInvisibleArtifacts(curBuf[:curOff])
+			adjCur := len(adjPrefix)
+			st.Buffer.Edit(editor.Edit{Start: 0, End: st.Buffer.Len(), Text: cleaned})
+			st.Select(adjCur, adjCur)
+			curBuf = cleaned
+			entry.lastVersion = ^uint64(0)
+		}
 		entry.syncedText = curBuf
 		entry.docUndoPreferred = false
 		if onCommit != nil {
@@ -2747,24 +3263,25 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		// (MyGo's built-in afterTyping only auto-requests on word chars and `.:>`).
 		verNow := st.Buffer.Version()
 		if !readOnly && focused && verNow != entry.lastCompletionVer && verNow != entry.dismissedSlashVer {
-			sel := st.Selection()
+			sel := ui.Untrack(st.Selection)
 			if sel.Start() == sel.End() {
-				_, _, isSlashNow := ShouldTriggerSlashAt(curBuf, st.Cursor())
+				curOff := ui.Untrack(st.Cursor)
+				_, _, isSlashNow := ShouldTriggerSlashAt(curBuf, curOff)
 				if len(curBuf) >= len(prevSynced) || isSlashNow {
-					if triggerPopupAtCursor(curBuf, st.Cursor()) {
+					if triggerPopupAtCursor(curBuf, curOff) {
 						entry.lastCompletionVer = verNow
 					}
 				}
 			}
 		}
-	} else if !readOnly && focused && entry.slashPopupActive && st.Buffer.Version() != entry.dismissedSlashVer {
-		// Re-open slash popup on fresh editor.State created by reactive rebuild.
-		sel := st.Selection()
+	} else if !isComposing && !readOnly && focused && entry.slashPopupActive && st.Buffer.Version() != entry.dismissedSlashVer {
+		sel := ui.Untrack(st.Selection)
 		if sel.Start() == sel.End() {
-			if slashStart, q, isSlash := ShouldTriggerSlashAt(curBuf, st.Cursor()); isSlash && len(v.effectiveSlashItems()) > 0 {
+			curOff := ui.Untrack(st.Cursor)
+			if slashStart, q, isSlash := ShouldTriggerSlashAt(curBuf, curOff); isSlash && len(v.effectiveSlashItems()) > 0 {
 				if v.MobileCompact {
 					st.ShowCompletions(-1, nil)
-					v.openMobilePickerAt(key, "slash", slashStart, st.Cursor(), false, q)
+					v.openMobilePickerAt(key, "slash", slashStart, curOff, false, q)
 				} else {
 					st.ShowCompletions(slashStart, buildSlashItems())
 				}
@@ -2773,15 +3290,15 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				entry.slashPopupActive = false
 			}
 		}
-	} else if !readOnly && focused && entry.mentionPopupActive && st.Buffer.Version() != entry.dismissedSlashVer {
-		// Re-open `@` mention popup on fresh editor.State created by reactive rebuild.
-		sel := st.Selection()
+	} else if !isComposing && !readOnly && focused && entry.mentionPopupActive && st.Buffer.Version() != entry.dismissedSlashVer {
+		sel := ui.Untrack(st.Selection)
 		if sel.Start() == sel.End() {
-			if atStart, wrapped, ok := findRelationAtTrigger(curBuf, st.Cursor()); ok {
+			curOff := ui.Untrack(st.Cursor)
+			if atStart, wrapped, ok := findRelationAtTrigger(curBuf, curOff); ok {
 				if items := v.buildRelationTargetCompletions(wrapped); len(items) > 0 {
 					if v.MobileCompact {
 						st.ShowCompletions(-1, nil)
-						v.openMobilePickerAt(key, "mention", atStart, st.Cursor(), wrapped, curBuf[atStart+1:st.Cursor()])
+						v.openMobilePickerAt(key, "mention", atStart, curOff, wrapped, curBuf[atStart+1:curOff])
 					} else {
 						st.ShowCompletions(atStart, items)
 					}
@@ -2800,45 +3317,52 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	}
 	entry.wasFocused = focused
 
+	// Reuse per-frame cached Pantry/Footnote/Relation/StepTree metadata computed ONCE per View.Render.
+	v.ensureLiveFrameCache()
+	pantrySnaps := v.framePantrySnaps
+	pantryByKey := v.framePantryByKey
+	docFN := v.frameDocFN
+	frameCtx := &liveFrameDecorCtx{
+		stepTree:          v.frameStepTree,
+		resolvedBySpan:    v.frameResolvedBySpan,
+		usedAnchors:       v.frameUsedAnchors,
+		pairedCloseStarts: v.framePairedCloseStarts,
+	}
+
 	dark := t != nil && t.Dark
 	ver := st.Buffer.Version()
-	var docHash uint64
-	if v.Doc != nil {
-		docHash = FastSourceHash("", v.Doc.Source)
-	}
-	pantrySnaps := v.pantrySnapshotsForInlineCalc()
-	for _, pm := range v.PantryCompletionItems {
-		docHash = FastSourceHash(pm.ID+"|"+pm.Status+"|"+pm.Location+"|"+pm.LabelCode, "") ^ (docHash * 1315423911)
-	}
-	for _, ps := range pantrySnaps {
-		docHash = FastSourceHash(fmt.Sprintf("%s|%s|%.6g|%s|%s|%s|%s", ps.ID, ps.Name, ps.RemainingQty, ps.QtyUnit, ps.Status, ps.ExpiresOn, ps.Notes), "") ^ (docHash * 1315423911)
-	}
-	if v.openDilutionPopoverKey != "" {
-		docHash = FastSourceHash(v.openDilutionPopoverKey, "") ^ (docHash * 1315423911)
-	}
-	if v.fatalBannerRevSig != nil {
-		docHash ^= uint64(v.fatalBannerRevSig.Peek()+1) * 2654435761
-	}
 	isLabLike := v.LabMode || v.Mode == ModeProtocol || v.Mode == ModeRun || v.docZoomTab == 1
-	if ver != entry.lastVersion || activeLine != entry.lastActiveLn || focused != entry.lastFocused || dark != entry.lastDark || readOnly != entry.lastReadOnly || docHash != entry.lastDocHash || entry.docOffset != entry.lastDocOffset || v.calloutFoldGen != entry.lastCalloutFoldGen || isLabLike != entry.lastLabMode {
-		pantryByKey := map[string]PantryMentionItem{}
-		for _, pm := range v.PantryCompletionItems {
-			if pm.LabelCode != "" {
-				pantryByKey[pm.LabelCode] = pm
+
+	var refreshDecorations func(bufText string, actLn int, isFoc bool, force bool) bool
+	refreshDecorations = func(bufText string, actLn int, isFoc bool, force bool) bool {
+		bufVer := st.Buffer.Version()
+		segHash := v.segmentDepHash(bufText, entry.docOffset)
+		if !force &&
+			bufVer == entry.lastVersion &&
+			actLn == entry.lastActiveLn &&
+			isFoc == entry.lastFocused &&
+			dark == entry.lastDark &&
+			readOnly == entry.lastReadOnly &&
+			segHash == entry.lastDocHash &&
+			v.calloutFoldGen == entry.lastCalloutFoldGen &&
+			isLabLike == entry.lastLabMode {
+			if delta := entry.docOffset - entry.lastDocOffset; delta != 0 {
+				for i := range entry.semanticCues {
+					if entry.semanticCues[i].Kind == inlineCueLegacyDilution {
+						entry.semanticCues[i].LegacyGlobalStart += delta
+						entry.semanticCues[i].LegacyGlobalEnd += delta
+					}
+				}
+				entry.lastDocOffset = entry.docOffset
 			}
-			if pm.ID != "" {
-				pantryByKey[pm.ID] = pm
-			}
-			if pm.Name != "" {
-				pantryByKey[pm.Name] = pm
-			}
+			return false
 		}
-		var docFN *FootnoteDoc
-		if v.Doc != nil && HasFootnotes(v.Doc.Source) {
-			docFN = v.parsedFootnotes()
+		var segFN *FootnoteDoc
+		if v.frameDocHasFootnotes && strings.Contains(bufText, "[^") {
+			segFN = docFN
 		}
 		fnHooks := &liveFootnoteHooks{
-			doc:           docFN,
+			doc:           segFN,
 			showSide:      v.ShowRightSidenotes,
 			mobileCompact: v.MobileCompact,
 			editable:      !readOnly,
@@ -2931,13 +3455,13 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				v.calloutFolded[calloutKey] = nextFolded
 				v.calloutFoldGen++
 			},
-			onToggleTimer: v.toggleTimerByID,
-			lookupReagent: v.lookupReagentCapsule,
-			enrichReagent: v.triggerReagentEnrich,
-			isEnriching:   v.isReagentEnrichBusy,
-			enrichNotice:  v.getReagentEnrichNotice,
-			lookupCage:    v.LookupVivariumCage,
-			pantrySnaps:   pantrySnaps,
+			onToggleTimer:   v.toggleTimerByID,
+			lookupReagent:   v.lookupReagentCapsule,
+			enrichReagent:   v.triggerReagentEnrich,
+			isEnriching:     v.isReagentEnrichBusy,
+			enrichNotice:    v.getReagentEnrichNotice,
+			lookupCage:      v.LookupVivariumCage,
+			pantrySnaps:     pantrySnaps,
 			openDilutionKey: v.openDilutionPopoverKey,
 			setOpenDilution: func(popKey, tokenStr string) {
 				v.openDilutionPopoverKey = popKey
@@ -2972,10 +3496,10 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				v.ToggleHeadingRoleAtLine(absLineStart, asStep)
 			},
 		}
-		styles, repls, diags := computeLivePreviewDecorationsFull(
-			curBuf,
-			activeLine,
-			focused && !readOnly,
+		styles, repls, diags, inlays := computeLivePreviewDecorationsCore(
+			bufText,
+			actLn,
+			isFoc && !readOnly,
 			t,
 			tok,
 			v.Doc,
@@ -3006,13 +3530,16 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				entry.lastActiveLn = -1
 				if onCommit != nil {
 					entry.lastOwnedSource = onCommit(nextAll)
+					entry.lastDocSrcForUndo = entry.lastOwnedSource
 				}
+				refreshDecorations(nextAll, ui.Untrack(st.CursorPos).Line, ui.Untrack(st.Focused) && !readOnly, true)
 			},
 			func(objID, sub string) {
 				v.focusRelationTarget(objID, sub)
 			},
 			v.OnLocatePantryCode,
 			v.OnOpenVaultLink,
+			frameCtx,
 		)
 		hrTargetW := float32(0)
 		if entry.edEl.Valid() && entry.edEl.Bounds().W > 80 {
@@ -3046,33 +3573,51 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}
 		}
+		hasContent := false
+		for i := range repls {
+			if repls[i].Content != nil {
+				hasContent = true
+				break
+			}
+		}
 		entry.semanticCues = collectInlineSemanticCues(
-			curBuf,
-			activeLine,
-			focused && !readOnly,
+			bufText,
+			actLn,
+			isFoc && !readOnly,
 			pantrySnaps,
 			pantryByKey,
 			v.lookupReagentCapsule,
 			func(ruleID string) bool { return v.isFatalAlertDismissed(key, ruleID) },
 			entry.docOffset,
 		)
-		if linkCues := collectLinkAndCageSemanticCues(curBuf, activeLine, focused && !readOnly); len(linkCues) > 0 {
+		if linkCues := collectLinkAndCageSemanticCues(bufText, actLn, isFoc && !readOnly); len(linkCues) > 0 {
 			entry.semanticCues = append(entry.semanticCues, linkCues...)
 		}
 		st.SetLineStyles(styles)
 		entry.baseRepls = repls
+		entry.hasContentRepls = hasContent
 		st.SetReplacements(repls)
-		st.SetDiagnostics(ver, diags)
-		entry.lastVersion = ver
-		entry.lastActiveLn = activeLine
-		entry.lastFocused = focused
+		st.SetDiagnostics(bufVer, diags)
+		st.SetInlays(inlays)
+		entry.lastVersion = bufVer
+		entry.lastActiveLn = actLn
+		entry.lastFocused = isFoc
 		entry.lastDark = dark
 		entry.lastReadOnly = readOnly
-		entry.lastDocHash = docHash
+		entry.lastDocHash = segHash
 		entry.lastDocOffset = entry.docOffset
 		entry.lastCalloutFoldGen = v.calloutFoldGen
 		entry.lastLabMode = isLabLike
 		entry.lastNLTextSig = ""
+		return true
+	}
+
+	decorUpdated := refreshDecorations(curBuf, activeLine, focused, false)
+	// When reusing a previously mounted editor.State on a decoration cache hit,
+	// drop cached replacement elements before mounting a fresh elemBox so embedded
+	// checkboxes/chips re-attach cleanly without re-shaping lines.
+	if !decorUpdated && wasMounted && entry.hasContentRepls {
+		st.SetReplacements(entry.baseRepls)
 	}
 
 	// Apply pure-text rolling rainbow shimmer directly onto the hovered sentence glyphs (zero box!)
@@ -3144,7 +3689,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		entry.edEl = edEl
 		parkFocusForRebuild := func() {
-			if st.Focused() {
+			if ui.Untrack(st.Focused) {
 				v.lastFocusedLiveKey = key
 				entry.wasFocused = true
 				entry.parkingFocus = true
@@ -3168,6 +3713,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		if !readOnly && (v.OnDocUndo != nil || v.OnDocRedo != nil) {
 			edEl.OnKey(func(ev ui.KeyEvent) bool {
+				if ui.Untrack(st.Composing) {
+					return false
+				}
 				if ev.Mods == ui.Cmd && ev.Key == ui.KeyZ && v.OnDocUndo != nil {
 					return runDocUndo(parkFocusForRebuild)
 				}
@@ -3177,94 +3725,114 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				return false
 			})
 		}
-		if !readOnly && onCommit != nil {
-			ui.Watch(st.Version, func(_, _ uint64) {
-				nextBuf := strings.ReplaceAll(st.Buffer.String(), "\r\n", "\n")
-				if nextClean, slashCmd, slashPos, matched := extractSlashSentinel(nextBuf, v.effectiveSlashItems()); matched {
-					entry.toolbarSlashActive = false
-					entry.toolbarSlashStart = -1
-					entry.toolbarSlashLen = 0
-					entry.slashPopupActive = false
-					st.Buffer = editor.NewBuffer(nextClean)
-					if lang := editor.LanguageFor("note.md"); lang != nil {
-						st.Buffer.SetLanguage(lang)
-					}
-					entry.syncedText = nextClean
-					entry.lastVersion = 0
-					parkFocusForRebuild()
-					if onCommit != nil {
+		if !readOnly {
+			ui.Watch(func() liveEditorWatchKey {
+				return liveEditorWatchKey{
+					ver:       st.Version(),
+					composing: st.Composing(),
+					activeLn:  st.CursorPos().Line,
+					focused:   st.Focused(),
+				}
+			}, func(cur, _ liveEditorWatchKey) {
+				// Rule A: Never commit buffer, mutate text, trigger completions, or invalidate while IME is composing.
+				if cur.composing {
+					return
+				}
+				if onCommit != nil {
+					nextBuf := strings.ReplaceAll(st.Buffer.String(), "\r\n", "\n")
+					if nextClean, slashCmd, slashPos, matched := extractSlashSentinel(nextBuf, v.effectiveSlashItems()); matched {
+						entry.toolbarSlashActive = false
+						entry.toolbarSlashStart = -1
+						entry.toolbarSlashLen = 0
+						entry.slashPopupActive = false
+						entry.wasFocused = false
+						if v.lastFocusedLiveKey == key {
+							v.lastFocusedLiveKey = ""
+						}
+						st.Buffer.Reset(nextClean)
+						entry.syncedText = nextClean
+						entry.lastVersion = ^uint64(0)
+						entry.lastActiveLn = -1
 						entry.lastOwnedSource = onCommit(nextClean)
 						entry.lastDocSrcForUndo = entry.lastOwnedSource
-					}
-					if v.OnExecuteSlash != nil {
-						insertAt := entry.docOffset + min(slashPos, len(nextClean))
-						v.OnExecuteSlash(slashCmd, stepID, insertAt)
-					} else if v.Doc != nil && v.OnChange != nil && slashCmd.CommandID == "step.create" {
-						insertAt := entry.docOffset + min(slashPos, len(nextClean))
-						prevDoc := v.Doc
-						if nextSrc, _, err := InsertNewHeadingStepInSource(v.Doc.Source, insertAt, ""); err == nil {
-							v.RequestFocusNewStepBody(prevDoc, nextSrc, insertAt)
-							v.OnChange(nextSrc)
+						if v.OnExecuteSlash != nil {
+							insertAt := entry.docOffset + min(slashPos, len(nextClean))
+							v.OnExecuteSlash(slashCmd, stepID, insertAt)
+						} else if v.Doc != nil && v.OnChange != nil && slashCmd.CommandID == "step.create" {
+							insertAt := entry.docOffset + min(slashPos, len(nextClean))
+							prevDoc := v.Doc
+							if nextSrc, _, err := InsertNewHeadingStepInSource(v.Doc.Source, insertAt, ""); err == nil {
+								v.RequestFocusNewStepBody(prevDoc, nextSrc, insertAt)
+								v.OnChange(nextSrc)
+							}
 						}
+						v.invalidate()
+						return
 					}
-					v.invalidate()
-					return
-				}
-				if entry.toolbarSlashActive {
-					return
-				}
-				if nextBuf != entry.syncedText {
-					prevSynced := entry.syncedText
-					if guarded, didGuard := GuardStepHeadingPrefix(prevSynced, nextBuf); didGuard {
-						curOff := st.Cursor()
-						st.Buffer = editor.NewBuffer(guarded)
-						if lang := editor.LanguageFor("note.md"); lang != nil {
-							st.Buffer.SetLanguage(lang)
+					if entry.toolbarSlashActive {
+						return
+					}
+					if nextBuf != entry.syncedText {
+						prevSynced := entry.syncedText
+						if cleaned, stripped := stripInvisibleArtifacts(nextBuf); stripped {
+							curOff := min(max(0, ui.Untrack(st.Cursor)), len(nextBuf))
+							adjPrefix, _ := stripInvisibleArtifacts(nextBuf[:curOff])
+							adjCur := len(adjPrefix)
+							st.Buffer.Edit(editor.Edit{Start: 0, End: st.Buffer.Len(), Text: cleaned})
+							st.Select(adjCur, adjCur)
+							nextBuf = cleaned
+							entry.lastVersion = ^uint64(0)
 						}
-						st.Select(min(curOff+len(guarded)-len(nextBuf), len(guarded)), min(curOff+len(guarded)-len(nextBuf), len(guarded)))
-						nextBuf = guarded
-						entry.lastVersion = ^uint64(0)
-					}
-					if guardedTag, didTagGuard := GuardStepTagLineBoundary(nextBuf); didTagGuard {
-						curOff := st.Cursor()
-						st.Buffer = editor.NewBuffer(guardedTag)
-						if lang := editor.LanguageFor("note.md"); lang != nil {
-							st.Buffer.SetLanguage(lang)
+						if guarded, didGuard := GuardStepHeadingPrefix(prevSynced, nextBuf); didGuard {
+							curOff := ui.Untrack(st.Cursor)
+							st.Buffer.Reset(guarded)
+							st.Select(min(curOff+len(guarded)-len(nextBuf), len(guarded)), min(curOff+len(guarded)-len(nextBuf), len(guarded)))
+							nextBuf = guarded
+							entry.lastVersion = ^uint64(0)
 						}
-						st.Select(min(curOff, len(guardedTag)), min(curOff, len(guardedTag)))
-						nextBuf = guardedTag
-						entry.lastVersion = ^uint64(0)
-					}
-					newlineChanged := strings.Count(nextBuf, "\n") != strings.Count(prevSynced, "\n")
-					entry.syncedText = nextBuf
-					entry.docUndoPreferred = false
-					entry.lastOwnedSource = onCommit(nextBuf)
-					entry.lastDocSrcForUndo = entry.lastOwnedSource
-					if st.Focused() {
-						v.lastFocusedLiveKey = key
-						entry.wasFocused = true
-					}
-					verNow := st.Buffer.Version()
-					edFocused := st.Focused() || rebuiltFocused || v.lastFocusedLiveKey == key
-					if edFocused && verNow != entry.lastCompletionVer && verNow != entry.dismissedSlashVer {
-						sel := st.Selection()
-						if sel.Start() == sel.End() {
-							_, _, isSlashNow := ShouldTriggerSlashAt(nextBuf, st.Cursor())
-							if len(nextBuf) >= len(prevSynced) || isSlashNow {
-								if triggerPopupAtCursor(nextBuf, st.Cursor()) {
-									entry.lastCompletionVer = verNow
+						if guardedTag, didTagGuard := GuardStepTagLineBoundary(nextBuf); didTagGuard {
+							curOff := ui.Untrack(st.Cursor)
+							st.Buffer.Reset(guardedTag)
+							st.Select(min(curOff, len(guardedTag)), min(curOff, len(guardedTag)))
+							nextBuf = guardedTag
+							entry.lastVersion = ^uint64(0)
+						}
+						newlineChanged := strings.Count(nextBuf, "\n") != strings.Count(prevSynced, "\n")
+						entry.syncedText = nextBuf
+						entry.docUndoPreferred = false
+						entry.lastOwnedSource = onCommit(nextBuf)
+						entry.lastDocSrcForUndo = entry.lastOwnedSource
+						if cur.focused {
+							v.lastFocusedLiveKey = key
+							entry.wasFocused = true
+						}
+						refreshDecorations(nextBuf, cur.activeLn, cur.focused && !readOnly, false)
+						verNow := st.Buffer.Version()
+						edFocused := cur.focused || rebuiltFocused || v.lastFocusedLiveKey == key
+						if edFocused && verNow != entry.lastCompletionVer && verNow != entry.dismissedSlashVer {
+							sel := ui.Untrack(st.Selection)
+							if sel.Start() == sel.End() {
+								curOff := ui.Untrack(st.Cursor)
+								_, _, isSlashNow := ShouldTriggerSlashAt(nextBuf, curOff)
+								if len(nextBuf) >= len(prevSynced) || isSlashNow {
+									if triggerPopupAtCursor(nextBuf, curOff) {
+										entry.lastCompletionVer = verNow
+									}
 								}
 							}
 						}
-					}
-					if newlineChanged {
-						parkFocusForRebuild()
-						v.invalidate()
+						if newlineChanged && proseNeedsStructuralRebuild(prevSynced, nextBuf) {
+							parkFocusForRebuild()
+							v.invalidate()
+						}
+						return
 					}
 				}
+				// Active line or focus moved within the same segment: update Obsidian Live Preview in-place without Shell rebuild.
+				refreshDecorations(entry.syncedText, cur.activeLn, cur.focused && !readOnly, false)
 			})
 		}
-		if rebuiltFocused {
+		if rebuiltFocused && v.pendingFocusLiveKey == "" {
 			edEl.AutoFocus(ui.FocusOptions{PreventScroll: true})
 		}
 
@@ -3389,10 +3957,13 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				v.invalidate()
 			})
 			edEl.OnShortcut(ui.Alt, ui.KeyEnter, func() {
-				activateNLHoverForLine(st.Buffer.String(), st.Cursor(), true)
+				activateNLHoverForLine(st.Buffer.String(), ui.Untrack(st.Cursor), true)
 			})
 			// If user pressed Esc to cancel a toolbar-injected lone `/` or active slash popup, cleanly dismiss it
 			edEl.OnKey(func(ev ui.KeyEvent) bool {
+				if ui.Untrack(st.Composing) {
+					return false
+				}
 				if ev.Key != ui.KeyEscape || ev.Mods != 0 {
 					return false
 				}
@@ -3433,19 +4004,21 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		// Handle deferred focus relay & single-`+` toolbar Slash trigger
 		matchesPending := !readOnly && (v.pendingFocusLiveKey == key || (v.pendingFocusLiveKey == "__tail__" && isTail))
 		if matchesPending {
-			edEl.Focus()
+			edEl.Focus(ui.FocusOptions{PreventScroll: true})
+			edEl.AutoFocus(ui.FocusOptions{PreventScroll: true})
 			v.lastFocusedLiveKey = key
+			entry.wasFocused = true
 			if v.pendingFocusCursorEnd && !v.pendingInjectSlash {
 				endOff := len(strings.TrimRight(st.Buffer.String(), "\r\n"))
 				st.Select(endOff, endOff)
 			}
 			if v.pendingInjectSlash && len(v.effectiveSlashItems()) > 0 {
 				if v.MobileCompact {
-					cursor := min(max(0, st.Cursor()), len(st.Buffer.String()))
+					cursor := min(max(0, ui.Untrack(st.Cursor)), len(st.Buffer.String()))
 					v.openMobilePickerAt(key, "slash", cursor, cursor, false, "")
 				} else {
 					full := st.Buffer.String()
-					cursor := min(max(0, st.Cursor()), len(full))
+					cursor := min(max(0, ui.Untrack(st.Cursor)), len(full))
 					// Ensure `/` lands on a clean line start so ShouldTriggerSlashAt is guaranteed true
 					lineStart := strings.LastIndexByte(full[:cursor], '\n') + 1
 					injectStr := "/"
@@ -5045,7 +5618,10 @@ func collectLinkAndCageSemanticCues(buf string, activeLine int, focused bool) []
 			continue
 		}
 		isActive := focused && lineIdx == activeLine
-		codeSpans := reMDCode.FindAllStringSubmatchIndex(lineText, -1)
+		var codeSpans [][]int
+		if strings.IndexByte(lineText, '`') >= 0 {
+			codeSpans = reMDCode.FindAllStringSubmatchIndex(lineText, -1)
+		}
 		inCodeSpan := func(pos int) bool {
 			for _, cs := range codeSpans {
 				if pos >= cs[0] && pos < cs[1] {
@@ -5054,33 +5630,32 @@ func collectLinkAndCageSemanticCues(buf string, activeLine int, focused bool) []
 			}
 			return false
 		}
-		for _, m := range reWikiBracket.FindAllStringSubmatchIndex(lineText, -1) {
-			if inCodeSpan(m[0]) {
+		for _, wm := range scanLineWikiBrackets(lineText) {
+			if inCodeSpan(wm.start) {
 				continue
 			}
-			isEmbed := m[2] >= 0 && m[3] > m[2]
-			if isEmbed {
+			if wm.isEmbed {
 				continue
 			}
-			target := strings.TrimSpace(lineText[m[4]:m[5]])
+			target := strings.TrimSpace(lineText[wm.targetStart:wm.targetEnd])
 			if target == "" {
 				continue
 			}
 			disp := target
-			if m[6] >= 0 && strings.TrimSpace(lineText[m[6]:m[7]]) != "" {
-				disp = strings.TrimSpace(lineText[m[6]:m[7]])
+			if wm.aliasStart >= 0 && strings.TrimSpace(lineText[wm.aliasStart:wm.aliasEnd]) != "" {
+				disp = strings.TrimSpace(lineText[wm.aliasStart:wm.aliasEnd])
 			} else {
-				disp = strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
+				disp = trimWikiNoteExt(target)
 			}
 			vStart, vEnd := -1, -1
 			if isActive {
-				vStart, vEnd = lineStart+m[0], lineStart+m[1]
+				vStart, vEnd = lineStart+wm.start, lineStart+wm.end
 			}
 			out = append(out, inlineSemanticCue{
 				Kind:        inlineCueWikiLink,
 				LineIdx:     lineIdx,
-				Start:       lineStart + m[0],
-				End:         lineStart + m[1],
+				Start:       lineStart + wm.start,
+				End:         lineStart + wm.end,
 				VisualStart: vStart,
 				VisualEnd:   vEnd,
 				Severity:    "ok",

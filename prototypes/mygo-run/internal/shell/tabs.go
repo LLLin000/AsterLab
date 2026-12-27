@@ -1027,22 +1027,37 @@ func (s *Shell) markTabScrollDirty(paneID string) {
 	s.tabScrollGen[paneID]++
 }
 
-func (s *Shell) consumeTabScrollReveal(paneID, tabID string) bool {
+func (s *Shell) pendingTabScrollToken(paneID, tabID string) (string, bool) {
 	if s == nil || paneID == "" || tabID == "" {
-		return false
+		return "", false
 	}
 	gen := 0
 	if s.tabScrollGen != nil {
 		gen = s.tabScrollGen[paneID]
 	}
 	token := fmt.Sprintf("%d:%s", gen, tabID)
+	if s.tabScrollApplied != nil && s.tabScrollApplied[paneID] == token {
+		return "", false
+	}
+	return token, true
+}
+
+func (s *Shell) markTabScrollApplied(paneID, token string) {
+	if s == nil || paneID == "" || token == "" {
+		return
+	}
 	if s.tabScrollApplied == nil {
 		s.tabScrollApplied = map[string]string{}
 	}
-	if s.tabScrollApplied[paneID] == token {
+	s.tabScrollApplied[paneID] = token
+}
+
+func (s *Shell) consumeTabScrollReveal(paneID, tabID string) bool {
+	token, ok := s.pendingTabScrollToken(paneID, tabID)
+	if !ok {
 		return false
 	}
-	s.tabScrollApplied[paneID] = token
+	s.markTabScrollApplied(paneID, token)
 	return true
 }
 
@@ -1951,10 +1966,11 @@ func (s *Shell) ToggleRightDrawer() {
 	s.Invalidate()
 }
 
-// SetRightDrawer opens the Right Companion Drawer on a specific tab (0 = 大纲, 1 = 速算与计时, 2 = 关联与诊断).
+// SetRightDrawer opens the Right Companion Drawer on a specific tab
+// (0 = 文档导览, 1 = 速算与计时, 3 = AsterNous AI, 4 = 模块详情).
 func (s *Shell) SetRightDrawer(open bool, toolTab int) {
 	s.RightOpen = open
-	if toolTab >= 0 && toolTab <= 2 {
+	if toolTab >= 0 && toolTab <= RightTabInspector {
 		s.RightTab = toolTab
 	}
 	if s.RightOpen {
@@ -2044,7 +2060,7 @@ func (s *Shell) RestorePersistState(st WorkspacePersistState) bool {
 		s.ActivePaneID = st.ActivePaneID
 	}
 	s.RightOpen = st.RightOpen
-	if st.RightTab >= 0 && st.RightTab <= 2 {
+	if st.RightTab >= 0 && st.RightTab <= RightTabInspector {
 		s.RightTab = st.RightTab
 	}
 	if st.CalendarMode >= 0 && st.CalendarMode <= 2 {
@@ -2056,6 +2072,7 @@ func (s *Shell) RestorePersistState(st WorkspacePersistState) bool {
 	}
 	repaired := s.sanitizePaneTree()
 	s.EnsureTabs()
+	s.markTabScrollDirty(s.ActivePaneID)
 	return repaired || migratedHome || coercedMobile
 }
 

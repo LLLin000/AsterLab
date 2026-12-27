@@ -1178,8 +1178,9 @@ func collectInlineSemanticCues(
 		return nil
 	}
 	rawLines := strings.Split(buf, "\n")
+	pantryHash := hashPantrySnapshots(pantry)
 	fatalByLine := map[int]labguide.FatalOrderAlert{}
-	if fatalAlerts := labguide.ScanFatalSafetyRules(buf); len(fatalAlerts) > 0 {
+	if fatalAlerts := CachedScanFatalSafetyRules(buf); len(fatalAlerts) > 0 {
 		for _, al := range fatalAlerts {
 			if fatalDismissed != nil && fatalDismissed(al.RuleID) {
 				continue
@@ -1324,7 +1325,7 @@ func collectInlineSemanticCues(
 		}
 
 		// 2. Inline chemical calculations (pure liquid, solid, conc soln, needs_info, impossible)
-		calcs := detectInlineCalcsOnLine(lnTxt, pantry)
+		calcs := cachedDetectInlineCalcsOnLine(lnTxt, pantry, pantryHash)
 		var calcRanges [][2]int
 		for _, cm := range calcs {
 			sev := "ok"
@@ -1647,7 +1648,7 @@ func formatHazardNoticeText(h labguide.HazardInfo) string {
 // parseFatalAlertsByStep scans docSource once via labguide.ScanFatalSafetyRules and groups
 // triggered alerts by owning StepNode ID (alerts before/outside any step go into topAlerts).
 func parseFatalAlertsByStep(docSource string, tree *StepTree) (topAlerts []labguide.FatalOrderAlert, byStep map[string][]labguide.FatalOrderAlert) {
-	alerts := labguide.ScanFatalSafetyRules(docSource)
+	alerts := CachedScanFatalSafetyRules(docSource)
 	if len(alerts) == 0 {
 		return nil, nil
 	}

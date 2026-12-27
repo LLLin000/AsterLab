@@ -1131,7 +1131,8 @@ func (w *Workspace) OpenNewPantryDialogInBox(box PantryBox, slot string) {
 	w.pantryStatusIdx = 0
 	w.pantryPickerOpen = false
 	w.pantryConfirmDel = false
-	w.pantryDirtyConfirmOpen = false
+	w.setPantryDirtyConfirm(false)
+	w.pantryNeedInitialFocus = true
 	w.pantryVesselUserPicked = false
 	w.pantryDispenseStr = ""
 	w.pantryDispenseUnit = "mL"
@@ -1144,6 +1145,7 @@ func (w *Workspace) OpenNewPantryDialogInBox(box PantryBox, slot string) {
 	p5.customDeductOpen = false
 	p5.moreComplianceOpen = false
 	w.PantryDialogOpen = true
+	w.syncDraftVesselSignal()
 	w.capturePantryFormSnapshot()
 	w.Invalidate()
 }
@@ -1277,19 +1279,25 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 	}
 
 	// 3. Inline Search + Move Banner (flat hairline-separated strip)
+	searchSig := w.pool().String("pantry-search", &w.pantrySearch)
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Padding(float32(tok.Spacing4), 0), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 		ui.Box().Style(style.Width(float32(tok.Spacing48) * 5.6)).Children(func() {
-			searchSig := w.pool().String("pantry-search", &w.pantrySearch)
-			components.TextBox(searchSig, components.TextBoxOptions{Placeholder: "搜盒内试剂、货号、批号或孔位…"}).OnChange(func() {
-				w.Invalidate()
+			boxSearch := components.TextBox(searchSig, components.TextBoxOptions{Placeholder: "搜盒内试剂、货号、批号或孔位…"})
+			boxSearch.Key("pantry-box-search-desktop")
+			guardTextInputIME(boxSearch)
+			boxSearch.OnChange(func() {
+				if ui.Untrack(boxSearch.Composing) {
+					return
+				}
+				w.pantrySearch = searchSig.Peek()
 			})
 		})
-		if strings.TrimSpace(w.pantrySearch) != "" {
-			components.Button("清除高亮", components.ButtonGhost).OnClick(func() {
+		ui.Show(func() bool { return strings.TrimSpace(searchSig.Get()) != "" }, func() {
+			components.Button("清除高亮", components.ButtonGhost).Key("pantry-box-clear-search").OnClick(func() {
 				w.pantrySearch = ""
-				w.Invalidate()
+				searchSig.Set("")
 			})
-		}
+		})
 		if w.boxMoveItemID != "" {
 			moveLabel := "请选择空孔位"
 			if it, ok := findPantryItemByID(w.Pantry.Items, w.boxMoveItemID); ok {
@@ -1310,19 +1318,22 @@ func renderPantryBoxInteriorView(w *Workspace, tok theme.Tokens, box PantryBox) 
 
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 	// 4. Two-Column Spatial Grid (Left) + Inspector & Sorted Manifest (Right) — stacked vertically on narrow screens (<820px)
-	if isMobileToolsLayout() || (c.Size().Peek().Width > 0 && c.Size().Peek().Width < 820) {
-		ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(3))).Children(func() {
-			renderBoxSlotGrid(w, tok, box, spec, slotMap)
-			renderBoxInspectorPanel(w, tok, box, spec, slotMap)
-		})
-		return
-	}
-	ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(4)), style.Align(style.Start)).Children(func() {
-		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space(2))).Children(func() {
-			renderBoxSlotGrid(w, tok, box, spec, slotMap)
-		})
-		ui.Column().Style(style.Width(float32(tok.Spacing48)*6.4), style.NoShrink(true), style.Gap(t.Space(3))).Children(func() {
-			renderBoxInspectorPanel(w, tok, box, spec, slotMap)
+	ui.DynamicOn(searchSig.Get, func(q string) {
+		w.pantrySearch = q
+		if isMobileToolsLayout() || (c.Size().Peek().Width > 0 && c.Size().Peek().Width < 820) {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space(3))).Children(func() {
+				renderBoxSlotGrid(w, tok, box, spec, slotMap)
+				renderBoxInspectorPanel(w, tok, box, spec, slotMap)
+			})
+			return
+		}
+		ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(4)), style.Align(style.Start)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space(2))).Children(func() {
+				renderBoxSlotGrid(w, tok, box, spec, slotMap)
+			})
+			ui.Column().Style(style.Width(float32(tok.Spacing48)*6.4), style.NoShrink(true), style.Gap(t.Space(3))).Children(func() {
+				renderBoxInspectorPanel(w, tok, box, spec, slotMap)
+			})
 		})
 	})
 }
@@ -1422,11 +1433,17 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 			})
 
 			// Quick search + move mode status inside box
+			searchSig := w.pool().String("pantry-search", &w.pantrySearch)
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					searchSig := w.pool().String("pantry-search", &w.pantrySearch)
-					components.TextBox(searchSig, components.TextBoxOptions{Placeholder: "搜盒内试剂、货号或孔位…"}).OnChange(func() {
-						w.Invalidate()
+					mbSearch := components.TextBox(searchSig, components.TextBoxOptions{Placeholder: "搜盒内试剂、货号或孔位…"})
+					mbSearch.Key("pantry-box-search-mobile")
+					guardTextInputIME(mbSearch)
+					mbSearch.OnChange(func() {
+						if ui.Untrack(mbSearch.Composing) {
+							return
+						}
+						w.pantrySearch = searchSig.Peek()
 					})
 				})
 				if w.boxMoveItemID != "" {
@@ -1449,7 +1466,10 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 					DoubleTap: 2.2,
 				}, func() {
 					ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space(2))).Children(func() {
-						renderBoxSlotGrid(w, tok, box, spec, slotMap)
+						ui.DynamicOn(searchSig.Get, func(q string) {
+							w.pantrySearch = q
+							renderBoxSlotGrid(w, tok, box, spec, slotMap)
+						})
 					})
 				}).Style(style.Width(style.Fill), style.Height(style.Fill))
 
@@ -1932,6 +1952,9 @@ func attachBoxSlotContextMenu(
 			w.Invalidate()
 		})
 		m.Item("领用 1 管").Icon(lucide.CircleMinus()).OnClick(func() {
+			if !w.allowQuickAction("box-ctx-dispense:" + curItem.ID + ":" + coord) {
+				return
+			}
 			w.selectedBoxSlot = coord
 			meta := w.MetaForPantryItem(curItem)
 			unit := firstNonEmptyStr(meta.QtyUnit, "管")
@@ -2256,7 +2279,13 @@ func renderBoxInspectorPanel(
 						ui.Text("批量连放管数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 						ui.Box().Style(style.Width(float32(tok.Spacing48))).Children(func() {
 							cntSig := w.pool().String("box-batch-count", &w.boxBatchCountStr)
-							components.TextBox(cntSig, components.TextBoxOptions{Placeholder: "1"}).OnChange(func() {
+							cntBox := components.TextBox(cntSig, components.TextBoxOptions{Placeholder: "1"})
+							cntBox.Key("box-batch-count")
+							guardTextInputIME(cntBox)
+							cntBox.OnChange(func() {
+								if ui.Untrack(cntBox.Composing) {
+									return
+								}
 								w.boxBatchCountStr = cntSig.Peek()
 								w.Invalidate()
 							})
@@ -2284,7 +2313,9 @@ func renderBoxInspectorPanel(
 					}
 				}
 				looseQuery := ui.NewSignal("")
-				ui.SearchField(looseQuery).Key("box-loose-search-"+box.ID).Label("搜索货架待放入试剂").Placeholder("搜索试剂、货号或位置…").
+				looseSF := ui.SearchField(looseQuery).Placeholder("搜索试剂、货号或位置…")
+				guardTextInputIME(looseSF)
+				looseSF.Key("box-loose-search-"+box.ID).Label("搜索货架待放入试剂").
 					Style(style.Width(style.Fill), style.MinHeight(float32(tok.InputHeight)), style.Radius(float32(tok.ControlRadius)), style.FontSize(float32(tok.TextData)), style.Background(tok.Surface), style.BorderColor(tok.Border), style.TextColor(tok.Text))
 				ui.DynamicOn(looseQuery.Get, func(q string) {
 					pq := search.ParseSearchQuery(q)
@@ -2539,14 +2570,26 @@ func (w *Workspace) renderPantryBoxDialog() {
 						ui.Column().Style(style.Width(float32(tok.Spacing48)*2.0), style.Gap(t.Space(1))).Children(func() {
 							ui.Text("行数 (2–12)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 							rowsSig := w.pool().String("box-draft-rows", &w.boxDraftRowsStr)
-							components.TextBox(rowsSig, components.TextBoxOptions{}).Key("box-draft-rows").OnChange(func() {
+							rowsEl := components.TextBox(rowsSig, components.TextBoxOptions{})
+							rowsEl.Key("box-draft-rows")
+							guardTextInputIME(rowsEl)
+							rowsEl.OnChange(func() {
+								if ui.Untrack(rowsEl.Composing) {
+									return
+								}
 								w.boxDraftRowsStr = rowsSig.Peek()
 							})
 						})
 						ui.Column().Style(style.Width(float32(tok.Spacing48)*2.0), style.Gap(t.Space(1))).Children(func() {
 							ui.Text("列数 (2–12)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 							colsSig := w.pool().String("box-draft-cols", &w.boxDraftColsStr)
-							components.TextBox(colsSig, components.TextBoxOptions{}).Key("box-draft-cols").OnChange(func() {
+							colsEl := components.TextBox(colsSig, components.TextBoxOptions{})
+							colsEl.Key("box-draft-cols")
+							guardTextInputIME(colsEl)
+							colsEl.OnChange(func() {
+								if ui.Untrack(colsEl.Composing) {
+									return
+								}
 								w.boxDraftColsStr = colsSig.Peek()
 							})
 						})
@@ -2728,7 +2771,13 @@ func (w *Workspace) renderMobilePantryBoxPage(tok theme.Tokens, title string) {
 						ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 							ui.Text("行数 (2–12)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 							rowsSig := w.pool().String("box-draft-rows", &w.boxDraftRowsStr)
-							components.TextBox(rowsSig, components.TextBoxOptions{}).Style(style.Width(style.Fill)).OnChange(func() {
+							rowsBox := components.TextBox(rowsSig, components.TextBoxOptions{})
+							rowsBox.Key("mb-box-draft-rows")
+							guardTextInputIME(rowsBox)
+							rowsBox.Style(style.Width(style.Fill)).OnChange(func() {
+								if ui.Untrack(rowsBox.Composing) {
+									return
+								}
 								w.boxDraftRowsStr = rowsSig.Peek()
 								w.Invalidate()
 							})
@@ -2736,7 +2785,13 @@ func (w *Workspace) renderMobilePantryBoxPage(tok theme.Tokens, title string) {
 						ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(t.Space(1))).Children(func() {
 							ui.Text("列数 (2–12)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 							colsSig := w.pool().String("box-draft-cols", &w.boxDraftColsStr)
-							components.TextBox(colsSig, components.TextBoxOptions{}).Style(style.Width(style.Fill)).OnChange(func() {
+							colsBox := components.TextBox(colsSig, components.TextBoxOptions{})
+							colsBox.Key("mb-box-draft-cols")
+							guardTextInputIME(colsBox)
+							colsBox.Style(style.Width(style.Fill)).OnChange(func() {
+								if ui.Untrack(colsBox.Composing) {
+									return
+								}
 								w.boxDraftColsStr = colsSig.Peek()
 								w.Invalidate()
 							})

@@ -3,6 +3,7 @@ package shell
 import (
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/geo"
@@ -478,16 +479,7 @@ func (s *Shell) renderRibbon(tok theme.Tokens) {
 
 		// Quick Switcher (Ctrl+O)
 		renderRailItem("search", lucide.Search(), "快速跳转 (Ctrl+O)", false, tok.TextMuted, func() {
-			s.GlobalSearchOpen = false
-			s.PaletteMode = ""
-			s.PaletteQuery = ""
-			s.signalPool().String("palette-mode", &s.PaletteMode).Set("")
-			s.signalPool().String("palette-query", &s.PaletteQuery).Set("")
-			s.resetExternalLookupState()
-			s.PaletteOpen = true
-			s.signalPool().Bool("palette-open", &s.PaletteOpen).Set(true)
-			s.PaletteCursor = 0
-			s.Invalidate()
+			s.openPalette("")
 		})
 
 		ui.Spacer()
@@ -511,9 +503,15 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 			style.SingleLine(true), style.NoShrink(true))
 		ui.Spacer()
 		components.IconButton(lucide.FilePlus(), "新建笔记 (Ctrl+N)", components.ButtonGhost).OnClick(func() {
+			if !s.allowAction("new-note", 350*time.Millisecond) {
+				return
+			}
 			s.triggerVaultNewFile(s.selectedTreeFolder())
 		})
 		components.IconButton(lucide.FolderPlus(), "新建项目文件夹", components.ButtonGhost).OnClick(func() {
+			if !s.allowAction("new-folder", 350*time.Millisecond) {
+				return
+			}
 			s.startNewFolderPrompt("")
 		})
 		components.IconButton(lucide.RefreshCw(), "刷新文件树", components.ButtonGhost).Key("tree-refresh-btn").OnClick(func() {
@@ -530,13 +528,12 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 		})
 	})
 
-	// Compact single-line quick filter box (filename / Pinyin / #tag / ext:csv)
+	// Compact single-line quick filter box (filename / Pinyin / #tag / ext:csv).
+	// Keep filter updates strictly reactive (never calling s.Invalidate()) so the
+	// TextBox stays mounted across IME composition and zero Untracked warnings fire.
 	filterSig := s.signalPool().String("tree-filter-query", &s.TreeFilterQuery)
-	ui.Watch(filterSig.Get, func(cur, prev string) {
+	ui.Watch(filterSig.Get, func(cur, _ string) {
 		s.TreeFilterQuery = cur
-		if cur != prev {
-			s.Invalidate()
-		}
 	})
 	ui.Row().Key("tree-filter-row").Style(
 		style.Width(style.Fill),
@@ -548,13 +545,12 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 			Placeholder: "筛选文件 · 拼音 · ext:csv",
 		})
 		tb.Key("tree-filter-input").Style(style.Grow(1), style.MinWidth(0))
-		if strings.TrimSpace(filterSig.Get()) != "" {
+		ui.Show(func() bool { return strings.TrimSpace(filterSig.Get()) != "" }, func() {
 			components.IconButton(lucide.X(), "清除筛选", components.ButtonGhost).Key("tree-filter-clear").Style(style.NoShrink(true)).OnClick(func() {
 				s.TreeFilterQuery = ""
 				filterSig.Set("")
-				s.Invalidate()
 			})
-		}
+		})
 	})
 
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
@@ -970,7 +966,7 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 	if s.folderOpen == nil {
 		s.folderOpen = map[string]bool{}
 	}
-	filterQuery := strings.TrimSpace(s.signalPool().String("tree-filter-query", &s.TreeFilterQuery).Get())
+	filterSig := s.signalPool().String("tree-filter-query", &s.TreeFilterQuery)
 
 	dragOver := ui.NewSignal(false)
 	scrollWrap := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
@@ -987,55 +983,61 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 			style.BorderColor(tok.Accent),
 		)
 		scrollArea.Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)), style.Gap(float32(tok.Spacing4))).Children(func() {
-				if s.VaultTree == nil || len(s.VaultTree.Children) == 0 {
-					ui.Column().Style(
-						style.Width(style.Fill),
-						style.Padding(float32(tok.Spacing12), float32(tok.Spacing8)),
-						style.Align(style.Start),
-						style.Gap(float32(tok.Spacing8)),
-					).Children(func() {
-						ui.Text("暂无实验文件").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-						btn := ui.ButtonBase().Key("tree-empty-new-exp").Label("新建笔记").Style(
-							style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
-							style.Radius(float32(tok.ControlRadius)),
-							style.Background(tok.Elevated),
-							style.BorderWidth(1),
-							style.BorderColor(tok.BorderSubtle),
-							style.Hover(style.Background(tok.GhostHover)),
-						)
-						theme.ApplyTactilePress(btn)
-						btn.Children(func() {
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								ui.Icon(lucide.Plus()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
-								ui.Text("新建笔记").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+			ui.DynamicOn(filterSig.Get, func(rawQ string) {
+				filterQuery := strings.TrimSpace(rawQ)
+				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4)), style.Gap(float32(tok.Spacing4))).Children(func() {
+					if s.VaultTree == nil || len(s.VaultTree.Children) == 0 {
+						ui.Column().Style(
+							style.Width(style.Fill),
+							style.Padding(float32(tok.Spacing12), float32(tok.Spacing8)),
+							style.Align(style.Start),
+							style.Gap(float32(tok.Spacing8)),
+						).Children(func() {
+							ui.Text("暂无实验文件").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+							btn := ui.ButtonBase().Key("tree-empty-new-exp").Label("新建笔记").Style(
+								style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.Elevated),
+								style.BorderWidth(1),
+								style.BorderColor(tok.BorderSubtle),
+								style.Hover(style.Background(tok.GhostHover)),
+							)
+							theme.ApplyTactilePress(btn)
+							btn.Children(func() {
+								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+									ui.Icon(lucide.Plus()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+									ui.Text("新建笔记").Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text))
+								})
+							})
+							btn.OnClick(func() {
+								if !s.allowAction("new-note", 350*time.Millisecond) {
+									return
+								}
+								s.triggerVaultNewFile("")
+								s.Invalidate()
 							})
 						})
-						btn.OnClick(func() {
-							s.triggerVaultNewFile("")
-							s.Invalidate()
-						})
-					})
-					return
-				}
+						return
+					}
 
-				s.renderPinnedNotesSection(tok, filterQuery)
+					s.renderPinnedNotesSection(tok, filterQuery)
 
-				matchedAny := false
-				ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
-					for _, node := range s.VaultTree.Children {
-						if filterQuery != "" && !s.treeNodeHasFilterMatch(node, filterQuery) {
-							continue
+					matchedAny := false
+					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+						for _, node := range s.VaultTree.Children {
+							if filterQuery != "" && !s.treeNodeHasFilterMatch(node, filterQuery) {
+								continue
+							}
+							matchedAny = true
+							s.renderTreeNode(tok, node, 0)
 						}
-						matchedAny = true
-						s.renderTreeNode(tok, node, 0)
+					})
+					if filterQuery != "" && !matchedAny {
+						ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing8))).Children(func() {
+							ui.Text("未找到匹配文件").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						})
 					}
 				})
-				if filterQuery != "" && !matchedAny {
-					ui.Box().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing12), float32(tok.Spacing8))).Children(func() {
-						ui.Text("未找到匹配文件").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
-					})
-				}
 			})
 		})
 		theme.ApplyScrollEdgeGlass(
@@ -1049,13 +1051,13 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 	})
 
 	scrollArea.OnShortcut(0, ui.KeyDown, func() {
-		s.stepTreeSelection(1, filterQuery)
+		s.stepTreeSelection(1, strings.TrimSpace(filterSig.Peek()))
 	})
 	scrollArea.OnShortcut(0, ui.KeyUp, func() {
-		s.stepTreeSelection(-1, filterQuery)
+		s.stepTreeSelection(-1, strings.TrimSpace(filterSig.Peek()))
 	})
 	scrollArea.OnShortcut(0, ui.KeyEnter, func() {
-		s.activateSelectedTreeNode(filterQuery)
+		s.activateSelectedTreeNode(strings.TrimSpace(filterSig.Peek()))
 	})
 
 	// Drop onto empty root tree area moves item to Vault root ""
@@ -1230,6 +1232,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			if s.SelectedTreePath == node.RelPath && !node.IsSystem {
 				s.renamingRelPath = node.RelPath
 				s.renameDraft = node.Name
+				s.renameSelectedRel = ""
 				s.Invalidate()
 			}
 		})
@@ -1724,6 +1727,60 @@ func (s *Shell) SelectAndExpandFolder(relPath string) {
 	}
 }
 
+// findTreeNodeByRelPath locates a non-nil Vault tree node by normalized relative path.
+func (s *Shell) findTreeNodeByRelPath(rel string) *vault.TreeNode {
+	norm := normalizeVaultRel(rel)
+	if norm == "" || s.VaultTree == nil {
+		return nil
+	}
+	var walk func(nodes []*vault.TreeNode) *vault.TreeNode
+	walk = func(nodes []*vault.TreeNode) *vault.TreeNode {
+		for _, n := range nodes {
+			if n == nil || isHiddenTreeNode(n) {
+				continue
+			}
+			if normalizeVaultRel(n.RelPath) == norm {
+				return n
+			}
+			if n.IsDir {
+				if hit := walk(n.Children); hit != nil {
+					return hit
+				}
+			}
+		}
+		return nil
+	}
+	return walk(s.VaultTree.Children)
+}
+
+// triggerTreeRenameShortcut handles global `tree.rename` (F2) on the selected tree
+// item (or the active file tab when focus moved into the document editor).
+func (s *Shell) triggerTreeRenameShortcut() bool {
+	if s == nil || s.AnyModalOpen() || s.renamingRelPath != "" {
+		return false
+	}
+	node := s.findTreeNodeByRelPath(s.SelectedTreePath)
+	if node == nil || node.IsSystem {
+		if tab := s.ActiveTab(); tab != nil && tab.Kind == TabFile && tab.FilePath != "" {
+			node = s.findTreeNodeByRelPath(tab.FilePath)
+		}
+	}
+	if node == nil || node.IsSystem {
+		return false
+	}
+	if parent := parentVaultFolder(node.RelPath); parent != "" {
+		s.SelectAndExpandFolder(parent)
+	} else if !s.LeftExpanded() {
+		s.SetLeftExpanded(true)
+	}
+	s.SelectedTreePath = node.RelPath
+	s.renamingRelPath = node.RelPath
+	s.renameDraft = node.Name
+	s.renameSelectedRel = ""
+	s.Invalidate()
+	return true
+}
+
 func (s *Shell) renderInlineTreeRename(tok theme.Tokens, relPath, origName string) {
 	pool := s.signalPool()
 	renameSig := pool.String("tree-rename:"+relPath, &s.renameDraft)
@@ -1767,6 +1824,12 @@ func (s *Shell) renderInlineTreeRename(tok theme.Tokens, relPath, origName strin
 			commitRename()
 		})
 		tb.OnTextKey(func(k ui.TextKey) bool {
+			if tb.Composing() {
+				if k.Key == ui.KeyEnter || k.Key == ui.KeyEscape {
+					return true
+				}
+				return false
+			}
 			if k.Key == ui.KeyEnter && k.Mods == 0 {
 				commitRename()
 				return true
@@ -1868,6 +1931,12 @@ func (s *Shell) renderVaultDialogs() {
 					tb := components.TextBox(newFolderNameSig, components.TextBoxOptions{Placeholder: nfPlaceholder})
 					tb.AutoFocus()
 					tb.OnTextKey(func(k ui.TextKey) bool {
+						if tb.Composing() {
+							if k.Key == ui.KeyEnter || k.Key == ui.KeyEscape {
+								return true
+							}
+							return false
+						}
 						if k.Key == ui.KeyEnter && k.Mods == 0 {
 							submit()
 							return true
@@ -1889,13 +1958,26 @@ func (s *Shell) renderVaultDialogs() {
 			}
 		})
 		components.Dialog(newFolderOpenSig, func(panel ui.Element) {
-			panel.OnShortcut(0, ui.KeyEscape, closeNewFolder)
-			panel.OverlayShortcut(0, ui.KeyEscape, closeNewFolder)
+			var tb *ui.TextInputElement
+			closeIfNotComposing := func() {
+				if tb != nil && tb.Composing() {
+					return
+				}
+				closeNewFolder()
+			}
+			panel.OnShortcut(0, ui.KeyEscape, closeIfNotComposing)
+			panel.OverlayShortcut(0, ui.KeyEscape, closeIfNotComposing)
 			panel.Style(style.Width(float32(tok.Spacing48)*7.5), style.Gap(float32(tok.Spacing12)), theme.NudgePose(nfNudge), theme.LiquidDialogTransition()).Children(func() {
 				ui.Text(nfTitle).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text))
-				tb := components.TextBox(newFolderNameSig, components.TextBoxOptions{Placeholder: nfPlaceholder})
+				tb = components.TextBox(newFolderNameSig, components.TextBoxOptions{Placeholder: nfPlaceholder})
 				tb.AutoFocus()
 				tb.OnTextKey(func(k ui.TextKey) bool {
+					if tb.Composing() {
+						if k.Key == ui.KeyEnter || k.Key == ui.KeyEscape {
+							return true
+						}
+						return false
+					}
 					if k.Key == ui.KeyEnter && k.Mods == 0 {
 						submit()
 						return true

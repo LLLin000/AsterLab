@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"asterlab-mygo-prototype/internal/assays"
@@ -214,6 +215,9 @@ type Workspace struct {
 	pantryDispenseUnit     string
 	mobileDispenseOpen     bool
 	pantryDirtyConfirmOpen bool
+	pantryDirtyConfirmSig  *ui.Signal[bool]
+	pantryNeedInitialFocus bool
+	pantryVesselSig        *ui.Signal[string]
 	pantryInitialSnapshot  string
 	pantryLookup           pantryLookupState
 
@@ -250,6 +254,8 @@ type Workspace struct {
 	vivariumDialogErr        string
 	vivariumHoldDelReady     bool
 	vivariumDirtyConfirmOpen bool
+	vivariumDirtyConfirmSig  *ui.Signal[bool]
+	vivariumNeedInitialFocus bool
 	vivariumInitialSnapshot  string
 	vivariumMobileWeightStr  string
 	vivariumQDaysStr         string
@@ -287,6 +293,10 @@ type Workspace struct {
 	lastToastedError     string
 	statusToastEmitted   bool
 	errorToastEmitted    bool
+
+	actionCooldownMu   sync.Mutex
+	actionCooldownLast map[string]time.Time
+	actionClockNow     func() time.Time
 }
 
 func New(cb Callbacks) *Workspace {
@@ -339,6 +349,101 @@ func (w *Workspace) Invalidate() {
 		return
 	}
 	w.viewRev.Update(func(n uint64) uint64 { return n + 1 })
+}
+
+const quickActionDebounceWindow = 350 * time.Millisecond
+
+// allowQuickAction suppresses rapid double-clicks (e.g. involuntary 20ms mouse
+// double-fire) on quick stock/status/weigh mutation buttons within 350ms.
+func (w *Workspace) allowQuickAction(key string) bool {
+	if w == nil {
+		return true
+	}
+	nowFn := w.actionClockNow
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	w.actionCooldownMu.Lock()
+	defer w.actionCooldownMu.Unlock()
+	if w.actionCooldownLast == nil {
+		w.actionCooldownLast = map[string]time.Time{}
+	}
+	if prev, ok := w.actionCooldownLast[key]; ok && now.Sub(prev) < quickActionDebounceWindow {
+		return false
+	}
+	w.actionCooldownLast[key] = now
+	return true
+}
+
+func (w *Workspace) pantryDirtyConfirmSignal() *ui.Signal[bool] {
+	if w == nil {
+		return ui.NewSignal(false)
+	}
+	if w.pantryDirtyConfirmSig == nil {
+		w.pantryDirtyConfirmSig = ui.NewSignal(w.pantryDirtyConfirmOpen)
+	}
+	return w.pantryDirtyConfirmSig
+}
+
+func (w *Workspace) setPantryDirtyConfirm(open bool) {
+	if w == nil {
+		return
+	}
+	w.pantryDirtyConfirmOpen = open
+	if w.pantryDirtyConfirmSig != nil && w.pantryDirtyConfirmSig.Peek() != open {
+		w.pantryDirtyConfirmSig.Set(open)
+	}
+}
+
+func (w *Workspace) vivariumDirtyConfirmSignal() *ui.Signal[bool] {
+	if w == nil {
+		return ui.NewSignal(false)
+	}
+	if w.vivariumDirtyConfirmSig == nil {
+		w.vivariumDirtyConfirmSig = ui.NewSignal(w.vivariumDirtyConfirmOpen)
+	}
+	return w.vivariumDirtyConfirmSig
+}
+
+func (w *Workspace) setVivariumDirtyConfirm(open bool) {
+	if w == nil {
+		return
+	}
+	w.vivariumDirtyConfirmOpen = open
+	if w.vivariumDirtyConfirmSig != nil && w.vivariumDirtyConfirmSig.Peek() != open {
+		w.vivariumDirtyConfirmSig.Set(open)
+	}
+}
+
+// guardTextInputIME ensures keys without Cmd/Ctrl (notably Backspace, Delete,
+// Escape, Enter) never leak into committed text or SearchField clear actions
+// while an IME preedit composition is active.
+func guardTextInputIME(el *ui.TextInputElement) *ui.TextInputElement {
+	if el == nil {
+		return nil
+	}
+	el.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods&(ui.Cmd|ui.Ctrl) == 0 && ui.Untrack(el.Composing) {
+			return true
+		}
+		return false
+	})
+	return el
+}
+
+// guardTextAreaIME mirrors guardTextInputIME for multi-line TextArea inputs.
+func guardTextAreaIME(el *ui.TextAreaElement) *ui.TextAreaElement {
+	if el == nil {
+		return nil
+	}
+	el.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods&(ui.Cmd|ui.Ctrl) == 0 && ui.Untrack(el.Composing) {
+			return true
+		}
+		return false
+	})
+	return el
 }
 
 // IsVivariumActive reports whether the Vivarium sub-tab is currently active inside Tools.
@@ -423,7 +528,7 @@ func (w *Workspace) ResetPantryState() {
 	w.pantryPickerOpen = false
 	w.pantryConfirmDel = false
 	w.boxConfirmDel = false
-	w.pantryDirtyConfirmOpen = false
+	w.setPantryDirtyConfirm(false)
 	w.pantryDialogErr = ""
 	w.boxDialogErr = ""
 	w.PantryExportJSON = ""
@@ -450,7 +555,7 @@ func (w *Workspace) ResetPantryState() {
 	w.vivariumEditingID = ""
 	w.vivariumDialogErr = ""
 	w.vivariumHoldDelReady = false
-	w.vivariumDirtyConfirmOpen = false
+	w.setVivariumDirtyConfirm(false)
 	w.vivariumSplitOpen = false
 	w.lastDeletedCage = nil
 	w.lastDeletedCageIdx = 0

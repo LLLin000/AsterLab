@@ -745,11 +745,32 @@ type Shell struct {
 	reschedDT      *ui.Signal[time.Time]
 	reschedSyncKey string
 	splitRatios    map[string]*ui.Signal[float32]
-	tabScrolls     map[string]*ui.ScrollState
-	menuStates     map[string]*shellMenuState
-	window         *kit.SidebarShell
-	desktopWin     *mygo.Window
-	mobileWin      *mygo.Window
+	tabScrolls      map[string]*ui.ScrollState
+	menuStates      map[string]*shellMenuState
+	actionLastAt    map[string]time.Time
+	fallbackFocusEl ui.Element
+	csvPreviewLimit map[string]int
+	csvPreviewCache map[string]csvPreviewCacheEntry
+	window          *kit.SidebarShell
+	desktopWin      *mygo.Window
+	mobileWin       *mygo.Window
+}
+
+// allowAction enforces a minimum cooldown window for rapid UI actions (e.g. accidental double-clicks
+// on New Note / New Folder toolbar buttons) while remaining instant on first click.
+func (s *Shell) allowAction(action string, cooldown time.Duration) bool {
+	if s == nil || action == "" || cooldown <= 0 {
+		return true
+	}
+	now := time.Now()
+	if s.actionLastAt == nil {
+		s.actionLastAt = make(map[string]time.Time, 8)
+	}
+	if prev, ok := s.actionLastAt[action]; ok && now.Sub(prev) < cooldown {
+		return false
+	}
+	s.actionLastAt[action] = now
+	return true
 }
 
 // ErrInsertPendingApproval is returned by OnNousInsertAsterML when AlwaysAskEdit
@@ -1318,19 +1339,10 @@ func (s *Shell) handleGlobalShortcuts() {
 		sameFamily := (isPaletteSwitcherMode(mode) && isPaletteSwitcherMode(s.PaletteMode)) ||
 			(isPaletteCommandMode(mode) && isPaletteCommandMode(s.PaletteMode))
 		if s.PaletteOpen && sameFamily {
-			s.PaletteOpen = false
-			s.resetExternalLookupState()
+			s.closePalette()
 		} else {
-			s.GlobalSearchOpen = false
-			s.PaletteMode = mode
-			s.PaletteQuery = ""
-			s.signalPool().String("palette-query", &s.PaletteQuery).Set("")
-			s.signalPool().String("palette-mode", &s.PaletteMode).Set(mode)
-			s.resetExternalLookupState()
-			s.PaletteOpen = true
-			s.PaletteCursor = 0
+			s.openPalette(mode)
 		}
-		s.Invalidate()
 	}
 	// Obsidian-style split shortcuts without duplicate/conflicting bindings:
 	// cmd.quick_switcher (Ctrl+O) -> Quick Switcher (全部 | 文件 | 试剂库 | 动物房, zero commands)
@@ -1417,6 +1429,10 @@ func (s *Shell) handleGlobalShortcuts() {
 		s.triggerCreateBlankExperiment()
 	}, parsedHotkey{ui.Cmd, ui.KeyN})
 
+	s.bindHotkey("tree.rename", func() {
+		s.triggerTreeRenameShortcut()
+	}, parsedHotkey{0, ui.KeyF2})
+
 	s.bindHotkey("nav.right_drawer", func() {
 		s.ToggleRightDrawer()
 	}, parsedHotkey{ui.Cmd | ui.Shift, ui.KeyR})
@@ -1452,7 +1468,9 @@ func (s *Shell) handleGlobalShortcuts() {
 	}, parsedHotkey{ui.Cmd, ui.KeyBackslash})
 
 	s.bindHotkey("doc.toggle_mode", func() {
-		s.ToggleActiveNoteMode()
+		if !s.AnyModalOpen() {
+			s.ToggleActiveNoteMode()
+		}
 	}, parsedHotkey{ui.Cmd, ui.KeyE})
 
 	// Let native text editors (Source mode & focused text inputs) handle their own Cmd+Z / Cmd+Y
@@ -2380,8 +2398,7 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 		s.middleHeld = map[string]bool{}
 	}
 	tabScroll := ui.ScrollView().Key("tab-scroll-"+pane.ID).
-		Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Shrink(1), style.MinWidth(0)).
-		ScrollSnap(style.SnapProximity)
+		Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Shrink(1), style.MinWidth(0))
 	tabScrollSt := s.scrollStateFor("tab-scroll-" + pane.ID)
 	tabScroll.TrackScroll(tabScrollSt)
 	tabFade := ui.NewMemoFunc(func() edgeFadeState {
@@ -2409,15 +2426,30 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 					style.BorderWidth(0),
 					style.Gap(float32(tok.Spacing4)),
 					style.NoShrink(true),
-					style.SnapAlign(style.Start),
-					style.Background(style.Transparent),
 					style.When(!active, style.Hover(style.Background(tok.GhostHover))),
 					theme.LiquidSurfaceTransition(),
 				}
-				pill := ui.Row().Key("ptab-" + pane.ID + "-" + tab.ID).Style(pillAttrs...)
-				if active && s.consumeTabScrollReveal(pane.ID, tab.ID) {
-					pill.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+				if active {
+					// Paint the active capsule directly on pill (behind its own children)
+					// instead of a cross-sibling LiquidLens Match box that slides over and
+					// occludes earlier tabs (e.g. 储藏室) as a blank white capsule.
+					pillAttrs = append(pillAttrs, style.Background(tok.Surface))
+					if tok.Dark {
+						pillAttrs = append(pillAttrs,
+							style.Shadow(
+								style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
+								style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient},
+							),
+						)
+					} else {
+						pillAttrs = append(pillAttrs,
+							style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
+						)
+					}
+				} else {
+					pillAttrs = append(pillAttrs, style.Background(style.Transparent))
 				}
+				pill := ui.Row().Key("ptab-" + pane.ID + "-" + tab.ID).Style(pillAttrs...)
 				buildTabContextMenu := func(m *kit.Menu) {
 					m.Item("关闭").Shortcut("Ctrl+W").Disabled(tab.Pinned || tab.Kind == TabHome).OnClick(func() {
 						s.CloseTabInPane(pane.ID, tab.ID)
@@ -2494,35 +2526,10 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 					}
 				}
 				pill.Children(func() {
-					ui.Box().IgnoreInput(true).Style(
-						style.Position(style.Absolute),
-						style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-					).Children(func() {
-						if active {
-							activeAttrs := []style.Attr{
-								style.Position(style.Absolute),
-								style.Top(0), style.Right(0), style.Bottom(0), style.Left(0),
-								style.Radius(float32(tok.ControlRadius)),
-								style.Background(tok.Surface),
-								style.BorderWidth(0),
-								theme.LiquidLens("tab-active-lens-" + pane.ID),
-							}
-							if tok.Dark {
-								activeAttrs = append(activeAttrs,
-									style.Shadow(
-										style.BoxShadow{Y: 1, Color: tok.SpecularRimTop, Inset: true},
-										style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient},
-									),
-								)
-							} else {
-								activeAttrs = append(activeAttrs,
-									style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: tok.ShadowAmbient}),
-								)
-							}
-							ui.Box().IgnoreInput(true).Style(activeAttrs...)
-						}
-					})
 					selBtn := ui.ButtonBase().Style(style.Justify(style.Start), style.Align(style.Center)).Label("标签:" + tab.Title)
+					if active && pane.ID == s.ActivePaneID {
+						s.fallbackFocusEl = selBtn
+					}
 					theme.ApplyTactilePress(selBtn)
 					components.Tooltip(selBtn, fmtTabTooltip(tab))
 					selBtn.Children(func() {
@@ -2597,6 +2604,23 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 						})
 					}
 				})
+
+				if active {
+					if token, pending := s.pendingTabScrollToken(pane.ID, tab.ID); pending {
+						pill.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+						if c != nil {
+							paneID := pane.ID
+							c.Post(func() {
+								if pill.Valid() {
+									pill.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+									s.markTabScrollApplied(paneID, token)
+								}
+							})
+						} else {
+							s.markTabScrollApplied(pane.ID, token)
+						}
+					}
+				}
 
 				pill.Drag(tabDragPayload{PaneID: pane.ID, TabID: tab.ID, Tab: tab})
 				pill.OnDrop(func(dragged tabDragPayload, _ ui.Point) {
@@ -3005,66 +3029,77 @@ func (s *Shell) renderSplitView() {
 						}
 						s.renderDesktopRightDrawer(tok, 0)
 					}
-					ui.Split(rightSig, centerPane, rightPane).
-						Second().
-						Collapsed(!rightOpen).
-						Reset(rightResetW).
-						LimitsFunc(func(room float32) ui.SplitLimits {
-							const minCenter = float32(440)
-							const minRight = float32(240)
-							maxRight := float32(460)
-							if room > 0 && room-minCenter < maxRight {
-								maxRight = room - minCenter
-							}
-							if maxRight < minRight {
-								maxRight = minRight
-							}
-							firstMin := minCenter
-							if room > 0 && room-minRight < firstMin {
-								firstMin = max(float32(40), room-minRight)
-							}
-							return ui.SplitLimits{
-								FirstMin:  firstMin,
-								SecondMin: minRight,
-								SecondMax: maxRight,
-							}
-						}).
-						Key("shell-right-split").
-						Label("右侧抽屉分隔线").
-						Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0))
-				}
-
-				ui.Split(leftSig, leftPane, centerAndRightPane).
-					Collapsed(s.leftCollapsed).
-					Reset(244).
-					LimitsFunc(func(room float32) ui.SplitLimits {
+					rightLimits := func(room float32) ui.SplitLimits {
 						const minCenter = float32(440)
-						const minLeft = float32(200)
-						reserveRight := float32(0)
-						if rightOpen {
-							reserveRight = 240
+						const minRight = float32(240)
+						maxRight := float32(460)
+						if room > 0 && room-minCenter < maxRight {
+							maxRight = room - minCenter
 						}
-						minSecond := minCenter + reserveRight
-						maxLeft := float32(360)
-						if room > 0 && room-minSecond < maxLeft {
-							maxLeft = room - minSecond
+						if maxRight < minRight {
+							maxRight = minRight
 						}
-						if maxLeft < minLeft {
-							maxLeft = minLeft
-						}
-						secMin := minSecond
-						if room > 0 && room-minLeft < secMin {
-							secMin = max(float32(40), room-minLeft)
+						firstMin := minCenter
+						if room > 0 && room-minRight < firstMin {
+							firstMin = max(float32(40), room-minRight)
 						}
 						return ui.SplitLimits{
-							FirstMin:  minLeft,
-							FirstMax:  maxLeft,
-							SecondMin: secMin,
+							FirstMin:  firstMin,
+							SecondMin: minRight,
+							SecondMax: maxRight,
 						}
-					}).
-					Key("shell-left-split").
-					Label("左侧栏分隔线").
-					Style(style.Grow(1), style.Height(style.Fill), style.MinWidth(0))
+					}
+					renderAccessibleHorizontalSplit(tok, accessibleSplitOpts{
+						key:          "shell-right-split",
+						dividerLabel: "右侧抽屉分隔线",
+						size:         rightSig,
+						second:       true,
+						collapsed:    !rightOpen,
+						resetW:       rightResetW,
+						limits:       rightLimits,
+						first:        centerPane,
+						secondFn:     rightPane,
+						attrs:        []style.Attr{style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0)},
+					})
+				}
+
+				leftLimits := func(room float32) ui.SplitLimits {
+					const minCenter = float32(440)
+					const minLeft = float32(200)
+					reserveRight := float32(0)
+					if rightOpen {
+						reserveRight = 240
+					}
+					minSecond := minCenter + reserveRight
+					maxLeft := float32(360)
+					if room > 0 && room-minSecond < maxLeft {
+						maxLeft = room - minSecond
+					}
+					if maxLeft < minLeft {
+						maxLeft = minLeft
+					}
+					secMin := minSecond
+					if room > 0 && room-minLeft < secMin {
+						secMin = max(float32(40), room-minLeft)
+					}
+					return ui.SplitLimits{
+						FirstMin:  minLeft,
+						FirstMax:  maxLeft,
+						SecondMin: secMin,
+					}
+				}
+				renderAccessibleHorizontalSplit(tok, accessibleSplitOpts{
+					key:          "shell-left-split",
+					dividerLabel: "左侧边栏分隔线",
+					size:         leftSig,
+					second:       false,
+					collapsed:    s.leftCollapsed,
+					resetW:       244,
+					limits:       leftLimits,
+					first:        leftPane,
+					secondFn:     centerAndRightPane,
+					attrs:        []style.Attr{style.Grow(1), style.Height(style.Fill), style.MinWidth(0)},
+				})
 
 				s.renderDesktopRightRail(tok)
 			})
@@ -3074,6 +3109,229 @@ func (s *Shell) renderSplitView() {
 		})
 	})
 	s.renderNousRootOverlays()
+}
+
+type accessibleSplitOpts struct {
+	key          string
+	dividerLabel string
+	size         *ui.Signal[float32]
+	second       bool
+	collapsed    bool
+	resetW       float32
+	limits       func(room float32) ui.SplitLimits
+	first        func()
+	secondFn     func()
+	attrs        []style.Attr
+}
+
+func clampAccessibleSplitSize(v, room float32, second bool, limFn func(float32) ui.SplitLimits) (clamped, lo, hi float32) {
+	const minPane = float32(40)
+	const divW = float32(1)
+	var l ui.SplitLimits
+	if limFn != nil {
+		l = limFn(room)
+	}
+	if second {
+		l = ui.SplitLimits{
+			FirstMin:  l.SecondMin,
+			FirstMax:  l.SecondMax,
+			SecondMin: l.FirstMin,
+			SecondMax: l.FirstMax,
+		}
+	}
+	firstMin := max(l.FirstMin, minPane)
+	secondMin := max(l.SecondMin, minPane)
+	lo = firstMin
+	hi = v
+	if l.FirstMax > 0 {
+		hi = max(l.FirstMax, firstMin)
+	}
+	if room > 0 {
+		avail := max(room-divW, 0)
+		maxByRoom := max(avail-secondMin, firstMin)
+		if l.FirstMax > 0 {
+			hi = min(max(l.FirstMax, firstMin), maxByRoom)
+		} else {
+			hi = maxByRoom
+		}
+		if l.SecondMax > 0 {
+			minBySecond := avail - max(l.SecondMax, secondMin)
+			if minBySecond > lo {
+				lo = minBySecond
+			}
+		}
+	}
+	if hi < lo {
+		hi = lo
+	}
+	clamped = min(max(v, lo), hi)
+	return clamped, lo, hi
+}
+
+// renderAccessibleHorizontalSplit renders a resizable horizontal split pane whose
+// RoleSplitter divider handle carries an explicit, distinct accessible label (unlike
+// ui.Split's hardcoded "Divider"), supporting pointer drag, double-click reset, and arrow keys.
+func renderAccessibleHorizontalSplit(tok theme.Tokens, opts accessibleSplitOpts) {
+	rowAttrs := make([]style.Attr, 0, len(opts.attrs)+3)
+	rowAttrs = append(rowAttrs, style.Align(style.Stretch), style.MinWidth(0), style.MinHeight(0))
+	rowAttrs = append(rowAttrs, opts.attrs...)
+	row := ui.Row().Key(opts.key).Style(rowAttrs...)
+
+	hovered := ui.NewSignal(false)
+	dragging := ui.NewSignal(false)
+	var dragStartX, dragStartSize float32
+
+	curSize := func() float32 {
+		room := row.Size().Get().Width
+		v := opts.size.Get()
+		clamped, _, _ := clampAccessibleSplitSize(v, room, opts.second, opts.limits)
+		return clamped
+	}
+	curBounds := func() (clamped, lo, hi float32) {
+		room := row.Size().Peek().Width
+		v := opts.size.Peek()
+		return clampAccessibleSplitSize(v, room, opts.second, opts.limits)
+	}
+	setClamped := func(next float32) {
+		room := row.Size().Peek().Width
+		clamped, _, _ := clampAccessibleSplitSize(next, room, opts.second, opts.limits)
+		if opts.size.Peek() != clamped {
+			opts.size.Set(clamped)
+		}
+	}
+
+	row.Children(func() {
+		// First pane
+		firstAttrs := []style.Attr{style.Height(style.Fill), style.Overflow(style.Clip)}
+		if !opts.second {
+			firstAttrs = append(firstAttrs, style.Width(curSize), style.NoShrink(true))
+		} else {
+			firstAttrs = append(firstAttrs, style.Grow(1), style.MinWidth(0))
+		}
+		firstBox := ui.Box().Style(firstAttrs...)
+		if !opts.second && opts.collapsed {
+			firstBox.Hidden(true)
+		}
+		firstBox.Children(opts.first)
+
+		// Accessible RoleSplitter divider handle
+		if !opts.collapsed {
+			div := ui.Box().
+				Key(opts.key+"-divider").
+				Focusable().
+				Role(ui.RoleSplitter).
+				Orientation(ui.Vertical).
+				Label(opts.dividerLabel).
+				Style(
+					style.Width(1),
+					style.Height(style.Fill),
+					style.NoShrink(true),
+					style.ZIndex(2),
+					style.Cursor(style.CursorResizeEW),
+					style.Background(func() style.Color {
+						if hovered.Get() || dragging.Get() {
+							return tok.Accent
+						}
+						return tok.BorderSubtle
+					}),
+				)
+			_, initLo, initHi := curBounds()
+			div.Range(float64(initLo), float64(initHi), func() float64 {
+				return float64(curSize())
+			})
+			div.Children(func() {
+				// Wider invisible drag grip centered over the 1px divider line
+				// (use X(-3) transform offset since layout lengths cannot be negative in MyGo).
+				grip := ui.Box().Style(
+					style.Position(style.Absolute),
+					style.Top(0),
+					style.Bottom(0),
+					style.Left(0),
+					style.X(-3),
+					style.Width(7),
+					style.Cursor(style.CursorResizeEW),
+				)
+				grip.OnHover(func(in bool) { hovered.Set(in) })
+				grip.OnPointer(func(ev ui.PointerEvent) {
+					switch ev.Kind {
+					case ui.PointerPress:
+						if ev.Button != 0 {
+							return
+						}
+						div.Focus()
+						if ev.Clicks >= 2 && opts.resetW > 0 {
+							setClamped(opts.resetW)
+							return
+						}
+						dragStartX = ev.Window.X
+						dragStartSize, _, _ = curBounds()
+						dragging.Set(true)
+					case ui.PointerMove:
+						if !dragging.Peek() {
+							return
+						}
+						dx := ev.Window.X - dragStartX
+						if opts.second {
+							dx = -dx
+						}
+						setClamped(dragStartSize + dx)
+					case ui.PointerRelease, ui.PointerCancel:
+						if dragging.Peek() {
+							dragging.Set(false)
+						}
+					}
+				})
+			})
+			div.OnKey(func(ev ui.KeyEvent) bool {
+				if ev.Mods != 0 {
+					return false
+				}
+				cur, lo, hi := curBounds()
+				const step = float32(10)
+				switch ev.Key {
+				case ui.KeyLeft:
+					if opts.second {
+						setClamped(cur + step)
+					} else {
+						setClamped(cur - step)
+					}
+					return true
+				case ui.KeyRight:
+					if opts.second {
+						setClamped(cur - step)
+					} else {
+						setClamped(cur + step)
+					}
+					return true
+				case ui.KeyHome:
+					setClamped(lo)
+					return true
+				case ui.KeyEnd:
+					setClamped(hi)
+					return true
+				case ui.KeyEnter, ui.KeySpace:
+					if opts.resetW > 0 {
+						setClamped(opts.resetW)
+						return true
+					}
+				}
+				return false
+			})
+		}
+
+		// Second pane
+		secAttrs := []style.Attr{style.Height(style.Fill), style.Overflow(style.Clip)}
+		if opts.second {
+			secAttrs = append(secAttrs, style.Width(curSize), style.NoShrink(true))
+		} else {
+			secAttrs = append(secAttrs, style.Grow(1), style.MinWidth(0))
+		}
+		secBox := ui.Box().Style(secAttrs...)
+		if opts.second && opts.collapsed {
+			secBox.Hidden(true)
+		}
+		secBox.Children(opts.secondFn)
+	})
 }
 
 const timerStripCompactN = 2
@@ -3608,7 +3866,7 @@ func (s *Shell) shellMenuButton(button ui.Element, build func(m *shellMenu)) {
 	}
 
 	ui.PopoverBase(button, openSig, func(panel ui.Element) {
-		panel.Role(ui.RoleMenu).Focusable().Style(
+		panel.Role(ui.RoleMenu).Label("上下文菜单").Focusable().Style(
 			style.Direction(style.Vertical),
 			style.MinWidth(180), style.MaxWidth(360),
 			style.Padding(float32(tok.Spacing4)), style.Gap(1),

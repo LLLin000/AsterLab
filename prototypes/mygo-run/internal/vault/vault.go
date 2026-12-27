@@ -87,6 +87,33 @@ func trimNoteExt(p string) string {
 	return p
 }
 
+// isGenuineFileExt reports whether ext (including leading '.') is a real file
+// extension (e.g. ".md", ".csv", ".png", ".txt", ".json", ".mp4") rather than
+// a numeric decimal (".2", ".4", ".05") or version suffix (".v2", ".v10").
+func isGenuineFileExt(ext string) bool {
+	low := strings.ToLower(strings.TrimSpace(ext))
+	if len(low) < 2 || len(low) > 8 || low[0] != '.' {
+		return false
+	}
+	if ClassifyFileKind("x"+low) != "" {
+		return true
+	}
+	body := low[1:]
+	switch body {
+	case "mp3", "mp4", "m4a", "m4v", "7z", "h5", "hdf5", "nd2", "bz2", "xz", "3gp", "sqlite3", "wmv":
+		return true
+	}
+	if len(body) < 2 {
+		return false
+	}
+	for i := 0; i < len(body); i++ {
+		if body[i] < 'a' || body[i] > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
 // Config holds syncable vault & workspace preferences inside `.asterlab/config.json`.
 type Config struct {
 	VaultPath           string            `json:"vaultPath,omitempty"` // mirrored from local.json at runtime only
@@ -1346,8 +1373,15 @@ func (v *Vault) Rename(relPath, newName string) (string, error) {
 	targetName := clean
 	if !info.IsDir() {
 		oldExt := filepath.Ext(oldAbs)
-		if oldExt != "" && filepath.Ext(clean) == "" {
-			targetName += oldExt
+		if IsNoteFileName(oldAbs) {
+			if !IsNoteFileName(clean) {
+				targetName += oldExt
+			}
+		} else if oldExt != "" {
+			newExt := filepath.Ext(clean)
+			if !strings.EqualFold(newExt, oldExt) && !isGenuineFileExt(newExt) {
+				targetName += oldExt
+			}
 		}
 	}
 	newAbs := filepath.Join(dir, targetName)
@@ -1589,11 +1623,15 @@ func (v *Vault) ImportAssetBytes(data []byte, origName string) (string, error) {
 	if err := os.MkdirAll(v.AssetsDir(), 0o755); err != nil {
 		return "", err
 	}
-	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(origName)))
-	if ext == "" {
-		ext = ".png"
+	baseOrig := filepath.Base(strings.TrimSpace(origName))
+	rawExt := filepath.Ext(baseOrig)
+	ext := ".png"
+	stemRaw := baseOrig
+	if isGenuineFileExt(rawExt) {
+		ext = strings.ToLower(rawExt)
+		stemRaw = strings.TrimSuffix(baseOrig, rawExt)
 	}
-	stem := SanitizeFileName(strings.TrimSuffix(filepath.Base(origName), filepath.Ext(origName)))
+	stem := SanitizeFileName(stemRaw)
 	if stem == "" {
 		stem = "figure"
 	}

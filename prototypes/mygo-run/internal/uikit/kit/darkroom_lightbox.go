@@ -246,11 +246,24 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 		dragSig := ui.NewSignal(initPan)
 		dragShownSig := ui.NewSignal(initPan)
 		draggingSig := ui.NewSignal(false)
+		closing := false
+
+		// Ensure fresh open never carries stale swipe-dismiss DragOffset from a prior close.
+		// dragSig and dragShownSig are already initialized from zeroed initPan above.
+		if st.Zoom <= 1.01 {
+			st.DragOffset = ui.Point{}
+		}
 
 		ui.Watch(dragSig.Get, func(cur, _ ui.Point) {
+			if closing || !*open {
+				return
+			}
 			st.DragOffset = cur
 		})
 		ui.Watch(panSig.Get, func(cur, _ ui.Point) {
+			if closing || !*open {
+				return
+			}
 			st.PanOffset = cur
 		})
 
@@ -284,6 +297,7 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 		zoomReset := func() { setZoom(lightboxMinZoom, true) }
 
 		closeLightbox := func() {
+			closing = true
 			*open = false
 			st.DragOffset = ui.Point{}
 			dragSig.Set(ui.Point{})

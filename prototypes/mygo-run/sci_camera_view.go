@@ -2677,13 +2677,24 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 		overlayTh = theme.DarkTheme()
 	}
 
+	mobileLayout := !asOverlay && a.shell != nil && a.shell.PeekMobileLayout()
 	var safeTop, safeRight, safeBottom, safeLeft float32
 	if asOverlay {
 		ins := c.SafeArea().Peek()
 		safeTop, safeRight, safeBottom, safeLeft = ins.Top, ins.Right, ins.Bottom, ins.Left
 	}
+	topClearance := safeTop + float32(tok.Spacing8)
+	bottomClearance := safeBottom + float32(tok.Spacing24)
+	if mobileLayout && a.shell != nil {
+		if r := a.shell.MobileTopReserve() + float32(tok.Spacing8); r > topClearance {
+			topClearance = r
+		}
+		if r := a.shell.MobileBottomReserve() + float32(tok.Spacing24); r > bottomClearance {
+			bottomClearance = r
+		}
+	}
 	vw := c.Size().Peek().Width
-	isCompact := asOverlay && (vw == 0 || vw < 680)
+	isCompact := mobileLayout || (vw > 0 && vw < 680) || (asOverlay && vw == 0)
 	cols := 4
 	if isCompact {
 		cols = 3
@@ -2767,6 +2778,10 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 	}
 
 	renderBucketSwitch := func() {
+		segPadH := float32(tok.Spacing12)
+		if isCompact {
+			segPadH = float32(tok.Spacing8)
+		}
 		ui.Row().Key("gal-bucket-switch").
 			Style(
 				style.Padding(float32(tok.Spacing4)*0.5),
@@ -2794,7 +2809,7 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 				b := ui.ButtonBase().Key("gal-bucket-"+bp.id).
 					Style(
 						style.Height(float32(tok.Spacing24)),
-						style.Padding(0, float32(tok.Spacing12)),
+						style.Padding(0, segPadH),
 						style.Radius(float32(tok.PillRadius)),
 						style.Background(bg),
 						style.Align(style.Center),
@@ -2840,15 +2855,21 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 		stage := ui.Column().Key("lab-gallery-stage").Style(stageAttrs...)
 		stage.Children(func() {
 			// Minimal Top Bar: Title + count | [暗房 | 随手拍] | + 导入 / 导出 (/ 关闭 in overlay)
+			hdrPadH := float32(tok.Spacing16)
+			hdrGap := float32(tok.Spacing8)
+			if isCompact {
+				hdrPadH = float32(tok.Spacing12)
+				hdrGap = float32(tok.Spacing4)
+			}
 			ui.Row().Key("gal-header").Style(
 				style.Width(style.Fill),
-				style.Padding(safeTop+float32(tok.Spacing8), safeRight+float32(tok.Spacing16), float32(tok.Spacing8), safeLeft+float32(tok.Spacing16)),
+				style.Padding(topClearance, safeRight+hdrPadH, float32(tok.Spacing8), safeLeft+hdrPadH),
 				style.Align(style.Center),
-				style.Gap(float32(tok.Spacing8)),
+				style.Gap(hdrGap),
 				style.Background(surfaceBg),
 			).Children(func() {
 				// Left cluster
-				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.NoShrink(true)).Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(hdrGap), style.NoShrink(true)).Children(func() {
 					if asOverlay && g.fromCamera {
 						backBtn := ui.ButtonBase().Key("gal-back-cam").
 							Style(style.Height(float32(tok.ButtonHeight)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.Hover(style.Background(elevatedBg)), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).
@@ -2878,8 +2899,21 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 				// Right minimal actions: + 导入 | 导出 (| 关闭 in overlay)
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
 					if !g.fromCamera && !g.pickerMode {
+						pickAttrs := []style.Attr{
+							style.Height(float32(tok.ButtonHeight)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(style.Transparent),
+							style.Hover(style.Background(elevatedBg)),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+						}
+						if isCompact {
+							pickAttrs = append(pickAttrs, style.Width(float32(tok.ButtonHeight)))
+						} else {
+							pickAttrs = append(pickAttrs, style.Padding(0, float32(tok.Spacing8)), style.Gap(float32(tok.Spacing4)))
+						}
 						pickBtn := ui.ButtonBase().Key("gal-import-album").
-							Style(style.Height(float32(tok.ButtonHeight)), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius)), style.Background(style.Transparent), style.Hover(style.Background(elevatedBg)), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).
+							Style(pickAttrs...).
 							Label("导入").
 							OnClick(func() {
 								a.pickFromAlbumInLabGallery()
@@ -3032,7 +3066,7 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 			// Scrollable Gallery Body (8px card grid with crisp filename captions)
 			tileGap := float32(tok.Spacing8)
 			ui.ScrollView().Key("gal-body-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Background(canvasBg)).Children(func() {
-				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16), safeRight+float32(tok.Spacing16), safeBottom+float32(tok.Spacing24), safeLeft+float32(tok.Spacing16)), style.Background(canvasBg)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing16), safeRight+float32(tok.Spacing16), bottomClearance, safeLeft+float32(tok.Spacing16)), style.Background(canvasBg)).Children(func() {
 					if isBooth {
 						if len(filteredItems) == 0 {
 							kit.EmptyStateCard(tok, kit.EmptyStateProps{
@@ -3125,36 +3159,32 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 									})
 
 									if !(asOverlay && g.pickerMode) {
-										actionWrap := ui.Box().Style(
-											style.Position(style.Absolute),
-											style.Top(float32(tok.Spacing4)),
-											style.Right(float32(tok.Spacing4)),
-											ui.LiveOpacity(ui.AnimateTo(func() float32 {
-												if tileHover.Get() {
-													return 1.0
-												}
-												return 0
-											}, theme.MotionMicroFade)),
-										)
-										actionWrap.Children(func() {
-											mvBtn := ui.ButtonBase().Key("cs-mv-"+it.LabPhotoID).
-												Style(
-													style.Height(float32(tok.Spacing24)),
-													style.Padding(0, float32(tok.Spacing8)),
-													style.Radius(float32(tok.PillRadius)),
-													style.Background(surfaceBg.Alpha(0.92)),
-													style.BorderWidth(1),
-													style.BorderColor(borderCol),
-													style.Align(style.Center),
-													style.Gap(float32(tok.Spacing4)*0.5),
-												).
-												Label("升入暗房").
-												OnClick(func() {
-													a.setLabPhotoBucket(it, scicamera.BucketDarkroom)
+										ui.Show(tileHover.Get, func() {
+											actionWrap := ui.Box().Style(
+												style.Position(style.Absolute),
+												style.Top(float32(tok.Spacing4)),
+												style.Right(float32(tok.Spacing4)),
+											)
+											actionWrap.Children(func() {
+												mvBtn := ui.ButtonBase().Key("cs-mv-"+it.LabPhotoID).
+													Style(
+														style.Height(float32(tok.Spacing24)),
+														style.Padding(0, float32(tok.Spacing8)),
+														style.Radius(float32(tok.PillRadius)),
+														style.Background(surfaceBg.Alpha(0.92)),
+														style.BorderWidth(1),
+														style.BorderColor(borderCol),
+														style.Align(style.Center),
+														style.Gap(float32(tok.Spacing4)*0.5),
+													).
+													Label("升入暗房").
+													OnClick(func() {
+														a.setLabPhotoBucket(it, scicamera.BucketDarkroom)
+													})
+												mvBtn.Children(func() {
+													ui.Icon(lucide.ArrowRight()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(textCol))
+													ui.Text("升入暗房").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(textCol), style.SingleLine(true))
 												})
-											mvBtn.Children(func() {
-												ui.Icon(lucide.ArrowRight()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(textCol))
-												ui.Text("升入暗房").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(textCol), style.SingleLine(true))
 											})
 										})
 									}
@@ -3380,35 +3410,31 @@ func (a *app) renderLabGalleryContent(asOverlay bool) {
 											a.attachGalleryTileContextMenu(tile, tok, cov, openDarkroomViewer)
 
 											if !(asOverlay && g.pickerMode) {
-												actionWrap := ui.Box().Style(
-													style.Position(style.Absolute),
-													style.Top(float32(tok.Spacing4)),
-													style.Right(float32(tok.Spacing4)),
-													ui.LiveOpacity(ui.AnimateTo(func() float32 {
-														if tileHover.Get() {
-															return 1.0
-														}
-														return 0
-													}, theme.MotionMicroFade)),
-												)
-												actionWrap.Children(func() {
-													mvBtn := ui.ButtonBase().Key("cs-mv-"+cov.LabPhotoID).
-														Style(
-															style.Height(float32(tok.Spacing24)),
-															style.Padding(0, float32(tok.Spacing8)),
-															style.Radius(float32(tok.PillRadius)),
-															style.Background(surfaceBg.Alpha(0.92)),
-															style.BorderWidth(1),
-															style.BorderColor(borderCol),
-															style.Align(style.Center),
-															style.Gap(float32(tok.Spacing4)*0.5),
-														).
-														Label("退回随手拍").
-														OnClick(func() {
-															a.setLabPhotoBucket(cov, scicamera.BucketBooth)
+												ui.Show(tileHover.Get, func() {
+													actionWrap := ui.Box().Style(
+														style.Position(style.Absolute),
+														style.Top(float32(tok.Spacing4)),
+														style.Right(float32(tok.Spacing4)),
+													)
+													actionWrap.Children(func() {
+														mvBtn := ui.ButtonBase().Key("cs-mv-"+cov.LabPhotoID).
+															Style(
+																style.Height(float32(tok.Spacing24)),
+																style.Padding(0, float32(tok.Spacing8)),
+																style.Radius(float32(tok.PillRadius)),
+																style.Background(surfaceBg.Alpha(0.92)),
+																style.BorderWidth(1),
+																style.BorderColor(borderCol),
+																style.Align(style.Center),
+																style.Gap(float32(tok.Spacing4)*0.5),
+															).
+															Label("退回随手拍").
+															OnClick(func() {
+																a.setLabPhotoBucket(cov, scicamera.BucketBooth)
+															})
+														mvBtn.Children(func() {
+															ui.Text("退回随手拍").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(textCol), style.SingleLine(true))
 														})
-													mvBtn.Children(func() {
-														ui.Text("退回随手拍").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(textCol), style.SingleLine(true))
 													})
 												})
 											}

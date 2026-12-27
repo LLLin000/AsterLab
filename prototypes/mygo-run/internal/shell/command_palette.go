@@ -320,6 +320,55 @@ func paletteRowIndexForCursor(rows []paletteListRow, cursor int) int {
 	return -1
 }
 
+// openPalette opens the desktop Command Palette / Quick Switcher reactively without
+// calling s.Invalidate() on desktop so MyGo DialogBase captures the live focused element
+// (for exact focus restoration on Escape).
+func (s *Shell) openPalette(mode string) {
+	if s == nil {
+		return
+	}
+	s.GlobalSearchOpen = false
+	s.signalPool().Bool("global-search-open", &s.GlobalSearchOpen).Set(false)
+	s.PaletteMode = mode
+	s.PaletteQuery = ""
+	s.PaletteCursor = 0
+	s.signalPool().String("palette-mode", &s.PaletteMode).Set(mode)
+	s.signalPool().String("palette-query", &s.PaletteQuery).Set("")
+	s.resetExternalLookupState()
+	s.PaletteOpen = true
+	s.signalPool().Bool("palette-open", &s.PaletteOpen).Set(true)
+	if kit.SafeCurrentContext() != nil {
+		components.SyncTooltipSuppression(s.hasTooltipBlockingOverlay())
+	}
+	if s.PeekMobileLayout() {
+		s.Invalidate()
+	}
+}
+
+// closePalette dismisses the Command Palette / Quick Switcher reactively so DialogBase
+// restores focus to the previously focused element, falling back to the active tab if none.
+func (s *Shell) closePalette() {
+	if s == nil {
+		return
+	}
+	s.PaletteOpen = false
+	s.signalPool().Bool("palette-open", &s.PaletteOpen).Set(false)
+	s.resetExternalLookupState()
+	if ctx := kit.SafeCurrentContext(); ctx != nil {
+		components.SyncTooltipSuppression(s.hasTooltipBlockingOverlay())
+		if !s.PeekMobileLayout() {
+			ctx.Post(func() {
+				if !s.PaletteOpen && !ctx.Root().FocusWithin() && s.fallbackFocusEl.Valid() {
+					s.fallbackFocusEl.Focus(ui.FocusOptions{NoRing: true})
+				}
+			})
+		}
+	}
+	if s.PeekMobileLayout() {
+		s.Invalidate()
+	}
+}
+
 func (s *Shell) renderCommandPalette() {
 	c := ui.Current()
 	tok := peekTokens(c)
@@ -345,6 +394,23 @@ func (s *Shell) renderCommandPalette() {
 		return rows
 	}, nil)
 	var palList *ui.ListElement[paletteListRow, string]
+
+	ui.Watch(openSig.Get, func(open, prev bool) {
+		s.PaletteOpen = open
+		components.SyncTooltipSuppression(s.hasTooltipBlockingOverlay())
+		if prev && !open {
+			s.resetExternalLookupState()
+			if !s.PeekMobileLayout() {
+				if ctx := kit.SafeCurrentContext(); ctx != nil {
+					ctx.Post(func() {
+						if !s.PaletteOpen && !ctx.Root().FocusWithin() && s.fallbackFocusEl.Valid() {
+							s.fallbackFocusEl.Focus(ui.FocusOptions{NoRing: true})
+						}
+					})
+				}
+			}
+		}
+	})
 
 	clampCursor := func(n int) int {
 		if n <= 0 {
@@ -457,10 +523,34 @@ func (s *Shell) renderCommandPalette() {
 				}
 				panel.Style(style.Background(panelBg))
 			}
-			panel.OnShortcut(0, ui.KeyDown, func() { stepCursor(1) })
-			panel.OnShortcut(0, ui.KeyUp, func() { stepCursor(-1) })
-			panel.OnShortcut(0, ui.KeyPageDown, func() { stepCursor(8) })
-			panel.OnShortcut(0, ui.KeyPageUp, func() { stepCursor(-8) })
+			var inp *ui.TextInputElement
+			isComposing := func() bool {
+				return inp != nil && inp.Composing()
+			}
+			panel.OnShortcut(0, ui.KeyDown, func() {
+				if isComposing() {
+					return
+				}
+				stepCursor(1)
+			})
+			panel.OnShortcut(0, ui.KeyUp, func() {
+				if isComposing() {
+					return
+				}
+				stepCursor(-1)
+			})
+			panel.OnShortcut(0, ui.KeyPageDown, func() {
+				if isComposing() {
+					return
+				}
+				stepCursor(8)
+			})
+			panel.OnShortcut(0, ui.KeyPageUp, func() {
+				if isComposing() {
+					return
+				}
+				stepCursor(-8)
+			})
 			cycleSwitcher := func(delta int) {
 				if !isPaletteSwitcherMode(s.PaletteMode) {
 					return
@@ -473,9 +563,7 @@ func (s *Shell) renderCommandPalette() {
 				if !isExternalLookupMode(nextMode) {
 					s.resetExternalLookupState()
 				}
-				s.Invalidate()
 			}
-			var inp *ui.TextInputElement
 			returnToCommands := func() {
 				s.PaletteMode = "commands"
 				s.PaletteQuery = ""
@@ -488,23 +576,35 @@ func (s *Shell) renderCommandPalette() {
 				if inp != nil {
 					inp.Focus()
 				}
-				s.Invalidate()
 			}
 			handleEscape := func() {
+				if isComposing() {
+					return
+				}
 				if isPaletteSubViewMode(s.PaletteMode) || isPaletteSubViewMode(modeSig.Peek()) {
 					returnToCommands()
 					return
 				}
-				s.PaletteOpen = false
-				openSig.Set(false)
-				s.resetExternalLookupState()
-				s.Invalidate()
+				s.closePalette()
 			}
-			panel.OnShortcut(0, ui.KeyTab, func() { cycleSwitcher(1) })
-			panel.OnShortcut(ui.Shift, ui.KeyTab, func() { cycleSwitcher(-1) })
+			panel.OnShortcut(0, ui.KeyTab, func() {
+				if isComposing() {
+					return
+				}
+				cycleSwitcher(1)
+			})
+			panel.OnShortcut(ui.Shift, ui.KeyTab, func() {
+				if isComposing() {
+					return
+				}
+				cycleSwitcher(-1)
+			})
 			panel.OnShortcut(0, ui.KeyEscape, handleEscape)
 			panel.OverlayShortcut(0, ui.KeyEscape, handleEscape)
 			panel.OnShortcut(0, ui.KeyBackspace, func() {
+				if isComposing() {
+					return
+				}
 				if isPaletteSubViewMode(s.PaletteMode) && strings.TrimSpace(qSig.Peek()) == "" {
 					returnToCommands()
 					openSig.Set(true)
@@ -522,6 +622,9 @@ func (s *Shell) renderCommandPalette() {
 				}
 			}
 			panel.OnShortcut(0, ui.KeyEnter, func() {
+				if isComposing() {
+					return
+				}
 				entries := s.buildPaletteEntries()
 				if len(entries) == 0 {
 					return
@@ -531,6 +634,9 @@ func (s *Shell) renderCommandPalette() {
 				syncPaletteSignals()
 			})
 			panel.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
+				if isComposing() {
+					return
+				}
 				entries := s.buildPaletteEntries()
 				if len(entries) == 0 {
 					return
@@ -609,8 +715,32 @@ func (s *Shell) renderCommandPalette() {
 							panel.Label("命令面板")
 						}
 					})
-					// UI-15: Handle Enter / Up / Down / PageUp / PageDown / Tab / Esc directly on the focused TextInput
+					// UI-15: Preempt MyGo's built-in textEdit.editKey while IME is composing (MyGo's appKey
+					// skips OnTextKey during active composition), so leaked raw KeyPress(Backspace/Enter/Escape)
+					// on Windows/Linux never eats committed CJK prefixes or closes/executes prematurely.
+					inp.OnKey(func(k ui.KeyEvent) bool {
+						if !ui.Untrack(inp.Composing) {
+							return false
+						}
+						if k.Mods&(ui.Cmd|ui.Ctrl|ui.Alt) != 0 {
+							return false
+						}
+						switch k.Key {
+						case ui.KeyBackspace, ui.KeyDelete, ui.KeyEnter, ui.KeyEscape, ui.KeyTab,
+							ui.KeyUp, ui.KeyDown, ui.KeyLeft, ui.KeyRight,
+							ui.KeyHome, ui.KeyEnd, ui.KeyPageUp, ui.KeyPageDown:
+							return true
+						}
+						return false
+					})
 					inp.OnTextKey(func(k ui.TextKey) bool {
+						if inp.Composing() {
+							switch k.Key {
+							case ui.KeyEnter, ui.KeyEscape, ui.KeyBackspace, ui.KeyTab, ui.KeyUp, ui.KeyDown, ui.KeyPageUp, ui.KeyPageDown:
+								return true
+							}
+							return false
+						}
 						if k.Key == ui.KeyTab && isPaletteSwitcherMode(s.PaletteMode) {
 							if k.Mods&ui.Shift != 0 {
 								cycleSwitcher(-1)

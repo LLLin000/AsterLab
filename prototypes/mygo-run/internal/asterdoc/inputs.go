@@ -154,7 +154,7 @@ func compactIconButton(icon *ui.SVG, label string, variant ...components.ButtonV
 	}
 	var sz float32 = 24
 	if c := ui.Current(); c != nil {
-		sz = float32(theme.GetTokens(c.Theme()).Spacing24)
+		sz = float32(theme.GetTokens(ui.Untrack(c.Theme)).Spacing24)
 	}
 	return components.IconButton(icon, label, v).Style(
 		s.Width(sz),

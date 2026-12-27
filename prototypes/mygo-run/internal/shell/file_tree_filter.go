@@ -180,6 +180,15 @@ func ScoreTreeFilter(node *vault.TreeNode, query string, extraTags []string) (in
 			}
 		case SearchTermTag:
 			hit := matchTagTerm(tags, t)
+			if !hit {
+				if needle := "#" + strings.ToLower(strings.TrimSpace(t.Value)); needle != "#" {
+					if strings.Contains(strings.ToLower(title), needle) ||
+						strings.Contains(strings.ToLower(node.Name), needle) ||
+						strings.Contains(strings.ToLower(node.RelPath), needle) {
+						hit = true
+					}
+				}
+			}
 			if t.Negated {
 				if hit {
 					return 0, false

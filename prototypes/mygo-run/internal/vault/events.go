@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -189,30 +188,226 @@ func (v *Vault) snapshotDirFor(relPath string) string {
 	return v.systemPath(SnapshotsDirName, hex.EncodeToString(h[:8]))
 }
 
-var (
-	wikilinkRe = regexp.MustCompile(`\[\[([^\]|#]+)(#[^\]|]+)?(\|[^\]]+)?\]\]`)
-	mdLinkRe   = regexp.MustCompile(`(!?\[[^\]]*\])\(([^)\r\n]+)\)`)
-)
+// replaceWikiLinks scans single-line `[[...]]` references while preserving
+// nested single brackets (e.g. `[[GelMA+10% (Batch #2) [final] & pH7.4]]`
+// or `[[Note [v2]]]`) and invokes fn(full, inner) for each match.
+func replaceWikiLinks(source string, fn func(full, inner string) string) string {
+	if !strings.Contains(source, "[[") {
+		return source
+	}
+	var b strings.Builder
+	b.Grow(len(source))
+	last := 0
+	for i := 0; i < len(source)-1; {
+		if source[i] != '[' || source[i+1] != '[' {
+			i++
+			continue
+		}
+		pos := i + 2
+		depth := 0
+		end := -1
+		for j := pos; j < len(source); {
+			ch := source[j]
+			if ch == '\r' || ch == '\n' {
+				break
+			}
+			if ch == '[' {
+				if j+1 < len(source) && source[j+1] == '[' {
+					// Nested `[[` means the outer `[[` was unclosed; rescan from inner `[[`.
+					break
+				}
+				depth++
+				j++
+				continue
+			}
+			if ch == ']' {
+				if j+1 < len(source) && source[j+1] == ']' {
+					if depth > 0 && j+2 < len(source) && source[j+2] == ']' {
+						// `]]]` closes an inner `[...]` right before the wikilink terminator `]]`.
+						depth--
+						j++
+						continue
+					}
+					end = j + 2
+					break
+				}
+				if depth > 0 {
+					depth--
+				}
+				j++
+				continue
+			}
+			j++
+		}
+		if end > pos+2 {
+			full := source[i:end]
+			inner := source[pos : end-2]
+			b.WriteString(source[last:i])
+			b.WriteString(fn(full, inner))
+			last = end
+			i = end
+			continue
+		}
+		i += 2
+	}
+	if last == 0 {
+		return source
+	}
+	b.WriteString(source[last:])
+	return b.String()
+}
+
+// splitWikiLinkParts splits the inside of `[[...]]` into (beforePipe, aliasWithPipe).
+func splitWikiLinkParts(inner string) (beforePipe, alias string) {
+	if pipeIdx := strings.IndexByte(inner, '|'); pipeIdx >= 0 {
+		return inner[:pipeIdx], inner[pipeIdx:]
+	}
+	return inner, ""
+}
+
+// splitLinkAnchor separates a heading/block anchor (`#Heading` / `#^blk`) from a
+// note/file target without splitting `#` that belongs inside filenames such as
+// `(Batch #2)` or `Batch #2` (inside parens/brackets or preceded by whitespace).
+func splitLinkAnchor(raw string) (target, anchor string) {
+	parenDepth := 0
+	bracketDepth := 0
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case '(':
+			parenDepth++
+		case ')':
+			if parenDepth > 0 {
+				parenDepth--
+			}
+		case '[':
+			bracketDepth++
+		case ']':
+			if bracketDepth > 0 {
+				bracketDepth--
+			}
+		case '#':
+			if i == 0 || parenDepth > 0 || bracketDepth > 0 {
+				continue
+			}
+			prev := raw[i-1]
+			if prev == ' ' || prev == '\t' {
+				continue
+			}
+			return raw[:i], raw[i:]
+		}
+	}
+	return raw, ""
+}
+
+// replaceMarkdownLinks scans single-line `[label](dest)` and `![alt](dest)`
+// links while tolerating nested `[...]` in labels and balanced `(...)` (e.g.
+// `(Batch #2)`) or `<...>` in destinations.
+func replaceMarkdownLinks(source string, fn func(full, labelPart, inner string) string) string {
+	if !strings.Contains(source, "](") {
+		return source
+	}
+	var b strings.Builder
+	b.Grow(len(source))
+	last := 0
+	for i := 0; i < len(source); {
+		if source[i] != '[' {
+			i++
+			continue
+		}
+		if i+1 < len(source) && source[i+1] == '[' {
+			i += 2
+			continue
+		}
+		start := i
+		if i > 0 && source[i-1] == '!' {
+			start = i - 1
+		}
+		sqDepth := 1
+		closeBracket := -1
+		for j := i + 1; j < len(source); j++ {
+			ch := source[j]
+			if ch == '\r' || ch == '\n' {
+				break
+			}
+			if ch == '[' {
+				sqDepth++
+			} else if ch == ']' {
+				sqDepth--
+				if sqDepth == 0 {
+					closeBracket = j
+					break
+				}
+			}
+		}
+		if closeBracket < 0 || closeBracket+1 >= len(source) || source[closeBracket+1] != '(' {
+			i++
+			continue
+		}
+		innerStart := closeBracket + 2
+		parenDepth := 1
+		inAngle := false
+		closeParen := -1
+		for k := innerStart; k < len(source); k++ {
+			ch := source[k]
+			if ch == '\r' || ch == '\n' {
+				break
+			}
+			if k == innerStart && ch == '<' {
+				inAngle = true
+				continue
+			}
+			if inAngle {
+				if ch == '>' {
+					inAngle = false
+				}
+				continue
+			}
+			if ch == '(' {
+				parenDepth++
+			} else if ch == ')' {
+				parenDepth--
+				if parenDepth == 0 {
+					closeParen = k
+					break
+				}
+			}
+		}
+		if closeParen < innerStart {
+			i++
+			continue
+		}
+		full := source[start : closeParen+1]
+		labelPart := source[start : closeBracket+1]
+		inner := source[innerStart:closeParen]
+		b.WriteString(source[last:start])
+		b.WriteString(fn(full, labelPart, inner))
+		last = closeParen + 1
+		i = closeParen + 1
+	}
+	if last == 0 {
+		return source
+	}
+	b.WriteString(source[last:])
+	return b.String()
+}
 
 // ExtractWikiLinks returns normalized target note names/paths referenced via [[...]].
 func ExtractWikiLinks(source string) []string {
-	matches := wikilinkRe.FindAllStringSubmatch(source, -1)
-	if len(matches) == 0 {
+	if !strings.Contains(source, "[[") {
 		return nil
 	}
 	seen := map[string]bool{}
 	var out []string
-	for _, m := range matches {
-		if len(m) < 2 {
-			continue
+	replaceWikiLinks(source, func(full, inner string) string {
+		beforePipe, _ := splitWikiLinkParts(inner)
+		tgt, _ := splitLinkAnchor(strings.TrimSpace(beforePipe))
+		target := strings.TrimSpace(tgt)
+		if target != "" && !seen[target] {
+			seen[target] = true
+			out = append(out, target)
 		}
-		target := strings.TrimSpace(m[1])
-		if target == "" || seen[target] {
-			continue
-		}
-		seen[target] = true
-		out = append(out, target)
-	}
+		return full
+	})
 	return out
 }
 
@@ -232,19 +427,29 @@ func splitMarkdownLinkInner(inner string) (dest, anchor, suffix string, angled b
 		suffix = trimmed[end+1:]
 		angled = true
 	} else {
-		// Split destination from optional whitespace + title (`"..."` / `'...'`).
-		idx := strings.IndexAny(trimmed, " \t")
-		if idx >= 0 {
-			dest = trimmed[:idx]
-			suffix = trimmed[idx:]
+		// Split destination from optional whitespace + quoted title (`"..."` / `'...'`),
+		// keeping spaces that belong to unangled filenames (e.g. `GelMA+10% (Batch #2).md`).
+		splitAt := -1
+		for i := 0; i < len(trimmed); i++ {
+			if trimmed[i] == ' ' || trimmed[i] == '\t' {
+				j := i
+				for j < len(trimmed) && (trimmed[j] == ' ' || trimmed[j] == '\t') {
+					j++
+				}
+				if j < len(trimmed) && (trimmed[j] == '"' || trimmed[j] == '\'') {
+					splitAt = i
+					break
+				}
+			}
+		}
+		if splitAt >= 0 {
+			dest = trimmed[:splitAt]
+			suffix = trimmed[splitAt:]
 		} else {
 			dest = trimmed
 		}
 	}
-	if hashIdx := strings.IndexByte(dest, '#'); hashIdx >= 0 {
-		anchor = dest[hashIdx:]
-		dest = dest[:hashIdx]
-	}
+	dest, anchor = splitLinkAnchor(dest)
 	return dest, anchor, suffix, angled, dest != ""
 }
 
@@ -299,10 +504,6 @@ func ExtractMarkdownLinks(noteRel, source string) []string {
 	if !strings.Contains(source, "](") {
 		return nil
 	}
-	matches := mdLinkRe.FindAllStringSubmatch(source, -1)
-	if len(matches) == 0 {
-		return nil
-	}
 	seen := map[string]bool{}
 	var out []string
 	add := func(p string) {
@@ -314,20 +515,18 @@ func ExtractMarkdownLinks(noteRel, source string) []string {
 		seen[p] = true
 		out = append(out, p)
 	}
-	for _, m := range matches {
-		if len(m) < 3 {
-			continue
-		}
-		dest, _, _, _, ok := splitMarkdownLinkInner(m[2])
+	replaceMarkdownLinks(source, func(full, _, inner string) string {
+		dest, _, _, _, ok := splitMarkdownLinkInner(inner)
 		if !ok || isExternalLinkTarget(dest) {
-			continue
+			return full
 		}
 		relRes, rootRes := resolveVaultLinkPath(noteRel, dest)
 		add(relRes)
 		if rootRes != "" && rootRes != relRes {
 			add(rootRes)
 		}
-	}
+		return full
+	})
 	return out
 }
 
@@ -372,6 +571,46 @@ func (v *Vault) RewriteWikiAndRepeatLinks(oldRel, newRel string) (int, error) {
 	oldRelNoExt := trimNoteExt(oldSlash)
 	newRelNoExt := trimNoteExt(newSlash)
 
+	matchWikiTarget := func(rawTgt string) (string, bool) {
+		tgt := strings.TrimSpace(rawTgt)
+		if tgt == "" {
+			return "", false
+		}
+		tgtSlash := strings.TrimPrefix(filepath.ToSlash(tgt), "./")
+		tgtSlash = strings.TrimPrefix(tgtSlash, "/")
+		if oldIsNote {
+			hasExplicitExt := IsNoteFileName(tgtSlash)
+			tgtNorm := trimNoteExt(tgtSlash)
+			switch {
+			case tgtSlash == oldSlash:
+				return newSlash, true
+			case tgtNorm == oldRelNoExt:
+				if hasExplicitExt {
+					return newSlash, true
+				}
+				return newRelNoExt, true
+			case oldBase != newBase && strings.EqualFold(tgtNorm, oldBase) && !strings.Contains(tgtNorm, "/"):
+				if hasExplicitExt {
+					return newFileName, true
+				}
+				return newBase, true
+			default:
+				return "", false
+			}
+		}
+		switch {
+		case tgtSlash == oldSlash || strings.EqualFold(tgtSlash, oldSlash):
+			return newSlash, true
+		case !strings.Contains(tgtSlash, "/") && strings.EqualFold(tgtSlash, oldFileName):
+			if oldFileName != newFileName {
+				return newFileName, true
+			}
+			return newSlash, true
+		default:
+			return "", false
+		}
+	}
+
 	_, files, err := v.ScanTree()
 	if err != nil {
 		return 0, err
@@ -386,60 +625,31 @@ func (v *Vault) RewriteWikiAndRepeatLinks(oldRel, newRel string) (int, error) {
 			continue
 		}
 		orig := string(rawBytes)
-		next := wikilinkRe.ReplaceAllStringFunc(orig, func(full string) string {
-			sub := wikilinkRe.FindStringSubmatch(full)
-			if len(sub) < 2 {
+		next := replaceWikiLinks(orig, func(full, inner string) string {
+			beforePipe, alias := splitWikiLinkParts(inner)
+			trimmed := strings.TrimSpace(beforePipe)
+			if trimmed == "" {
 				return full
 			}
-			tgt := strings.TrimSpace(sub[1])
-			tgtSlash := strings.TrimPrefix(filepath.ToSlash(tgt), "./")
-			tgtSlash = strings.TrimPrefix(tgtSlash, "/")
-			var replaced string
-			if oldIsNote {
-				hasExplicitExt := IsNoteFileName(tgtSlash)
-				tgtNorm := trimNoteExt(tgtSlash)
-				switch {
-				case tgtSlash == oldSlash:
-					replaced = newSlash
-				case tgtNorm == oldRelNoExt:
-					if hasExplicitExt {
-						replaced = newSlash
-					} else {
-						replaced = newRelNoExt
-					}
-				case oldBase != newBase && strings.EqualFold(tgtNorm, oldBase) && !strings.Contains(tgtNorm, "/"):
-					if hasExplicitExt {
-						replaced = newFileName
-					} else {
-						replaced = newBase
-					}
-				default:
-					return full
+			// Try exact full target first so `#` inside filenames (e.g. `Batch #2`) matches cleanly.
+			if replaced, ok := matchWikiTarget(trimmed); ok {
+				return "[[" + replaced + alias + "]]"
+			}
+			// Otherwise test each `#` boundary for `Target#Heading` / `Target#^blk` anchors.
+			for i := 1; i < len(trimmed); i++ {
+				if trimmed[i] != '#' {
+					continue
 				}
-			} else {
-				switch {
-				case tgtSlash == oldSlash || strings.EqualFold(tgtSlash, oldSlash):
-					replaced = newSlash
-				case !strings.Contains(tgtSlash, "/") && strings.EqualFold(tgtSlash, oldFileName):
-					if oldFileName != newFileName {
-						replaced = newFileName
-					} else {
-						replaced = newSlash
-					}
-				default:
-					return full
+				if replaced, ok := matchWikiTarget(trimmed[:i]); ok {
+					return "[[" + replaced + trimmed[i:] + alias + "]]"
 				}
 			}
-			return "[[" + replaced + sub[2] + sub[3] + "]]"
+			return full
 		})
 
 		if strings.Contains(next, "](") {
-			next = mdLinkRe.ReplaceAllStringFunc(next, func(full string) string {
-				sub := mdLinkRe.FindStringSubmatch(full)
-				if len(sub) < 3 {
-					return full
-				}
-				dest, anchor, suffix, angled, ok := splitMarkdownLinkInner(sub[2])
+			next = replaceMarkdownLinks(next, func(full, labelPart, inner string) string {
+				dest, anchor, suffix, angled, ok := splitMarkdownLinkInner(inner)
 				if !ok || isExternalLinkTarget(dest) {
 					return full
 				}
@@ -451,7 +661,7 @@ func (v *Vault) RewriteWikiAndRepeatLinks(oldRel, newRel string) (int, error) {
 						if angled {
 							rebuilt = "<" + rebuilt + ">"
 						}
-						return sub[1] + "(" + rebuilt + suffix + ")"
+						return labelPart + "(" + rebuilt + suffix + ")"
 					}
 					return full
 				}
@@ -462,7 +672,7 @@ func (v *Vault) RewriteWikiAndRepeatLinks(oldRel, newRel string) (int, error) {
 						if angled {
 							rebuilt = "<" + rebuilt + ">"
 						}
-						return sub[1] + "(" + rebuilt + suffix + ")"
+						return labelPart + "(" + rebuilt + suffix + ")"
 					}
 					return full
 				}
@@ -486,7 +696,7 @@ func (v *Vault) RewriteWikiAndRepeatLinks(oldRel, newRel string) (int, error) {
 				if angled {
 					rebuilt = "<" + rebuilt + ">"
 				}
-				return sub[1] + "(" + rebuilt + suffix + ")"
+				return labelPart + "(" + rebuilt + suffix + ")"
 			})
 		}
 

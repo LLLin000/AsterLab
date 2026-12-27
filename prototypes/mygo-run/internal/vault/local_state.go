@@ -487,7 +487,13 @@ func (v *Vault) ResolveHomePin(pin HomePin, opts *PinResolveOptions) ResolvedHom
 				Status:       PinStatusActive,
 			}
 		}
-		fallback := strings.TrimSuffix(filepath.Base(filepath.FromSlash(rel)), filepath.Ext(rel))
+		baseName := filepath.Base(filepath.FromSlash(rel))
+		fallback := baseName
+		if IsNoteFileName(baseName) {
+			fallback = trimNoteExt(baseName)
+		} else if ext := filepath.Ext(baseName); isGenuineFileExt(ext) {
+			fallback = strings.TrimSuffix(baseName, ext)
+		}
 		if fallback == "" || fallback == "." {
 			fallback = rel
 		}

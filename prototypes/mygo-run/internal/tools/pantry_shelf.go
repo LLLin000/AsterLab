@@ -462,6 +462,34 @@ func (w *Workspace) draftHasComplianceFields() bool {
 		hasContradictoryPantryDates(w.PantryPurchasedOn, w.pantryExpiresOn)
 }
 
+func (w *Workspace) pantryVesselSignal() *ui.Signal[string] {
+	if w == nil {
+		return ui.NewSignal("")
+	}
+	if w.pantryVesselSig == nil {
+		w.pantryVesselSig = ui.NewSignal(string(w.pantryDraftMeta.VesselID))
+	}
+	return w.pantryVesselSig
+}
+
+func (w *Workspace) syncDraftVesselSignal() {
+	if w == nil || w.pantryVesselSig == nil {
+		return
+	}
+	next := string(w.pantryDraftMeta.VesselID)
+	if w.pantryVesselSig.Peek() != next {
+		w.pantryVesselSig.Set(next)
+	}
+}
+
+func (w *Workspace) setDraftVesselID(v labsticker.VesselID) {
+	if w == nil {
+		return
+	}
+	w.pantryDraftMeta.VesselID = v
+	w.syncDraftVesselSignal()
+}
+
 // OpenPantryDetail opens the reagent detail dialog pre-populated for an existing reagent.
 func (w *Workspace) OpenPantryDetail(item runs.PantryItem) {
 	w.EditPantry(item)
@@ -479,7 +507,8 @@ func (w *Workspace) OpenPantryDetail(item runs.PantryItem) {
 	}
 	w.pantryPickerOpen = false
 	w.pantryConfirmDel = false
-	w.pantryDirtyConfirmOpen = false
+	w.setPantryDirtyConfirm(false)
+	w.pantryNeedInitialFocus = true
 	w.pantryVesselUserPicked = true
 	w.pantryLocationUserEdited = true
 	w.pantryDispenseStr = ""
@@ -495,6 +524,7 @@ func (w *Workspace) OpenPantryDetail(item runs.PantryItem) {
 	p5.customDeductOpen = false
 	p5.moreComplianceOpen = w.draftHasComplianceFields()
 	w.PantryDialogOpen = true
+	w.syncDraftVesselSignal()
 	w.capturePantryFormSnapshot()
 	w.Invalidate()
 }
@@ -510,7 +540,8 @@ func (w *Workspace) OpenNewPantryDialog(presetLocation string) {
 	w.pantryStatusIdx = 0
 	w.pantryPickerOpen = false
 	w.pantryConfirmDel = false
-	w.pantryDirtyConfirmOpen = false
+	w.setPantryDirtyConfirm(false)
+	w.pantryNeedInitialFocus = true
 	w.pantryVesselUserPicked = false
 	w.pantryLocationUserEdited = false
 	w.pantryDispenseStr = ""
@@ -526,6 +557,7 @@ func (w *Workspace) OpenNewPantryDialog(presetLocation string) {
 	p5.customDeductOpen = false
 	p5.moreComplianceOpen = false
 	w.PantryDialogOpen = true
+	w.syncDraftVesselSignal()
 	w.capturePantryFormSnapshot()
 	w.Invalidate()
 }
@@ -589,7 +621,7 @@ func zonePresetLocation(zone string) string {
 
 // SelectDraftVessel sets the BioRender vessel sticker in the currently open reagent dialog.
 func (w *Workspace) SelectDraftVessel(v labsticker.VesselID) {
-	w.pantryDraftMeta.VesselID = v
+	w.setDraftVesselID(v)
 	w.pantryDraftMeta.CustomStickerRel = ""
 	w.pantryVesselUserPicked = true
 }
@@ -926,7 +958,7 @@ func (w *Workspace) SavePantryDetail() bool {
 
 	w.PantryDialogOpen = false
 	w.pantryConfirmDel = false
-	w.pantryDirtyConfirmOpen = false
+	w.setPantryDirtyConfirm(false)
 	w.pantryInitialSnapshot = ""
 	w.pantryDateSigs = nil
 	w.pantryDateOpen = nil
@@ -988,13 +1020,12 @@ func (w *Workspace) IsPantryFormDirty() bool {
 // an inline confirmation guard when unsaved edits exist.
 func (w *Workspace) RequestClosePantryDialog() bool {
 	if w.IsPantryFormDirty() {
-		w.pantryDirtyConfirmOpen = true
-		w.Invalidate()
+		w.setPantryDirtyConfirm(true)
 		return false
 	}
 	w.PantryDialogOpen = false
 	w.pantryConfirmDel = false
-	w.pantryDirtyConfirmOpen = false
+	w.setPantryDirtyConfirm(false)
 	w.pantryDialogErr = ""
 	w.Invalidate()
 	return true
@@ -1004,7 +1035,7 @@ func (w *Workspace) RequestClosePantryDialog() bool {
 func (w *Workspace) ForceClosePantryDialog() {
 	w.PantryDialogOpen = false
 	w.pantryConfirmDel = false
-	w.pantryDirtyConfirmOpen = false
+	w.setPantryDirtyConfirm(false)
 	w.pantryDialogErr = ""
 	w.pantryInitialSnapshot = ""
 	w.resetPantryLookupState()
@@ -2580,7 +2611,12 @@ func findPantryItemByID(items []runs.PantryItem, id string) (runs.PantryItem, bo
 func bindPantryTextBox(w *Workspace, key string, ptr *string, opts components.TextBoxOptions) *ui.TextInputElement {
 	sig := w.pool().String(key, ptr)
 	el := components.TextBox(sig, opts)
+	el.Key(key)
+	guardTextInputIME(el)
 	el.OnChange(func() {
+		if ui.Untrack(el.Composing) {
+			return
+		}
 		if ptr != nil {
 			*ptr = sig.Peek()
 		}
@@ -2804,6 +2840,7 @@ func renderPantrySearchField(tok theme.Tokens, key string, searchSig *ui.Signal[
 func renderPantrySearchFieldWithPlaceholder(tok theme.Tokens, key, placeholder, label string, searchSig *ui.Signal[string], onChange func()) {
 	sf := ui.SearchField(searchSig).
 		Placeholder(placeholder)
+	guardTextInputIME(sf)
 	el := sf.
 		Key(key).
 		Label(label).
@@ -2817,7 +2854,12 @@ func renderPantrySearchFieldWithPlaceholder(tok theme.Tokens, key, placeholder, 
 			s.TextColor(tok.Text),
 		)
 	if onChange != nil {
-		el.OnChange(onChange)
+		el.OnChange(func() {
+			if ui.Untrack(sf.Composing) {
+				return
+			}
+			onChange()
+		})
 	}
 }
 
@@ -3205,6 +3247,7 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 						renderPantryDomainUnderlineTabs(w, tok)
 						ui.Spacer()
 						if w.pantryDomainTab == 0 && hasInventory {
+							searchSig := w.pool().String("pantry-search", &w.pantrySearch)
 							ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(float32(tok.Spacing8)), s.NoShrink(true)).Children(func() {
 								ui.Box().Style(
 									s.Width(float32(tok.Spacing48)*4.5),
@@ -3217,9 +3260,9 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 										"pantry-search-desktop",
 										"搜名称 / 货号 / 孔位…",
 										"搜索名称、货号或孔位",
-										w.pool().String("pantry-search", &w.pantrySearch),
+										searchSig,
 										func() {
-											w.Invalidate()
+											w.pantrySearch = searchSig.Peek()
 										},
 									)
 								})
@@ -3345,23 +3388,25 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 			filters := []struct {
 				key   string
 				label string
+				count int
 			}{
-				{"all", fmt.Sprintf("全部 (%d)", total)},
-				{"-196", fmt.Sprintf("-196°C 液氮 (%d)", zoneCounts["-196"])},
-				{"-80", fmt.Sprintf("-80°C (%d)", zoneCounts["-80"])},
-				{"-20", fmt.Sprintf("-20°C (%d)", zoneCounts["-20"])},
-				{"4C", fmt.Sprintf("4°C (%d)", zoneCounts["4C"])},
-				{"ambient", fmt.Sprintf("常温避光 (%d)", zoneCounts["ambient"])},
+				{"all", fmt.Sprintf("全部 (%d)", total), total},
+				{"-196", fmt.Sprintf("-196°C 液氮 (%d)", zoneCounts["-196"]), zoneCounts["-196"]},
+				{"-80", fmt.Sprintf("-80°C (%d)", zoneCounts["-80"]), zoneCounts["-80"]},
+				{"-20", fmt.Sprintf("-20°C (%d)", zoneCounts["-20"]), zoneCounts["-20"]},
+				{"4C", fmt.Sprintf("4°C (%d)", zoneCounts["4C"]), zoneCounts["4C"]},
+				{"ambient", fmt.Sprintf("常温避光 (%d)", zoneCounts["ambient"]), zoneCounts["ambient"]},
 			}
 
 			statusPills := []struct {
 				key   string
 				label string
 				tone  string
+				count int
 			}{
-				{"low_stock", fmt.Sprintf("低库存 · %d", lowStockCount), "warning"},
-				{"depleted", fmt.Sprintf("已耗尽 · %d", depletedCount), "neutral"},
-				{"near_expiry", fmt.Sprintf("临期/过期 · %d", nearCount), "danger"},
+				{"low_stock", fmt.Sprintf("低库存 · %d", lowStockCount), "warning", lowStockCount},
+				{"depleted", fmt.Sprintf("已耗尽 · %d", depletedCount), "neutral", depletedCount},
+				{"near_expiry", fmt.Sprintf("临期/过期 · %d", nearCount), "danger", nearCount},
 			}
 
 			renderStatusPillRow := func(showHint, includeNearExpiry bool) {
@@ -3372,6 +3417,9 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 						}
 						sp := sp
 						active := w.pantryStatusFilter == sp.key
+						if mobileLayout && sp.count == 0 && !active {
+							continue
+						}
 						bg, fg, bd := tok.RecessedWell, tok.TextMuted, tok.BorderSubtle
 						switch sp.tone {
 						case "warning":
@@ -3438,23 +3486,32 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 				})
 			}
 
+			searchSig := w.pool().String("pantry-search", &w.pantrySearch)
+
 			if mobileLayout {
 				p5 := w.pantryS5()
-				hasExtraFilter := strings.TrimSpace(w.pantrySearch) != "" || (w.pantryStatusFilter != "" && w.pantryStatusFilter != "all")
+				hasExtraFilter := func() bool {
+					return strings.TrimSpace(searchSig.Get()) != "" || (w.pantryStatusFilter != "" && w.pantryStatusFilter != "all")
+				}
 				ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
-					// Single horizontal scrollable row of temperature pills + compact filter icon toggle
+					// Compact row of non-empty temperature pills + filter icon toggle (hide zero-count pills unless active)
 					mobileFilters := append(append([]struct {
 						key   string
 						label string
+						count int
 					}(nil), filters...), struct {
 						key   string
 						label string
-					}{"near_expiry", fmt.Sprintf("临期 (%d)", nearCount)})
+						count int
+					}{"near_expiry", fmt.Sprintf("临期 (%d)", nearCount), nearCount})
 					ui.Row().Key("m-pantry-filter-row").Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Start), s.Gap(t.Space(2))).Children(func() {
 						ui.Row().Key("m-pantry-zone-chips").Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(float32(tok.Spacing4)), s.Wrap(true)).Children(func() {
 							for _, f := range mobileFilters {
 								f := f
 								active := w.pantryZoneFilter == f.key || (w.pantryZoneFilter == "" && f.key == "all")
+								if f.key != "all" && f.count == 0 && !active {
+									continue
+								}
 								bg, fg := tok.RecessedWell, tok.TextMuted
 								if active {
 									bg, fg = tok.SelectedRow, tok.Text
@@ -3474,29 +3531,47 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 								})
 							}
 						})
-						toggleBg, toggleFg := tok.RecessedWell, tok.TextMuted
-						if p5.mobileFiltersOpen || hasExtraFilter {
-							toggleBg, toggleFg = tok.SelectedRow, tok.Text
-						}
 						filterBtn := ui.ButtonBase().Key("m-pantry-filter-toggle").Label("筛选").
-							Style(s.Width(t.Space(11)), s.Height(t.Space(11)), s.Radius(float32(tok.ControlRadius)), s.Background(toggleBg), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+							Style(
+								s.Width(t.Space(11)),
+								s.Height(t.Space(11)),
+								s.Radius(float32(tok.ControlRadius)),
+								s.Background(func() s.Color {
+									if p5.mobileFiltersOpen || hasExtraFilter() {
+										return tok.SelectedRow
+									}
+									return tok.RecessedWell
+								}),
+								s.Align(s.Center),
+								s.Justify(s.Center),
+								s.NoShrink(true),
+							).
 							OnClick(func() {
 								mygo.Haptics.Selection()
 								p5.mobileFiltersOpen = !p5.mobileFiltersOpen
 								w.Invalidate()
 							})
 						filterBtn.Children(func() {
-							ui.Icon(lucide.SlidersHorizontal()).Style(s.Width(float32(tok.IconMd)), s.Height(float32(tok.IconMd)), s.TextColor(toggleFg))
+							ui.Icon(lucide.SlidersHorizontal()).Style(
+								s.Width(float32(tok.IconMd)),
+								s.Height(float32(tok.IconMd)),
+								s.TextColor(func() s.Color {
+									if p5.mobileFiltersOpen || hasExtraFilter() {
+										return tok.Text
+									}
+									return tok.TextMuted
+								}),
+							)
 						})
 					})
-					if p5.mobileFiltersOpen || hasExtraFilter {
+					ui.Show(func() bool { return p5.mobileFiltersOpen || hasExtraFilter() }, func() {
 						ui.Column().Key("m-pantry-filter-drawer").Style(s.Width(s.Fill), s.Gap(t.Space(2))).Children(func() {
-							renderPantrySearchField(tok, "pantry-search-mobile", w.pool().String("pantry-search", &w.pantrySearch), func() {
-								w.Invalidate()
+							renderPantrySearchField(tok, "pantry-search-mobile", searchSig, func() {
+								w.pantrySearch = searchSig.Peek()
 							})
 							renderStatusPillRow(false, false)
 						})
-					}
+					})
 				})
 			} else {
 				// Row 2 (desktop): Single unified filter strip (zone buttons left, smart status + export + refresh right)
@@ -3767,88 +3842,93 @@ func pantryView(w *Workspace, tok theme.Tokens) {
 				})
 			}
 
-			if mobileLayout {
-				tiers, boxMatchSlot := w.buildShelfTiers(w.Pantry.Items)
-				if len(tiers) == 0 {
-					ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(4)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
-						ui.Text("当前筛选条件下没有匹配的收纳盒或试剂。").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0))
-						components.Button("重置筛选", components.ButtonSecondary).Style(s.MinHeight(float32(tok.Spacing48))).OnClick(func() {
-							w.pantrySearch = ""
-							w.pantryZoneFilter = "all"
-							w.pantryStatusFilter = ""
-							w.Invalidate()
+			ui.DynamicOn(searchSig.Get, func(q string) {
+				w.pantrySearch = q
+				if mobileLayout {
+					tiers, boxMatchSlot := w.buildShelfTiers(w.Pantry.Items)
+					if len(tiers) == 0 {
+						ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(4)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+							ui.Text("当前筛选条件下没有匹配的收纳盒或试剂。").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.Grow(1), s.MinWidth(0))
+							components.Button("重置筛选", components.ButtonSecondary).Style(s.MinHeight(float32(tok.Spacing48))).OnClick(func() {
+								w.pantrySearch = ""
+								searchSig.Set("")
+								w.pantryZoneFilter = "all"
+								w.pantryStatusFilter = ""
+								w.Invalidate()
+							})
 						})
-					})
-				} else {
-					renderMobilePantryCardList(w, tok, tiers, boxMatchSlot)
-				}
-				renderMobilePantryBoxSheet(w, tok)
-			} else if w.pantryViewTab == 0 {
-				tiers, boxMatchSlot := w.buildShelfTiers(w.Pantry.Items)
-				if len(tiers) == 0 {
-					ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(4)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
-						ui.Text("当前筛选条件下没有匹配的收纳盒或试剂。").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-						ui.Spacer()
-						components.Button("重置筛选", components.ButtonSecondary).OnClick(func() {
-							w.pantrySearch = ""
-							w.pantryZoneFilter = "all"
-							w.pantryStatusFilter = ""
-							w.Invalidate()
-						})
-					})
-				} else {
-					selectedID := ""
-					if w.PantryDialogOpen {
-						selectedID = w.PantryID
+					} else {
+						renderMobilePantryCardList(w, tok, tiers, boxMatchSlot)
 					}
-					labsticker.RenderShelfGrid(tiers, labsticker.ShelfRenderOptions{
-						SelectedID: selectedID,
-						OnSelect: func(si labsticker.ShelfItem) {
-							if si.IsBox && strings.HasPrefix(si.ID, "box:") {
-								boxID := strings.TrimPrefix(si.ID, "box:")
-								w.OpenPantryBox(boxID, boxMatchSlot[boxID])
+					renderMobilePantryBoxSheet(w, tok)
+				} else if w.pantryViewTab == 0 {
+					tiers, boxMatchSlot := w.buildShelfTiers(w.Pantry.Items)
+					if len(tiers) == 0 {
+						ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(4)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
+							ui.Text("当前筛选条件下没有匹配的收纳盒或试剂。").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
+							ui.Spacer()
+							components.Button("重置筛选", components.ButtonSecondary).OnClick(func() {
+								w.pantrySearch = ""
+								searchSig.Set("")
+								w.pantryZoneFilter = "all"
+								w.pantryStatusFilter = ""
 								w.Invalidate()
-								return
-							}
-							if item, ok := findPantryItemByID(w.Pantry.Items, si.ID); ok {
-								w.OpenPantryDetail(item)
+							})
+						})
+					} else {
+						selectedID := ""
+						if w.PantryDialogOpen {
+							selectedID = w.PantryID
+						}
+						labsticker.RenderShelfGrid(tiers, labsticker.ShelfRenderOptions{
+							SelectedID: selectedID,
+							OnSelect: func(si labsticker.ShelfItem) {
+								if si.IsBox && strings.HasPrefix(si.ID, "box:") {
+									boxID := strings.TrimPrefix(si.ID, "box:")
+									w.OpenPantryBox(boxID, boxMatchSlot[boxID])
+									w.Invalidate()
+									return
+								}
+								if item, ok := findPantryItemByID(w.Pantry.Items, si.ID); ok {
+									w.OpenPantryDetail(item)
+									w.Invalidate()
+								}
+							},
+							OnContextMenu: func(el ui.Element, si labsticker.ShelfItem) {
+								if si.IsBox && strings.HasPrefix(si.ID, "box:") {
+									boxID := strings.TrimPrefix(si.ID, "box:")
+									attachPantryBoxContextMenu(el, tok, w, boxID, boxMatchSlot[boxID])
+									return
+								}
+								if item, ok := findPantryItemByID(w.Pantry.Items, si.ID); ok {
+									attachPantryReagentContextMenu(el, tok, item, w)
+								}
+							},
+							OnAddBoxInTier: func(tier labsticker.ShelfTier) {
+								w.OpenNewBoxDialog(tier.ZoneKey)
 								w.Invalidate()
-							}
-						},
-						OnContextMenu: func(el ui.Element, si labsticker.ShelfItem) {
-							if si.IsBox && strings.HasPrefix(si.ID, "box:") {
-								boxID := strings.TrimPrefix(si.ID, "box:")
-								attachPantryBoxContextMenu(el, tok, w, boxID, boxMatchSlot[boxID])
-								return
-							}
-							if item, ok := findPantryItemByID(w.Pantry.Items, si.ID); ok {
-								attachPantryReagentContextMenu(el, tok, item, w)
-							}
-						},
-						OnAddBoxInTier: func(tier labsticker.ShelfTier) {
-							w.OpenNewBoxDialog(tier.ZoneKey)
-							w.Invalidate()
-						},
-						OnAddInTier: func(tier labsticker.ShelfTier) {
-							preset := "常温避光柜"
-							switch tier.ZoneKey {
-							case "-196":
-								preset = "-196°C 液氮"
-							case "-80":
-								preset = "-80°C 超低温冻存架"
-							case "-20":
-								preset = "-20°C 酶盒"
-							case "4C":
-								preset = "4°C 冷藏架"
-							}
-							w.OpenNewPantryDialog(preset)
-							w.Invalidate()
-						},
-					})
+							},
+							OnAddInTier: func(tier labsticker.ShelfTier) {
+								preset := "常温避光柜"
+								switch tier.ZoneKey {
+								case "-196":
+									preset = "-196°C 液氮"
+								case "-80":
+									preset = "-80°C 超低温冻存架"
+								case "-20":
+									preset = "-20°C 酶盒"
+								case "4C":
+									preset = "4°C 冷藏架"
+								}
+								w.OpenNewPantryDialog(preset)
+								w.Invalidate()
+							},
+						})
+					}
+				} else {
+					renderPantryTableView(w, tok)
 				}
-			} else {
-				renderPantryTableView(w, tok)
-			}
+			})
 
 			if w.PantryExportJSON != "" {
 				ui.Row().Style(
@@ -4272,6 +4352,9 @@ func attachPantryReagentContextMenu(el ui.Element, tok theme.Tokens, item runs.P
 			w.Invalidate()
 		})
 		m.Item("领用 1 份").Icon(lucide.CircleMinus()).OnClick(func() {
+			if !w.allowQuickAction("pantry-ctx-dispense:" + curItem.ID) {
+				return
+			}
 			meta := w.MetaForPantryItem(curItem)
 			unit := firstNonEmptyStr(meta.QtyUnit, "mL")
 			_ = w.QuickDispensePantryItem(curItem.ID, 1, unit, meta.Operator)
@@ -4510,6 +4593,9 @@ func renderPantryTableView(w *Workspace, tok theme.Tokens) {
 					variant = components.ButtonGhost
 				}
 				components.Button(actLbl, variant).Key("pantry-quick-act-" + item.ID).OnClick(func() {
+					if !w.allowQuickAction("pantry-quick-act:" + item.ID) {
+						return
+					}
 					if isDiscard {
 						_ = w.DiscardPantryItem(item.ID, meta.Operator)
 					} else {
@@ -4575,6 +4661,11 @@ func (w *Workspace) renderPantryDetailDialog() {
 	c := ui.Current()
 	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
+	w.syncDraftVesselSignal()
+	dirtySig := w.pantryDirtyConfirmSignal()
+	if dirtySig.Peek() != w.pantryDirtyConfirmOpen {
+		dirtySig.Set(w.pantryDirtyConfirmOpen)
+	}
 	title := "新增储藏室试剂"
 	if w.PantryID != "" {
 		title = "试剂档案 · " + firstNonEmptyStr(w.PantryName, "详情与说明书")
@@ -4609,6 +4700,7 @@ func (w *Workspace) renderPantryDetailDialog() {
 			}
 		})
 	}
+	var nameInputEl *ui.TextInputElement
 	// Esc / backdrop dismissal guard: unbacked openSig ensures kit/reactive.go
 	// never clears w.PantryDialogOpen before this watch runs.
 	guardInit := false
@@ -4630,13 +4722,26 @@ func (w *Workspace) renderPantryDetailDialog() {
 				w.Invalidate()
 				return
 			}
-			if w.IsPantryFormDirty() {
-				w.pantryDirtyConfirmOpen = true
+			// Second Escape while dirty confirmation guard is visible: dismiss guard and resume editing.
+			if w.pantryDirtyConfirmOpen {
+				w.setPantryDirtyConfirm(false)
 				openSig.Set(true)
-				w.Invalidate()
+				if nameInputEl != nil && nameInputEl.Valid() {
+					c.Post(func() {
+						if nameInputEl != nil && nameInputEl.Valid() {
+							nameInputEl.Focus(ui.FocusOptions{PreventScroll: true})
+						}
+					})
+				}
+				return
+			}
+			if w.IsPantryFormDirty() {
+				w.setPantryDirtyConfirm(true)
+				openSig.Set(true)
 			} else {
 				w.PantryDialogOpen = false
 				w.pantryConfirmDel = false
+				w.setPantryDirtyConfirm(false)
 				w.pantryDialogErr = ""
 				w.Invalidate()
 			}
@@ -4654,17 +4759,15 @@ func (w *Workspace) renderPantryDetailDialog() {
 			}
 			var maxHAttr s.Attr
 			scrollMaxH := float32(tok.Spacing48) * 11
+			var dlgMaxH float32
+			var baseChromeH float32
 			if sz.Height > 0 {
-				dlgMaxH := max(float32(360), min(float32(tok.Spacing48)*17, sz.Height*0.88))
+				dlgMaxH = max(float32(360), min(float32(tok.Spacing48)*17, sz.Height*0.88))
 				maxHAttr = s.MaxHeight(dlgMaxH)
-				chromeH := float32(tok.Spacing48)*2 + float32(tok.Spacing20)
+				baseChromeH = float32(tok.Spacing48)*2 + float32(tok.Spacing20)
 				if w.pantryDialogErr != "" {
-					chromeH += float32(tok.Spacing48)
+					baseChromeH += float32(tok.Spacing48)
 				}
-				if w.pantryDirtyConfirmOpen {
-					chromeH += float32(tok.Spacing48)
-				}
-				scrollMaxH = max(float32(tok.Spacing48)*3, dlgMaxH-chromeH)
 			} else {
 				maxHAttr = s.MaxHeight(s.Percent(84))
 			}
@@ -4714,7 +4817,19 @@ func (w *Workspace) renderPantryDetailDialog() {
 			if w.pantryDateOpen != nil && w.pantryDateOpen["pantry-restock-by-date"] {
 				bodyBottomPad = t.Space(12)
 			}
-			ui.ScrollView().Key("pantry-dlg-scroll").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MaxHeight(scrollMaxH)).Children(func() {
+			dlgScroll := ui.ScrollView().Key("pantry-dlg-scroll").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+			if sz.Height > 0 {
+				dlgScroll.Style(s.Dynamic(func() s.Attr {
+					chromeH := baseChromeH
+					if dirtySig.Get() {
+						chromeH += float32(tok.Spacing48)
+					}
+					return s.MaxHeight(max(float32(tok.Spacing48)*3, dlgMaxH-chromeH))
+				}))
+			} else {
+				dlgScroll.Style(s.MaxHeight(scrollMaxH))
+			}
+			dlgScroll.Children(func() {
 				ui.Column().Style(
 					s.Width(s.Fill),
 					s.Padding(float32(tok.Spacing16), float32(tok.Spacing20), bodyBottomPad, float32(tok.Spacing20)),
@@ -4741,20 +4856,24 @@ func (w *Workspace) renderPantryDetailDialog() {
 							s.Gap(float32(tok.Spacing8)),
 						)
 						pedestal.Children(func() {
+							vesselSig := w.pantryVesselSignal()
 							customImg := w.loadCustomStickerImage(w.pantryDraftMeta.CustomStickerRel)
-							labsticker.RenderSticker(w.pantryDraftMeta.VesselID, customImg, labsticker.StickerOptions{
-								TargetHeightDIP: 84,
-								BorderDIP:       4.5,
-								Exhausted:       w.pantryStatusIdx == 2,
+							ui.DynamicOn(vesselSig.Get, func(vidStr string) {
+								vid := labsticker.VesselID(vidStr)
+								labsticker.RenderSticker(vid, customImg, labsticker.StickerOptions{
+									TargetHeightDIP: 84,
+									BorderDIP:       4.5,
+									Exhausted:       w.pantryStatusIdx == 2,
+								})
+								if spec, ok := labsticker.Lookup(vid); ok {
+									ui.Text(spec.Title).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
+								}
 							})
-							if spec, ok := labsticker.Lookup(w.pantryDraftMeta.VesselID); ok {
-								ui.Text(spec.Title).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
-							}
 							btnLabel := "更换器皿贴纸"
 							if w.pantryPickerOpen {
 								btnLabel = "收起贴纸库"
 							}
-							components.Button(btnLabel, components.ButtonSecondary).OnClick(func() {
+							components.Button(btnLabel, components.ButtonSecondary).Key("pantry-sticker-toggle").OnClick(func() {
 								w.pantryPickerOpen = !w.pantryPickerOpen
 								w.Invalidate()
 							})
@@ -4814,12 +4933,15 @@ func (w *Workspace) renderPantryDetailDialog() {
 										ui.Text(nameLbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 										w.renderPantryLookupTrailingChip(tok, "name")
 									})
-									w.pantryTextBoxWithSniff("pantry-name", "name", &w.PantryName, components.TextBoxOptions{Placeholder: namePH}, func() {
+									nameInputEl = w.pantryTextBoxWithSniff("pantry-name", "name", &w.PantryName, components.TextBoxOptions{Placeholder: namePH}, func() {
 										if w.PantryID == "" && !w.pantryVesselUserPicked && w.pantryDraftMeta.CustomStickerRel == "" {
-											w.pantryDraftMeta.VesselID = SuggestPantryVesselID(w.PantryName, w.PantryLocation, w.pantryDraftMeta.VolumeNote)
-											w.Invalidate()
+											w.setDraftVesselID(SuggestPantryVesselID(w.PantryName, w.PantryLocation, w.pantryDraftMeta.VolumeNote))
 										}
 									})
+									if w.pantryNeedInitialFocus {
+										w.pantryNeedInitialFocus = false
+										nameInputEl.AutoFocus(ui.FocusOptions{PreventScroll: true})
+									}
 								})
 								if !isBio {
 									ui.Column().Style(s.Gap(t.Space(1))).Children(func() {
@@ -5036,9 +5158,15 @@ func (w *Workspace) renderPantryDetailDialog() {
 								ui.Column().Style(s.Grow(1), s.MinWidth(float32(tok.Spacing48)*4), s.Gap(t.Space(1))).Children(func() {
 									ui.Text("存放柜层").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 									locSig := w.pool().String("pantry-location", &w.PantryLocation)
-									components.TextBox(locSig, components.TextBoxOptions{
+									locBox := components.TextBox(locSig, components.TextBoxOptions{
 										Placeholder: "点击上方温区或填写位置（留空归常温避光）",
-									}).OnChange(func() {
+									})
+									locBox.Key("pantry-location")
+									guardTextInputIME(locBox)
+									locBox.OnChange(func() {
+										if ui.Untrack(locBox.Composing) {
+											return
+										}
 										w.pantryLookup.mu.Lock()
 										suppressed := w.pantryLookup.suppressSniff
 										w.pantryLookup.mu.Unlock()
@@ -5146,13 +5274,22 @@ func (w *Workspace) renderPantryDetailDialog() {
 								}
 							})
 							components.Button("领用", components.ButtonSecondary).Key("pantry-disp-apply").OnClick(func() {
+								if !w.allowQuickAction("pantry-disp-apply:" + w.PantryID) {
+									return
+								}
 								_ = w.ApplyCustomPantryDispense()
 							})
-							components.Button("- 记领用 1 份", components.ButtonGhost).OnClick(func() {
+							components.Button("- 记领用 1 份", components.ButtonGhost).Key("pantry-tx-out-1").OnClick(func() {
+								if !w.allowQuickAction("pantry-tx-out-1:" + w.PantryID) {
+									return
+								}
 								w.applyDraftStockTx(reagent.TxOut, -1, "实验领用")
 								w.Invalidate()
 							})
-							components.Button("+ 记入库 5 份", components.ButtonGhost).OnClick(func() {
+							components.Button("+ 记入库 5 份", components.ButtonGhost).Key("pantry-tx-in-5").OnClick(func() {
+								if !w.allowQuickAction("pantry-tx-in-5:" + w.PantryID) {
+									return
+								}
 								w.applyDraftStockTx(reagent.TxIn, 5, "采购入库")
 								w.Invalidate()
 							})
@@ -5341,10 +5478,13 @@ func (w *Workspace) renderPantryDetailDialog() {
 									})
 									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
 										ui.Text("货架标签说明").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
-										bindPantryTextBox(w, "pantry-volnote", &w.pantryDraftMeta.VolumeNote, components.TextBoxOptions{Placeholder: "如 2 mL · 余 40%"}).OnChange(func() {
+										volBox := bindPantryTextBox(w, "pantry-volnote", &w.pantryDraftMeta.VolumeNote, components.TextBoxOptions{Placeholder: "如 2 mL · 余 40%"})
+										volBox.OnChange(func() {
+											if ui.Untrack(volBox.Composing) {
+												return
+											}
 											if w.PantryID == "" && !w.pantryVesselUserPicked && w.pantryDraftMeta.CustomStickerRel == "" {
-												w.pantryDraftMeta.VesselID = SuggestPantryVesselID(w.PantryName, w.PantryLocation, w.pantryDraftMeta.VolumeNote)
-												w.Invalidate()
+												w.setDraftVesselID(SuggestPantryVesselID(w.PantryName, w.PantryLocation, w.pantryDraftMeta.VolumeNote))
 											}
 										})
 									})
@@ -5356,10 +5496,19 @@ func (w *Workspace) renderPantryDetailDialog() {
 							ui.Column().Style(s.Width(float32(tok.Spacing48)*2.4), s.Gap(t.Space(1))).Children(func() {
 								ui.Text("保质期(天)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 								slSig := w.pool().String("pantry-shelflife", &w.PantryShelfLifeDays)
-								components.TextBox(slSig, components.TextBoxOptions{Placeholder: "365"}).OnChange(func() {
+								slBox := components.TextBox(slSig, components.TextBoxOptions{Placeholder: "365"})
+								slBox.Key("pantry-shelflife")
+								guardTextInputIME(slBox)
+								slBox.OnChange(func() {
+									if ui.Untrack(slBox.Composing) {
+										return
+									}
 									w.PantryShelfLifeDays = slSig.Peek()
+									prevExp := w.pantryExpiresOn
 									w.SyncPantryExpiresOnFromShelfLife()
-									w.Invalidate()
+									if w.pantryExpiresOn != prevExp {
+										w.Invalidate()
+									}
 								})
 							})
 							ui.Column().Style(s.Width(float32(tok.Spacing48)*2.4), s.Gap(t.Space(1))).Children(func() {
@@ -5426,22 +5575,25 @@ func (w *Workspace) renderPantryDetailDialog() {
 
 			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.HairlineDivider), s.NoShrink(true))
 
-			// Footer action bar: 001 single Primary CTA + dirty-form guard + batch onboarding + 009 inline delete Popconfirm
-			if w.pantryDirtyConfirmOpen {
+			// Footer action bar: 001 single Primary CTA + reactive dirty-form guard + batch onboarding + 009 inline delete Popconfirm
+			ui.Show(dirtySig.Get, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing20)), s.NoShrink(true)).Children(func() {
 					ui.Row().Key("pantry-dirty-guard").Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), s.Radius(float32(tok.ControlRadius)), s.Background(tok.WarningBg), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 						ui.Text("表单有未保存修改，确定放弃吗？").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Semibold), s.TextColor(tok.WarningText), s.Grow(1), s.MinWidth(0))
-						components.Button("继续编辑", components.ButtonSecondary).Key("pantry-dirty-keep").OnClick(func() {
-							w.pantryDirtyConfirmOpen = false
-							w.Invalidate()
-						})
-						components.Button("放弃修改", components.ButtonGhost).Key("pantry-dirty-discard").OnClick(func() {
+						discardBtn := components.Button("放弃修改", components.ButtonGhost).Key("pantry-dirty-discard").OnClick(func() {
 							w.ForceClosePantryDialog()
 							openSig.Set(false)
 						})
+						discardBtn.AutoFocus(ui.FocusOptions{FocusVisible: true, PreventScroll: true})
+						components.Button("继续编辑", components.ButtonSecondary).Key("pantry-dirty-keep").OnClick(func() {
+							w.setPantryDirtyConfirm(false)
+							if nameInputEl != nil && nameInputEl.Valid() {
+								nameInputEl.Focus(ui.FocusOptions{PreventScroll: true})
+							}
+						})
 					})
 				})
-			}
+			})
 			ui.Row().Style(
 				s.Width(s.Fill),
 				s.Padding(float32(tok.Spacing12), float32(tok.Spacing20)),
@@ -5686,6 +5838,9 @@ func (w *Workspace) renderMobilePantryQuickDeductPage(tok theme.Tokens, title st
 										s.Justify(s.Center),
 									).
 									OnClick(func() {
+										if !w.allowQuickAction("mb-rg-deduct:" + w.PantryID + ":" + pr.Label) {
+											return
+										}
 										mygo.Haptics.Selection()
 										if err := w.QuickDispensePantryItem(w.PantryID, pr.Delta, pr.Unit, ""); err == nil {
 											if cur, ok := w.PantryMeta[w.PantryID]; ok {
@@ -5763,6 +5918,9 @@ func (w *Workspace) renderMobilePantryQuickDeductPage(tok theme.Tokens, title st
 								}
 							})
 							components.Button("确认扣减", components.ButtonPrimary).Key("mb-rg-custom-deduct-confirm").Style(s.Width(s.Fill), s.MinHeight(btnH)).OnClick(func() {
+								if !w.allowQuickAction("mb-rg-custom-deduct:" + w.PantryID) {
+									return
+								}
 								amt, err := strconv.ParseFloat(strings.TrimSpace(w.pantryDispenseStr), 64)
 								if err != nil || amt <= 0 {
 									w.pantryDialogErr = "请输入大于 0 的扣减量"
@@ -5836,9 +5994,19 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 	t := ui.Untrack(c.Theme)
 	sa := c.SafeArea().Peek()
 	topSafe, rightSafe, bottomSafe, leftSafe := sa.Top, sa.Right, sa.Bottom, sa.Left
+	dirtySig := w.pantryDirtyConfirmSignal()
+	vesselSig := w.pantryVesselSignal()
+	var nameInputEl *ui.TextInputElement
 	ui.Column().Key("mb-rg-root").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.Canvas)).Modal().Children(func() {
 		ui.Shortcut(0, ui.KeyEscape, func() {
 			if w.DismissPantryLookupDiff() {
+				return
+			}
+			if dirtySig.Peek() {
+				w.setPantryDirtyConfirm(false)
+				if nameInputEl != nil && nameInputEl.Valid() {
+					nameInputEl.Focus(ui.FocusOptions{PreventScroll: true})
+				}
 				return
 			}
 			_ = w.RequestClosePantryDialog()
@@ -5908,11 +6076,17 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 							})
 						}
 						components.Button("确认领用", components.ButtonPrimary).Key("mb-disp-confirm").Style(s.MinHeight(t.Space(11)), s.NoShrink(true)).OnClick(func() {
+							if !w.allowQuickAction("mb-disp-confirm:" + w.PantryID) {
+								return
+							}
 							if err := w.ApplyCustomPantryDispense(); err == nil {
 								w.mobileDispenseOpen = false
 							}
 						})
 						components.Button("-1 份", components.ButtonSecondary).Key("mb-disp-quick-1").Style(s.MinHeight(t.Space(11)), s.NoShrink(true)).OnClick(func() {
+							if !w.allowQuickAction("mb-disp-quick-1:" + w.PantryID) {
+								return
+							}
 							w.applyDraftStockTx(reagent.TxOut, -1, "实验领用")
 							w.Invalidate()
 						})
@@ -5929,18 +6103,21 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 			})
 			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(tok.BorderSubtle))
 		}
-		if w.pantryDirtyConfirmOpen {
+		ui.Show(dirtySig.Get, func() {
 			ui.Row().Key("mb-pantry-dirty-guard").Style(s.Width(s.Fill), s.Padding(t.Space(2), t.Space(4)+rightSafe, t.Space(2), t.Space(4)+leftSafe), s.Background(tok.WarningBg), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
 				ui.Text("表单有未保存修改，确定放弃吗？").Style(s.FontSize(float32(tok.TextMeta)), s.FontWeight(s.Semibold), s.TextColor(tok.WarningText), s.Grow(1), s.MinWidth(0))
-				components.Button("继续编辑", components.ButtonSecondary).Key("mb-pantry-dirty-keep").Style(s.MinHeight(t.Space(11))).OnClick(func() {
-					w.pantryDirtyConfirmOpen = false
-					w.Invalidate()
-				})
-				components.Button("放弃修改", components.ButtonGhost).Key("mb-pantry-dirty-discard").Style(s.MinHeight(t.Space(11))).OnClick(func() {
+				discardBtn := components.Button("放弃修改", components.ButtonGhost).Key("mb-pantry-dirty-discard").Style(s.MinHeight(t.Space(11))).OnClick(func() {
 					w.ForceClosePantryDialog()
 				})
+				discardBtn.AutoFocus(ui.FocusOptions{FocusVisible: true, PreventScroll: true})
+				components.Button("继续编辑", components.ButtonSecondary).Key("mb-pantry-dirty-keep").Style(s.MinHeight(t.Space(11))).OnClick(func() {
+					w.setPantryDirtyConfirm(false)
+					if nameInputEl != nil {
+						nameInputEl.Focus()
+					}
+				})
 			})
-		}
+		})
 
 		// Clipped Single-Column Scroll Body
 		ui.ScrollView().Key("mb-rg-scroll").Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
@@ -5966,15 +6143,20 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 				ui.Column().Style(s.Width(s.Fill), s.Padding(t.Space(3)), s.Radius(float32(tok.PanelRadius)), s.Background(tok.Elevated), s.BorderWidth(1), s.BorderColor(tok.Border), s.Gap(t.Space(2))).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(3))).Children(func() {
 						customImg := w.loadCustomStickerImage(w.pantryDraftMeta.CustomStickerRel)
-						labsticker.RenderSticker(w.pantryDraftMeta.VesselID, customImg, labsticker.StickerOptions{
-							TargetHeightDIP: 56,
-							BorderDIP:       3.5,
-							Exhausted:       w.pantryStatusIdx == 2,
+						ui.DynamicOn(vesselSig.Get, func(vidStr string) {
+							vid := labsticker.VesselID(vidStr)
+							labsticker.RenderSticker(vid, customImg, labsticker.StickerOptions{
+								TargetHeightDIP: 56,
+								BorderDIP:       3.5,
+								Exhausted:       w.pantryStatusIdx == 2,
+							})
 						})
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
-							if spec, ok := labsticker.Lookup(w.pantryDraftMeta.VesselID); ok {
-								ui.Text(spec.Title).Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"))
-							}
+							ui.DynamicOn(vesselSig.Get, func(vidStr string) {
+								if spec, ok := labsticker.Lookup(labsticker.VesselID(vidStr)); ok {
+									ui.Text(spec.Title).Style(s.FontSize(float32(tok.TextData)), s.FontWeight(s.Bold), s.TextColor(tok.Text), s.SingleLine(true), s.Ellipsis("…"))
+								}
+							})
 							btnLabel := "更换器皿贴纸"
 							if w.pantryPickerOpen {
 								btnLabel = "收起贴纸库"
@@ -6077,7 +6259,16 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 							ui.Text(nameLbl).Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 							w.renderPantryLookupTrailingChip(tok, "name")
 						})
-						w.pantryTextBoxWithSniff("pantry-name", "name", &w.PantryName, components.TextBoxOptions{Placeholder: namePH}, nil).Style(s.Width(s.Fill))
+						nameInputEl = w.pantryTextBoxWithSniff("pantry-name", "name", &w.PantryName, components.TextBoxOptions{Placeholder: namePH}, func() {
+							if w.PantryID == "" && !w.pantryVesselUserPicked && w.pantryDraftMeta.CustomStickerRel == "" {
+								w.setDraftVesselID(SuggestPantryVesselID(w.PantryName, w.PantryLocation, w.pantryDraftMeta.VolumeNote))
+							}
+						})
+						nameInputEl.Style(s.Width(s.Fill))
+						if w.pantryNeedInitialFocus {
+							w.pantryNeedInitialFocus = false
+							nameInputEl.AutoFocus(ui.FocusOptions{PreventScroll: true})
+						}
 					})
 					w.renderPantryLookupDiffCardIfAnchored(tok, "name")
 
@@ -6188,9 +6379,15 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 						ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(1))).Children(func() {
 							ui.Text("存放柜层").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 							locSig := w.pool().String("pantry-location", &w.PantryLocation)
-							components.TextBox(locSig, components.TextBoxOptions{
+							locEl := components.TextBox(locSig, components.TextBoxOptions{
 								Placeholder: "点击上方温区或填写位置",
-							}).Style(s.Width(s.Fill)).OnChange(func() {
+							})
+							locEl.Key("pantry-location").Style(s.Width(s.Fill))
+							guardTextInputIME(locEl)
+							locEl.OnChange(func() {
+								if ui.Untrack(locEl.Composing) {
+									return
+								}
 								w.pantryLookup.mu.Lock()
 								suppressed := w.pantryLookup.suppressSniff
 								w.pantryLookup.mu.Unlock()
@@ -6320,7 +6517,15 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 								})
 								ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
 									ui.Text("货架标签说明").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted), s.SingleLine(true))
-									bindPantryTextBox(w, "pantry-volnote", &w.pantryDraftMeta.VolumeNote, components.TextBoxOptions{Placeholder: "如 2 mL · 余 40%"}).Style(s.Width(s.Fill))
+									volEl := bindPantryTextBox(w, "pantry-volnote", &w.pantryDraftMeta.VolumeNote, components.TextBoxOptions{Placeholder: "如 2 mL · 余 40%"})
+									volEl.Style(s.Width(s.Fill)).OnChange(func() {
+										if ui.Untrack(volEl.Composing) {
+											return
+										}
+										if w.PantryID == "" && !w.pantryVesselUserPicked && w.pantryDraftMeta.CustomStickerRel == "" {
+											w.setDraftVesselID(SuggestPantryVesselID(w.PantryName, w.PantryLocation, w.pantryDraftMeta.VolumeNote))
+										}
+									})
 								})
 							})
 							w.renderPantryLookupDiffCardIfAnchored(tok, "catalog")
@@ -6363,10 +6568,19 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 							ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
 								ui.Text("保质期 (天)").Style(s.FontSize(float32(tok.TextMeta)), s.TextColor(tok.TextMuted))
 								slSig := w.pool().String("pantry-shelflife", &w.PantryShelfLifeDays)
-								components.TextBox(slSig, components.TextBoxOptions{Placeholder: "365"}).Style(s.Width(s.Fill)).OnChange(func() {
+								slEl := components.TextBox(slSig, components.TextBoxOptions{Placeholder: "365"})
+								slEl.Key("pantry-shelflife").Style(s.Width(s.Fill))
+								guardTextInputIME(slEl)
+								slEl.OnChange(func() {
+									if ui.Untrack(slEl.Composing) {
+										return
+									}
+									prevExp := w.pantryExpiresOn
 									w.PantryShelfLifeDays = slSig.Peek()
 									w.SyncPantryExpiresOnFromShelfLife()
-									w.Invalidate()
+									if w.pantryExpiresOn != prevExp {
+										w.Invalidate()
+									}
 								})
 							})
 							ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(t.Space(1))).Children(func() {
@@ -6457,10 +6671,16 @@ func (w *Workspace) renderMobilePantryDetailPage(tok theme.Tokens, title string)
 						renderPantryInlineCalendarIfOpen(w, tok, "mb-pantry-restock-by-date", "计划补货日期", &w.pantryDraftMeta.RestockBy, nil)
 						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {
 							components.Button("- 记领用 1 份", components.ButtonSecondary).Key("mb-rg-tx-out").OnClick(func() {
+								if !w.allowQuickAction("mb-rg-tx-out:" + w.PantryID) {
+									return
+								}
 								w.applyDraftStockTx(reagent.TxOut, -1, "实验领用")
 								w.Invalidate()
 							})
 							components.Button("+ 记入库 5 份", components.ButtonSecondary).Key("mb-rg-tx-in").OnClick(func() {
+								if !w.allowQuickAction("mb-rg-tx-in:" + w.PantryID) {
+									return
+								}
 								w.applyDraftStockTx(reagent.TxIn, 5, "采购入库")
 								w.Invalidate()
 							})

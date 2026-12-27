@@ -392,6 +392,76 @@ type View struct {
 	openDilutionPopoverKey   string
 	dilutionVolDraft         string
 	dilutionUnitDraft        string
+	// OnToggleMode handles Cmd/Ctrl+E from inside a focused prose editor so MyGo's
+	// default UseSelectionForFind binding never swallows Design <-> Run toggling.
+	OnToggleMode func()
+	// OnLiveProseChange is invoked for in-place prose edits inside mounted live
+	// markdown editors so the host can take the fast crash-safe prose save path
+	// without rebuilding the entire Shell on every plain keystroke.
+	OnLiveProseChange func(source string)
+
+	// Per-frame cached render context computed once in renderUnifiedLiveDocument()
+	// so N live markdown segments do not redundantly hash the entire document or
+	// rebuild Pantry/Footnote/Relation lookup tables N times per frame.
+	frameCacheActive       bool
+	frameCacheDocPtr       *Document
+	frameEnvHash           uint64
+	frameFootnotesHash     uint64
+	frameRelationsHash     uint64
+	frameStepMetaHash      uint64
+	framePantrySnaps       []labguide.PantryStockSnapshot
+	framePantryByKey       map[string]PantryMentionItem
+	frameDocFN             *FootnoteDoc
+	frameDocHasFootnotes   bool
+	frameStepTree          *StepTree
+	frameResolvedBySpan    map[int]ResolvedRelation
+	frameUsedAnchors       map[string]bool
+	framePairedCloseStarts map[int]bool
+}
+
+// Dispose releases cached editor states, images, SVGs, and per-document maps when
+// a workspace tab is closed so closed tabs do not retain memory or editor timers.
+func (v *View) Dispose() {
+	if v == nil {
+		return
+	}
+	for k, ent := range v.liveEditors {
+		if ent != nil && ent.state != nil {
+			ent.state.ClosePopup()
+			ent.state.ShowCompletions(-1, nil)
+		}
+		delete(v.liveEditors, k)
+	}
+	v.liveEditors = nil
+	v.svgCache = nil
+	v.imgCache = nil
+	v.imgLoading = nil
+	v.imgErrCache = nil
+	v.nlLineCache = nil
+	v.nlLineCacheDoc = ""
+	v.nlHover = nil
+	v.frameCacheActive = false
+	v.frameCacheDocPtr = nil
+	v.framePantrySnaps = nil
+	v.framePantryByKey = nil
+	v.frameDocFN = nil
+	v.frameStepTree = nil
+	v.frameResolvedBySpan = nil
+	v.frameUsedAnchors = nil
+	v.framePairedCloseStarts = nil
+}
+
+func (v *View) emitProseChange(nextSrc string) {
+	if v == nil {
+		return
+	}
+	if v.OnLiveProseChange != nil {
+		v.OnLiveProseChange(nextSrc)
+		return
+	}
+	if v.OnChange != nil {
+		v.OnChange(nextSrc)
+	}
 }
 
 func (v *View) ensureUI() (*kit.ViewHost, *kit.SignalPool) {
@@ -841,6 +911,7 @@ func (v *View) renderUnifiedLiveDocument() {
 	// layout container with unbroken guide rails and strictly aligned indented components!
 	visualSegs := expandSegmentsForStepContainers(src, segs, stepTree, stepExcludeOff)
 	fnDoc := v.parsedFootnotes()
+	v.prepareLiveFrameCache(src, stepTree, resolvedBySpan, fnDoc)
 	if v.footnoteAnchorY == nil {
 		v.footnoteAnchorY = map[string]float32{}
 	}
@@ -1164,11 +1235,25 @@ func (v *View) renderUnifiedLiveDocument() {
 					if isDocTail && !isReadOnly {
 						renderedTrailingEditableProse = true
 					}
-					makeSpanCommit := func(start, end int) func(string) string {
+					makeSpanCommit := func(editorKey string, start, end int) func(string) string {
 						curStart, curEnd := start, end
+						if v.liveEditors != nil {
+							if ent := v.liveEditors[editorKey]; ent != nil {
+								ent.spanStart = start
+								ent.spanEnd = end
+								ent.hasSpan = true
+							}
+						}
 						return func(nextText string) string {
-							if v.Doc == nil || v.OnChange == nil {
+							if v.Doc == nil || (v.OnChange == nil && v.OnLiveProseChange == nil) {
 								return ""
+							}
+							var ent *liveEditorEntry
+							if v.liveEditors != nil {
+								ent = v.liveEditors[editorKey]
+								if ent != nil && ent.hasSpan {
+									curStart, curEnd = ent.spanStart, ent.spanEnd
+								}
 							}
 							if curEnd < len(v.Doc.Source) && strings.HasPrefix(v.Doc.Source[curEnd:], "[^") && nextText != "" && !strings.HasSuffix(nextText, "\n") {
 								nextText += "\n\n"
@@ -1187,8 +1272,17 @@ func (v *View) renderUnifiedLiveDocument() {
 								nextText = guarded
 							}
 							if nextSrc, err := ReplaceByteRange(v.Doc.Source, curStart, curEnd, nextText); err == nil {
+								oldEnd := curEnd
 								curEnd = curStart + len(nextText)
-								v.OnChange(nextSrc)
+								if ent != nil {
+									ent.spanStart = curStart
+									ent.spanEnd = curEnd
+									ent.hasSpan = true
+								}
+								if delta := curEnd - oldEnd; delta != 0 {
+									v.shiftSpansAfterEdit(editorKey, oldEnd, delta)
+								}
+								v.emitProseChange(nextSrc)
 								return nextSrc
 							}
 							return ""
@@ -1211,7 +1305,7 @@ func (v *View) renderUnifiedLiveDocument() {
 								placeholder,
 								"",
 								isDocTail && ci == len(chunks)-1,
-								makeSpanCommit(ch.start, ch.end),
+								makeSpanCommit(cKey, ch.start, ch.end),
 								nil,
 							)
 						}
@@ -1251,7 +1345,7 @@ func (v *View) renderUnifiedLiveDocument() {
 								placeholder,
 								"",
 								isDocTail,
-								makeSpanCommit(editStart, editEnd),
+								makeSpanCommit(segKey, editStart, editEnd),
 								nil,
 							)
 							if buildProseMenu != nil && v.liveEditors != nil {
@@ -2040,6 +2134,11 @@ func (v *View) renderUnifiedLiveDocument() {
 				}
 				tailCommitted := false
 				tailSpanStart, tailSpanEnd := 0, 0
+				if v.liveEditors != nil {
+					if ent := v.liveEditors[tailKey]; ent != nil {
+						ent.hasSpan = false
+					}
+				}
 				v.renderLiveMarkdownSegmentFull(
 
 					tailKey,
@@ -2052,22 +2151,42 @@ func (v *View) renderUnifiedLiveDocument() {
 					"",
 					true,
 					func(nextText string) string {
-						if v.Doc == nil || v.OnChange == nil {
+						if v.Doc == nil || (v.OnChange == nil && v.OnLiveProseChange == nil) {
 							return ""
 						}
 						if !tailCommitted && nextText == "" {
 							return ""
 						}
+						var ent *liveEditorEntry
+						if v.liveEditors != nil {
+							ent = v.liveEditors[tailKey]
+						}
 						if tailCommitted {
+							if ent != nil && ent.hasSpan {
+								tailSpanStart, tailSpanEnd = ent.spanStart, ent.spanEnd
+							}
 							if nextSrc, err := ReplaceByteRange(v.Doc.Source, tailSpanStart, tailSpanEnd, nextText); err == nil {
+								oldEnd := tailSpanEnd
 								tailSpanEnd = tailSpanStart + len(nextText)
-								v.OnChange(nextSrc)
+								if ent != nil {
+									ent.docOffset = tailSpanStart
+									ent.spanStart = tailSpanStart
+									ent.spanEnd = tailSpanEnd
+									ent.hasSpan = true
+								}
+								if delta := tailSpanEnd - oldEnd; delta != 0 {
+									v.shiftSpansAfterEdit(tailKey, oldEnd, delta)
+								}
+								v.emitProseChange(nextSrc)
 								return nextSrc
 							}
 							return ""
 						}
 						if fnDoc != nil && fnDoc.TrailingDefStart >= 0 {
 							insertAt := fnDoc.TrailingDefStart
+							if ent != nil && ent.docOffset >= 0 && ent.docOffset <= len(v.Doc.Source) {
+								insertAt = ent.docOffset
+							}
 							for insertAt > 0 && (v.Doc.Source[insertAt-1] == '\n' || v.Doc.Source[insertAt-1] == '\r') {
 								insertAt--
 							}
@@ -2083,7 +2202,13 @@ func (v *View) renderUnifiedLiveDocument() {
 							tailCommitted = true
 							tailSpanStart = insertAt + len(prefix)
 							tailSpanEnd = tailSpanStart + len(nextText)
-							v.OnChange(nextSrc)
+							if ent != nil {
+								ent.docOffset = tailSpanStart
+								ent.spanStart = tailSpanStart
+								ent.spanEnd = tailSpanEnd
+								ent.hasSpan = true
+							}
+							v.emitProseChange(nextSrc)
 							return nextSrc
 						}
 						sep := "\n"
@@ -2100,8 +2225,14 @@ func (v *View) renderUnifiedLiveDocument() {
 						tailCommitted = true
 						tailSpanStart = len(v.Doc.Source) + len(sep)
 						tailSpanEnd = tailSpanStart + len(nextText)
+						if ent != nil {
+							ent.docOffset = tailSpanStart
+							ent.spanStart = tailSpanStart
+							ent.spanEnd = tailSpanEnd
+							ent.hasSpan = true
+						}
 						nextSrc := v.Doc.Source + sep + nextText
-						v.OnChange(nextSrc)
+						v.emitProseChange(nextSrc)
 						return nextSrc
 					},
 					nil,
@@ -2712,7 +2843,7 @@ func (v *View) codeBlock(_ *ui.Context, block *markdown.CodeBlockView) {
 // renders the module through the registered implementation.
 func (v *View) renderUnifiedExperimentPurpose(moduleID string, data map[string]any) {
 	c := ui.Current()
-	tok := theme.GetTokens(c.Theme())
+	tok := theme.GetTokens(ui.Untrack(c.Theme))
 	obj := strings.TrimSpace(textValue(data, "objective"))
 	unit := strings.TrimSpace(textValue(data, "experimental_unit"))
 	editable := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
@@ -5820,6 +5951,9 @@ func expandSegmentsForStepContainers(source string, segs []DocSegment, stepTree 
 					}
 					// Multi-line `<step ...>\n...\n</step>`: hide `<step ...>` line and promote
 					// the first non-blank inner heading/title line as the editable step header row.
+					// When the opening tag specifies an explicit `title="..."` attribute, prefer
+					// that explicit title as the step header instead of stealing a body line.
+					explicitTitle := extractStepOpenAttrTitle(source, sn.OpenTagStart, sn.OpenTagEnd)
 					scanOff := lineEnd
 					promoted := false
 					for k := li + 1; k < len(lines); k++ {
@@ -5835,6 +5969,16 @@ func expandSegmentsForStepContainers(source string, segs []DocSegment, stepTree 
 						}
 						if countLeadingBackticks(kTrim) >= 3 {
 							break
+						}
+						if explicitTitle != "" {
+							if hm := rePlainHeadingLine.FindStringSubmatchIndex(kTrim); hm == nil {
+								break
+							} else {
+								headingText := strings.TrimSpace(coreasterdoc.StripHeadingAsterComment(kTrim[hm[1]:]))
+								if headingText != explicitTitle {
+									break
+								}
+							}
 						}
 						out = append(out, visualFlowSeg{
 							seg: DocSegment{

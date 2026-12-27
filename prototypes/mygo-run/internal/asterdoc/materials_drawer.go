@@ -33,10 +33,12 @@ func (v *View) MaterialsRows(asOf time.Time) []labguide.MaterialRow {
 		return nil
 	}
 	var pantry []labguide.PantryStockSnapshot
-	if v.MaterialsPantryProvider != nil {
+	if v.frameCacheActive {
+		pantry = v.framePantrySnaps
+	} else if v.MaterialsPantryProvider != nil {
 		pantry = v.MaterialsPantryProvider()
 	}
-	return labguide.BuildMaterialsTable(v.Doc.Source, pantry, asOf)
+	return CachedBuildMaterialsTable(v.Doc.Source, pantry, asOf)
 }
 
 func (v *View) materialsPantrySnapshot() []labguide.PantryStockSnapshot {

@@ -89,7 +89,7 @@ func (w *Workspace) ensureSOPSheetView(entry SOPEntry) *asterdoc.View {
 
 func sopLibraryView(w *Workspace, tok theme.Tokens) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	active, list := w.activeSOPEntry()
 
 	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space(2))).Children(func() {

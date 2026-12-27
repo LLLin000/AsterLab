@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1145,10 +1146,351 @@ func (a *app) guardEditableMarkdownNote(relPath string, notifyToast bool) error 
 	return nil
 }
 
+type f1AppState struct {
+	mu                       sync.Mutex
+	pendingFocusTitleRelPath string
+	pendingProsePaths        map[string]struct{}
+	pendingProseCancel       func()
+	pendingProseTimer        *time.Timer
+}
+
+var (
+	f1AppStatesMu sync.Mutex
+	f1AppStates   = map[*app]*f1AppState{}
+)
+
+func (a *app) f1State() *f1AppState {
+	f1AppStatesMu.Lock()
+	defer f1AppStatesMu.Unlock()
+	st := f1AppStates[a]
+	if st == nil {
+		st = &f1AppState{pendingProsePaths: map[string]struct{}{}}
+		f1AppStates[a] = st
+	}
+	return st
+}
+
+func (a *app) setPendingFocusTitle(relPath string) {
+	if a == nil {
+		return
+	}
+	st := a.f1State()
+	st.mu.Lock()
+	st.pendingFocusTitleRelPath = normalizeVaultRelPath(relPath)
+	st.mu.Unlock()
+}
+
+func (a *app) consumePendingFocusTitle(relPath string) bool {
+	if a == nil || strings.TrimSpace(relPath) == "" {
+		return false
+	}
+	norm := normalizeVaultRelPath(relPath)
+	st := a.f1State()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.pendingFocusTitleRelPath != "" && st.pendingFocusTitleRelPath == norm {
+		st.pendingFocusTitleRelPath = ""
+		return true
+	}
+	return false
+}
+
+func (a *app) countOpenTabsForFile(relPath string) int {
+	if a == nil || a.shell == nil || a.shell.RootPane == nil || strings.TrimSpace(relPath) == "" {
+		return 0
+	}
+	norm := normalizeVaultRelPath(relPath)
+	count := 0
+	var walk func(n *shell.PaneNode)
+	walk = func(n *shell.PaneNode) {
+		if n == nil {
+			return
+		}
+		for _, t := range n.Tabs {
+			if t.Kind == shell.TabFile && normalizeVaultRelPath(t.FilePath) == norm {
+				count++
+			}
+		}
+		walk(n.First)
+		walk(n.Second)
+	}
+	walk(a.shell.RootPane)
+	return count
+}
+
+// pruneClosedTabViews disposes cached asterdoc.View and editor.State instances whose
+// tabs are no longer open in any split pane so closing large notes frees memory & timers (MEM-01).
+func (a *app) pruneClosedTabViews() {
+	if a == nil || a.shell == nil || a.shell.RootPane == nil {
+		return
+	}
+	openViewKeys := map[string]bool{}
+	openPaneTabs := map[string]bool{}
+	var walk func(n *shell.PaneNode)
+	walk = func(n *shell.PaneNode) {
+		if n == nil {
+			return
+		}
+		for _, t := range n.Tabs {
+			openPaneTabs[n.ID+"|"+t.ID] = true
+			if t.Kind == shell.TabFile && strings.TrimSpace(t.FilePath) != "" {
+				openViewKeys[n.ID+"|"+t.ID+"|"+t.FilePath] = true
+			}
+		}
+		walk(n.First)
+		walk(n.Second)
+	}
+	walk(a.shell.RootPane)
+	isTabScopedKey := func(k string) (tabScoped bool, keep bool) {
+		if strings.HasPrefix(k, "run-frozen|") {
+			parts := strings.Split(k, "|")
+			if len(parts) >= 3 {
+				return true, openPaneTabs[parts[1]+"|"+parts[2]]
+			}
+			return true, false
+		}
+		if strings.Count(k, "|") >= 2 {
+			return true, openViewKeys[k]
+		}
+		return false, true
+	}
+	for k, v := range a.liveViews {
+		if scoped, keep := isTabScopedKey(k); scoped && !keep {
+			if v != nil {
+				v.Dispose()
+			}
+			delete(a.liveViews, k)
+		}
+	}
+	for k, ed := range a.liveEditors {
+		if scoped, keep := isTabScopedKey(k); scoped && !keep {
+			if ed != nil {
+				ed.ClosePopup()
+				ed.ShowCompletions(-1, nil)
+			}
+			delete(a.liveEditors, k)
+			delete(a.liveEditorSynced, k)
+		}
+	}
+}
+
+func extractFrontmatterSlice(src string) string {
+	norm := strings.ReplaceAll(src, "\r\n", "\n")
+	if !strings.HasPrefix(norm, "---\n") {
+		return ""
+	}
+	rest := norm[4:]
+	idx := strings.Index(rest, "\n---")
+	if idx < 0 {
+		return ""
+	}
+	return norm[:4+idx+4]
+}
+
+func countStepTagMarkersCI(src string) (opens, closes int) {
+	if !strings.ContainsAny(src, "<>") {
+		return 0, 0
+	}
+	lower := strings.ToLower(src)
+	opens = strings.Count(lower, "<step>") + strings.Count(lower, "<step ")
+	closes = strings.Count(lower, "</step>")
+	return opens, closes
+}
+
+func (a *app) liveProseEditNeedsFullSync(relPath, prevSrc, nextSrc string) bool {
+	if a.countOpenTabsForFile(relPath) > 1 {
+		return true
+	}
+	if extractFrontmatterSlice(prevSrc) != extractFrontmatterSlice(nextSrc) {
+		return true
+	}
+	if strings.Count(prevSrc, "```") != strings.Count(nextSrc, "```") {
+		return true
+	}
+	po, pc := countStepTagMarkersCI(prevSrc)
+	no, nc := countStepTagMarkersCI(nextSrc)
+	if po != no || pc != nc {
+		return true
+	}
+	if strings.Count(prevSrc, "![[") != strings.Count(nextSrc, "![[") ||
+		strings.Count(prevSrc, "[^") != strings.Count(nextSrc, "[^") ||
+		strings.Count(prevSrc, "<!-- aster:") != strings.Count(nextSrc, "<!-- aster:") ||
+		strings.Count(prevSrc, "#@") != strings.Count(nextSrc, "#@") {
+		return true
+	}
+	return false
+}
+
+const liveProseSyncDebounce = 400 * time.Millisecond
+
+func (a *app) scheduleDebouncedProseSync(relPath string) {
+	if a == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	norm := normalizeVaultRelPath(relPath)
+	st := a.f1State()
+	st.mu.Lock()
+	if st.pendingProsePaths == nil {
+		st.pendingProsePaths = map[string]struct{}{}
+	}
+	st.pendingProsePaths[norm] = struct{}{}
+	if st.pendingProseCancel != nil {
+		st.pendingProseCancel()
+		st.pendingProseCancel = nil
+	}
+	if st.pendingProseTimer != nil {
+		st.pendingProseTimer.Stop()
+		st.pendingProseTimer = nil
+	}
+	c := tryCurrentUI()
+	if c != nil {
+		st.pendingProseCancel = c.After(liveProseSyncDebounce, func() {
+			a.flushPendingProseSync(false)
+		})
+		st.mu.Unlock()
+		return
+	}
+	st.mu.Unlock()
+	// Headless non-UI callers flush synchronously so tests observe index/tree consistency immediately.
+	a.flushPendingProseSync(false)
+}
+
+func (a *app) flushPendingProseSync(invalidate bool) {
+	if a == nil {
+		return
+	}
+	st := a.f1State()
+	st.mu.Lock()
+	if st.pendingProseCancel != nil {
+		st.pendingProseCancel()
+		st.pendingProseCancel = nil
+	}
+	if st.pendingProseTimer != nil {
+		st.pendingProseTimer.Stop()
+		st.pendingProseTimer = nil
+	}
+	if len(st.pendingProsePaths) == 0 {
+		st.mu.Unlock()
+		return
+	}
+	paths := make([]string, 0, len(st.pendingProsePaths))
+	for p := range st.pendingProsePaths {
+		paths = append(paths, p)
+	}
+	st.pendingProsePaths = map[string]struct{}{}
+	st.mu.Unlock()
+
+	if a.vault == nil || a.docStore == nil {
+		return
+	}
+	anySynced := false
+	for _, relPath := range paths {
+		if _, statErr := os.Stat(a.vault.AbsPath(relPath)); os.IsNotExist(statErr) {
+			continue
+		}
+		ld, err := a.docStore.Open(relPath)
+		if err != nil || ld == nil {
+			continue
+		}
+		ld.NotifySaved(a.vault, false)
+		_, _, _ = a.snapshotDocFile(relPath, "edit", false)
+		if a.vaultIndex != nil {
+			a.vaultIndex.UpsertSource(relPath, ld.Source)
+		}
+		a.syncLiveEditorsForFile(relPath, ld.Source)
+		for key, v := range a.liveViews {
+			if v != nil && pipeKeyMatchesRelPath(key, relPath) {
+				v.Doc = ld.Parsed
+				v.SyncDocEngineSource(ld.Source)
+			}
+		}
+		a.lastCompanionKey = ""
+		a.syncActiveDocCompanionState(relPath, ld.Source, ld.Parsed)
+		anySynced = true
+	}
+	if anySynced {
+		a.refreshVaultTreeAndCalendar()
+		if a.shell != nil {
+			a.shell.BumpDataRevision()
+		}
+		if invalidate {
+			a.invalidateUI()
+		}
+	}
+}
+
+// commitLiveProseEdit handles high-frequency plain-prose edits inside an already-mounted
+// live Markdown editor with instant atomic single-file persistence (crash-safe on SIGKILL),
+// skipping synchronous vault-wide re-indexing, docengine rebuilds, and root Shell rebuilds
+// until the coalesced 400ms debounce timer fires or an explicit flush occurs.
+func (a *app) commitLiveProseEdit(relPath, nextSource string, activeView *asterdoc.View) error {
+	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
+		return nil
+	}
+	if err := a.guardEditableMarkdownNote(relPath, true); err != nil {
+		return err
+	}
+	if a.isDocumentSealed(relPath) {
+		err := errors.New("当前实验记录已电子签章锁定（记录已锁定），只读状态下不可修改")
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: err.Error()})
+		}
+		return err
+	}
+	if _, statErr := os.Stat(a.vault.AbsPath(relPath)); os.IsNotExist(statErr) {
+		a.clearEmergencyDraft(relPath)
+		return statErr
+	}
+	ld, err := a.docStore.Open(relPath)
+	if err != nil {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "保存失败：" + err.Error()})
+		}
+		return err
+	}
+	if nextSource == ld.Source {
+		return nil
+	}
+	if a.liveProseEditNeedsFullSync(relPath, ld.Source, nextSource) {
+		prevWide := docHasWideModule(ld.Parsed)
+		if err := a.commitDocumentEdit(relPath, nextSource, true); err != nil {
+			return err
+		}
+		a.syncActiveDocCompanionState(relPath, ld.Source, ld.Parsed)
+		if activeView != nil {
+			activeView.Doc = ld.Parsed
+		}
+		if docHasWideModule(ld.Parsed) != prevWide {
+			a.invalidateUI()
+		}
+		return nil
+	}
+	prevWide := docHasWideModule(ld.Parsed)
+	if err := ld.ApplyEdit(nextSource); err != nil {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "保存失败：" + err.Error()})
+		}
+		return err
+	}
+	if activeView != nil {
+		activeView.Doc = ld.Parsed
+	}
+	a.scheduleDebouncedProseSync(relPath)
+	if docHasWideModule(ld.Parsed) != prevWide {
+		a.invalidateUI()
+	}
+	return nil
+}
+
 func (a *app) commitDocumentEdit(relPath, nextSource string, takeEditSnapshot bool) error {
 	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
 		return nil
 	}
+	// Remove relPath from pending debounced prose sync since we are executing a full sync now.
+	st := a.f1State()
+	st.mu.Lock()
+	delete(st.pendingProsePaths, normalizeVaultRelPath(relPath))
+	st.mu.Unlock()
 	if err := a.guardEditableMarkdownNote(relPath, true); err != nil {
 		return err
 	}
@@ -2036,7 +2378,11 @@ func (a *app) syncOpenLiveViewsForFile(relPath string, ld *vault.LiveDocument) {
 }
 
 func (a *app) flushLiveEditorsUnder(relPath string) {
-	if a == nil || a.docStore == nil || len(a.liveEditors) == 0 || strings.TrimSpace(relPath) == "" {
+	if a == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	a.flushPendingProseSync(false)
+	if len(a.liveEditors) == 0 {
 		return
 	}
 	norm := normalizeVaultRelPath(relPath)
@@ -2642,6 +2988,7 @@ func (a *app) undoActiveLiveDoc() {
 	if a.shell == nil || a.docStore == nil {
 		return
 	}
+	a.flushPendingProseSync(false)
 	tab := a.shell.ActiveTab()
 	if tab == nil || tab.Kind != shell.TabFile || tab.FilePath == "" {
 		a.designUndo()
@@ -2661,6 +3008,7 @@ func (a *app) redoActiveLiveDoc() {
 	if a.shell == nil || a.docStore == nil {
 		return
 	}
+	a.flushPendingProseSync(false)
 	tab := a.shell.ActiveTab()
 	if tab == nil || tab.Kind != shell.TabFile || tab.FilePath == "" {
 		a.designRedo()
@@ -3123,6 +3471,8 @@ func (a *app) wireScientificNotebookV2Callbacks() {
 		a.invalidateUI()
 	}
 	a.shell.OnCloseOtherTabs = func(_, _ string) {
+		a.flushPendingProseSync(false)
+		a.pruneClosedTabViews()
 		a.saveVaultWorkspace()
 	}
 	a.shell.OnSendFileToNous = func(relPath string) {
@@ -3300,6 +3650,7 @@ func (a *app) wireHomeAndWorkbenchCallbacks() {
 			(tab.Kind != shell.TabFile || normalizeVaultRelPath(tab.FilePath) != normalizeVaultRelPath(a.prevActiveFilePath)) {
 			a.flushLiveEditorsUnder(a.prevActiveFilePath)
 		}
+		a.pruneClosedTabViews()
 		if a.tools != nil && a.writebackBoundFromTab && a.tools.HasExplicitWritebackTarget() &&
 			!a.isFileOpenInAnyPane(a.tools.WritebackTarget.DocumentPath) {
 			a.tools.ClearWritebackTarget()
@@ -3524,6 +3875,7 @@ func (a *app) createBlankExperimentAt(folderRel, dateYMD, startTimeHHMM string) 
 		Title:    title,
 		Mode:     shell.OpenModeEdit,
 	})
+	a.setPendingFocusTitle(rel)
 	if a.shell != nil {
 		a.shell.SelectedTreePath = rel
 	}

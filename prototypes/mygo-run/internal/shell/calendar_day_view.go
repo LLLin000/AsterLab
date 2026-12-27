@@ -1047,7 +1047,11 @@ func (s *Shell) renderDaySwimlanesView(
 	conflicts := detectDayHandsOnConflicts(lanes, s.dayDrag)
 	dayEvs := evByDate[selectedYMD]
 
+	isMobile := s.PeekMobileLayout()
 	gutterW := float32(tok.Spacing48) + float32(tok.Spacing8)
+	if isMobile {
+		gutterW = float32(tok.Spacing48)
+	}
 	rowCount := float32(dayViewEndHr - dayViewStartHr + 1)
 	dayRowH := float32(tok.Spacing48) + float32(tok.Spacing24) // 72px/hr -> 1.2 px/min
 	pxPerMin := dayRowH / 60.0
@@ -1164,8 +1168,27 @@ func (s *Shell) renderDaySwimlanesView(
 				return
 			}
 
-			useHScroll := len(lanes) > 4
+			useHScroll := len(lanes) > 4 || (isMobile && len(lanes) > 2)
 			laneMinW := float32(tok.Spacing48)*4 + float32(tok.Spacing24) // 216px when >4 lanes
+			if isMobile {
+				laneMinW = float32(tok.Spacing48)*3 + float32(tok.Spacing32) // 176px for 3+ mobile lanes
+			}
+			estWinW := c.Size().Peek().Width
+			var estAvailW float32
+			if estWinW > 0 {
+				if isMobile {
+					estAvailW = estWinW - gutterW - float32(tok.Spacing16)
+				} else {
+					estAvailW = s.estimateCalendarPaneWidth(tok, estWinW, float32(tok.Spacing24)) - gutterW
+				}
+			}
+			var estLaneW float32
+			if useHScroll {
+				estLaneW = laneMinW
+			} else if len(lanes) > 0 && estAvailW > 0 {
+				estLaneW = estAvailW / float32(len(lanes))
+			}
+			compactCard := isMobile || (estLaneW > 0 && estLaneW < 240)
 
 			// 2a. Sticky Swimlane Header Row
 			renderLaneHeaderRow := func() {
@@ -1343,7 +1366,7 @@ func (s *Shell) renderDaySwimlanesView(
 							}
 							ui.Box().Key(fmt.Sprintf("day-lane-%d-%s", lIdx, lane.RelPath)).Style(colAttrs...).Children(func() {
 								for _, st := range lane.Steps {
-									s.renderDaySwimlaneStep(tok, lIdx, lane, st, dayRowH, pxPerMin, totalGridH)
+									s.renderDaySwimlaneStep(tok, lIdx, lane, st, dayRowH, pxPerMin, totalGridH, compactCard)
 								}
 							})
 						}
@@ -1693,6 +1716,7 @@ func (s *Shell) renderDaySwimlaneStep(
 	lane daySwimlane,
 	st dayLaneStep,
 	dayRowH, pxPerMin, totalGridH float32,
+	compactCard bool,
 ) {
 	effStartMin := st.StartMin
 	effDurMin := st.DurationMin
@@ -1889,6 +1913,9 @@ func (s *Shell) renderDaySwimlaneStep(
 
 	// Case 1 & 2: Step with HasDuration == true (hands_on solid vs wait translucent/dashed)
 	minCardH := float32(tok.Spacing24)
+	if compactCard {
+		minCardH = float32(tok.Spacing32) + float32(tok.Spacing8)
+	}
 	cardH := float32(effDurMin) * pxPerMin
 	if cardH < minCardH {
 		cardH = minCardH
@@ -1948,11 +1975,18 @@ func (s *Shell) renderDaySwimlaneStep(
 
 	cardWrap.Children(func() {
 		// Child 1: Main interactive card body (supports vertical drag to adjust at time + double-click open)
+		bodyPadR := float32(tok.Spacing8)
 		bodyPadB := float32(tok.Spacing8)
+		bodyPadL := float32(tok.Spacing12)
+		if compactCard {
+			bodyPadR = float32(tok.Spacing4)
+			bodyPadB = float32(tok.Spacing4)
+			bodyPadL = float32(tok.Spacing8)
+		}
 		bodyBox := ui.Box().Key("day-body-"+stepKey).Style(
 			style.Width(style.Fill),
 			style.Height(style.Fill),
-			style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8), bodyPadB, float32(tok.Spacing12)),
+			style.Padding(float32(tok.Spacing4)*0.5, bodyPadR, bodyPadB, bodyPadL),
 			style.Cursor(style.CursorGrab),
 		)
 		s.attachDayStepContextMenu(bodyBox, tok, lane, st)
@@ -2030,6 +2064,7 @@ func (s *Shell) renderDaySwimlaneStep(
 		})
 
 		timeDurStr := fmt.Sprintf("%s · %s", formatClockHHMM(effStartMin), formatMinutesCompact(effDurMin))
+		compactTimeDurStr := fmt.Sprintf("%s·%s", formatClockHHMM(effStartMin), formatMinutesCompact(effDurMin))
 		modeLabel := "操作"
 		modeBg := lane.Accent.Alpha(0.16)
 		modeFg := tok.Text
@@ -2039,98 +2074,127 @@ func (s *Shell) renderDaySwimlaneStep(
 			modeFg = tok.TextMuted
 		}
 
+		renderTitleBtn := func() {
+			titleBtn := ui.ButtonBase().Key("day-title-"+stepKey).Label("打开步骤 "+st.Step.Title).Style(
+				style.Grow(1),
+				style.MinWidth(0),
+				style.Justify(style.Start),
+			)
+			titleBtn.Children(func() {
+				ui.Text(firstNonEmptyStr(st.Step.Title, "步骤")).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Semibold),
+					style.TextColor(tok.Text),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+				)
+			})
+			titleBtn.OnClick(func() {
+				s.openCalendarStep(lane.Exp, st.Step.StepID)
+			})
+			s.attachDayStepContextMenu(titleBtn, tok, lane, st)
+		}
+
+		renderStepControls := func(compact bool) {
+			timeTxt := timeDurStr
+			modePadX := float32(tok.Spacing4)
+			stepPadX := float32(tok.Spacing4) * 0.5
+			if compact {
+				timeTxt = compactTimeDurStr
+				modePadX = float32(tok.Spacing4) * 0.5
+				stepPadX = float32(tok.Spacing4) * 0.25
+			}
+			timeAttrs := []style.Attr{
+				style.FontSize(float32(tok.TextMeta)),
+				style.TextColor(tok.TextMuted),
+				style.FontFeatures("tnum"),
+				style.SingleLine(true),
+			}
+			if compact {
+				timeAttrs = append(timeAttrs, style.Grow(1), style.MinWidth(0), style.Ellipsis("…"))
+			} else {
+				timeAttrs = append(timeAttrs, style.NoShrink(true))
+			}
+			ui.Text(timeTxt).Style(timeAttrs...)
+
+			// Tiny mode toggle pill (操作 <-> 孵育)
+			modeBtn := ui.ButtonBase().Key("day-mode-"+stepKey).Label("切换模式 "+st.Step.Title).Style(
+				style.Padding(0, modePadX),
+				style.Radius(float32(tok.PillRadius)),
+				style.Background(modeBg),
+				style.BorderWidth(1),
+				style.BorderColor(tok.BorderSubtle),
+				style.Hover(style.Background(tok.GhostHover)),
+				style.NoShrink(true),
+			)
+			modeBtn.Children(func() {
+				ui.Text(modeLabel).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Medium),
+					style.TextColor(modeFg),
+					style.SingleLine(true),
+				)
+			})
+			components.Tooltip(modeBtn, "点击切换人工操作 / 孵育等待")
+			modeBtn.OnClick(func() {
+				s.applyDayStepToggleMode(lane.ExpIdx, st.StepIdx, lane.RelPath, st.Step.StepID, st.ActionKind)
+			})
+
+			// Accessible -15m / +15m fallback micro-controls
+			decBtn := ui.ButtonBase().Key("day-dec-"+stepKey).Label("缩短15分 "+st.Step.Title).Style(
+				style.Padding(0, stepPadX),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Hover(style.Background(tok.GhostHover)),
+				style.NoShrink(true),
+			)
+			decBtn.Children(func() {
+				ui.Text("-15m").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+			})
+			decBtn.OnClick(func() {
+				next := effDurMin - 15
+				if next < dayStepMinDurMin {
+					next = dayStepMinDurMin
+				}
+				s.applyDayStepDuration(lane.ExpIdx, st.StepIdx, lane.RelPath, st.Step.StepID, next)
+			})
+
+			incBtn := ui.ButtonBase().Key("day-inc-"+stepKey).Label("延长15分 "+st.Step.Title).Style(
+				style.Padding(0, stepPadX),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Hover(style.Background(tok.GhostHover)),
+				style.NoShrink(true),
+			)
+			incBtn.Children(func() {
+				ui.Text("+15m").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+			})
+			incBtn.OnClick(func() {
+				next := effDurMin + 15
+				if next > dayStepMaxDurMin {
+					next = dayStepMaxDurMin
+				}
+				s.applyDayStepDuration(lane.ExpIdx, st.StepIdx, lane.RelPath, st.Step.StepID, next)
+			})
+		}
+
 		bodyBox.Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
-				// Top line: Step title + HH:MM · dur + mode toggle + compact -15m/+15m fallback
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-					titleBtn := ui.ButtonBase().Key("day-title-"+stepKey).Label("打开步骤 "+st.Step.Title).Style(
-						style.Grow(1),
-						style.MinWidth(0),
-						style.Justify(style.Start),
-					)
-					titleBtn.Children(func() {
-						ui.Text(firstNonEmptyStr(st.Step.Title, "步骤")).Style(
-							style.FontSize(float32(tok.TextMeta)),
-							style.FontWeight(style.Semibold),
-							style.TextColor(tok.Text),
-							style.SingleLine(true),
-							style.Ellipsis("…"),
-						)
+				if compactCard {
+					// GEO-03: 2-row compact layout for mobile / narrow swimlanes so step title always
+					// occupies the full card width and time/mode/-15m/+15m fit cleanly without clipping.
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(renderTitleBtn)
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(2)).Children(func() {
+						renderStepControls(true)
 					})
-					titleBtn.OnClick(func() {
-						s.openCalendarStep(lane.Exp, st.Step.StepID)
+				} else {
+					// Wide desktop single-row header: Step title + HH:MM · dur + mode toggle + -15m/+15m
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						renderTitleBtn()
+						renderStepControls(false)
 					})
-					s.attachDayStepContextMenu(titleBtn, tok, lane, st)
-
-					ui.Text(timeDurStr).Style(
-						style.FontSize(float32(tok.TextMeta)),
-						style.TextColor(tok.TextMuted),
-						style.FontFeatures("tnum"),
-						style.SingleLine(true),
-						style.NoShrink(true),
-					)
-
-					// Tiny mode toggle pill (操作 <-> 孵育)
-					modeBtn := ui.ButtonBase().Key("day-mode-"+stepKey).Label("切换模式 "+st.Step.Title).Style(
-						style.Padding(0, float32(tok.Spacing4)),
-						style.Radius(float32(tok.PillRadius)),
-						style.Background(modeBg),
-						style.BorderWidth(1),
-						style.BorderColor(tok.BorderSubtle),
-						style.Hover(style.Background(tok.GhostHover)),
-						style.NoShrink(true),
-					)
-					modeBtn.Children(func() {
-						ui.Text(modeLabel).Style(
-							style.FontSize(float32(tok.TextMeta)),
-							style.FontWeight(style.Medium),
-							style.TextColor(modeFg),
-							style.SingleLine(true),
-						)
-					})
-					components.Tooltip(modeBtn, "点击切换人工操作 / 孵育等待")
-					modeBtn.OnClick(func() {
-						s.applyDayStepToggleMode(lane.ExpIdx, st.StepIdx, lane.RelPath, st.Step.StepID, st.ActionKind)
-					})
-
-					// Accessible -15m / +15m fallback micro-controls
-					decBtn := ui.ButtonBase().Key("day-dec-"+stepKey).Label("缩短15分 "+st.Step.Title).Style(
-						style.Padding(0, float32(tok.Spacing4)*0.5),
-						style.Radius(float32(tok.ControlRadius)),
-						style.Hover(style.Background(tok.GhostHover)),
-						style.NoShrink(true),
-					)
-					decBtn.Children(func() {
-						ui.Text("-15m").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
-					})
-					decBtn.OnClick(func() {
-						next := effDurMin - 15
-						if next < dayStepMinDurMin {
-							next = dayStepMinDurMin
-						}
-						s.applyDayStepDuration(lane.ExpIdx, st.StepIdx, lane.RelPath, st.Step.StepID, next)
-					})
-
-					incBtn := ui.ButtonBase().Key("day-inc-"+stepKey).Label("延长15分 "+st.Step.Title).Style(
-						style.Padding(0, float32(tok.Spacing4)*0.5),
-						style.Radius(float32(tok.ControlRadius)),
-						style.Hover(style.Background(tok.GhostHover)),
-						style.NoShrink(true),
-					)
-					incBtn.Children(func() {
-						ui.Text("+15m").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
-					})
-					incBtn.OnClick(func() {
-						next := effDurMin + 15
-						if next > dayStepMaxDurMin {
-							next = dayStepMaxDurMin
-						}
-						s.applyDayStepDuration(lane.ExpIdx, st.StepIdx, lane.RelPath, st.Step.StepID, next)
-					})
-				})
+				}
 
 				// Wait badge: immediately signals researcher can slot parallel hands_on work here
-				if isWait {
+				if isWait && (!compactCard || cardH >= float32(tok.Spacing48)+float32(tok.Spacing12)) {
 					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 						ui.Box().Style(
 							style.Padding(0, float32(tok.Spacing4)),

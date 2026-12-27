@@ -1657,6 +1657,15 @@ func (s *Shell) ensureNousMgr() *nousui.SessionManager {
 	return s.nousMgr
 }
 
+// EnsureNousInitialized pre-initializes AsterNous controller and SessionManager
+// outside a UI render pass so opening the AI drawer triggers zero OwnedWrites.
+func (s *Shell) EnsureNousInitialized() {
+	if s == nil {
+		return
+	}
+	s.ensureNous()
+}
+
 // ensureNous lazily creates the AsterNous store/controller pair and binds it
 // into s.nousMgr (nousui.SessionManager) so multi-session drawer tabs and
 // full-width TabChat views share the exact same live ManagedSession instances.
@@ -1688,22 +1697,38 @@ func (s *Shell) ensureNous() *nousadapter.LiveController {
 		})
 	}
 	if s.nousMgr == nil && s.nousCtrl != nil {
-		cfg := s.nousCtrl.ControllerConfig()
-		cfg.SessionID = "default"
-		cfg.ActivePageContext = s.BuildActivePageContext()
-		mgr := nousui.NewSessionManager(cfg)
-		oldDefault := mgr.GetSession("default")
-		mgr.AttachExistingSession("default", s.nousStore, s.nousCtrl.Inner())
-		if oldDefault != nil && oldDefault.Controller != nil && oldDefault.Controller != s.nousCtrl.Inner() {
-			_ = oldDefault.Controller.Close()
+		initMgr := func() {
+			if s.nousMgr != nil || s.nousCtrl == nil {
+				return
+			}
+			cfg := s.nousCtrl.ControllerConfig()
+			cfg.SessionID = "default"
+			cfg.ActivePageContext = s.BuildActivePageContext()
+			mgr := nousui.NewSessionManager(cfg)
+			oldDefault := mgr.GetSession("default")
+			mgr.AttachExistingSession("default", s.nousStore, s.nousCtrl.Inner())
+			if oldDefault != nil && oldDefault.Controller != nil && oldDefault.Controller != s.nousCtrl.Inner() {
+				_ = oldDefault.Controller.Close()
+			}
+			s.nousMgr = mgr
+			pageCtx := cfg.ActivePageContext
+			s.postNousUI(func() {
+				mgr.SetActivePageContext(pageCtx)
+				genSig := s.ensureNousStoreGenSig()
+				genSig.Set(genSig.Peek() + 1)
+			})
 		}
-		s.nousMgr = mgr
-		pageCtx := cfg.ActivePageContext
-		s.postNousUI(func() {
-			mgr.SetActivePageContext(pageCtx)
-			genSig := s.ensureNousStoreGenSig()
-			genSig.Set(genSig.Peek() + 1)
-		})
+		if kit.SafeCurrentContext() != nil {
+			// Run NewSessionManager inside ui.Watch's apply callback (outside the owned
+			// render scope) so any initial signal writes inside SessionManager do not emit
+			// OwnedWrites diagnostics during lazy drawer initialization.
+			initSig := ui.NewSignal(false)
+			ui.Watch(initSig.Get, func(_, _ bool) {
+				initMgr()
+			})
+		} else {
+			initMgr()
+		}
 	}
 	return s.nousCtrl
 }
