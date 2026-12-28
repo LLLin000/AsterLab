@@ -223,8 +223,15 @@ func (a *app) resolveMediaArtifactAbsPath(rawPath string) string {
 			if dec, dErr := url.PathUnescape(p); dErr == nil {
 				p = dec
 			}
-			if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
-				p = p[1:]
+			if runtime.GOOS == "windows" {
+				// Support file:///C:/..., two-slash file://C:/..., and UNC file://server/share/...
+				if len(u.Host) == 2 && u.Host[1] == ':' {
+					p = u.Host + p
+				} else if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+					p = "//" + u.Host + p
+				} else if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+					p = p[1:]
+				}
 			}
 			trimmed = filepath.FromSlash(p)
 		}
