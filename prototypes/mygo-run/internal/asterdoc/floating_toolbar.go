@@ -1,6 +1,7 @@
 package asterdoc
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/LLLin000/AsterUI/components"
@@ -17,23 +18,28 @@ import (
 func (v *View) RequestFocusTailProse() {
 	v.pendingFocusLiveKey = "__tail__"
 	v.pendingFocusCursorEnd = true
+	v.pendingFocusSelStart = 0
+	v.pendingFocusSelEnd = 0
 	v.pendingInjectSlash = false
 }
 
-// RequestFocusStepBody schedules keyboard focus to land directly inside the first
-// body prose segment of stepID (placing the cursor right after starter `- [ ] `).
+// RequestFocusStepBody schedules keyboard focus to land directly inside the continuous
+// Markdown body of stepID.
 func (v *View) RequestFocusStepBody(stepID string) {
 	if v == nil || strings.TrimSpace(stepID) == "" {
 		return
 	}
 	v.pendingFocusLiveKey = "prose-flow:" + stepID + ":1"
 	v.pendingFocusCursorEnd = true
+	v.pendingFocusSelStart = 0
+	v.pendingFocusSelEnd = 0
 	v.pendingInjectSlash = false
 }
 
 // RequestFocusNewStepBody finds the newly inserted `<step>` block in nextSrc (relative
-// to prevDoc / insertOffset) and schedules immediate editor focus inside its body so
-// typing right after `/step` + Enter works seamlessly.
+// to prevDoc / insertOffset), schedules immediate editor focus inside its body, and selects
+// the editable title placeholder (e.g. `步骤 1` right after `### `) so typing immediately
+// renames the step naturally.
 func (v *View) RequestFocusNewStepBody(prevDoc *Document, nextSrc string, insertOffset int) {
 	if v == nil || strings.TrimSpace(nextSrc) == "" {
 		return
@@ -82,6 +88,20 @@ func (v *View) RequestFocusNewStepBody(prevDoc *Document, nextSrc string, insert
 	}
 	if chosen != nil {
 		v.RequestFocusStepBody(chosen.ID)
+		if chosen.OpenTagEnd >= 0 && chosen.CloseTagStart >= chosen.OpenTagEnd && chosen.CloseTagStart <= len(nextSrc) {
+			inner := nextSrc[chosen.OpenTagEnd:chosen.CloseTagStart]
+			inner = strings.TrimPrefix(strings.TrimPrefix(inner, "\r\n"), "\n")
+			lineEnd := len(inner)
+			if nl := strings.IndexByte(inner, '\n'); nl >= 0 {
+				lineEnd = nl
+			}
+			firstLine := strings.TrimRight(inner[:lineEnd], "\r")
+			if strings.HasPrefix(firstLine, "### ") && len(firstLine) > len("### ") {
+				v.pendingFocusCursorEnd = false
+				v.pendingFocusSelStart = len("### ")
+				v.pendingFocusSelEnd = len(firstLine)
+			}
+		}
 	}
 }
 
@@ -156,10 +176,15 @@ func GuardStepTagLineBoundary(text string) (string, bool) {
 	return b.String(), true
 }
 
-// TriggerSlashFromToolbar focuses the active (or trailing) writable Markdown editor,
-// injects `/` on a clean line if needed, and immediately opens the unified Slash popup.
+// TriggerSlashFromToolbar opens the direct floating component picker popover when
+// mounted on desktop, or falls back to focusing the active/trailing editor and
+// opening the inline Slash menu.
 func (v *View) TriggerSlashFromToolbar() {
 	if v.LabMode || v.ReadOnly {
+		return
+	}
+	if !v.MobileCompact && v.toolbarInsertOpenSig != nil {
+		v.toolbarInsertOpenSig.Set(!v.toolbarInsertOpenSig.Peek())
 		return
 	}
 	target := v.activeWritableLiveKey()
@@ -169,6 +194,105 @@ func (v *View) TriggerSlashFromToolbar() {
 	v.pendingFocusLiveKey = target
 	v.pendingInjectSlash = true
 	v.invalidate()
+}
+
+// executeToolbarInsert executes a chosen SlashCommandItem directly from the floating
+// toolbar `+` popover at the current active cursor (or document tail before footnotes).
+func (v *View) executeToolbarInsert(si SlashCommandItem) {
+	if v == nil || v.LabMode || v.ReadOnly || v.Doc == nil {
+		return
+	}
+	if v.toolbarInsertOpenSig != nil && v.toolbarInsertOpenSig.Peek() {
+		v.toolbarInsertOpenSig.Set(false)
+	}
+	insertAt := len(v.Doc.Source)
+	if fnDoc := v.parsedFootnotes(); fnDoc != nil && fnDoc.TrailingDefStart >= 0 && fnDoc.TrailingDefStart < insertAt {
+		insertAt = fnDoc.TrailingDefStart
+		for insertAt > 0 && (v.Doc.Source[insertAt-1] == '\n' || v.Doc.Source[insertAt-1] == '\r') {
+			insertAt--
+		}
+	}
+	stepID := ""
+	if target := v.activeWritableLiveKey(); target != "" {
+		if ent := v.liveEditors[target]; ent != nil && ent.state != nil && ent.state.Buffer != nil && !ent.state.ReadOnly {
+			curBuf := ent.state.Buffer.String()
+			localOff := min(max(0, ui.Untrack(ent.state.Cursor)), len(curBuf))
+			baseOff := ent.docOffset
+			if ent.hasSpan {
+				baseOff = ent.spanStart
+			}
+			insertAt = min(max(0, baseOff+localOff), len(v.Doc.Source))
+		}
+	}
+	if tree := ParseStepTree(v.Doc.Source, v.Doc); tree != nil {
+		if ow := StepOwnerAtOffset(tree, insertAt); ow != nil {
+			stepID = ow.ID
+		}
+	}
+	if v.OnExecuteSlash != nil {
+		v.OnExecuteSlash(si, stepID, insertAt)
+		return
+	}
+	if v.OnChange != nil && si.CommandID == "step.create" {
+		prevDoc := v.Doc
+		if nextSrc, _, err := InsertNewHeadingStepInSource(v.Doc.Source, insertAt, ""); err == nil {
+			v.RequestFocusNewStepBody(prevDoc, nextSrc, insertAt)
+			v.OnChange(nextSrc)
+		}
+	}
+}
+
+func slashItemIcon(si SlashCommandItem) *ui.SVG {
+	switch si.CommandID {
+	case "step.create":
+		return lucide.ListOrdered()
+	case "figure.insert":
+		return lucide.Image()
+	}
+	switch strings.ToLower(strings.TrimSpace(si.Slash)) {
+	case "/step":
+		return lucide.ListOrdered()
+	case "/plate":
+		return lucide.Grid3x3()
+	case "/group":
+		return lucide.Users()
+	case "/table":
+		return lucide.Table()
+	case "/calc":
+		return lucide.Calculator()
+	case "/timer":
+		return lucide.Timer()
+	case "/param":
+		return lucide.SlidersHorizontal()
+	case "/image", "/figure":
+		return lucide.Image()
+	case "/seeding":
+		return lucide.Droplet()
+	case "/ratio", "/serial":
+		return lucide.FlaskConical()
+	case "/stdcurve", "/ic50":
+		return lucide.ChartLine()
+	}
+	switch strings.ToLower(strings.TrimSpace(si.Kind)) {
+	case "plate":
+		return lucide.Grid3x3()
+	case "group", "groups":
+		return lucide.Users()
+	case "table", "readings", "data_table":
+		return lucide.Table()
+	case "calc", "calculator", "dilution", "recipe":
+		return lucide.Calculator()
+	case "timer":
+		return lucide.Timer()
+	case "param", "params", "parameters":
+		return lucide.SlidersHorizontal()
+	case "chart", "plot", "stdcurve", "ic50":
+		return lucide.ChartLine()
+	case "figure", "image", "attachment":
+		return lucide.Image()
+	default:
+		return lucide.Plus()
+	}
 }
 
 // InsertFootnoteAtActiveCursor inserts a standard Markdown `[^n]` footnote at the active cursor
@@ -246,15 +370,18 @@ func (v *View) activeWritableLiveKey() string {
 }
 
 // RenderFloatingToolbar draws the ultra-lightweight centered floating icon-only toolbar
-// (6 Markdown formatting icons | 1 unified component `+` trigger that opens the Slash palette)
+// (6 Markdown formatting icons | 1 unified component `+` trigger with direct floating Popover)
 // inside a Liquid Glass capsule group.
 // In Lab Mode (locked == true), it renders in-place in a muted disabled state with zero layout jump.
 func (v *View) RenderFloatingToolbar(locked bool) {
 	c := ui.Current()
 	t := c.Theme()
 	tok := theme.GetTokens(t)
+	if v.toolbarInsertOpenSig == nil {
+		v.toolbarInsertOpenSig = ui.NewSignal(false)
+	}
 
-	toolBtn := func(key string, icon *ui.SVG, tip string, accent bool, onClick func()) {
+	toolBtn := func(key string, icon *ui.SVG, tip string, accent bool, onClick func()) ui.Element {
 		btn := compactIconButton(icon, tip, components.ButtonGhost).Key("ftb-" + key)
 		btn.KeepFocus()
 		btn.Style(ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}))
@@ -262,7 +389,7 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 		if locked {
 			btn.Disabled(true).Style(ui.LiveOpacity(0.45))
 			components.Tooltip(btn, "实验模式已锁定排版，切换编辑模式可修改")
-			return
+			return btn
 		}
 		if accent {
 			btn.Style(
@@ -279,6 +406,7 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 				v.invalidate()
 			})
 		}
+		return btn
 	}
 
 	grp := theme.NewLiquidGroup(tok, 20)
@@ -317,7 +445,7 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 			})
 		})
 
-		// Group B: Unified component inserter capsule that merges optically with Group A via NewLiquidGroup
+		// Group B: Unified component inserter capsule with a direct native Popover picker
 		insertPill := grp.Pane(ui.Row().Key("ftb-insert-pill").Style(
 			s.Align(s.Center),
 			s.Padding(float32(tok.Spacing4)),
@@ -326,9 +454,79 @@ func (v *View) RenderFloatingToolbar(locked bool) {
 		))
 		theme.ApplyFluidFloatingBar(insertPill, tok, true)
 		insertPill.Children(func() {
-			toolBtn("insert", lucide.Plus(), "插入科学组件 / 步骤 / 图片 (/)", true, func() {
-				v.TriggerSlashFromToolbar()
-			})
+			insertBtn := toolBtn("insert", lucide.Plus(), "插入科学组件 / 步骤 / 图片 (/)", true, nil)
+			if !locked {
+				insertBtn.OnClick(func() {
+					v.toolbarInsertOpenSig.Set(!v.toolbarInsertOpenSig.Peek())
+				})
+				components.Popover(insertBtn, v.toolbarInsertOpenSig, func(panel ui.Element) {
+					panel.Key("ftb-insert-popover").Style(
+						s.Width(float32(tok.Spacing48)*5.6),
+						s.Padding(float32(tok.Spacing8)),
+						s.Gap(float32(tok.Spacing4)),
+					)
+					panel.Children(func() {
+						ui.Text("插入科研组件").Style(
+							s.FontSize(float32(tok.TextMeta)),
+							s.FontWeight(s.Semibold),
+							s.TextColor(tok.TextMuted),
+							s.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+						)
+						items := v.effectiveSlashItems()
+						ui.ScrollView().Key("ftb-insert-scroll").Scrollbars(false).Style(
+							s.Width(s.Fill),
+							s.MaxHeight(float32(tok.Spacing48)*7.5),
+							s.Overflow(s.Scroll),
+						).Children(func() {
+							ui.Column().Style(s.Width(s.Fill), s.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+								for idx, si := range items {
+									si := si
+									rowBtn := ui.ButtonBase().Key(fmt.Sprintf("ftb-insert-item:%d:%s", idx, si.CommandID)).
+										Style(
+											s.Width(s.Fill),
+											s.Padding(float32(tok.Spacing4)+2, float32(tok.Spacing8)),
+											s.Radius(float32(tok.ControlRadius)),
+											s.Background(s.Transparent),
+											s.Align(s.Center),
+											s.Gap(float32(tok.Spacing8)),
+											s.Hover(s.Background(tok.GhostHover)),
+											ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+										).KeepFocus().Label(si.Label)
+									theme.ApplyTactilePress(rowBtn)
+									rowBtn.Children(func() {
+										ui.Icon(slashItemIcon(si)).Style(
+											s.Width(float32(tok.IconSm)),
+											s.Height(float32(tok.IconSm)),
+											s.TextColor(tok.TextMuted),
+											s.NoShrink(true),
+										)
+										ui.Text(si.Label).Style(
+											s.FontSize(float32(tok.TextBody)),
+											s.FontWeight(s.Medium),
+											s.TextColor(tok.Text),
+											s.Grow(1),
+											s.MinWidth(0),
+											s.SingleLine(true),
+										)
+										if sl := strings.TrimSpace(si.Slash); sl != "" {
+											ui.Text(sl).Style(
+												s.FontSize(float32(tok.TextMeta)),
+												s.TextColor(tok.TextMuted),
+												s.FontFeatures("tnum"),
+												s.SingleLine(true),
+												s.NoShrink(true),
+											)
+										}
+									})
+									rowBtn.OnClick(func() {
+										v.executeToolbarInsert(si)
+									})
+								}
+							})
+						})
+					})
+				}, ui.Placement{Side: ui.SideTop, Align: s.End, Offset: 8})
+			}
 		})
 	})
 }

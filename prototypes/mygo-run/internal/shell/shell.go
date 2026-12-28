@@ -89,16 +89,21 @@ const (
 // CalendarDayStep describes one step projected onto a day for Day View
 // parallel swimlanes and direct duration/time manipulation.
 type CalendarDayStep struct {
-	StepID      string
-	Title       string
-	DateYMD     string // projected date for this step
-	DayOffset   int
-	AtHHMM      string // explicit or cascaded HH:MM (empty if unscheduled time)
-	StartMin    int    // minutes from midnight (0..1440), -1 if untimed
-	HasDuration bool   // NEVER fabricate duration when false!
-	DurationMin int    // >0 only when HasDuration == true
-	ActionKind  string // "hands_on" (default) or "wait"
-	Status      string // "todo" / "in_progress" / "done"
+	StepID           string
+	Title            string
+	DateYMD          string // projected date for this step
+	DayOffset        int
+	AtHHMM           string // explicit or cascaded HH:MM (empty if unscheduled time)
+	StartMin         int    // minutes from midnight (0..1440), -1 if untimed
+	HasDuration      bool   // NEVER fabricate duration when false!
+	DurationMin      int    // >0 only when HasDuration == true
+	DurationInferred bool   // true when inferred live from step prose via step-time-kb
+	HandsOnSec       int    // active bench seconds (wait NEVER included)
+	WaitSec          int    // incubation/wait seconds
+	Overnight        bool   // true for overnight wait steps
+	FollowupHint     string // e.g. "1d" follow-up offset (not duration)
+	ActionKind       string // "hands_on" (default) or "wait"
+	Status           string // "todo" / "in_progress" / "done"
 }
 
 type ExperimentItem struct {
@@ -454,6 +459,12 @@ type Shell struct {
 	// Right companion drawer (Outline + Calc/Timers, collapsed by default)
 	RightOpen                bool
 	RightTab                 int
+	RightCalendarMode        int    // 0 = Day (default), 1 = Week, 2 = Month
+	RightCalendarDateYMD     string // YYYY-MM-DD focused in live right-sidebar calendar
+	rightCalAnchorRel        string
+	rightCalAnchorDate       string
+	LiveDocSchedule          *LiveDocCalendarSnapshot
+	rightCalDrag             rightCalResizeDrag
 	ActiveRightPluginID      string
 	PluginRegistry           *pluginsdk.Registry
 	selectedSettingsPluginID string
@@ -914,7 +925,7 @@ func (s *Shell) NewWindow() *kit.SidebarShell {
 	}
 	s.window = kit.NewSidebarShell(kit.SidebarShellOptions{
 		Title:        "AsterLab",
-		SidebarWidth: 244,
+		SidebarWidth: 260,
 		MinWidth:     900,
 		MinHeight:    600,
 		Theme:        theme.Window,
@@ -962,8 +973,8 @@ func (s *Shell) NewWindow() *kit.SidebarShell {
 		StateKey:        "main",
 		BackgroundColor: "light-dark(#f9fafc, #11151d)",
 		TitleBarStyle:   mygo.TitleBarHidden,
-		Width:           1380,
-		Height:          880,
+		Width:           1480,
+		Height:          920,
 		MinWidth:        900,
 		MinHeight:       600,
 		Content: ui.View(func() {
@@ -1087,7 +1098,7 @@ func (s *Shell) LeftSidebarWidth() float32 {
 			return ribbonW + w
 		}
 	}
-	return ribbonW + 244
+	return ribbonW + 260
 }
 
 // RightDrawerWidth returns the current desktop right drawer width (0 when closed).
@@ -1108,7 +1119,7 @@ func (s *Shell) RightDrawerWidth() float32 {
 			return w
 		}
 	}
-	return 280
+	return 300
 }
 
 // InSplitViewRoot reports whether the current render is inside Shell.RenderSplitView chrome.
@@ -2413,6 +2424,7 @@ func (s *Shell) renderInlineTabStrip(tok theme.Tokens, pane *PaneNode) {
 		s.middleHeld = map[string]bool{}
 	}
 	tabScroll := ui.ScrollView().Key("tab-scroll-"+pane.ID).
+		Scrollbars(false).
 		Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Shrink(1), style.MinWidth(0))
 	tabScrollSt := s.scrollStateFor("tab-scroll-" + pane.ID)
 	tabScroll.TrackScroll(tabScrollSt)
@@ -2881,36 +2893,36 @@ func (s *Shell) renderDropZoneOverlay(tok theme.Tokens, paneID, zone string) {
 }
 
 func (s *Shell) desktopRightDrawerWidth(_ theme.Tokens, winW float32) float32 {
-	if s.RightTab == 3 || s.RightTab == RightTabPlugin {
+	if s.RightTab == 3 || s.RightTab == RightTabPlugin || s.RightTab == RightTabCalendar {
 		if winW > 0 && winW < 1100 {
 			return 300
 		}
 		return 360
 	}
 	if winW > 0 && winW < 1100 {
-		return 256
+		return 264
 	}
-	return 280
+	return 300
 }
 
 func (s *Shell) ensureLeftSidebarWidthSignal() *ui.Signal[float32] {
 	if s.leftSidebarW == nil {
-		s.leftSidebarW = ui.NewSignal(float32(244))
+		s.leftSidebarW = ui.NewSignal(float32(260))
 	}
 	return s.leftSidebarW
 }
 
 func (s *Shell) ensureRightDrawerWidthSignal() (*ui.Signal[float32], float32) {
-	if s.RightTab == 3 || s.RightTab == RightTabPlugin {
+	if s.RightTab == 3 || s.RightTab == RightTabPlugin || s.RightTab == RightTabCalendar {
 		if s.rightNousW == nil {
 			s.rightNousW = ui.NewSignal(float32(360))
 		}
 		return s.rightNousW, 360
 	}
 	if s.rightDrawerW == nil {
-		s.rightDrawerW = ui.NewSignal(float32(280))
+		s.rightDrawerW = ui.NewSignal(float32(300))
 	}
-	return s.rightDrawerW, 280
+	return s.rightDrawerW, 300
 }
 
 func (s *Shell) renderDesktopRightDrawer(tok theme.Tokens, rightW float32) {
@@ -3109,7 +3121,7 @@ func (s *Shell) renderSplitView() {
 					size:         leftSig,
 					second:       false,
 					collapsed:    s.leftCollapsed,
-					resetW:       244,
+					resetW:       260,
 					limits:       leftLimits,
 					first:        leftPane,
 					secondFn:     centerAndRightPane,

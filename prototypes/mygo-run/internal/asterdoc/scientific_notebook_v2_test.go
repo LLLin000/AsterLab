@@ -130,7 +130,7 @@ func TestScientificNotebookV2_StepTagMicroCapsulesHideRawTagsAndNoDoubleNumberin
 	if err != nil {
 		t.Fatalf("InsertNewHeadingStepInSource failed: %v", err)
 	}
-	if n != 2 || !strings.Contains(nextWithSlash, "<step>\n### 步骤 2\n\n- [ ] \n</step>") {
+	if n != 2 || !strings.Contains(nextWithSlash, "<step>\n### 步骤 2\n\n</step>") {
 		t.Fatalf("expected paired <step> block inserted by /step, got n=%d src:\n%s", n, nextWithSlash)
 	}
 }

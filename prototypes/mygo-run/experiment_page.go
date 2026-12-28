@@ -2916,10 +2916,14 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				// Readable line length adapts smoothly to actual pane width via asterdoc's single docCol.Size() DynamicOn.
 				winW := c.Size().Peek().Width
 				paneW := resolvePaneW(paneSize.Peek().Width)
-				maxColW := float32(700)
-				wideColW := float32(860)
-				if winW >= 1800 {
-					maxColW = 760
+				maxColW := float32(780)
+				wideColW := float32(940)
+				if paneW >= 1450 || winW >= 1900 {
+					maxColW = 940
+					wideColW = 1120
+				} else if paneW >= 1100 || winW >= 1500 {
+					maxColW = 860
+					wideColW = 1040
 				}
 				if docHasWideModule(doc) {
 					maxColW = wideColW
@@ -3130,15 +3134,6 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 								{Value: "planned", Label: statusLabels["planned"]},
 								{Value: "in_progress", Label: statusLabels["in_progress"]},
 								{Value: "completed", Label: statusLabels["completed"]},
-							}
-							quietSelectAttrs := []style.Attr{
-								style.Background(style.Transparent),
-								style.BorderWidth(0),
-								style.Radius(float32(tok.ControlRadius)),
-								style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-								style.Hover(style.Background(tok.GhostHover)),
-								style.Focused(style.Background(tok.GhostHover)),
-								style.Pressed(style.Background(tok.GhostActive)),
 							}
 
 							propRow := func(icon *ui.SVG, label string, valueFn func()) {
@@ -3464,7 +3459,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 															a.moveVaultFile(tab.FilePath, next)
 														}
 													})
-													components.Select(pSig, projOpts, "项目").Style(append(quietSelectAttrs, style.AlignSelf(style.End))...)
+													components.SelectQuiet(pSig, projOpts, "项目").Style(style.AlignSelf(style.End))
 												} else {
 													ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextBody)), style.TextColor(tok.TextMuted))
 												}
@@ -3480,7 +3475,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 															applyLiveSource(next)
 														}
 													})
-													components.Select(sSig, statusOpts, "状态").Style(append(quietSelectAttrs, style.AlignSelf(style.End))...)
+													components.SelectQuiet(sSig, statusOpts, "状态").Style(style.AlignSelf(style.End))
 												}
 											})
 										})
@@ -3506,7 +3501,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 											})
 										})
 									} else {
-										ui.Icon(lucide.Calendar()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
+										ui.Icon(lucide.Calendar()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 										ui.Text(dateBadge).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 									}
 								})
@@ -3518,12 +3513,12 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 										}
 									})
 									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										ui.Icon(lucide.Folder()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
-										components.Select(pSig, projOpts, "项目").Style(quietSelectAttrs...)
+										ui.Icon(lucide.Folder()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+										components.SelectQuiet(pSig, projOpts, "项目")
 									})
 								} else {
 									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-										ui.Icon(lucide.Folder()).Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.TextColor(tok.TextMuted))
+										ui.Icon(lucide.Folder()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 										ui.Text(folderLabel).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.TextMuted))
 									})
 								}
@@ -3549,7 +3544,104 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									})
 									ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 										geo.StatusGlyph(tok.Tokens, statusGlyph, geo.WithStatusSize(13), geo.WithStatusProgress(statusProg), geo.WithStatusLabel(statusLabels[sVal]))
-										components.Select(sSig, statusOpts, "状态").Style(quietSelectAttrs...)
+										components.SelectQuiet(sSig, statusOpts, "状态")
+									})
+								}
+
+								// Document-top geometric workload bar (`■■░░ ✋ Xm · ⌛ Yh`, clickable to open live Right-Sidebar Day Calendar)
+								if docProj := asterdoc.ProjectSchedule(ld.Parsed, nil, time.Now()); docProj.HandsOnSec > 0 || docProj.WaitSec > 0 || func() bool {
+									for _, st := range docProj.Steps {
+										if st.Overnight {
+											return true
+										}
+									}
+									return false
+								}() {
+									hasOvernight := false
+									for _, st := range docProj.Steps {
+										if st.Overnight {
+											hasOvernight = true
+											break
+										}
+									}
+									handsSec := docProj.HandsOnSec
+									waitSec := docProj.WaitSec
+									totalSec := handsSec + waitSec
+									ui.Box().Style(style.Grow(1))
+									wlBtn := ui.ButtonBase().Key("doc-hdr-workload:"+pane.ID+":"+tab.ID).
+										Style(
+											style.Height(float32(tok.Spacing24)),
+											style.Padding(0, float32(tok.Spacing8)),
+											style.Radius(float32(tok.PillRadius)),
+											style.Background(style.Transparent),
+											style.Align(style.Center),
+											style.Gap(float32(tok.Spacing8)),
+											style.NoShrink(true),
+											style.Hover(style.Background(tok.GhostHover)),
+											ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+										).Label("工时概览与实时日程")
+									theme.ApplyTactilePress(wlBtn)
+									wlBtn.Children(func() {
+										if totalSec > 0 {
+											ratioHands := float32(handsSec) / float32(totalSec)
+											barW := float32(tok.Spacing32) + float32(tok.Spacing12)
+											barH := float32(5)
+											barAccent := tok.Accent
+											barWait := tok.Accent.Alpha(0.28)
+											barTrack := tok.BorderSubtle
+											ui.Box().Style(style.Width(barW), style.Height(barH), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+												p.Fill(r, barTrack, barH*0.5)
+												if ratioHands > 0 {
+													hw := r.W * ratioHands
+													if hw < 3 {
+														hw = 3
+													}
+													p.Fill(ui.Rect{X: r.X, Y: r.Y, W: hw, H: r.H}, barAccent, barH*0.5)
+													if r.W-hw > 2 {
+														p.Fill(ui.Rect{X: r.X + hw + 1, Y: r.Y, W: r.W - hw - 1, H: r.H}, barWait, barH*0.5)
+													}
+												} else {
+													p.Fill(r, barWait, barH*0.5)
+												}
+											})
+										}
+										if handsSec > 0 {
+											ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+												ui.Icon(lucide.Hand()).Style(style.Width(float32(tok.IconSm)-1), style.Height(float32(tok.IconSm)-1), style.TextColor(tok.TextMuted), style.NoShrink(true))
+												ui.Text(asterdoc.FormatDurationCompact(time.Duration(handsSec)*time.Second)).Style(
+													style.FontSize(float32(tok.TextMeta)),
+													style.FontWeight(style.Medium),
+													style.FontFeatures("tnum"),
+													style.TextColor(tok.Text),
+													style.SingleLine(true),
+												)
+											})
+										}
+										if waitSec > 0 || hasOvernight {
+											waitTxt := "过夜"
+											if waitSec > 0 {
+												waitTxt = asterdoc.FormatDurationCompact(time.Duration(waitSec) * time.Second)
+												if hasOvernight {
+													waitTxt += "+过夜"
+												}
+											}
+											ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+												ui.Icon(lucide.Hourglass()).Style(style.Width(float32(tok.IconSm)-1), style.Height(float32(tok.IconSm)-1), style.TextColor(tok.Accent), style.NoShrink(true))
+												ui.Text(waitTxt).Style(
+													style.FontSize(float32(tok.TextMeta)),
+													style.FontWeight(style.Medium),
+													style.FontFeatures("tnum"),
+													style.TextColor(tok.TextMuted),
+													style.SingleLine(true),
+												)
+											})
+										}
+									})
+									components.Tooltip(wlBtn, "点击展开右侧实时日程（边写边同步）")
+									wlBtn.OnClick(func() {
+										if a.shell != nil {
+											a.shell.OpenRightCalendarDrawer()
+										}
 									})
 								}
 							})

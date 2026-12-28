@@ -140,7 +140,7 @@ func syncPooledSignal[T comparable](m *map[string]*pooledSignal[T], key string, 
 			val = *ptr
 		}
 		entry = &pooledSignal[T]{
-			sig:        ui.NewSignal(val),
+			sig:        ui.NewSignal(val).OwnedWrite(),
 			lastSynced: val,
 		}
 		(*m)[key] = entry
@@ -150,24 +150,23 @@ func syncPooledSignal[T comparable](m *map[string]*pooledSignal[T], key string, 
 	}
 
 	extVal := *ptr
-	syncPending := false
 	if extVal != entry.lastSynced {
 		entry.lastSynced = extVal
-		syncPending = entry.sig.Peek() != extVal
+		if entry.sig.Peek() != extVal {
+			ui.Untrack(func() int {
+				entry.sig.Set(extVal)
+				return 0
+			})
+		}
 	}
 
 	// Re-bind the watcher in the current reactive owner on every call:
 	// ViewHost.Render runs inside ui.DynamicOn, which disposes all effects
 	// and watches created during the previous build on every Invalidate().
-	// Using ui.Watch keeps compute tracked even inside ui.Untrack and runs
-	// apply outside the owned scope so external-to-signal pushes are safe.
 	initialized := false
 	ui.Watch(entry.sig.Get, func(v, _ T) {
 		if !initialized {
 			initialized = true
-			if syncPending && entry.sig.Peek() != extVal {
-				entry.sig.Set(extVal)
-			}
 			return
 		}
 		entry.lastSynced = v

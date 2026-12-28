@@ -159,7 +159,7 @@ func (s *Shell) renderSyncConflictModal(tok theme.Tokens) {
 
 				// Multi-conflict stepper pills
 				if len(s.SyncConflicts) > 1 {
-					ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.NoShrink(true)).Children(func() {
+					ui.ScrollView().Scrollbars(false).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.NoShrink(true)).Children(func() {
 						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 							for i, item := range s.SyncConflicts {
 								i := i

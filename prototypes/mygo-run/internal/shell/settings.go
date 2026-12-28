@@ -193,7 +193,7 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.Gap(0)).Children(func() {
 		if !opts.Narrow {
 			ui.Column().Style(
-				style.Width(t.Space(46)),
+				style.Width(t.Space(50)),
 				style.Height(style.Fill),
 				style.NoShrink(true),
 				style.Background(tok.SidebarBackground.Alpha(0.86)),
@@ -227,20 +227,22 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 									style.Padding(float32(tok.Spacing8), float32(tok.Spacing8), float32(tok.Spacing4), float32(tok.Spacing8)),
 								)
 							}
-							active := catSig.Peek() == cat.ID
-							bg := style.Transparent
-							fg := tok.Text
-							if active {
-								bg = tok.SelectedRow
-							}
-							row := ui.ButtonBase().Key("settings-nav-"+cat.ID).Label(cat.Title).
+							row := ui.ButtonBase().Key("settings-nav-"+cat.ID).Label(cat.Title).KeepFocus().
 								Style(
 									style.Width(style.Fill),
 									style.MinHeight(float32(tok.Spacing32)),
 									style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 									style.Radius(float32(tok.ControlRadius)),
-									style.Background(bg),
-									style.When(!active, style.Hover(style.Background(tok.GhostHover))),
+									style.Dynamic(func() style.Attr {
+										active := catSig.Get() == cat.ID
+										if active {
+											return style.Background(tok.SelectedRow)
+										}
+										return style.Of(
+											style.Background(style.Transparent),
+											style.Hover(style.Background(tok.GhostHover)),
+										)
+									}),
 									ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 									style.Align(style.Center),
 									style.Justify(style.Start),
@@ -249,16 +251,28 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 								OnClick(func() {
 									state.Category = cat.ID
 									state.Query = ""
+									if qSig.Peek() != "" {
+										qSig.Set("")
+									}
 									catSig.Set(cat.ID)
-									qSig.Set("")
-									s.Invalidate()
 								})
 							theme.ApplyTactilePress(row)
 							row.Children(func() {
 								if cat.Icon != nil {
 									ui.Icon(cat.Icon).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
 								}
-								ui.Text(cat.Title).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(fg), style.SingleLine(true), style.Ellipsis("…"))
+								ui.Text(cat.Title).Style(
+									style.FontSize(float32(tok.TextData)),
+									style.Dynamic(func() style.Attr {
+										if catSig.Get() == cat.ID {
+											return style.FontWeight(style.Semibold)
+										}
+										return style.FontWeight(style.Medium)
+									}),
+									style.TextColor(tok.Text),
+									style.SingleLine(true),
+									style.Ellipsis("…"),
+								)
 							})
 						}
 					})
@@ -362,7 +376,11 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 					catHeadingSize = float32(tok.TextSection)
 				}
 
-				ui.ScrollView().Key("settings-body-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+				bodyKey := "search"
+				if !searching && selIdx >= 0 && selIdx < len(categories) {
+					bodyKey = categories[selIdx].ID
+				}
+				ui.ScrollView().Key("settings-body-scroll:" + bodyKey).Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
 					ui.Column().Style(style.Width(style.Fill), style.Padding(scrollPadV, scrollPadH, max(t.Space(8), float32(tok.Spacing32)), scrollPadH), style.Gap(scrollGap)).Children(func() {
 						lastCat := -1
 						for _, g := range grouped {
@@ -587,8 +605,8 @@ func (s *Shell) renderObsidianSettingsDialog() {
 		if s.window != nil {
 			inset = kit.SidebarHeaderHeight()
 		}
-		width = min(t.Space(215), w*0.9, max(0, w-2*inset))
-		height = min(t.Space(170), h*0.86)
+		width = min(max(t.Space(215), float32(1040)), w*0.84, max(0, w-2*inset))
+		height = min(max(t.Space(170), float32(760)), h*0.84)
 		narrow = width < t.Space(170)
 		return width, height, narrow
 	}

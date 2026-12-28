@@ -167,7 +167,7 @@ func InsertNewHeadingStepInSource(source string, insertOffset int, title string)
 	if cleanTitle == "" {
 		cleanTitle = fmt.Sprintf("步骤 %d", nextNum)
 	}
-	stepBlock := FormatStepTagBlock("### "+cleanTitle, "- [ ] ", StepTagAttrs{})
+	stepBlock := "<step>\n### " + cleanTitle + "\n\n</step>"
 
 	_, bodyStart, _ := ScanFrontmatter(source)
 	pos := insertOffset

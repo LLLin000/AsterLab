@@ -2766,6 +2766,89 @@ func (a *app) syncActiveDocCompanionState(relPath, source string, doc *asterdoc.
 	if doc != nil {
 		stepTree := asterdoc.CachedParseStepTree(source, doc, -1)
 		a.shell.SetStatusMeta(fmt.Sprintf("%d 步骤 · %d 模块", len(stepTree.Flat), len(doc.Modules)))
+
+		// Live keystroke-fresh projection for Right-Sidebar Calendar (default Day View)
+		proj := asterdoc.ProjectSchedule(doc, nil, time.Now())
+		liveTitle := strings.TrimSpace(doc.Frontmatter.Title)
+		if liveTitle == "" {
+			liveTitle = strings.TrimSuffix(filepath.Base(relPath), filepath.Ext(relPath))
+		}
+		liveDate := asterdoc.NormalizeDateYMD(proj.ScheduledDate)
+		var startHr float32
+		if proj.StartTimeSet && proj.StartTime != "" {
+			var hh, mm int
+			if _, err := fmt.Sscanf(proj.StartTime, "%d:%d", &hh, &mm); err == nil && hh >= 0 && hh < 24 && mm >= 0 && mm < 60 {
+				startHr = float32(hh) + float32(mm)/60.0
+			}
+		}
+		liveSteps := make([]shell.CalendarDayStep, 0, len(proj.Steps))
+		hasOvernight := false
+		for _, ss := range proj.Steps {
+			if ss.Overnight {
+				hasOvernight = true
+			}
+			dayOff := 0
+			if ss.DayOffset != nil {
+				dayOff = *ss.DayOffset
+			}
+			startMin := -1
+			if ss.AtHHMM != "" {
+				var hh, mm int
+				if _, err := fmt.Sscanf(ss.AtHHMM, "%d:%d", &hh, &mm); err == nil && hh >= 0 && hh < 24 && mm >= 0 && mm < 60 {
+					startMin = hh*60 + mm
+				}
+			} else if !ss.PlannedAt.IsZero() && (proj.StartTimeSet || ss.TimeConstraint != asterdoc.TimeUnscheduled) {
+				locT := ss.PlannedAt.In(time.Local)
+				startMin = locT.Hour()*60 + locT.Minute()
+			}
+			ak := "hands_on"
+			if ss.ActionKind == asterdoc.ActionWait {
+				ak = "wait"
+			}
+			stStatus := "todo"
+			switch ss.Status {
+			case asterdoc.StepCompleted:
+				stStatus = "done"
+			case asterdoc.StepInProgress:
+				stStatus = "in_progress"
+			}
+			durMin := ss.DurationMin
+			if ss.HasDuration && durMin <= 0 && ss.DurationSec > 0 {
+				durMin = (ss.DurationSec + 59) / 60
+			}
+			liveSteps = append(liveSteps, shell.CalendarDayStep{
+				StepID:           ss.StepID,
+				Title:            ss.Title,
+				DateYMD:          ss.DateYMD,
+				DayOffset:        dayOff,
+				AtHHMM:           ss.AtHHMM,
+				StartMin:         startMin,
+				HasDuration:      ss.HasDuration,
+				DurationMin:      durMin,
+				DurationInferred: ss.DurationInferred,
+				HandsOnSec:       ss.HandsOnSec,
+				WaitSec:          ss.WaitSec,
+				Overnight:        ss.Overnight,
+				FollowupHint:     ss.FollowupHint,
+				ActionKind:       ak,
+				Status:           stStatus,
+			})
+		}
+		a.shell.SyncLiveDocCalendar(&shell.LiveDocCalendarSnapshot{
+			RelPath:      relPath,
+			Title:        liveTitle,
+			DateYMD:      liveDate,
+			StartTime:    proj.StartTime,
+			StartHour:    startHr,
+			StartTimeSet: proj.StartTimeSet,
+			HandsOnSec:   proj.HandsOnSec,
+			WaitSec:      proj.WaitSec,
+			Overnight:    hasOvernight,
+			DaySteps:     liveSteps,
+		})
+		if a.shell.RightOpen && a.shell.RightTab == shell.RightTabCalendar {
+			a.shell.Invalidate()
+		}
 	}
 	a.shell.CurrentSnapshots = a.vault.ListSnapshots(relPath)
 	if a.vaultIndex != nil {

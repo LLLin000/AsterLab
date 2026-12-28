@@ -22,9 +22,9 @@ func TestWorkerC_SlashStepTrailingBlankLineNoDoublePrefixAndAtomicBoundary(t *te
 	}
 
 	// 2. Inserting /step while cursor is INSIDE an existing <step> advances cleanly after </step> (never nests).
-	insidePos := strings.Index(next1, "- [ ] ")
+	insidePos := strings.Index(next1, "### 步骤 1")
 	if insidePos < 0 {
-		t.Fatalf("missing starter checklist in step 1: %q", next1)
+		t.Fatalf("missing default heading in step 1: %q", next1)
 	}
 	next2, n2, err := InsertNewHeadingStepInSource(next1, insidePos, "")
 	if err != nil {
@@ -76,12 +76,13 @@ func TestWorkerC_SlashStepTrailingBlankLineNoDoublePrefixAndAtomicBoundary(t *te
 		t.Fatalf("fenced code block should stay untouched, got changed=%v %q", changed, got)
 	}
 
-	// 5. RequestFocusNewStepBody schedules focus directly into newly created step's body prose.
+	// 5. RequestFocusNewStepBody schedules focus directly into newly created step's body prose
+	//    with the default title ("步骤 1") pre-selected after "### ".
 	prevDoc, _ := Parse(base)
 	v := &View{Doc: doc1}
 	v.RequestFocusNewStepBody(prevDoc, next1, len(base))
-	if !strings.HasPrefix(v.pendingFocusLiveKey, "prose-flow:") || !strings.HasSuffix(v.pendingFocusLiveKey, ":1") || !v.pendingFocusCursorEnd {
-		t.Fatalf("expected pending focus inside new step body with cursor-end, got key=%q cursorEnd=%v", v.pendingFocusLiveKey, v.pendingFocusCursorEnd)
+	if !strings.HasPrefix(v.pendingFocusLiveKey, "prose-flow:") || !strings.HasSuffix(v.pendingFocusLiveKey, ":1") || v.pendingFocusSelStart != len("### ") || v.pendingFocusSelEnd <= v.pendingFocusSelStart {
+		t.Fatalf("expected pending focus inside new step body selecting default title, got key=%q sel=[%d,%d]", v.pendingFocusLiveKey, v.pendingFocusSelStart, v.pendingFocusSelEnd)
 	}
 }
 

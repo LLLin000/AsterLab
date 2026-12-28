@@ -58,10 +58,10 @@ func TestDesignTokens(t *testing.T) {
 		t.Fatal("painter tokens do not follow the dark palette")
 	}
 
-	if !(light.TextPage == 18 && light.TextSection == 13 && light.TextBody == 13 && light.TextProse == 13 && light.TextData == 12 && light.TextMeta == 11) {
+	if !(light.TextPage == 22 && light.TextSection == 15 && light.TextBody == 14 && light.TextProse == 15 && light.TextData == 13 && light.TextMeta == 12) {
 		t.Fatalf("typography hierarchy mismatch with Obsidian × Tern precision scale: %+v", light)
 	}
-	if light.RowHeight != 24 || light.ButtonHeight != 26 || light.InputHeight != 26 {
+	if light.RowHeight != 28 || light.ButtonHeight != 28 || light.InputHeight != 30 {
 		t.Fatalf("control metrics mismatch with Obsidian × Tern scale: row=%d btn=%d inp=%d", light.RowHeight, light.ButtonHeight, light.InputHeight)
 	}
 	if light.ControlRadius != 6 || light.PanelRadius != 10 || light.DialogRadius != 14 {
@@ -101,7 +101,7 @@ func TestDesignTokens(t *testing.T) {
 	if dark.GhostHover.A == 0 || dark.TopHighlight.A == 0 || dark.BorderFocused != dark.Accent {
 		t.Fatalf("expected Zed-inspired interaction state & top highlight tokens in dark mode: %+v", dark)
 	}
-	if light.IconSm != 12 || light.IconMd != 14 || light.IconLg != 16 || light.IconBoxSize != 20 || light.PillRadius != 999 {
+	if light.IconSm != 14 || light.IconMd != 16 || light.IconLg != 18 || light.IconBoxSize != 24 || light.PillRadius != 999 {
 		t.Fatalf("optical icon/box/pill tokens mismatch: %+v", light)
 	}
 

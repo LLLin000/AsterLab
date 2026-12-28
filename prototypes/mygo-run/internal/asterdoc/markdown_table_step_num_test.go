@@ -66,33 +66,30 @@ func TestStepAutoNumberingDoesNotSkipScientificQuantityPrefixes(t *testing.T) {
 		}
 	}
 
-	// End-to-end live-preview decoration check: step 1 starting with "48 h ..."
-	// MUST receive its "1." auto-number prefix alongside step 2 ("2.").
-	src := strings.Join([]string{
+	// End-to-end check: inside frameless `<step>` blocks, the step eyebrow carries `步骤 1` / `步骤 2`
+	// while the heading line cleanly hides `### ` without double-numbering (`1.` / `2.`).
+	// Legacy explicit heading steps (`### 48 h ... <!-- aster:step -->`) still receive `1.` / `2.` pills.
+	legacySrc := strings.Join([]string{
 		"---",
 		"title: 生物膜实验",
 		"date: 2026-12-27",
 		"---",
 		"",
-		"<step day=\"0\" duration=\"30m\" mode=\"hands_on\">",
-		"### 48 h 成熟生物膜培养",
+		"### 48 h 成熟生物膜培养 <!-- aster:step -->",
 		"",
 		"- [ ] 接种 MRSA 菌液",
-		"</step>",
 		"",
-		"<step day=\"2\" duration=\"1h\" mode=\"wait\">",
-		"### 37°C 孵育与结晶紫染色",
+		"### 37°C 孵育与结晶紫染色 <!-- aster:step -->",
 		"",
 		"- [ ] 37°C 静置显色",
-		"</step>",
 		"",
 	}, "\n")
-	doc, err := Parse(src)
+	doc, err := Parse(legacySrc)
 	if err != nil {
 		t.Fatalf("Parse failed: %v", err)
 	}
 	tok := theme.LightTokens()
-	_, repls, _ := ComputeLivePreviewDecorations(src, -1, false, nil, tok, doc, 0, false, nil, nil)
+	_, repls, _ := ComputeLivePreviewDecorations(legacySrc, -1, false, nil, tok, doc, 0, false, nil, nil)
 	found1, found2 := false, false
 	for _, r := range repls {
 		if r.Label == "1." {
@@ -103,7 +100,7 @@ func TestStepAutoNumberingDoesNotSkipScientificQuantityPrefixes(t *testing.T) {
 		}
 	}
 	if !found1 || !found2 {
-		t.Fatalf("expected both step 1 ('1.') and step 2 ('2.') auto-number pills for numeric-prefixed titles, got found1=%v found2=%v repls=%+v", found1, found2, repls)
+		t.Fatalf("expected both step 1 ('1.') and step 2 ('2.') auto-number pills for numeric-prefixed legacy heading steps, got found1=%v found2=%v repls=%+v", found1, found2, repls)
 	}
 }
 

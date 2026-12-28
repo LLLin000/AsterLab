@@ -61,21 +61,21 @@ func TestContextMenus_StepHeaderAndProse(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 
-	// 1. Right-click directly on the <step> heading live editor opens lean 3-item menu (zero English code-editor bloat).
-	hdrEnt := v.liveEditors["step-hdr:"+stepID]
-	if hdrEnt == nil || !hdrEnt.edEl.Valid() {
-		t.Fatalf("expected live editor for step header step-hdr:%s", stepID)
+	// 1. Right-click directly on the continuous <step> body live editor opens lean step menu (zero English code-editor bloat).
+	bodyEnt := v.liveEditors["prose-flow:"+stepID+":1"]
+	if bodyEnt == nil || !bodyEnt.edEl.Valid() {
+		t.Fatalf("expected continuous live editor for step body prose-flow:%s:1", stepID)
 	}
-	tt.RightClickAt(hdrEnt.edEl.Bounds().Center())
+	tt.RightClickAt(bodyEnt.edEl.Bounds().Center())
 	tt.Frame()
 	for _, want := range []string{"设定天次 / 时间 / 时长", "切换 人工操作 / 等待孵育", "解散为普通正文"} {
 		if !tt.HasText(want) {
-			t.Fatalf("expected step heading editor context menu item %q, texts=%v", want, tt.Texts())
+			t.Fatalf("expected step body editor context menu item %q, texts=%v", want, tt.Texts())
 		}
 	}
 	for _, forbidden := range []string{"Toggle Comment", "Select Next Occurrence", "Transform"} {
 		if tt.HasText(forbidden) {
-			t.Fatalf("unexpected raw editor menu item %q in step heading editor menu", forbidden)
+			t.Fatalf("unexpected raw editor menu item %q in step body editor menu", forbidden)
 		}
 	}
 	// Dismiss menu and verify right-click on the step header pill opens the same 3-item menu.
@@ -99,7 +99,8 @@ func TestContextMenus_StepHeaderAndProse(t *testing.T) {
 		}
 	}
 
-	// Click "设定天次 / 时间 / 时长" -> opens inline day/time popover.
+	// Click "设定天次 / 时间 / 时长" -> opens true floating schedule/duration popover with zero layout shift.
+	bodyBeforeY := bodyEnt.edEl.Bounds().Y
 	if err := tt.Click("设定天次 / 时间 / 时长"); err != nil {
 		t.Fatalf("Click 设定天次 / 时间 / 时长 failed: %v", err)
 	}
@@ -107,8 +108,11 @@ func TestContextMenus_StepHeaderAndProse(t *testing.T) {
 	if v.openDayOffsetStepID != stepID {
 		t.Fatalf("expected openDayOffsetStepID=%q, got %q", stepID, v.openDayOffsetStepID)
 	}
-	if !tt.HasText("天次 / 时间 / 时长 / 模式") {
-		t.Fatalf("expected inline schedule popover opened, texts=%v", tt.Texts())
+	if !tt.HasText("接上步") || !tt.HasText("次日") || !tt.HasText("D0") {
+		t.Fatalf("expected floating sequential day stepper (接上步 / 次日 / D0) micro-popover opened, texts=%v", tt.Texts())
+	}
+	if dy := bodyEnt.edEl.Bounds().Y - bodyBeforeY; dy > 1 || dy < -1 {
+		t.Fatalf("expected floating schedule popover to cause zero vertical shift in step body, shifted by %.1fpx", dy)
 	}
 
 	// Right-click step header again -> toggle hands_on -> wait.
