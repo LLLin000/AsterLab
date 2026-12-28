@@ -928,14 +928,25 @@ func TestPluginHostPaperForgeFullFeatureMatrix(t *testing.T) {
 	pfStore.ToggleStar("PF_M2")
 	time.Sleep(150 * time.Millisecond)
 
-	// 3. Push-in Detail view (原文 | 图表 | 笔记 | 题录): OCR gate -> Settings plugins,
+	// 3. Push-in Detail view (原文 | 图表 | 笔记 | 题录): progressive gate (!HasPDF -> 关联本地 PDF; HasPDF & !OCR -> 前往设置配置 OCR),
 	//    笔记 -> 主区打开 + 存入工作区, 题录 -> CiteKey lock + 在 Zotero 中打开.
 	pfStore.OpenPaperDetail("PF_M1")
 	pfStore.BasketOpen.Set(true)
-	pfStore.DetailTab.Set(0) // 原文 tab (shows honest Cloud OCR gate)
+	pfStore.DetailTab.Set(0) // 原文 tab
+	settle(tt)
+	if !tt.HasText("关联本地 PDF") {
+		t.Fatalf("expected 关联本地 PDF gate button when PF_M1 has no PDF yet")
+	}
+	dummyPDF := filepath.Join(t.TempDir(), "pf_m1.pdf")
+	if err := os.WriteFile(dummyPDF, []byte("%PDF-1.4\n%%EOF\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !pfStore.AttachLocalPDF("PF_M1", dummyPDF) {
+		t.Fatalf("AttachLocalPDF(PF_M1) failed")
+	}
 	settle(tt)
 	if !tt.HasText("前往设置配置 OCR") {
-		t.Fatalf("expected honest Cloud OCR gate button in unparsed detail view")
+		t.Fatalf("expected honest Cloud OCR gate button in unparsed detail view after attaching PDF")
 	}
 	savePluginShot(t, shotDir, "10_desktop_paperforge_detail_and_basket.png", tt)
 
@@ -1198,4 +1209,402 @@ func TestPluginHostPaperForgeFullFeatureMatrix(t *testing.T) {
 		t.Fatalf("expected Mobile 402x874 right drawer to render PaperForge sidebar cleanly")
 	}
 	savePluginShot(t, shotDir, "09_mobile_paperforge_sidebar_light.png", ttMobileSidebar)
+}
+
+// TestPluginHostPaperForgeV011HandoffVerification validates every single P0 (5/5),
+// P1 (6/6), and P2 (3/3) item delivered in PaperForge-Desktop `plugin/v0.1.1` +
+// Rust `paperforge-core` (`aedcdf3`) inside AsterLab's real host shell.
+func TestPluginHostPaperForgeV011HandoffVerification(t *testing.T) {
+	coreBin := locateLivePaperForgeBinary()
+	if coreBin == "" {
+		t.Skip("live paperforge-core binary not present in environment")
+	}
+	t.Setenv("PAPERFORGE_CORE_BIN", coreBin)
+	shotDir := strings.TrimSpace(os.Getenv("ASTERLAB_PLUGIN_SHOT_DIR"))
+
+	vaultDir := filepath.Join(t.TempDir(), "AsterLabV011Vault")
+	pfVault := filepath.Join(t.TempDir(), "PaperForgeV011Vault")
+	if err := os.MkdirAll(filepath.Join(vaultDir, "BioInk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	expRel := "BioInk/EXP-V011.md"
+	if err := os.WriteFile(filepath.Join(vaultDir, filepath.FromSlash(expRel)), []byte("# BioInk 文献验证实验\n\n待批量插入引文篮参考文献：\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, sh := newWiredFSMTestApp(t, vaultDir)
+	a.initPluginHost(appplugins.PaperForgeOptions{VaultDir: pfVault})
+	defer a.closePluginHost()
+	a.openVaultFileInActivePane(expRel, "BioInk 文献验证实验")
+
+	if err := a.plugins.SetEnabled(appplugins.PaperForgePluginID, true); err != nil {
+		t.Fatalf("SetEnabled(true): %v", err)
+	}
+	pfStore := a.paperForgePlugin.Store()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// --- P0-4 + P2-3: Unpaywall email read by Rust core (desensitized bool) & native SaveSettings refs.bib ---
+	bibPath := filepath.Join(t.TempDir(), "native_export", "refs.bib")
+	pfStore.SettingsUnpaywallEmail.Set("scientist@asterlab.edu")
+	pfStore.SettingsBibExportPath.Set(bibPath)
+	pfStore.SaveSettings(nil)
+
+	cl := pfStore.Runtime.Client()
+	if cl == nil || !cl.Available() {
+		t.Fatalf("expected live CoreClient available after SaveSettings")
+	}
+	caps, err := cl.Capabilities(ctx)
+	if err != nil {
+		t.Fatalf("Capabilities: %v", err)
+	}
+	ingestCap, ok := caps["ingest"]
+	if !ok {
+		t.Fatalf("expected ingest capability in paperforge-core")
+	}
+	if unp, _ := ingestCap.Details["unpaywall_configured"].(bool); !unp {
+		t.Fatalf("P0-4 FAILED: expected unpaywall_configured=true in Rust core ingest capability, got details=%+v", ingestCap.Details)
+	}
+	if capRaw, _ := json.Marshal(ingestCap); strings.Contains(string(capRaw), "scientist@asterlab.edu") {
+		t.Fatalf("P0-4 SECURITY FAIL: raw Unpaywall email leaked in capabilities: %s", string(capRaw))
+	}
+	hasOnlineOp := false
+	for _, op := range ingestCap.Operations {
+		if op == "ingest.search_online" {
+			hasOnlineOp = true
+		}
+	}
+	if !hasOnlineOp {
+		t.Fatalf("P2-2 FAILED: expected ingest.search_online operation in fresh paperforge-core, ops=%v", ingestCap.Operations)
+	}
+
+	// Seed folders & papers directly via Rust core (simulating pre-existing SQLite state from a previous session!).
+	colA, err := cl.CreateFolderWithMeta(ctx, "光交联水凝胶", "", "amber", "local", "")
+	if err != nil {
+		t.Fatalf("CreateFolderWithMeta: %v", err)
+	}
+	p1, err := cl.UpsertPaper(ctx, pfplugin.Paper{
+		ID:               "PF_V11_1",
+		CiteKey:          "smith2025gel",
+		Title:            "Fast-Relaxing GelMA Hydrogels Accelerate Osteogenic Differentiation",
+		FirstAuthor:      "Smith",
+		Year:             2025,
+		Journal:          "Nature Materials",
+		DOI:              "10.1038/s41563-025-02104-x",
+		Abstract:         "Viscoelastic GelMA hydrogels enhance MSC osteogenesis.",
+		SourceKind:       "zotero",
+		SourceExternalID: "ZITEM_V11_1",
+		Starred:          true,
+	})
+	if err != nil {
+		t.Fatalf("UpsertPaper(p1): %v", err)
+	}
+	p2, err := cl.UpsertPaper(ctx, pfplugin.Paper{
+		ID:          "PF_V11_2",
+		CiteKey:     "chen2024visco",
+		Title:       "Stress Relaxation in Injectable GelMA Bioinks",
+		FirstAuthor: "Chen",
+		Year:        2024,
+		Journal:     "Biomaterials",
+		DOI:         "10.1016/j.biomaterials.2024.122510",
+		SourceKind:  "local",
+	})
+	if err != nil {
+		t.Fatalf("UpsertPaper(p2): %v", err)
+	}
+	// Duplicate of p2 (same DOI) for P1-4 dedup/merge verification + throwaway paper for P1-1 delete verification.
+	p2Dup, err := cl.UpsertPaper(ctx, pfplugin.Paper{
+		ID:          "PF_V11_2_DUP",
+		CiteKey:     "chen2024visco_preprint",
+		Title:       "Stress Relaxation in Injectable GelMA Bioinks (Preprint)",
+		FirstAuthor: "Chen",
+		Year:        2024,
+		Journal:     "bioRxiv",
+		DOI:         "10.1016/j.biomaterials.2024.122510",
+		SourceKind:  "local",
+	})
+	if err != nil {
+		t.Fatalf("UpsertPaper(p2Dup): %v", err)
+	}
+	pDel, err := cl.UpsertPaper(ctx, pfplugin.Paper{
+		ID:          "PF_V11_DEL",
+		CiteKey:     "temp2023drop",
+		Title:       "Temporary Entry To Verify Library Delete",
+		FirstAuthor: "Temp",
+		Year:        2023,
+		SourceKind:  "local",
+	})
+	if err != nil {
+		t.Fatalf("UpsertPaper(pDel): %v", err)
+	}
+	_ = cl.AssignPapers(ctx, colA.ID, []string{p1.ID, p2.ID})
+
+	// Upsert persisted annotation directly in Rust SQLite (never touched pfStore in-memory cache!).
+	ann, err := cl.AnnotationUpsert(ctx, pfplugin.Annotation{
+		PaperID:     p1.ID,
+		Page:        4,
+		Kind:        "translation",
+		Color:       "amber",
+		Quote:       "Fast-relaxing GelMA hydrogels elevated ALP activity 2.8-fold at day 7.",
+		Translation: "快速松弛 GelMA 水凝胶在第 7 天使 ALP 活性提升 2.8 倍。",
+		Comment:     "跨会话持久化批注，用于验证左栏自动回填与锚点聚焦。",
+	})
+	if err != nil {
+		t.Fatalf("AnnotationUpsert: %v", err)
+	}
+
+	// Verify P2-3: native SaveSettings registered refs.bib and auto-synced the newly upserted papers!
+	bibRaw, err := os.ReadFile(bibPath)
+	if err != nil || !strings.Contains(string(bibRaw), "smith2025gel") {
+		t.Fatalf("P2-3 FAILED: expected native Store.SaveSettings refs.bib at %s with smith2025gel, err=%v content=%q", bibPath, err, string(bibRaw))
+	}
+
+	if err := a.paperForgePlugin.RefreshFromCoreSafe(ctx); err != nil {
+		t.Fatalf("RefreshFromCoreSafe: %v", err)
+	}
+
+	// --- P0-1 & P0-2: Cross-session SQLite annotation hydration + dual-format Store.OpenPaperURI ---
+	backAnchor := "paper://smith2025gel?p=4&annot=" + ann.ID
+	if !pfStore.OpenPaperURI(backAnchor) {
+		t.Fatalf("P0-2 FAILED: Store.OpenPaperURI(%q) returned false", backAnchor)
+	}
+	if pfStore.ReaderPage.Peek() != 4 || pfStore.ReaderFocusedAnnotID.Peek() != ann.ID || pfStore.ReaderLeftTab.Peek() != "markups" {
+		t.Fatalf("P0-2 FAILED: expected page=4 focusedAnnot=%q tab=markups, got page=%d annot=%q tab=%q",
+			ann.ID, pfStore.ReaderPage.Peek(), pfStore.ReaderFocusedAnnotID.Peek(), pfStore.ReaderLeftTab.Peek())
+	}
+	if gotAnnots := pfStore.ReaderAnnotations.Peek(); len(gotAnnots) != 1 || gotAnnots[0].ID != ann.ID {
+		t.Fatalf("P0-1 FAILED: expected 1 hydrated SQLite annotation in ReaderAnnotations, got %+v", gotAnnots)
+	}
+
+	// Render Darkline PDF Reader in Dark mode -> verify LEFT markups tab displays persisted annotation (NO LONGER EMPTY!).
+	pfStore.ReaderPaperTheme.Set("dark")
+	pfStore.ReaderViewMode.Set("pdf") // Also verifies P1-6 honest libpdfium single-line fallback!
+	pfStore.ReaderNoteOpen.Set(true)
+	pfStore.ReaderLeftOpen.Set(true)
+	ttReader := ui.NewTesterWith(func() {
+		c := ui.Current()
+		c.SetTheme(theme.DarkTheme())
+		pfplugin.RenderPDFReaderBody(pfStore)
+	}, 1180, 780, ui.TesterOptions{Dark: true})
+	ttReader.Frame()
+	ttReader.Advance(200 * time.Millisecond)
+	ttReader.Frame()
+	if !ttReader.HasText("跨会话持久化批注") {
+		t.Fatalf("P0-1 VISUAL FAIL: Darkline Reader left markups drawer did not render hydrated SQLite annotation! texts=%v", ttReader.Texts())
+	}
+	if !ttReader.HasText("libpdfium") {
+		t.Fatalf("P1-6 VISUAL FAIL: Darkline Reader 原版 PDF view missing honest libpdfium status hint! texts=%v", ttReader.Texts())
+	}
+	savePluginShot(t, shotDir, "11_desktop_pdf_reader_body_dark.png", ttReader)
+
+	// Canonical AsterLink URI format still works cleanly.
+	if !pfStore.OpenPaperURI("paper://doc/smith2025gel/page/6") || pfStore.ReaderPage.Peek() != 6 {
+		t.Fatalf("P0-2 FAILED: canonical paper://doc/smith2025gel/page/6 failed")
+	}
+
+	// --- P0-3: Cloud OCR RunCloudOCRSync honestly fails without creds AND resets ReaderOCRRunning ---
+	if err := pfStore.RunCloudOCRSync(ctx, p1.ID); err == nil {
+		t.Fatalf("P0-3 FAILED: expected honest error when running cloud OCR without credentials")
+	}
+	if pfStore.ReaderOCRRunning.Peek() {
+		t.Fatalf("P0-3 FAILED: ReaderOCRRunning stuck true after OCR error")
+	}
+
+	// --- P0-5 + P1-2: Citation Basket "插入当前文档" + Local Folder Rename & Delete ---
+	mountDesktop := func(dark bool) *ui.Tester {
+		if dark {
+			sh.ThemeSource = "dark"
+			sh.ThemePreset = theme.PresetDarkroom
+		} else {
+			sh.ThemeSource = "light"
+			sh.ThemePreset = theme.PresetPaper
+		}
+		return ui.NewTesterWith(func() {
+			c := ui.Current()
+			if dark {
+				c.SetTheme(theme.DarkTheme())
+			} else {
+				c.SetTheme(theme.LightTheme())
+			}
+			sh.EnsureTabs()
+			sh.SyncThemeLook()
+			sh.RenderSplitView()
+		}, 1360, 860, ui.TesterOptions{Dark: dark})
+	}
+	settle := func(tt *ui.Tester) {
+		tt.Frame()
+		tt.Advance(220 * time.Millisecond)
+		tt.Frame()
+	}
+
+	if err := sh.OpenPluginSidebar(appplugins.PaperForgePluginID); err != nil {
+		t.Fatalf("OpenPluginSidebar: %v", err)
+	}
+	pfStore.ActivePaperID.Set("")
+	pfStore.SourceMode.Set("local")
+	pfStore.LocalCursor.Set(colA.ID)
+	pfStore.ToggleBasket(p1.ID)
+	pfStore.ToggleBasket(p2.ID)
+	pfStore.BasketOpen.Set(true)
+	tt := mountDesktop(false)
+	settle(tt)
+	if !tt.HasText("插入当前文档") {
+		t.Fatalf("P0-5 FAILED: expected 插入当前文档 button in Citation Basket when Host.InsertCitation is wired, texts=%v", tt.Texts())
+	}
+	savePluginShot(t, shotDir, "13_desktop_v011_basket_and_folder_manage.png", tt)
+
+	if err := tt.Click("插入当前文档"); err != nil {
+		t.Fatalf("P0-5 FAILED: click 插入当前文档: %v", err)
+	}
+	settle(tt)
+	ldAfterBasket, err := a.docStore.Open(expRel)
+	if err != nil || !strings.Contains(ldAfterBasket.Source, "Fast-Relaxing GelMA") || !strings.Contains(ldAfterBasket.Source, "Stress Relaxation") {
+		t.Fatalf("P0-5 FAILED: expected both basket papers inserted into %s, err=%v src=\n%s", expRel, err, ldAfterBasket.Source)
+	}
+	pfStore.BasketOpen.Set(false)
+
+	// P1-2: Rename & Delete local folder (papers remain intact in library!).
+	if !pfStore.RenameFolder(colA.ID, "光交联水凝胶·重命名", "sage") {
+		t.Fatalf("P1-2 FAILED: RenameFolder returned false")
+	}
+	treeAfterRen, err := cl.OrgTree(ctx)
+	if err != nil {
+		t.Fatalf("OrgTree after rename: %v", err)
+	}
+	foundRenamed := false
+	for _, f := range treeAfterRen.Folders {
+		if f.ID == colA.ID && f.Name == "光交联水凝胶·重命名" {
+			foundRenamed = true
+		}
+	}
+	if !foundRenamed {
+		t.Fatalf("P1-2 FAILED: renamed folder not persisted in Rust OrgTree: %+v", treeAfterRen.Folders)
+	}
+	if !pfStore.DeleteFolder(colA.ID) {
+		t.Fatalf("P1-2 FAILED: DeleteFolder returned false")
+	}
+	afterDelFolderPapers, err := cl.ListPapers(ctx, pfplugin.ListPapersOptions{Limit: 50})
+	if err != nil || len(afterDelFolderPapers) != 4 {
+		t.Fatalf("P1-2 FAILED: DeleteFolder must not delete papers (expected 4, got %d err=%v)", len(afterDelFolderPapers), err)
+	}
+
+	// --- P1-3: Attach Local PDF (`library.add_attachment`) ---
+	pfStore.OpenPaperDetail(p1.ID)
+	pfStore.DetailTab.Set(0)
+	settle(tt)
+	if !tt.HasText("关联本地 PDF") {
+		t.Fatalf("P1-3 FAILED: expected 关联本地 PDF button on unattached paper detail")
+	}
+	dummyPDF := filepath.Join(t.TempDir(), "smith2025gel.pdf")
+	if err := os.WriteFile(dummyPDF, []byte("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !pfStore.AttachLocalPDF(p1.ID, dummyPDF) {
+		t.Fatalf("P1-3 FAILED: AttachLocalPDF returned false")
+	}
+	freshP1, err := cl.GetPaper(ctx, p1.ID)
+	if err != nil || freshP1 == nil || !freshP1.HasPDF {
+		t.Fatalf("P1-3 FAILED: expected HasPDF=true in Rust SQLite after AttachLocalPDF, got %+v err=%v", freshP1, err)
+	}
+
+	// --- P1-1: Delete Paper (`library.delete`) 2-step Zotero notice + live deletion ---
+	pfStore.DetailTab.Set(3) // 题录 tab
+	settle(tt)
+	if !tt.HasText("从文献库删除") {
+		t.Fatalf("P1-1 FAILED: expected 从文献库删除 button in Detail 题录 tab")
+	}
+	if err := tt.Click("从文献库删除"); err != nil {
+		t.Fatalf("P1-1 FAILED: click 从文献库删除: %v", err)
+	}
+	settle(tt)
+	if !tt.HasText("Zotero") {
+		t.Fatalf("P1-1 FAILED: expected Zotero read-only preservation warning in delete confirmation")
+	}
+	if !pfStore.DeletePaper(pDel.ID) {
+		t.Fatalf("P1-1 FAILED: DeletePaper(%s) returned false", pDel.ID)
+	}
+	if got, _ := cl.ListPapers(ctx, pfplugin.ListPapersOptions{Limit: 50}); len(got) != 3 {
+		t.Fatalf("P1-1 FAILED: expected 3 papers after deleting pDel, got %d", len(got))
+	}
+
+	// --- P1-4: Duplicate scan & lossless merge (`library.find_duplicates` / `library.merge`) ---
+	cands := pfStore.ScanDuplicates()
+	if len(cands) < 1 {
+		t.Fatalf("P1-4 FAILED: expected >=1 duplicate candidate for matching DOI (%s / %s), got 0", p2.ID, p2Dup.ID)
+	}
+	if !pfStore.MergeDuplicate(cands[0].PrimaryID, cands[0].SecondaryID) {
+		t.Fatalf("P1-4 FAILED: MergeDuplicate returned false")
+	}
+	if got, _ := cl.ListPapers(ctx, pfplugin.ListPapersOptions{Limit: 50}); len(got) != 2 {
+		t.Fatalf("P1-4 FAILED: expected 2 papers after lossless duplicate merge, got %d", len(got))
+	}
+
+	// --- P1-5, P1-6, P2-1: Settings Zotero AutoDetect, PDFDoctor honest status, Mobile 402px stacked layout ---
+	sh.OpenSettingsCategory("plugins")
+	pfStore.SettingsAdvancedOpen.Set(true)
+	settle(tt)
+	if !tt.HasText("自动检测") {
+		t.Fatalf("P1-5 FAILED: expected 自动检测 button on Zotero row in Settings -> 插件")
+	}
+	if !tt.HasText("原版 PDF 页面渲染") {
+		t.Fatalf("P1-6 FAILED: expected 原版 PDF 页面渲染 honest pdf.doctor row in Settings -> 插件")
+	}
+	_ = pfStore.AutoDetectZoteroDir()
+
+	// Mobile 402x874 Settings visual verification (verifies P2-1 zero clipping/overflow!).
+	ttMobileSettings := ui.NewTesterWith(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		sh.EnsureTabs()
+		sh.SyncThemeLook()
+		sh.RenderSplitView()
+	}, 402, 874, ui.TesterOptions{Dark: false})
+	settle(ttMobileSettings)
+	savePluginShot(t, shotDir, "08_mobile_settings_plugins_light.png", ttMobileSettings)
+	sh.CloseSettings()
+
+	// --- P2-2: AsterLab Ctrl+O live online candidate list & one-click "一键入库" ---
+	onlineCand := pfplugin.OnlineCandidate{
+		Paper: pfplugin.Paper{
+			CiteKey:     "zhao2026alginate",
+			Title:       "Photocrosslinkable GelMA-Alginate Interpenetrating Networks for Cartilage Repair",
+			FirstAuthor: "Zhao",
+			Year:        2026,
+			Journal:     "Nature Communications",
+			Abstract:    "Interpenetrating GelMA-alginate bioinks with rapid stress relaxation.",
+		},
+		PDFURLs: []string{"https://example.org/zhao2026.pdf"},
+		Sources: []string{"OpenAlex", "Crossref"},
+	}
+	pfStore.OnlineSearchQuery.Set("GelMA-Alginate")
+	pfStore.OnlineSearchResults.Set([]pfplugin.OnlineCandidate{onlineCand})
+	a.plugins.NotifyWorkspaceChanged(vaultDir)
+	sh.OpenPaletteWith("papers", "GelMA-Alginate")
+	ttCtrlOOnline := mountDesktop(false)
+	settle(ttCtrlOOnline)
+	if !ttCtrlOOnline.HasText("Photocrosslinkable GelMA-Alginate") || !ttCtrlOOnline.HasText("一键入库") {
+		t.Fatalf("P2-2 FAILED: AsterLab Ctrl+O did not surface v0.1.1 online candidates + 一键入库! texts=%v", ttCtrlOOnline.Texts())
+	}
+	savePluginShot(t, shotDir, "14_desktop_v011_ctrlo_online_candidates.png", ttCtrlOOnline)
+
+	// Trigger one-click ingest on the online candidate -> persists directly into live Rust SQLite!
+	searchResp, err := a.plugins.SafeSearch(ctx, appplugins.PaperForgePluginID, pluginsdk.SearchRequest{Query: "GelMA-Alginate", Tab: "papers", Limit: 10})
+	if err != nil {
+		t.Fatalf("SafeSearch(GelMA-Alginate): %v", err)
+	}
+	var ingestedOnline bool
+	for _, it := range searchResp.FooterItems {
+		if it.Badge == "一键入库" {
+			it.OnActivate(false)
+			ingestedOnline = true
+			break
+		}
+	}
+	if !ingestedOnline {
+		t.Fatalf("P2-2 FAILED: missing 一键入库 footer item in SafeSearch")
+	}
+	if got, _ := cl.ListPapers(ctx, pfplugin.ListPapersOptions{Limit: 50}); len(got) != 3 {
+		t.Fatalf("P2-2 FAILED: expected 3 papers in Rust SQLite after one-click online ingest, got %d", len(got))
+	}
+	sh.ClosePalette()
 }

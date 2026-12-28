@@ -15,6 +15,7 @@ import (
 	asterlink "github.com/LLLin000/AsterLink"
 	"github.com/LLLin000/AsterUI/icons/lucide"
 	pfplugin "github.com/LLLin000/PaperForge-Desktop/plugin"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -75,7 +76,7 @@ func (p *PaperForgePlugin) Manifest() pluginsdk.Manifest {
 		ProtocolVersion:  pluginsdk.ProtocolVersion,
 		ID:               PaperForgePluginID,
 		Name:             "PaperForge 文献工作台",
-		Version:          "0.1.0",
+		Version:          "0.1.1",
 		Author:           "AsterLab / PaperForge",
 		Description:      "本地文献合集、Zotero 只读同步、Darkline 独立 PDF 阅读批注与全局 Ctrl+O 检索，独立存于 ~/.paperforge，零工作区污染。",
 		Homepage:         "https://github.com/LLLin000/PaperForge-Desktop",
@@ -324,7 +325,17 @@ func (p *PaperForgePlugin) RenderSettings(ctx pluginsdk.RenderContext, onChanged
 		return
 	}
 	pfplugin.RenderSettings(p.store, ctx.IsMobile, func(cfg pfplugin.PluginConfig) {
-		p.ApplySavedConfig(cfg)
+		// PaperForge v0.1.1 Store.SaveSettings already handles Runtime.SaveConfig
+		// (env hot-restart) and library.register_bib_export natively.
+		p.mu.Lock()
+		p.lastEnvSig = paperForgeEnvSig(cfg)
+		if !cfg.Installed {
+			p.refreshed = false
+		}
+		p.mu.Unlock()
+		if cfg.Installed {
+			p.triggerInitialRefreshAsync()
+		}
 		if onChanged != nil {
 			onChanged()
 		}
@@ -334,29 +345,29 @@ func (p *PaperForgePlugin) RenderSettings(ctx pluginsdk.RenderContext, onChanged
 	})
 }
 
-// ApplySavedConfig reconciles runtime env vars (EasyScholar / Unpaywall) and
-// auto-sync BibTeX export registration whenever PaperForge settings are saved.
+// ApplySavedConfig reconciles runtime env vars (EasyScholar / Unpaywall / OCR) and
+// auto-sync BibTeX export registration for programmatic config updates outside RenderSettings.
 func (p *PaperForgePlugin) ApplySavedConfig(cfg pfplugin.PluginConfig) {
 	if p == nil || p.store == nil {
 		return
 	}
+	p.store.Config.Set(cfg)
 	if !cfg.Installed {
 		p.mu.Lock()
 		p.refreshed = false
 		p.lastEnvSig = paperForgeEnvSig(cfg)
 		p.mu.Unlock()
+		if p.store.Runtime != nil {
+			_ = p.store.Runtime.SaveConfig(cfg)
+		}
 		return
 	}
-	sig := paperForgeEnvSig(cfg)
 	p.mu.Lock()
-	envChanged := sig != p.lastEnvSig
-	p.lastEnvSig = sig
+	p.lastEnvSig = paperForgeEnvSig(cfg)
 	p.mu.Unlock()
 
-	if envChanged && p.store.Runtime != nil {
-		if cl := p.store.Runtime.Client(); cl != nil && cl.Running() {
-			_ = p.store.Runtime.Close()
-		}
+	if p.store.Runtime != nil {
+		_ = p.store.Runtime.SaveConfig(cfg)
 	}
 	p.triggerInitialRefreshAsync()
 	if bibPath := strings.TrimSpace(cfg.BibExportPath); bibPath != "" {
@@ -375,9 +386,7 @@ func (p *PaperForgePlugin) registerBibExportPath(bibPath string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		if _, err := cl.Run(ctx, "library.register_bib_export", map[string]any{
-			"output_path": bibPath,
-		}, nil, nil); err != nil && p.host != nil {
+		if _, err := cl.RegisterBibExport(ctx, "", bibPath); err != nil && p.host != nil {
 			p.host.Notify("自动 BibTeX 导出注册失败：" + err.Error())
 		}
 	}
@@ -540,24 +549,136 @@ func (p *PaperForgePlugin) Search(ctx context.Context, req pluginsdk.SearchReque
 	}
 
 	if q := strings.TrimSpace(req.Query); q != "" && bundle.OnlineLookupAvailable {
+		loading := p.store.OnlineSearchLoading.Peek() && strings.EqualFold(strings.TrimSpace(p.store.OnlineSearchQuery.Peek()), q)
+		title := "联网检索学术库：" + q
+		badge := "联网"
+		if loading {
+			title = "正在检索学术库：" + q
+			badge = "检索中"
+		}
 		resp.FooterItems = append(resp.FooterItems, pluginsdk.SearchResultItem{
 			ID:       "online-" + q,
-			Title:    "联网检索学术库：" + q,
-			Subtitle: "通过 Crossref / OpenAlex / PubMed 查找并导入 PaperForge",
-			Badge:    "联网",
+			Title:    title,
+			Subtitle: "并发检索 OpenAlex / Crossref，直接在下方展示候选并一键入库",
+			Badge:    badge,
 			Icon:     lucide.Globe(),
+			KeepOpen: true,
 			OnActivate: func(_ bool) {
-				p.store.CaptureText.Set(q)
-				p.store.CaptureOpen.Set(true)
-				if p.host != nil {
-					_ = p.host.OpenPluginSidebar(PaperForgePluginID)
-					p.host.Notify("已将检索词送入 PaperForge 导入通道")
-				}
+				p.triggerOnlineSearch(q)
 			},
 		})
+
+		if strings.EqualFold(strings.TrimSpace(p.store.OnlineSearchQuery.Peek()), q) {
+			for idx, item := range p.store.OnlineSearchResults.Peek() {
+				cand := item
+				subParts := []string{}
+				if sub := formatPaperSubtitle(cand.Paper); sub != "" {
+					subParts = append(subParts, sub)
+				}
+				if len(cand.Sources) > 0 {
+					subParts = append(subParts, strings.Join(cand.Sources, "/"))
+				}
+				if len(cand.PDFURLs) > 0 {
+					subParts = append(subParts, "OA PDF")
+				}
+				resp.FooterItems = append(resp.FooterItems, pluginsdk.SearchResultItem{
+					ID:       fmt.Sprintf("online-cand-%d-%s", idx, cand.Paper.EffectiveCiteKey()),
+					Title:    cand.Paper.Title,
+					Subtitle: strings.Join(subParts, " · "),
+					Badge:    "一键入库",
+					Icon:     lucide.Download(),
+					Keywords: strings.Join([]string{cand.Paper.DOI, cand.Paper.Title, cand.Paper.FirstAuthor, cand.Paper.Journal}, " "),
+					OnActivate: func(_ bool) {
+						p.store.IngestOnlineCandidate(cand)
+						if p.host != nil {
+							_ = p.host.OpenPluginSidebar(PaperForgePluginID)
+							p.host.EmitStateChanged()
+						}
+					},
+				})
+			}
+		}
 	}
 
 	return resp, nil
+}
+
+func (p *PaperForgePlugin) triggerOnlineSearch(query string) {
+	if p == nil || p.store == nil {
+		return
+	}
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return
+	}
+	if p.store.Runtime == nil {
+		p.store.CaptureText.Set(q)
+		p.store.CaptureOpen.Set(true)
+		if p.host != nil {
+			_ = p.host.OpenPluginSidebar(PaperForgePluginID)
+		}
+		return
+	}
+	cl := p.store.Runtime.Client()
+	if cl == nil || !cl.Available() {
+		p.store.CaptureText.Set(q)
+		p.store.CaptureOpen.Set(true)
+		if p.host != nil {
+			_ = p.host.OpenPluginSidebar(PaperForgePluginID)
+			p.host.Notify("未找到 paperforge-core，已将检索词送入导入框")
+		}
+		return
+	}
+	p.store.OnlineSearchQuery.Set(q)
+	p.store.OnlineSearchLoading.Set(true)
+	if p.host != nil {
+		p.host.EmitStateChanged()
+	}
+	run := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		cands, err := cl.SearchOnline(ctx, q, 6)
+		dispatchPluginUI(func() {
+			// Discard stale out-of-order responses if a newer query has started.
+			if !strings.EqualFold(strings.TrimSpace(p.store.OnlineSearchQuery.Peek()), q) {
+				return
+			}
+			p.store.OnlineSearchLoading.Set(false)
+			if err != nil {
+				if p.host != nil {
+					p.host.Notify("在线检索失败：" + err.Error())
+					p.host.EmitStateChanged()
+				}
+				return
+			}
+			if cands == nil {
+				cands = []pfplugin.OnlineCandidate{}
+			}
+			p.store.OnlineSearchResults.Set(cands)
+			if len(cands) == 0 && p.host != nil {
+				p.host.Notify("在线学术库未找到匹配候选，可尝试粘贴 DOI 或标题全称")
+			}
+			if p.host != nil {
+				p.host.EmitStateChanged()
+			}
+		})
+	}
+	if testing.Testing() {
+		run()
+		return
+	}
+	go run()
+}
+
+func dispatchPluginUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if testing.Testing() {
+		fn()
+		return
+	}
+	mygo.RunOnMain(fn)
 }
 
 func formatPaperSubtitle(paper pfplugin.Paper) string {
@@ -1012,33 +1133,14 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// RefreshFromCoreSafe synchronizes Papers, Folders, and Memberships from live
-// `paperforge-core`. In production it delegates to pfplugin.Store.RefreshFromCore
-// (which marshals signal writes onto mygo.RunOnMain); under `go test` without a
-// native event loop it writes the live Rust results directly without blocking.
+// RefreshFromCoreSafe synchronizes Papers, Folders, Memberships, and active
+// reader annotations from live `paperforge-core` (PaperForge v0.1.1 uses
+// dispatchUI internally so it is safe under both GUI loops and headless tests).
 func (p *PaperForgePlugin) RefreshFromCoreSafe(ctx context.Context) error {
 	if p == nil || p.store == nil || p.store.Runtime == nil || !p.Enabled() {
 		return nil
 	}
-	if !testing.Testing() {
-		return p.store.RefreshFromCore(ctx)
-	}
-	cl := p.store.Runtime.Client()
-	if cl == nil || !cl.Available() {
-		return nil
-	}
-	papers, err := cl.ListPapers(ctx, pfplugin.ListPapersOptions{Limit: 500})
-	if err != nil {
-		return err
-	}
-	tree, err := cl.OrgTree(ctx)
-	if err != nil {
-		return err
-	}
-	p.store.Papers.Set(papers)
-	p.store.Folders.Set(tree.Folders)
-	p.store.Memberships.Set(tree.Memberships)
-	return nil
+	return p.store.RefreshFromCore(ctx)
 }
 
 func (p *PaperForgePlugin) triggerInitialRefreshAsync() {
