@@ -23,6 +23,7 @@ import (
 	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
+	"asterlab-mygo-prototype/internal/updater"
 	"asterlab-mygo-prototype/internal/vault"
 )
 
@@ -53,7 +54,7 @@ func (a *app) initPluginHost(opts ...appplugins.PaperForgeOptions) {
 	}
 
 	bridge := appplugins.NewHostBridge(appplugins.HostCallbacks{
-		HostVersion: func() string { return "0.9.0" },
+		HostVersion: func() string { return updater.Version },
 		WorkspaceKey: func() string {
 			if a.vault != nil && strings.TrimSpace(a.vault.Root) != "" {
 				return strings.TrimSpace(a.vault.Root)

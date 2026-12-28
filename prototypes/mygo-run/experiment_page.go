@@ -4258,6 +4258,7 @@ type photoRouteRequest struct {
 
 func sanitizeWikiAssetPath(relAsset string) string {
 	clean := filepath.ToSlash(strings.TrimSpace(relAsset))
+	clean = strings.ReplaceAll(clean, "\\", "/")
 	clean = strings.ReplaceAll(clean, "[", "")
 	clean = strings.ReplaceAll(clean, "]", "")
 	clean = strings.ReplaceAll(clean, "|", "")

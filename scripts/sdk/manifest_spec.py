@@ -20,8 +20,12 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 MANIFEST = "prototypes/mygo-run/internal/asterdoc/spec/modules.json"
+MANIFEST_CORE = "../AsterCore/asterdoc/spec/modules.json"
 GO_SPEC = "prototypes/mygo-run/internal/asterdoc/spec.go"
-GO_REGISTRY = "prototypes/mygo-run/internal/asterdoc/registry.go"
+GO_SPEC_CORE = "../AsterCore/asterdoc/spec.go"
+GO_PERMISSIONS_CORE = "../AsterCore/asterdoc/registry.go"
+GO_REGISTRY = "prototypes/mygo-run/internal/asterdoc/ui_registry.go"
+GO_REGISTRY_LEGACY = "prototypes/mygo-run/internal/asterdoc/registry.go"
 GO_MODULES = "prototypes/mygo-run/internal/asterdoc/modules.go"
 CATALOG = "docs/sdk/module-catalog-v1.md"
 SCAFFOLD_ROOT = "prototypes/mygo-run/internal/asterdoc/_scaffold"
@@ -34,17 +38,26 @@ class SpecError(Exception):
     """Input the tools cannot evaluate; callers exit 2 instead of guessing."""
 
 
-def read_text(root, relative):
-    path = Path(root) / relative
+def resolve_first(root, *candidates):
+    base = Path(root).resolve()
+    for rel in candidates:
+        path = (base / rel).resolve()
+        if path.is_file():
+            return rel, path
+    return candidates[0], (base / candidates[0]).resolve()
+
+
+def read_text(root, relative, *fallbacks):
+    label, path = resolve_first(root, relative, *fallbacks)
     try:
         return path.read_text(encoding="utf-8")
     except OSError as error:
-        raise SpecError(f"cannot read {relative}: {error}") from error
+        raise SpecError(f"cannot read {label}: {error}") from error
 
 
 def load_manifest(root):
     """Return the parsed manifest; structural problems raise SpecError."""
-    text = read_text(root, MANIFEST)
+    text = read_text(root, MANIFEST, MANIFEST_CORE)
     try:
         manifest = json.loads(text)
     except json.JSONDecodeError as error:
@@ -64,9 +77,9 @@ def module_key(module):
     return f"{module.get('kind')}@{module.get('schema')}"
 
 
-def go_string_set(root, relative, variable):
+def go_string_set(root, relative, variable, *fallbacks):
     """Parse `var <variable> = map[string]bool{...}` into a set of strings."""
-    text = read_text(root, relative)
+    text = read_text(root, relative, *fallbacks)
     match = re.search(
         rf"var {re.escape(variable)} = map\[string\]bool\{{(.*?)\n\}}", text, re.S
     )
@@ -79,23 +92,23 @@ def go_string_set(root, relative, variable):
 
 
 def go_port_types(root):
-    return go_string_set(root, GO_SPEC, "foundationPortTypes")
+    return go_string_set(root, GO_SPEC, "foundationPortTypes", GO_SPEC_CORE)
 
 
 def go_categories(root):
-    return go_string_set(root, GO_SPEC, "foundationCategories")
+    return go_string_set(root, GO_SPEC, "foundationCategories", GO_SPEC_CORE)
 
 
 def go_rules(root):
-    return go_string_set(root, GO_SPEC, "knownModuleRules")
+    return go_string_set(root, GO_SPEC, "knownModuleRules", GO_SPEC_CORE)
 
 
 def go_permissions(root):
-    """Parse the `Perm*` constants from registry.go."""
-    text = read_text(root, GO_REGISTRY)
+    """Parse the `Perm*` constants from registry.go (or AsterCore/asterdoc/registry.go)."""
+    text = read_text(root, GO_PERMISSIONS_CORE, GO_REGISTRY_LEGACY, GO_REGISTRY)
     values = re.findall(r'^\s*Perm\w+\s*=\s*"([^"]+)"', text, re.M)
     if not values:
-        raise SpecError(f"cannot find `Perm*` constants in {GO_REGISTRY}")
+        raise SpecError(f"cannot find `Perm*` constants in {GO_PERMISSIONS_CORE}")
     return set(values)
 
 

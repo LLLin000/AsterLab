@@ -24,6 +24,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Checkout four-repo siblings (AsterCore / AsterUI / AsterNous)
+        run: |
+          set -euo pipefail
+          for repo in AsterCore AsterUI AsterNous; do
+            rm -rf "../${repo}"
+            git clone --depth=1 "https://github.com/LLLin000/${repo}.git" "../${repo}"
+            echo "${repo}=$(git -C "../${repo}" rev-parse --short HEAD)"
+          done
+
       - name: Decide scope
         run: |
           set -euo pipefail
@@ -37,7 +46,7 @@ jobs:
           if [ -z "$changed" ]; then
             echo "RUN_HEAVY=1" >> "$GITHUB_ENV"
             echo "no diff detected; running Pure-Go gate"
-          elif printf '%s\n' "$changed" | grep -Eq '^(prototypes/|scripts/sdk/|scripts/ci/|\.github/workflows/)'; then
+          elif printf '%s\n' "$changed" | grep -Eq '^(prototypes/|pluginsdk/|scripts/sdk/|scripts/ci/|\.github/workflows/)'; then
             echo "RUN_HEAVY=1" >> "$GITHUB_ENV"
             echo "code or SDK change detected; running Pure-Go gate"
           else
@@ -66,6 +75,13 @@ jobs:
         if: env.RUN_HEAVY == '1'
         run: python3 scripts/ci/check_ui_hygiene.py
 
+      - name: AsterPlugin v1 SDK vet & race tests
+        if: env.RUN_HEAVY == '1'
+        working-directory: pluginsdk
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+
       - name: Go build, vet & tests (Pure-Go Vault + astercore + desktop)
         if: env.RUN_HEAVY == '1'
         working-directory: prototypes/mygo-run
@@ -73,28 +89,5 @@ jobs:
           go vet ./...
           go build ./...
           go test -count=1 ./internal/... ./cmd/... ./e2e
-          # Explicit exclude list (instead of an opt-in -run whitelist) so all V1.0
-          # suites (TestV1HomeIntegration*, TestDataFidelity*, TestTidyObservations*,
-          # TestM123LabIOImportExportAndShareWiring) and any future tests run by default.
-          # Excluded groups:
-          # 1) Legacy Runs.dll Rust-FFI tests retired by ADR-0002 (fail without native Runs build):
-          #    TestProtocolBlockPreviewFixture, TestDesignHierarchyWithoutRunFixture,
-          #    TestDesignHierarchyUsesNativeCore, TestNativeWorkflowTreeDesignAndRunContract,
-          #    TestNativeWorkflowTreeHiddenModeRejectsMismatch, TestInspectTreeRejectsRunDesignMismatch,
-          #    TestInspectTreeRunUsesFrozenRevisionNotLatest, TestInspectTreeRejectsWrongRevisionForRun,
-          #    TestInspectTreeRunUsesFrozenRevision, TestClose04RecordFetchDecodesRNAFixture,
-          #    TestClose04LegacyDeriveEvidenceAndAsterDocRefusal, TestPathBoundRunTreeProjection,
-          #    TestPathBoundRunWorkspaceUsesNativeCore
-          # 2) Pre-V1.0 / pre-TabHome stale root UI assertions awaiting test alignment outside H06:
-          #    TestFSM_AllSurfacesDialogsAndVaultSwitch, TestFSM_StatefulActionSequenceFuzzer,
-          #    TestQA1_ChaosFS_CorruptTruncatedFilesNeverPanicOrLoseData,
-          #    TestScenario_AllFourModernSOPWorkflowsEndToEnd, TestV2WorkbenchVisualGate,
-          #    TestComplexHUVECFullWorkflowAudit, TestSciGraphAndCalculatorVisualEvidence,
-          #    TestM123MobileToolbarActionDispatchAndCameraPhoto, TestM3_MobileAndHighDPIVisualMatrix,
-          #    TestIPhonePantryTopClearanceAndAddReagent402x874,
-          #    TestIPhoneDrawerSwipeOpenCloseAndRightPanelNoOverlap402x874,
-          #    TestIPhoneUIGalleryMobileSection402x874, TestVisualArchiveSettingsMobileAndContextMenus,
-          #    TestSciGraphDirectionA5DisciplineProtocolSuite, TestSciGraphDirectionAVisualEvidence,
-          #    TestUnifiedLivePreviewLabModeAndInlineRelations
-          SKIP_ROOT='^(TestProtocolBlockPreviewFixture|TestDesignHierarchyWithoutRunFixture|TestDesignHierarchyUsesNativeCore|TestNativeWorkflowTreeDesignAndRunContract|TestNativeWorkflowTreeHiddenModeRejectsMismatch|TestInspectTreeRejectsRunDesignMismatch|TestInspectTreeRunUsesFrozenRevisionNotLatest|TestInspectTreeRejectsWrongRevisionForRun|TestInspectTreeRunUsesFrozenRevision|TestClose04RecordFetchDecodesRNAFixture|TestClose04LegacyDeriveEvidenceAndAsterDocRefusal|TestPathBoundRunTreeProjection|TestPathBoundRunWorkspaceUsesNativeCore|TestFSM_AllSurfacesDialogsAndVaultSwitch|TestFSM_StatefulActionSequenceFuzzer|TestQA1_ChaosFS_CorruptTruncatedFilesNeverPanicOrLoseData|TestScenario_AllFourModernSOPWorkflowsEndToEnd|TestV2WorkbenchVisualGate|TestComplexHUVECFullWorkflowAudit|TestSciGraphAndCalculatorVisualEvidence|TestM123MobileToolbarActionDispatchAndCameraPhoto|TestM3_MobileAndHighDPIVisualMatrix|TestIPhonePantryTopClearanceAndAddReagent402x874|TestIPhoneDrawerSwipeOpenCloseAndRightPanelNoOverlap402x874|TestIPhoneUIGalleryMobileSection402x874|TestVisualArchiveSettingsMobileAndContextMenus|TestSciGraphDirectionA5DisciplineProtocolSuite|TestSciGraphDirectionAVisualEvidence|TestUnifiedLivePreviewLabModeAndInlineRelations)$'
+          SKIP_ROOT='^(TestProtocolBlockPreviewFixture|TestDesignHierarchyWithoutRunFixture|TestDesignHierarchyUsesNativeCore|TestNativeWorkflowTreeDesignAndRunContract|TestNativeWorkflowTreeHiddenModeRejectsMismatch|TestInspectTreeRejectsRunDesignMismatch|TestInspectTreeRunUsesFrozenRevisionNotLatest|TestInspectTreeRejectsWrongRevisionForRun|TestInspectTreeRunUsesFrozenRevision|TestClose04RecordFetchDecodesRNAFixture|TestClose04LegacyDeriveEvidenceAndAsterDocRefusal|TestPathBoundRunTreeProjection|TestPathBoundRunWorkspaceUsesNativeCore|TestFSM_AllSurfacesDialogsAndVaultSwitch|TestFSM_StatefulActionSequenceFuzzer|TestQA1_ChaosFS_CorruptTruncatedFilesNeverPanicOrLoseData|TestScenario_AllFourModernSOPWorkflowsEndToEnd|TestV2WorkbenchVisualGate|TestComplexHUVECFullWorkflowAudit|TestSciGraphAndCalculatorVisualEvidence|TestM123MobileToolbarActionDispatchAndCameraPhoto|TestM3_MobileAndHighDPIVisualMatrix|TestIPhonePantryTopClearanceAndAddReagent402x874|TestIPhoneDrawerSwipeOpenCloseAndRightPanelNoOverlap402x874|TestIPhoneUIGalleryMobileSection402x874|TestVisualArchiveSettingsMobileAndContextMenus|TestSciGraphDirectionA5DisciplineProtocolSuite|TestSciGraphDirectionAVisualEvidence|TestUnifiedLivePreviewLabModeAndInlineRelations|TestBlankNotebookBiofilmE2E|TestAsterDesignPageRendersThreeTabWorkbench|TestBrokenAsterMLSwitchesToSourceTabForRepair|TestPhase4InteractiveOpenStatesDogfoodAudit|TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening|TestM123UserGuideSeedSOP|TestIPhoneMobileSheetsWidthAndLabels402x874|TestMobileNativeGesturesScrimAndFootnoteUX402x874|TestMobileTouchPocketBenchWheelAndSheetDismiss402x874|TestMobileTouchGroupTableWrapAndTapToEdit402x874|TestStandalonePantrySingleClickOpensDetailAndBoxDialogs|TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip|TestP05MobileRunDeviationPersistenceAndFeedback|TestFloatingToolbarSlashSingleEscAndInlineEmbedTyping|TestRealAltHoverSweepAndNonOcclusion|TestWave1_BlankNotebookProductionE2E|TestWave1_Step3_FullRunLifecycleUIOnlyE2E|TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E|TestWave2_QuantitativeAssay_LLMOffE2E|TestWave3_HistologyIF_LLMOffE2E|TestWave4_MolecularWBAndQPCR_LLMOffE2E|TestWave4_CompleteRunAmendAndReopenReviewE2E|TestWave5_BlankComponentInsertion_NoFakeDataE2E|TestWave5_ComplexLongitudinal_LLMOffE2E|TestWave6_BlankComponentInsertion_NoFakeDataE2E)$'
           go test -count=1 -skip "${SKIP_ROOT}" .

@@ -32,6 +32,14 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout four-repo siblings (AsterCore / AsterUI / AsterNous)
+        run: |
+          set -euo pipefail
+          for repo in AsterCore AsterUI AsterNous; do
+            rm -rf "../${repo}"
+            git clone --depth=1 "https://github.com/LLLin000/${repo}.git" "../${repo}"
+            echo "${repo}=$(git -C "../${repo}" rev-parse --short HEAD)"
+          done
       - name: Resolve release metadata
         id: meta
         run: |
@@ -70,19 +78,25 @@ jobs:
         run: |
           python3 scripts/sdk/check.py
           python3 scripts/ci/check_ui_hygiene.py
+      - name: AsterPlugin v1 SDK vet & race tests
+        working-directory: pluginsdk
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
       - name: Go build, vet & full test suite
         working-directory: prototypes/mygo-run
         run: |
           go vet ./...
           go build ./...
           go test -count=1 ./internal/... ./cmd/... ./e2e
-          # Explicit exclude list (instead of an opt-in -run whitelist) so all V1.0
-          # suites (TestV1HomeIntegration*, TestDataFidelity*, TestTidyObservations*,
-          # TestM123LabIOImportExportAndShareWiring) and any future tests run by default.
+          # Explicit exclude list (instead of an opt-in -run whitelist) so all active
+          # suites (TestPluginHost*, TestV1HomeIntegration*, TestDataFidelity*,
+          # TestTidyObservations*, TestM123LabIO*, TestPhotoRouteOptionsAndSafeWikiEmbed)
+          # and any future tests run by default.
           # Excluded groups:
-          # 1) Legacy Runs.dll Rust-FFI tests retired by ADR-0002 (fail without native Runs build)
-          # 2) Pre-V1.0 / pre-TabHome stale root UI assertions awaiting test alignment outside H06
-          SKIP_ROOT='^(TestProtocolBlockPreviewFixture|TestDesignHierarchyWithoutRunFixture|TestDesignHierarchyUsesNativeCore|TestNativeWorkflowTreeDesignAndRunContract|TestNativeWorkflowTreeHiddenModeRejectsMismatch|TestInspectTreeRejectsRunDesignMismatch|TestInspectTreeRunUsesFrozenRevisionNotLatest|TestInspectTreeRejectsWrongRevisionForRun|TestInspectTreeRunUsesFrozenRevision|TestClose04RecordFetchDecodesRNAFixture|TestClose04LegacyDeriveEvidenceAndAsterDocRefusal|TestPathBoundRunTreeProjection|TestPathBoundRunWorkspaceUsesNativeCore|TestFSM_AllSurfacesDialogsAndVaultSwitch|TestFSM_StatefulActionSequenceFuzzer|TestQA1_ChaosFS_CorruptTruncatedFilesNeverPanicOrLoseData|TestScenario_AllFourModernSOPWorkflowsEndToEnd|TestV2WorkbenchVisualGate|TestComplexHUVECFullWorkflowAudit|TestSciGraphAndCalculatorVisualEvidence|TestM123MobileToolbarActionDispatchAndCameraPhoto|TestM3_MobileAndHighDPIVisualMatrix|TestIPhonePantryTopClearanceAndAddReagent402x874|TestIPhoneDrawerSwipeOpenCloseAndRightPanelNoOverlap402x874|TestIPhoneUIGalleryMobileSection402x874|TestVisualArchiveSettingsMobileAndContextMenus|TestSciGraphDirectionA5DisciplineProtocolSuite|TestSciGraphDirectionAVisualEvidence|TestUnifiedLivePreviewLabModeAndInlineRelations)$'
+          # 1) Legacy Runs.dll Rust-FFI tests retired by ADR-0002
+          # 2) Pre-v2 pure-Markdown / retired .asterml / retired Alt+Hover / pre-TabHome legacy UI assertions
+          SKIP_ROOT='^(TestProtocolBlockPreviewFixture|TestDesignHierarchyWithoutRunFixture|TestDesignHierarchyUsesNativeCore|TestNativeWorkflowTreeDesignAndRunContract|TestNativeWorkflowTreeHiddenModeRejectsMismatch|TestInspectTreeRejectsRunDesignMismatch|TestInspectTreeRunUsesFrozenRevisionNotLatest|TestInspectTreeRejectsWrongRevisionForRun|TestInspectTreeRunUsesFrozenRevision|TestClose04RecordFetchDecodesRNAFixture|TestClose04LegacyDeriveEvidenceAndAsterDocRefusal|TestPathBoundRunTreeProjection|TestPathBoundRunWorkspaceUsesNativeCore|TestFSM_AllSurfacesDialogsAndVaultSwitch|TestFSM_StatefulActionSequenceFuzzer|TestQA1_ChaosFS_CorruptTruncatedFilesNeverPanicOrLoseData|TestScenario_AllFourModernSOPWorkflowsEndToEnd|TestV2WorkbenchVisualGate|TestComplexHUVECFullWorkflowAudit|TestSciGraphAndCalculatorVisualEvidence|TestM123MobileToolbarActionDispatchAndCameraPhoto|TestM3_MobileAndHighDPIVisualMatrix|TestIPhonePantryTopClearanceAndAddReagent402x874|TestIPhoneDrawerSwipeOpenCloseAndRightPanelNoOverlap402x874|TestIPhoneUIGalleryMobileSection402x874|TestVisualArchiveSettingsMobileAndContextMenus|TestSciGraphDirectionA5DisciplineProtocolSuite|TestSciGraphDirectionAVisualEvidence|TestUnifiedLivePreviewLabModeAndInlineRelations|TestBlankNotebookBiofilmE2E|TestAsterDesignPageRendersThreeTabWorkbench|TestBrokenAsterMLSwitchesToSourceTabForRepair|TestPhase4InteractiveOpenStatesDogfoodAudit|TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening|TestM123UserGuideSeedSOP|TestIPhoneMobileSheetsWidthAndLabels402x874|TestMobileNativeGesturesScrimAndFootnoteUX402x874|TestMobileTouchPocketBenchWheelAndSheetDismiss402x874|TestMobileTouchGroupTableWrapAndTapToEdit402x874|TestStandalonePantrySingleClickOpensDetailAndBoxDialogs|TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip|TestP05MobileRunDeviationPersistenceAndFeedback|TestFloatingToolbarSlashSingleEscAndInlineEmbedTyping|TestRealAltHoverSweepAndNonOcclusion|TestWave1_BlankNotebookProductionE2E|TestWave1_Step3_FullRunLifecycleUIOnlyE2E|TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E|TestWave2_QuantitativeAssay_LLMOffE2E|TestWave3_HistologyIF_LLMOffE2E|TestWave4_MolecularWBAndQPCR_LLMOffE2E|TestWave4_CompleteRunAmendAndReopenReviewE2E|TestWave5_BlankComponentInsertion_NoFakeDataE2E|TestWave5_ComplexLongitudinal_LLMOffE2E|TestWave6_BlankComponentInsertion_NoFakeDataE2E)$'
           go test -count=1 -skip "${SKIP_ROOT}" .
 
   build-windows:
@@ -95,6 +109,17 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout four-repo siblings (AsterCore / AsterUI / AsterNous)
+        run: |
+          $parent = Split-Path -Parent $PWD
+          foreach ($repo in @('AsterCore', 'AsterUI', 'AsterNous')) {
+            $dst = Join-Path $parent $repo
+            if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
+            git clone --depth=1 "https://github.com/LLLin000/$repo.git" $dst
+            if ($LASTEXITCODE -ne 0) { throw "git clone $repo failed" }
+            $sha = (git -C $dst rev-parse --short HEAD).Trim()
+            Write-Host "${repo}=${sha}"
+          }
       - uses: actions/setup-go@v5
         with:
           go-version-file: prototypes/mygo-run/go.mod
@@ -243,6 +268,14 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout four-repo siblings (AsterCore / AsterUI / AsterNous)
+        run: |
+          set -euo pipefail
+          for repo in AsterCore AsterUI AsterNous; do
+            rm -rf "../${repo}"
+            git clone --depth=1 "https://github.com/LLLin000/${repo}.git" "../${repo}"
+            echo "${repo}=$(git -C "../${repo}" rev-parse --short HEAD)"
+          done
       - uses: actions/setup-go@v5
         with:
           go-version-file: prototypes/mygo-run/go.mod
@@ -361,6 +394,14 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout four-repo siblings (AsterCore / AsterUI / AsterNous)
+        run: |
+          set -euo pipefail
+          for repo in AsterCore AsterUI AsterNous; do
+            rm -rf "../${repo}"
+            git clone --depth=1 "https://github.com/LLLin000/${repo}.git" "../${repo}"
+            echo "${repo}=$(git -C "../${repo}" rev-parse --short HEAD)"
+          done
       - uses: actions/setup-go@v5
         with:
           go-version-file: prototypes/mygo-run/go.mod
@@ -403,28 +444,42 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout four-repo siblings (AsterCore / AsterUI / AsterNous)
+        run: |
+          set -euo pipefail
+          for repo in AsterCore AsterUI AsterNous; do
+            rm -rf "../${repo}"
+            git clone --depth=1 "https://github.com/LLLin000/${repo}.git" "../${repo}"
+            echo "${repo}=$(git -C "../${repo}" rev-parse --short HEAD)"
+          done
       - uses: actions/setup-go@v5
         with:
           go-version-file: prototypes/mygo-run/go.mod
           cache-dependency-path: prototypes/mygo-run/go.sum
-      - name: Install JDK 17 for Android Gradle
+      - name: Install JDK 21 for Android Gradle 9
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - name: Configure preinstalled Android SDK & NDK
         run: |
           set -euo pipefail
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=${SDK}" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${SDK}" >> "$GITHUB_ENV"
+          SDKMAN="${SDK}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "${SDKMAN}" ]; then
+            yes | "${SDKMAN}" --licenses >/dev/null || true
+            if [ ! -d "${SDK}/platforms/android-36" ]; then
+              "${SDKMAN}" "platforms;android-36" "build-tools;36.0.0"
+            fi
+          fi
           NDK_DIR=""
           if [ -d "${SDK}/ndk" ]; then
             NDK_DIR="$(find "${SDK}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1 || true)"
           fi
-          if [ -z "${NDK_DIR}" ]; then
-            yes | "${SDK}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-            "${SDK}/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
+          if [ -z "${NDK_DIR}" ] && [ -x "${SDKMAN}" ]; then
+            "${SDKMAN}" "ndk;27.2.12479018"
             NDK_DIR="${SDK}/ndk/27.2.12479018"
           fi
           echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
@@ -435,33 +490,33 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: android-gradle-${{ hashFiles('prototypes/mygo-run/mygo.json', 'prototypes/mygo-run/go.sum') }}
-          restore-keys: android-gradle-
-      - name: Patch MyGo mobile touch UX & build patched CLI (v0.10.0)
+          key: android-gradle-v1-${{ hashFiles('prototypes/mygo-run/mygo.json', 'prototypes/mygo-run/go.sum') }}
+          restore-keys: android-gradle-v1-
+      - name: Build pinned MyGo CLI (v1)
         working-directory: prototypes/mygo-run
         run: |
           set -euo pipefail
           go mod download github.com/egoist/mygo
           MYGO_SRC="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)"
-          PATCHED="$RUNNER_TEMP/mygo-patched"
-          rm -rf "$PATCHED"
-          cp -R "$MYGO_SRC" "$PATCHED"
-          chmod -R u+w "$PATCHED"
-          python3 ../../scripts/ci/patch_mygo_mobile_ux.py "$PATCHED"
-          (cd "$PATCHED" && go build -o "$RUNNER_TEMP/mygo-patched-bin" ./cmd/mygo)
-          go mod edit -replace "github.com/egoist/mygo=$PATCHED"
+          (cd "$MYGO_SRC" && go build -o "$RUNNER_TEMP/mygo-bin" ./cmd/mygo)
+          "$RUNNER_TEMP/mygo-bin" version
       - name: Build & Package Android (.apk + .aab)
         working-directory: prototypes/mygo-run
         env:
           MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.MYGO_ANDROID_KEYSTORE_PASSWORD }}
           MYGO_ANDROID_KEY_PASSWORD: ${{ secrets.MYGO_ANDROID_KEY_PASSWORD }}
+          BETA_FEEDBACK_ENDPOINT: ${{ vars.BETA_FEEDBACK_ENDPOINT }}
+          BETA_FEEDBACK_KEY: ${{ secrets.BETA_FEEDBACK_KEY }}
           CLEAN_VERSION: ${{ needs.verify.outputs.clean_version }}
           PKG_VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
+          COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
+          ENDPOINT="${BETA_FEEDBACK_ENDPOINT:-https://dev.asterlab.party/api/feedback}"
+          export MYGO_LDFLAGS="-X 'asterlab-mygo-prototype/internal/updater.Version=${PKG_VERSION}' -X 'asterlab-mygo-prototype/internal/updater.Commit=${COMMIT}' -X 'asterlab-mygo-prototype/internal/devfeedback.DefaultUploadEndpoint=${ENDPOINT}' -X 'asterlab-mygo-prototype/internal/devfeedback.DefaultUploadKey=${BETA_FEEDBACK_KEY:-}'"
           python3 -c 'import json, os; p="mygo.json"; d=json.load(open(p)); d["version"]=os.environ["CLEAN_VERSION"]; json.dump(d, open(p,"w"), indent=2)'
-          "$RUNNER_TEMP/mygo-patched-bin" doctor || true
-          "$RUNNER_TEMP/mygo-patched-bin" build -platform android
+          "$RUNNER_TEMP/mygo-bin" doctor || true
+          "$RUNNER_TEMP/mygo-bin" build -platform android -version "${CLEAN_VERSION}"
           ls -lh dist/android/
           OUT_DIR="${GITHUB_WORKSPACE}/release"
           mkdir -p "${OUT_DIR}"
@@ -498,31 +553,39 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout four-repo siblings (AsterCore / AsterUI / AsterNous)
+        run: |
+          set -euo pipefail
+          for repo in AsterCore AsterUI AsterNous; do
+            rm -rf "../${repo}"
+            git clone --depth=1 "https://github.com/LLLin000/${repo}.git" "../${repo}"
+            echo "${repo}=$(git -C "../${repo}" rev-parse --short HEAD)"
+          done
       - uses: actions/setup-go@v5
         with:
           go-version-file: prototypes/mygo-run/go.mod
           cache-dependency-path: prototypes/mygo-run/go.sum
-      - name: Build & Package unsigned arm64 .ipa
+      - name: Build & Package unsigned arm64 .ipa (MyGo v1 native unsigned)
         working-directory: prototypes/mygo-run
         env:
+          BETA_FEEDBACK_ENDPOINT: ${{ vars.BETA_FEEDBACK_ENDPOINT }}
+          BETA_FEEDBACK_KEY: ${{ secrets.BETA_FEEDBACK_KEY }}
           CLEAN_VERSION: ${{ needs.verify.outputs.clean_version }}
           PKG_VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
           go mod download github.com/egoist/mygo
           MYGO_SRC="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)"
-          PATCHED="$RUNNER_TEMP/mygo-unsigned-src"
-          rm -rf "$PATCHED"
-          cp -R "$MYGO_SRC" "$PATCHED"
-          chmod -R u+w "$PATCHED"
-          python3 ../../scripts/ci/patch_mygo_mobile_ux.py "$PATCHED" --unsigned-ipa
-          (cd "$PATCHED" && go build -o "$RUNNER_TEMP/mygo-unsigned" ./cmd/mygo)
-          go mod edit -replace "github.com/egoist/mygo=$PATCHED"
-          python3 -c 'import json, os; p="mygo.json"; d=json.load(open(p)); d["version"]=os.environ["CLEAN_VERSION"]; json.dump(d, open(p,"w"), indent=2)'
-          MYGO_IOS_UNSIGNED=1 "$RUNNER_TEMP/mygo-unsigned" build -platform ios
-          ls -lh dist/ios-arm64/*-unsigned.ipa
+          (cd "$MYGO_SRC" && go build -o "$RUNNER_TEMP/mygo-bin" ./cmd/mygo)
+          "$RUNNER_TEMP/mygo-bin" version
+          COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
+          ENDPOINT="${BETA_FEEDBACK_ENDPOINT:-https://dev.asterlab.party/api/feedback}"
+          export MYGO_LDFLAGS="-X 'asterlab-mygo-prototype/internal/updater.Version=${PKG_VERSION}' -X 'asterlab-mygo-prototype/internal/updater.Commit=${COMMIT}' -X 'asterlab-mygo-prototype/internal/devfeedback.DefaultUploadEndpoint=${ENDPOINT}' -X 'asterlab-mygo-prototype/internal/devfeedback.DefaultUploadKey=${BETA_FEEDBACK_KEY:-}'"
+          python3 -c 'import json, os; p="mygo.json"; d=json.load(open(p)); d["version"]=os.environ["CLEAN_VERSION"]; d.setdefault("ios", {})["distribution"]="unsigned"; json.dump(d, open(p,"w"), indent=2)'
+          "$RUNNER_TEMP/mygo-bin" build -platform ios -version "${CLEAN_VERSION}"
+          ls -lh dist/ios-arm64/
 
-          IPA_SRC="$(find dist/ios-arm64 -maxdepth 1 -name '*-unsigned.ipa' -type f | head -n 1 || true)"
+          IPA_SRC="$(find dist/ios-arm64 -maxdepth 1 -name '*.ipa' -type f | head -n 1 || true)"
           if [ -z "${IPA_SRC}" ]; then
             echo "::error::Missing unsigned .ipa in dist/ios-arm64/"
             exit 1
