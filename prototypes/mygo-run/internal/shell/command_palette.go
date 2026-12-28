@@ -1581,7 +1581,7 @@ func (s *Shell) renderMobileCommandPalettePage(tok theme.Tokens, openSig *ui.Sig
 			if len(entries) == 0 {
 				ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(t.Space(4), t.Space(4)+rightSafe, t.Space(6)+bottomSafe, t.Space(4)+leftSafe)).
 					Children(func() {
-						if modeSig.Get() == "templates" && strings.TrimSpace(qSig.Get()) == "" {
+						if s.PaletteMode == "templates" && strings.TrimSpace(s.PaletteQuery) == "" {
 							actionLbl := ""
 							var onAct func()
 							if s.OnSeedDefaultTemplates != nil {

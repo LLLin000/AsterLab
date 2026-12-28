@@ -15,24 +15,32 @@
 
 ---
 
-## 2. 四级本地验收门禁
+## 2. 五级本地与 CI 验收门禁
 
-1. **静态 UI 规范门禁（活跃包必须 0 违规）**：
+1. **静态 UI 规范 + MyGo 响应式/线程安全门禁（均须 0 严重违规）**：
    ```powershell
    python scripts/ci/check_ui_hygiene.py
+   python scripts/ci/check_mygo_vet.py
    ```
-2. **四仓单元测试全绿**：
+2. **统一 Go 构建、测试与 `MYGO_CHECK_DAMAGE=1` 渲染一致性门禁**：
    ```powershell
    # AsterCore / AsterUI / AsterNous
    go test ./...
-   # AsterLab (Pure-Go Vault & GUI)
-   cd prototypes/mygo-run && go test ./...
+   # AsterLab（含 pluginsdk -race、internal/cmd/e2e/root 全套测试与 MYGO_CHECK_DAMAGE=1 帧不变量门禁）
+   cd pluginsdk && go test -race -count=1 ./...
+   python scripts/ci/run_go_gate.py
    ```
-3. **实机 Direct3D 窗口像素验真（`mygo-automation`）**：
-   - 构建自动化测试包（**必须带 `-tags e2e`**）：`cd prototypes/mygo-run && go build -tags e2e -o dist/mygo-run-e2e.exe .`
-   - 启动时通过环境变量注入隔离目录与随机空闲回环端口：`MYGO_AUTOMATION=tcp:127.0.0.1:<port>`、`ASTERLAB_VAULT_DIR=<tmp>/vault`、`LABWORKBENCH_DATA_DIR=<tmp>/data`（临时 Vault 放在仓库 `tmp/` 下，避免低完整性令牌写系统目录受阻）。
-   - 核查桌面宽屏、双侧栏同开与 `402×874` 移动视口截图，确认零截断、零溢出、零英文枚举漏出、零工程黑话。
-4. **文档站点与 SDK 校验**：
+3. **实机窗口与发版产物冒烟门禁（`mygo-automation`）**：
+   - 构建正式发行版（`-tags=mygo_noinspector`）与自动化测试版（`-tags=e2e`），统一运行跨平台实机门禁：
+     ```powershell
+     python scripts/ci/smoke_real_app.py --release-bin <mygo-run-release> --e2e-bin <mygo-run-e2e>
+     ```
+   - 自动核验：Phase A 正式版冷启动不崩且已剥离自动化端口；Phase B 真实 OS 窗口（Linux Xvfb / Windows 桌面 / macOS）走通打开实验 → 实时日程 → 全屏日历/储藏室 → 设置切换 → 新建落盘 → 进程冷重启复现。
+4. **五端发布包完整性校验（`publish-release` 前阻断）**：
+   ```powershell
+   python scripts/ci/verify_release_bundle.py --platform <windows|linux|macos|android|ios> --version <ver>
+   ```
+5. **文档站点与 SDK 校验**：
    ```powershell
    python scripts/sdk/check.py
    python scripts/docs/assemble_site.py tmp/site-check
