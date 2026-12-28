@@ -73,7 +73,6 @@ func (v *View) renderEmbedCard(seg DocSegment, resolvedBySpan map[int]ResolvedRe
 	card := ui.Column().Key("emb-card:"+cardKey).Style(s.Width(s.Fill), s.Padding(float32(tok.Spacing12), float32(tok.Spacing16)), s.Gap(float32(tok.Spacing12))).Group()
 	kit.ApplyElevation(card, tok, kit.ElevationCard)
 
-	openFig := v.figureOpen && v.ExpandedFigureID == cardKey
 	openLightbox := func() {
 		v.ExpandedFigureID = cardKey
 		v.FigureZoom = 1
@@ -121,16 +120,13 @@ func (v *View) renderEmbedCard(seg DocSegment, resolvedBySpan map[int]ResolvedRe
 			maxH = float32(wInt) * 0.75
 		}
 		heroBox := ui.Column().Key("emb-inline-hero:" + cardKey).Style(s.Width(s.Fill))
-		if !openFig {
-			heroBox.Style(theme.HeroFlyTransition(figureHeroMatch{ID: cardKey}))
-		}
 		heroBox.Children(func() {
 			v.drawFigureCanvasInteractive(cardKey, emb.Asset, "", nil, maxH, 1, openLightbox)
 		})
 
 		// 2. Interactive relation chips strip + unified hover card + `+ 关联` editor
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
-			chipScroll := ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(0)).Key("emb-rel-scroll:" + cardKey)
+			chipScroll := ui.ScrollView().Scrollbars(false).Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(0)).Key("emb-rel-scroll:" + cardKey)
 			chipScrollSt := ui.NewScrollState()
 			chipScroll.TrackScroll(chipScrollSt)
 			theme.ApplyEdgeFadeX(chipScroll, tok, chipScrollSt.X() > 2, chipScrollSt.MaxX() > 2 && chipScrollSt.X() < chipScrollSt.MaxX()-2)
@@ -530,7 +526,7 @@ func (v *View) renderPlateWellRelationsStrip(tok theme.Tokens, p *Plate, selecte
 		})
 		if len(matched) > 0 {
 			chipRad := tok.InnerControlRadius(tok.Spacing4)
-			relStrip := ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill)).Key("pl-rel-strip:" + p.ID)
+			relStrip := ui.ScrollView().Scrollbars(false).Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill)).Key("pl-rel-strip:" + p.ID)
 			relScrollSt := ui.NewScrollState()
 			relStrip.TrackScroll(relScrollSt)
 			theme.ApplyEdgeFadeX(relStrip, tok, relScrollSt.X() > 2, relScrollSt.MaxX() > 2 && relScrollSt.X() < relScrollSt.MaxX()-2)

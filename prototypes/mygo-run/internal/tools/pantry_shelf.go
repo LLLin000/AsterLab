@@ -4762,7 +4762,7 @@ func (w *Workspace) renderPantryDetailDialog() {
 			var dlgMaxH float32
 			var baseChromeH float32
 			if sz.Height > 0 {
-				dlgMaxH = max(float32(360), min(float32(tok.Spacing48)*17, sz.Height*0.88))
+				dlgMaxH = max(float32(360), min(float32(tok.Spacing48)*18, sz.Height*0.90))
 				maxHAttr = s.MaxHeight(dlgMaxH)
 				baseChromeH = float32(tok.Spacing48)*2 + float32(tok.Spacing20)
 				if w.pantryDialogErr != "" {

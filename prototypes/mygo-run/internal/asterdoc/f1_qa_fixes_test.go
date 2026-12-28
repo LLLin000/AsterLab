@@ -175,11 +175,17 @@ func TestF1_SlashStepEnterCreatesStepAndFocusesBody(t *testing.T) {
 	if strings.Contains(curSource, "\n/step") || strings.HasPrefix(strings.TrimSpace(curSource), "/step") {
 		t.Fatalf("expected /step trigger text to be cleanly replaced, got:\n%s", curSource)
 	}
-	// Focus should land inside the newly created step body (`- [ ] `) so typing enters step body directly.
+	// Focus should select the default title ("步骤 1") right after "### " so typing immediately
+	// renames the step naturally, and pressing Enter moves cleanly into free Markdown body.
 	tt.Type("加入 PBS 缓冲液")
+	tt.Key(0, ui.KeyEnter)
+	tt.Type("37°C 静置 10 min")
 	tt.Frame()
-	if !strings.Contains(curSource, "- [ ] 加入 PBS 缓冲液") {
-		t.Fatalf("expected typing after /step+Enter to land inside new step checklist item, got:\n%s", curSource)
+	if !strings.Contains(curSource, "### 加入 PBS 缓冲液") {
+		t.Fatalf("expected typing after /step+Enter to replace default step title, got:\n%s", curSource)
+	}
+	if !strings.Contains(curSource, "37°C 静置 10 min") {
+		t.Fatalf("expected Enter+typing inside new step to land cleanly in step body, got:\n%s", curSource)
 	}
 }
 

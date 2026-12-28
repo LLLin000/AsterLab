@@ -2017,10 +2017,10 @@ func (s *Shell) ToggleRightDrawer() {
 }
 
 // SetRightDrawer opens the Right Companion Drawer on a specific tab
-// (0 = 文档导览, 1 = 速算与计时, 3 = AsterNous AI, 4 = 模块详情, 5 = 插件侧边栏).
+// (0 = 文档导览, 1 = 速算与计时, 3 = AsterNous AI, 4 = 模块详情, 5 = 插件侧边栏, 6 = 实时日程).
 func (s *Shell) SetRightDrawer(open bool, toolTab int) {
 	s.RightOpen = open
-	if toolTab >= 0 && toolTab <= RightTabPlugin {
+	if toolTab >= 0 && toolTab <= RightTabCalendar {
 		s.RightTab = toolTab
 	}
 	if s.RightOpen {
@@ -2112,7 +2112,7 @@ func (s *Shell) RestorePersistState(st WorkspacePersistState) bool {
 	}
 	s.RightOpen = st.RightOpen
 	s.ActiveRightPluginID = st.ActiveRightPluginID
-	if st.RightTab >= 0 && st.RightTab <= RightTabPlugin {
+	if st.RightTab >= 0 && st.RightTab <= RightTabCalendar {
 		s.RightTab = st.RightTab
 	}
 	if s.RightTab == RightTabPlugin {

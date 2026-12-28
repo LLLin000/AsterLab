@@ -970,7 +970,13 @@ func (s *Shell) homeView() {
 				style.Gap(float32(tok.Spacing16)),
 			}
 			if !isMobile {
-				rootAttrs = append(rootAttrs, style.MaxWidth(980))
+				homeMaxW := float32(980)
+				if contentW >= 1320 {
+					homeMaxW = 1240
+				} else if contentW >= 1080 {
+					homeMaxW = 1120
+				}
+				rootAttrs = append(rootAttrs, style.MaxWidth(homeMaxW))
 			}
 			rootCol := ui.Column().Key("home-root-col").Style(rootAttrs...)
 

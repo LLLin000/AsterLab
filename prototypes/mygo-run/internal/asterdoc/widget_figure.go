@@ -200,7 +200,6 @@ func (v *View) renderFigure(data map[string]any) {
 
 	card := ui.Column().Key("fig-card:"+moduleID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8)), style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)))
 	kit.ApplyElevation(card, tok, kit.ElevationCard)
-	openFig := v.figureOpen && v.ExpandedFigureID == moduleID
 	openLightbox := func() {
 		v.ExpandedFigureID = moduleID
 		v.FigureZoom = 1
@@ -224,9 +223,6 @@ func (v *View) renderFigure(data map[string]any) {
 		})
 
 		heroBox := ui.Column().Key("fig-inline-hero:" + moduleID).Style(style.Width(style.Fill))
-		if !openFig {
-			heroBox.Style(theme.HeroFlyTransition(figureHeroMatch{ID: moduleID}))
-		}
 		heroBox.Children(func() {
 			v.drawFigureCanvasInteractive(moduleID, src, svgRaw, annotations, maxH, 1, openLightbox)
 		})
@@ -368,7 +364,6 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 	if editableDesign {
 		card.OnFileDragOver(func(over bool) { dragOverSig.Set(over) })
 	}
-	openFig := v.figureOpen && v.ExpandedFigureID == moduleID
 	openLightbox := func() {
 		v.ExpandedFigureID = moduleID
 		v.FigureZoom = 1
@@ -381,9 +376,6 @@ func (v *View) renderUnifiedFigure(tok theme.Tokens, moduleID, title, caption, s
 		}
 		if hasGraphic {
 			heroBox := ui.Column().Key("fig-inline-hero:" + moduleID).Style(style.Width(style.Fill))
-			if !openFig {
-				heroBox.Style(theme.HeroFlyTransition(figureHeroMatch{ID: moduleID}))
-			}
 			heroBox.Children(func() {
 				v.drawFigureCanvasInteractive(moduleID, src, svgRaw, annotations, maxH, 1, openLightbox)
 			})

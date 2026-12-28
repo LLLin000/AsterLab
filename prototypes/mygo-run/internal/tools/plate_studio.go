@@ -733,7 +733,7 @@ func plateView(w *Workspace, tok theme.Tokens) {
 			}
 		}
 		if mobileLayout {
-			ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0)).Children(func() {
+			ui.ScrollView().Scrollbars(false).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0)).Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(renderPresetChips)
 			})
 		} else {

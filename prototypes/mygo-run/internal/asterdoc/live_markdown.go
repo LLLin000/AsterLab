@@ -215,31 +215,30 @@ func stripInvisibleArtifacts(s string) (string, bool) {
 	return b.String(), true
 }
 
-// proseNeedsStructuralRebuild reports whether a prose edit introduced or removed
-// block-level Markdown / step / rich-block syntax that requires View to re-segment.
+// proseNeedsStructuralRebuild reports whether a prose edit actually added or removed
+// segment-splitting syntax (code fences, <step> tags, embeds, footnotes, modules, pipe tables,
+// or callout/quote blocks) that requires View to re-segment.
 func proseNeedsStructuralRebuild(prevText, nextText string) bool {
-	hasBlockSyntax := func(s string) bool {
-		if strings.Contains(s, "```") ||
-			strings.Contains(s, "<step") ||
-			strings.Contains(s, "</step") ||
-			strings.Contains(s, "![[") ||
-			strings.Contains(s, "[^") ||
-			strings.Contains(s, "<!-- aster:") ||
-			strings.Contains(s, "#@") {
-			return true
+	boolInt := func(b bool) int {
+		if b {
+			return 1
 		}
-		if strings.Contains(s, "|") && hasGFMPipeTable(s) {
-			return true
-		}
-		if strings.Contains(s, "---") || strings.Contains(s, "***") || strings.Contains(s, "___") {
-			return true
-		}
-		if strings.Contains(s, "#") || strings.Contains(s, ">") || strings.Contains(s, "$$") {
-			return hasRichBlockInProse(s)
-		}
-		return false
+		return 0
 	}
-	return hasBlockSyntax(prevText) || hasBlockSyntax(nextText)
+	sig := func(s string) [8]int {
+		low := strings.ToLower(s)
+		return [8]int{
+			strings.Count(s, "```"),
+			strings.Count(low, "<step"),
+			strings.Count(low, "</step"),
+			strings.Count(s, "![["),
+			strings.Count(s, "[^"),
+			strings.Count(s, "<!-- aster:"),
+			boolInt(strings.Contains(s, "|") && hasGFMPipeTable(s)),
+			boolInt(hasCalloutOrQuoteInProse(s)),
+		}
+	}
+	return sig(prevText) != sig(nextText)
 }
 
 func (v *View) shiftSpansAfterEdit(editedKey string, oldEnd, delta int) {
@@ -467,6 +466,8 @@ func liveEditorTheme(t *ui.Theme, tok theme.Tokens) *editor.Theme {
 	ct.Selection = tok.Accent.Alpha(0.22)
 	ct.InactiveSelection = tok.Accent.Alpha(0.12)
 	ct.ActiveLine = style.Transparent
+	ct.MatchingBracket = style.Transparent
+	ct.Occurrence = style.Transparent
 	ct.Error = tok.Danger
 	ct.Warning = tok.Warning
 	ct.Info = tok.Accent
@@ -811,6 +812,18 @@ func computeLivePreviewDecorationsCore(
 				inCodeFence = false
 				fenceTicks = 0
 			}
+			lineStart += len(rawLine)
+			continue
+		}
+
+		// Editorial blank-line rhythm: keep pure `\n\n` in `.md`, but compress non-active
+		// interior blank lines so heading->paragraph and paragraph->list gaps stay consistent.
+		if trimmed == "" && !isActive && lineIdx < len(lines)-1 {
+			styles = append(styles, editor.LineStyle{
+				Line:       lineIdx,
+				Font:       editor.Font{Family: fontFamily, Size: float32(tok.TextProse) * 0.52},
+				LineHeight: 1.0,
+			})
 			lineStart += len(rawLine)
 			continue
 		}
@@ -1184,13 +1197,12 @@ func computeLivePreviewDecorationsCore(
 							Label: pillLabel,
 						})
 					}
-				} else if snTagHeader != nil && !titleHasLeadingStepNumber(titleAfterHashes) && pillLabel != "" {
+				} else if snTagHeader != nil {
+					// Inside frameless `<step>` blocks the eyebrow already shows `步骤 N`,
+					// so simply fold `### ` cleanly without duplicating the step number.
 					repls = append(repls, editor.Replacement{
 						Start: lineStart + m[0],
 						End:   lineStart + m[1],
-						Text:  pillLabel + " ",
-						Color: tok.TextMuted,
-						Label: pillLabel,
 					})
 				} else {
 					repls = append(repls, editor.Replacement{
@@ -1375,8 +1387,9 @@ func computeLivePreviewDecorationsCore(
 					Interactive: allowCheckToggle,
 					Label:       map[bool]string{true: "已完成", false: "未完成"}[checked],
 					Content: func(e ui.Element, r editor.Replacement) {
+						e.Style(style.Height(style.Fill))
 						e.Children(func() {
-							ui.Row().Style(style.Align(style.Center), style.Justify(style.Start), style.Padding(0, float32(tok.Spacing4), 0, indentPx)).Children(func() {
+							ui.Row().Style(style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Start), style.Padding(0, float32(tok.Spacing4), 0, indentPx)).Children(func() {
 								chkAttrs := []style.Attr{
 									style.Width(boxSz),
 									style.Height(boxSz),
@@ -1423,8 +1436,9 @@ func computeLivePreviewDecorationsCore(
 					Width: indentPx + float32(tok.Spacing16),
 					Label: glyph,
 					Content: func(e ui.Element, r editor.Replacement) {
+						e.Style(style.Height(style.Fill))
 						e.Children(func() {
-							ui.Row().Style(style.Align(style.Center), style.Padding(0, float32(tok.Spacing4), 0, indentPx)).Children(func() {
+							ui.Row().Style(style.Height(style.Fill), style.Align(style.Center), style.Padding(0, float32(tok.Spacing4), 0, indentPx)).Children(func() {
 								ui.Text(glyph).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
 							})
 						})
@@ -1447,8 +1461,9 @@ func computeLivePreviewDecorationsCore(
 				Width: float32(tok.Spacing24),
 				Label: numTok,
 				Content: func(e ui.Element, r editor.Replacement) {
+					e.Style(style.Height(style.Fill))
 					e.Children(func() {
-						ui.Row().Style(style.Align(style.Center), style.Justify(style.Start)).Children(func() {
+						ui.Row().Style(style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Start)).Children(func() {
 							ui.Text(numTok).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 						})
 					})
@@ -1981,9 +1996,9 @@ func computeLivePreviewDecorationsCore(
 							dispNum = strconv.Itoa(found.Number)
 						}
 					}
-					supW := estimateInlinePillWidth(dispNum, float32(tok.TextMeta), false)
-					if supW < float32(tok.Spacing16)+2 {
-						supW = float32(tok.Spacing16) + 2
+					supW := float32(len([]rune(dispNum)))*float32(tok.TextMeta)*0.75 + float32(tok.Spacing8) + 4
+					if supW < float32(tok.Spacing20)+2 {
+						supW = float32(tok.Spacing20) + 2
 					}
 					matchOff := lineStart + m[0]
 					repls = append(repls, editor.Replacement{
@@ -1993,18 +2008,31 @@ func computeLivePreviewDecorationsCore(
 						Interactive: true,
 						Label:       "脚注 " + dispNum,
 						Content: func(e ui.Element, r editor.Replacement) {
+							e.Style(style.Height(style.Fill))
 							e.Children(func() {
-								ui.Row().Style(style.Align(style.Start), style.Padding(float32(tok.Spacing4)*0.3, 0, 0, 0)).Children(func() {
+								ui.Row().Style(style.Height(style.Fill), style.Align(style.Start), style.Padding(float32(tok.Spacing4)*0.25, 0, 0, float32(tok.Spacing4)*0.25)).Children(func() {
 									active := fnHooks != nil && fnHooks.isActiveFN != nil && fnHooks.isActiveFN(fnID)
-									bg := tok.AccentSoftBg.Alpha(0.82)
-									fg := tok.Accent
+									bg := tok.Elevated
+									fg := tok.Text
+									bc := tok.Border
 									if active {
-										bg = tok.Accent
-										fg = tok.Surface
+										bg = tok.AccentSoftBg
+										fg = tok.Accent
+										bc = tok.Accent.Alpha(0.45)
 									}
 									draggingSig := ui.NewSignal(false)
 									pill := ui.ButtonBase().Key(fmt.Sprintf("fn-sup:%s:%d", fnID, matchOff)).
-										Style(style.Height(float32(tok.TextMeta)+float32(tok.Spacing4)), style.Padding(0, float32(tok.Spacing4)), style.Align(style.Center), style.Justify(style.Center), style.Radius(float32(tok.ControlRadius)), style.Background(bg)).
+										Style(
+											style.MinWidth(supW-2),
+											style.Height(float32(tok.TextMeta)+float32(tok.Spacing4)+2),
+											style.Padding(0, float32(tok.Spacing4)*0.5),
+											style.Align(style.Center),
+											style.Justify(style.Center),
+											style.Radius(float32(tok.ControlRadius)),
+											style.Background(bg),
+											style.BorderWidth(1),
+											style.BorderColor(bc),
+										).
 										KeepFocus().
 										Label("批注 " + dispNum).
 										OnHover(func(in bool) {
@@ -2016,7 +2044,7 @@ func computeLivePreviewDecorationsCore(
 											draggingSig.Set(d)
 										})
 									pill.Children(func() {
-										ui.Text(dispNum).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(fg), style.FontFeatures("tnum"), style.SingleLine(true))
+										ui.Text(dispNum).Style(style.FontSize(float32(tok.TextMeta)-1), style.FontWeight(style.Semibold), style.TextColor(fg), style.FontFeatures("tnum"))
 									})
 									previewOpenSig := ui.NewSignal(false)
 									popOpenNow := fnHooks != nil && fnHooks.isPopOpen != nil && fnHooks.isPopOpen(fnID)
@@ -2285,6 +2313,7 @@ func computeLivePreviewDecorationsCore(
 					Width: numW,
 					Label: numTxt,
 					Content: func(e ui.Element, r editor.Replacement) {
+						e.Style(style.Height(style.Fill))
 						e.Children(func() {
 							attrs := []style.Attr{
 								style.FontSize(float32(tok.TextProse)),
@@ -2296,7 +2325,7 @@ func computeLivePreviewDecorationsCore(
 							if isBoldNum {
 								attrs = append(attrs, style.FontWeight(style.Bold))
 							}
-							ui.Row().Style(style.Align(style.Center)).Children(func() {
+							ui.Row().Style(style.Height(style.Fill), style.Align(style.Center)).Children(func() {
 								ui.Text(numTxt).Style(attrs...)
 							})
 						})
@@ -2595,13 +2624,17 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		v.renderProseWithGFMTables(key, a11yLabel, norm, docOffset, readOnly, allowCheckToggle, placeholder, stepID, isTail, onCommit, onBlur)
 		return
 	}
+	shouldSplitRichBlocks := hasCalloutOrQuoteInProse(norm)
+	if readOnly {
+		shouldSplitRichBlocks = hasRichBlockInProse(norm)
+	}
 	if !strings.HasPrefix(key, "gfm-raw:") &&
 		!strings.HasPrefix(key, "blk-raw:") &&
 		!strings.HasPrefix(key, "blk-prose:") &&
 		!strings.HasPrefix(key, "step-hdr:") &&
 		v.pendingFocusLiveKey != key &&
 		!(entry != nil && entry.state != nil && ui.Untrack(entry.state.Focused)) &&
-		hasRichBlockInProse(norm) {
+		shouldSplitRichBlocks {
 		v.renderProseWithRichBlocks(key, a11yLabel, norm, docOffset, readOnly, allowCheckToggle, placeholder, stepID, isTail, onCommit, onBlur)
 		return
 	}
@@ -4104,7 +4137,12 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			edEl.AutoFocus(ui.FocusOptions{PreventScroll: true})
 			v.lastFocusedLiveKey = key
 			entry.wasFocused = true
-			if v.pendingFocusCursorEnd && !v.pendingInjectSlash {
+			if v.pendingFocusSelStart > 0 || v.pendingFocusSelEnd > 0 {
+				bufLen := st.Buffer.Len()
+				selA := min(max(0, v.pendingFocusSelStart), bufLen)
+				selB := min(max(selA, v.pendingFocusSelEnd), bufLen)
+				st.Select(selA, selB)
+			} else if v.pendingFocusCursorEnd && !v.pendingInjectSlash {
 				endOff := len(strings.TrimRight(st.Buffer.String(), "\r\n"))
 				st.Select(endOff, endOff)
 			}
@@ -4134,6 +4172,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			}
 			v.pendingFocusLiveKey = ""
 			v.pendingFocusCursorEnd = false
+			v.pendingFocusSelStart = 0
+			v.pendingFocusSelEnd = 0
 			v.pendingInjectSlash = false
 		}
 		// Generous clickable blank canvas zone beneath empty prose / tail editor so clicking below line 1 focuses prose.

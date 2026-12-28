@@ -78,8 +78,8 @@ func TestAccessibilityPrefsScaleAndReduceMotion(t *testing.T) {
 	s.TextScale = 0
 	s.ReduceMotion = false
 	tok2 := s.SyncThemeLook()
-	if tok2.TextBody != 13 {
-		t.Fatalf("expected default TextBody=13 after reset, got %d", tok2.TextBody)
+	if tok2.TextBody != 14 {
+		t.Fatalf("expected default TextBody=14 after reset, got %d", tok2.TextBody)
 	}
 	if theme.ReducedMotionEnabled() {
 		t.Fatalf("expected ReducedMotionEnabled() to reset to false")

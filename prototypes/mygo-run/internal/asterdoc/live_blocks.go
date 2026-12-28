@@ -60,6 +60,37 @@ func isRichBlockChecklistEligible(lineText string) bool {
 	return true
 }
 
+// hasCalloutOrQuoteInProse reports whether norm contains an Obsidian callout or blockquote
+// (excluding checklists, which stay inside native continuous ui.Editor during editing).
+func hasCalloutOrQuoteInProse(norm string) bool {
+	if !strings.Contains(norm, ">") {
+		return false
+	}
+	lines := strings.Split(norm, "\n")
+	inFence := false
+	fenceTicks := 0
+	for _, ln := range lines {
+		trimmed := strings.TrimSpace(ln)
+		if !inFence {
+			if tk := countLeadingBackticks(trimmed); tk >= 3 {
+				inFence = true
+				fenceTicks = tk
+				continue
+			}
+		} else {
+			if isClosingBacktickFence(trimmed, fenceTicks) {
+				inFence = false
+				fenceTicks = 0
+			}
+			continue
+		}
+		if reMDCalloutHeader.MatchString(ln) || reMDEmojiCallout.MatchString(ln) || reMDBlockquote.MatchString(ln) {
+			return true
+		}
+	}
+	return false
+}
+
 // hasRichBlockInProse reports whether norm contains a blockquote, Obsidian callout,
 // or eligible checklist block that benefits from unified container / hanging-indent rendering.
 func hasRichBlockInProse(norm string) bool {
@@ -98,6 +129,10 @@ func hasRichBlockInProse(norm string) bool {
 // unified Callout/Blockquote containers, and hanging-indent checklist blocks while
 // preserving exact byte offsets for surgical round-trip editing.
 func splitProseIntoRichBlocks(norm string) []richProseChunk {
+	return splitProseIntoRichBlocksWithOpts(norm, true)
+}
+
+func splitProseIntoRichBlocksWithOpts(norm string, splitChecklists bool) []richProseChunk {
 	if norm == "" {
 		return nil
 	}
@@ -258,8 +293,8 @@ func splitProseIntoRichBlocks(norm string) []richProseChunk {
 			continue
 		}
 
-		// 2. Contiguous eligible checklist block (`- [ ] ...` / `- [x] ...`)
-		if isRichBlockChecklistEligible(rec.text) {
+		// 2. Contiguous eligible checklist block (`- [ ] ...` / `- [x] ...`) — read-only / preview only
+		if splitChecklists && isRichBlockChecklistEligible(rec.text) {
 			flushProse(rec.start)
 			blkStart := rec.start
 			endIdx := i
@@ -492,7 +527,7 @@ func (v *View) renderProseWithRichBlocks(
 	t := ui.Untrack(c.Theme)
 	dark := t != nil && t.Dark
 	tok := theme.GetTokens(t)
-	chunks := splitProseIntoRichBlocks(norm)
+	chunks := splitProseIntoRichBlocksWithOpts(norm, readOnly)
 	if len(chunks) == 0 {
 		return
 	}

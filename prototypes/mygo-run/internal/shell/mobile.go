@@ -2485,7 +2485,9 @@ func (s *Shell) renderMobileRightUnderlay(
 			s.RightTab = 0
 		}
 	}
-	if s.RightTab != RightTabPlugin {
+	if s.RightTab == RightTabCalendar {
+		activeSpec = rightDrawerTabSpec{short: "实时日程", title: "实时日程", icon: lucide.CalendarClock()}
+	} else if s.RightTab != RightTabPlugin {
 		if s.RightTab < 0 || s.RightTab >= len(specs) {
 			s.RightTab = 0
 		}
@@ -2505,6 +2507,9 @@ func (s *Shell) renderMobileRightUnderlay(
 			ui.Row().Style(style.Width(style.Fill), style.Padding(t.Space(2), t.Space(3), t.Space(2), t.Space(3)), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
 				ui.Icon(activeSpec.icon).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent))
 				ui.Text(activeSpec.title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0))
+				if s.RightTab == RightTabCalendar {
+					s.renderRightCalendarModeToggle(tok)
+				}
 				components.IconButton(lucide.X(), "关闭右侧抽屉", components.ButtonGhost).Key("mb-right-close").OnClick(func() {
 					s.closeMobileDrawer(extra)
 					s.Invalidate()

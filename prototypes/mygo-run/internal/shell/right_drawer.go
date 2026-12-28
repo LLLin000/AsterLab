@@ -29,7 +29,7 @@ import (
 )
 
 func (s *Shell) ensureRightDrawerDefaults() {
-	if s.RightTab < 0 || s.RightTab > RightTabPlugin {
+	if s.RightTab < 0 || s.RightTab > RightTabCalendar {
 		s.RightTab = 0
 	}
 	if s.RightTab == RightTabPlugin {
@@ -360,6 +360,10 @@ func (s *Shell) rightDrawerHeader() {
 	c := ui.Current()
 	tok := ui.Untrack(func() theme.Tokens { return theme.GetTokens(c.Theme()) })
 	s.ensureRightDrawerDefaults()
+	if s.RightTab == RightTabCalendar {
+		s.renderRightCalendarHeader(tok)
+		return
+	}
 	if s.RightTab == RightTabPlugin {
 		if ent, ok := s.activePluginSidebar(); ok {
 			ico := ent.Provider.SidebarIcon()
@@ -468,7 +472,7 @@ func (s *Shell) rightDrawer() {
 			}),
 		)
 		drawerCol.Children(func() {
-			if s.PeekMobileLayout() && s.RightTab != 3 && s.RightTab != RightTabInspector && s.RightTab != RightTabPlugin && len(shortLabels) > 1 {
+			if s.PeekMobileLayout() && s.RightTab != 3 && s.RightTab != RightTabInspector && s.RightTab != RightTabPlugin && s.RightTab != RightTabCalendar && len(shortLabels) > 1 {
 				ui.Row().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12))).Children(func() {
 					tabSig := s.intSignal(fmt.Sprintf("rd-tab-ctx-%d", ctx), s.RightTab, nil)
 					opts := make([]craft.SharedPillOption[int], len(shortLabels))
@@ -496,6 +500,10 @@ func (s *Shell) rightDrawer() {
 
 func (s *Shell) rightDrawerBodyOnly(tok theme.Tokens) {
 	s.ensureRightDrawerDefaults()
+	if s.RightTab == RightTabCalendar {
+		s.renderRightCalendarBody(tok)
+		return
+	}
 	if s.RightTab == RightTabPlugin {
 		s.renderPluginSidebarBody(tok)
 		return
@@ -651,6 +659,45 @@ func (s *Shell) renderDesktopRightRail(tok theme.Tokens) {
 					s.Invalidate()
 				})
 			}
+
+			// Permanent live Right-Sidebar Calendar button (default Day View, syncs live while writing)
+			calActive := s.RightOpen && s.RightTab == RightTabCalendar
+			calBg := style.Transparent
+			calFg := tok.TextMuted
+			var calBorderW float32
+			calBorderCol := style.Transparent
+			if calActive {
+				calBg = tok.Surface
+				calBorderW = 1
+				calBorderCol = tok.BorderSubtle
+				calFg = tok.Accent
+			}
+			calBtn := ui.ButtonBase().Key("right-rail-calendar").
+				Style(
+					style.Width(btnDim),
+					style.Height(btnDim),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Background(calBg),
+					style.BorderWidth(calBorderW),
+					style.BorderColor(calBorderCol),
+					style.Cursor(style.CursorPointer),
+					style.When(!calActive, style.Hover(style.Background(tok.GhostHover))),
+					theme.LiquidSurfaceTransition(),
+				).Label("实时日程")
+			components.Tooltip(calBtn, "实时日程（边写边同步 · 日/周/月）")
+			calBtn.Children(func() {
+				kit.IconBox(tok, lucide.CalendarClock(), calFg)
+			})
+			calBtn.OnClick(func() {
+				if s.RightOpen && s.RightTab == RightTabCalendar {
+					s.RightOpen = false
+					s.Invalidate()
+				} else {
+					s.OpenRightCalendarDrawer()
+				}
+			})
 
 			ui.Box().Style(style.Width(float32(tok.Spacing20)), style.Height(1), style.Background(tok.BorderSubtle))
 
