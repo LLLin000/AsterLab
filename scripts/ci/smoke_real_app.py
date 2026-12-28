@@ -40,6 +40,11 @@ import sys
 import tempfile
 import time
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROTO = ROOT / "prototypes" / "mygo-run"
 
@@ -49,7 +54,7 @@ PANIC_PATTERNS = ("panic:", "fatal error:", "SIGSEGV", "runtime error:")
 
 def resolve_mygo_module() -> tuple[str, pathlib.Path]:
     cmd = ["go", "list", "-m", "-f", "{{.Version}}|{{.Dir}}", "github.com/egoist/mygo"]
-    res = subprocess.run(cmd, cwd=PROTO, capture_output=True, text=True)
+    res = subprocess.run(cmd, cwd=PROTO, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0 or "|" not in res.stdout:
         raise RuntimeError(f"failed to resolve github.com/egoist/mygo: {res.stderr.strip()}")
     version, mod_dir = res.stdout.strip().split("|", 1)
@@ -59,10 +64,12 @@ def resolve_mygo_module() -> tuple[str, pathlib.Path]:
             cwd=PROTO,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if dl.returncode != 0:
             raise RuntimeError(f"go mod download failed: {dl.stderr.strip()}")
-        res = subprocess.run(cmd, cwd=PROTO, capture_output=True, text=True)
+        res = subprocess.run(cmd, cwd=PROTO, capture_output=True, text=True, encoding="utf-8", errors="replace")
         version, mod_dir = res.stdout.strip().split("|", 1)
     return version.strip(), pathlib.Path(mod_dir)
 
@@ -88,6 +95,8 @@ def ensure_automation_cli(explicit_bin: str | None) -> pathlib.Path:
         cwd=mod_path,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if build.returncode != 0:
         tmp_bin.unlink(missing_ok=True)
@@ -239,11 +248,19 @@ class AutomationClient:
 
     def run(self, *args: str, check: bool = True, timeout: float = 25.0) -> subprocess.CompletedProcess[str]:
         cmd = [self.bin, *args, "--session", self.session]
-        res = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=timeout)
+        res = subprocess.run(
+            cmd,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
         if check and res.returncode != 0:
             raise AssertionError(
                 f"mygo-automation {' '.join(args)} failed (exit={res.returncode}):\n"
-                f"stdout: {res.stdout.strip()}\nstderr: {res.stderr.strip()}"
+                f"stdout: {(res.stdout or '').strip()}\nstderr: {(res.stderr or '').strip()}"
             )
         return res
 
