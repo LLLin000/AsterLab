@@ -174,6 +174,7 @@ func TestMyGoJSONConfigAndMobileAssets(t *testing.T) {
 		Identifier string `json:"identifier"`
 		Icon       string `json:"icon"`
 		Android    struct {
+			ABIs         []string `json:"abis"`
 			Permissions  []string `json:"permissions"`
 			Splash       string   `json:"splash"`
 			AdaptiveIcon struct {
@@ -197,6 +198,14 @@ func TestMyGoJSONConfigAndMobileAssets(t *testing.T) {
 	}
 	if cfg.Identifier != "party.asterlab.app" {
 		t.Fatalf("identifier = %q, want party.asterlab.app", cfg.Identifier)
+	}
+	if !slices.Contains(cfg.Android.ABIs, "arm64-v8a") {
+		t.Fatalf("android.abis = %v, must include 64-bit arm64-v8a", cfg.Android.ABIs)
+	}
+	for _, abi := range cfg.Android.ABIs {
+		if abi == "armeabi-v7a" || abi == "arm" {
+			t.Fatalf("android.abis contains 32-bit ABI %q (incompatible with 64-bit bytedance/sonic)", abi)
+		}
 	}
 	for _, forbidden := range []string{"MANAGE_EXTERNAL_STORAGE", "android.permission.MANAGE_EXTERNAL_STORAGE"} {
 		if slices.Contains(cfg.Android.Permissions, forbidden) {

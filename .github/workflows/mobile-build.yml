@@ -1,20 +1,19 @@
 name: mobile-build
 
-# Automated iOS + Android mobile packaging via MyGo v0.10.0.
-# Runs on manual dispatch or release/mobile tags; produces Android .apk/.aab
-# and iOS Simulator .app (plus optional signed .ipa when Apple signing is enabled).
+# Automated iOS + Android mobile packaging via pinned MyGo v1 CLI.
+# Runs on manual dispatch or release/mobile tags; produces 64-bit Android .apk/.aab
+# (arm64-v8a + x86_64 per mygo.json) and iOS Simulator .app / unsigned .ipa.
 on:
   workflow_dispatch:
     inputs:
       android_target:
-        description: 'MyGo Android target (android = all ABIs, or android/arm64)'
+        description: 'MyGo Android target (android = all 64-bit ABIs in mygo.json, or single ABI)'
         required: false
         default: 'android'
         type: choice
         options:
           - android
           - android/arm64
-          - android/arm
           - android/amd64
       build_ios_signed:
         description: 'Also build signed iOS .ipa (requires Apple signing secrets)'
