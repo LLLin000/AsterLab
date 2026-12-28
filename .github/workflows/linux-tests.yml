@@ -54,11 +54,11 @@ jobs:
             echo "docs/www-only change; Go tests skipped"
           fi
 
-      - name: Install CJK font and Xvfb for real-window tests
+      - name: Install CJK font, GTK4 runtime & Xvfb for real-window tests
         if: env.RUN_HEAVY == '1'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-droid-fallback xvfb xauth
+          sudo apt-get install -y --no-install-recommends fonts-droid-fallback xvfb xauth libgtk-4-1 libgl1-mesa-dri libegl-mesa0 libgles2
 
       - name: Install Go
         if: env.RUN_HEAVY == '1'

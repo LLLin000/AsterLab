@@ -140,6 +140,8 @@ def launch_gui_process(
         xvfb = shutil.which("xvfb-run")
         if not xvfb:
             raise RuntimeError("DISPLAY is unset on Linux and xvfb-run is not installed")
+        env = env.copy()
+        env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
         cmd = [xvfb, "-a", "-s", "-screen 0 1440x900x24", str(binary)]
     else:
         cmd = [str(binary)]
