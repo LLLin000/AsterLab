@@ -429,7 +429,10 @@ func TestAgendaH04SubDayOverdueUnscheduledAndCompletedAccuracy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loc := time.FixedZone("CST", 8*3600)
+	loc := time.Local
+	ts := func(day, hour, min int) string {
+		return time.Date(2026, 12, day, hour, min, 0, 0, loc).Format(time.RFC3339)
+	}
 	writeDoc := func(rel, content string) {
 		abs := v.AbsPath(rel)
 		_ = os.MkdirAll(filepath.Dir(abs), 0o755)
@@ -504,7 +507,7 @@ stage: "in_progress"
 ---
 
 #@ 起始 {#t0 status=completed}
-`+"```asterlab\nkind: timer\nid: tm_start\nschema: 1\nmode: countdown\nstatus: completed\nduration:\n  value: 10\n  unit: min\nstarted_at: \"2026-12-07T09:00:00+08:00\"\ncompleted_at: \"2026-12-07T09:10:00+08:00\"\n```\n\n"+`#@ 后天检测 {#s_rel_fut after=t0+48h}
+`+"```asterlab\nkind: timer\nid: tm_start\nschema: 1\nmode: countdown\nstatus: completed\nduration:\n  value: 10\n  unit: min\nstarted_at: \""+ts(7, 9, 0)+"\"\ncompleted_at: \""+ts(7, 9, 10)+"\"\n```\n\n"+`#@ 后天检测 {#s_rel_fut after=t0+48h}
 - [ ] 48h 读数
 `)
 	// Truly unscheduled freeform doc
@@ -555,7 +558,7 @@ start_time: "09:00"
 stage: "completed"
 ---
 
-#@ 跨天完成步骤 {#s_multi status=completed actual_at=2026-12-06T10:00:00+08:00 completed_at=2026-12-07T14:00:00+08:00}
+#@ 跨天完成步骤 {#s_multi status=completed actual_at=`+ts(6, 10, 0)+` completed_at=`+ts(7, 14, 0)+`}
 - [x] 完成记录
 `)
 	// (d) Started on Dec 6 (ActualAt = Dec 6), still in_progress, planned Dec 5 -> DateActions on Dec 6
@@ -567,7 +570,7 @@ start_time: "09:00"
 stage: "in_progress"
 ---
 
-#@ 延迟启动进行中 {#s_started actual_at=2026-12-06T11:00:00+08:00}
+#@ 延迟启动进行中 {#s_started actual_at=`+ts(6, 11, 0)+`}
 - [ ] 进行中
 `)
 

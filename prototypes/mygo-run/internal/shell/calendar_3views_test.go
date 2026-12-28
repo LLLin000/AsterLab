@@ -802,7 +802,7 @@ func saveTestShotIfEnv(t *testing.T, tt *ui.Tester, name string) {
 }
 
 func TestBug4_HomeHonestUntimedLabelCompletionRingAndOverdueWindow(t *testing.T) {
-	loc := time.FixedZone("CST", 8*3600)
+	loc := time.Local
 	now0921 := time.Date(2026, 12, 27, 9, 21, 0, 0, loc)
 	now1000 := time.Date(2026, 12, 27, 10, 0, 0, 0, loc)
 	now1001 := time.Date(2026, 12, 27, 10, 1, 0, 0, loc)
