@@ -66,38 +66,42 @@ jobs:
             echo "prerelease=${IS_PRE}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Install CJK font for PDF tests
+      - name: Install CJK font and Xvfb for real-window tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-droid-fallback
+          sudo apt-get install -y --no-install-recommends fonts-droid-fallback xvfb xauth
       - uses: actions/setup-go@v5
         with:
           go-version-file: prototypes/mygo-run/go.mod
           cache-dependency-path: prototypes/mygo-run/go.sum
-      - name: SDK & UI hygiene checks
+      - name: SDK, UI hygiene & MyGo static vet gates
         run: |
           python3 scripts/sdk/check.py
           python3 scripts/ci/check_ui_hygiene.py
+          python3 scripts/ci/check_mygo_vet.py
       - name: AsterPlugin v1 SDK vet & race tests
         working-directory: pluginsdk
         run: |
           go vet ./...
           go test -race -count=1 ./...
-      - name: Go build, vet & full test suite
-        working-directory: prototypes/mygo-run
+      - name: Go build, full tests & MYGO_CHECK_DAMAGE=1 UI invariant gate
+        run: python3 scripts/ci/run_go_gate.py --failure-dir ci-artifacts/go-gate
+      - name: Real-window mygo-automation & release-binary smoke gate
         run: |
-          go vet ./...
-          go build ./...
-          go test -count=1 ./internal/... ./cmd/... ./e2e
-          # Explicit exclude list (instead of an opt-in -run whitelist) so all active
-          # suites (TestPluginHost*, TestV1HomeIntegration*, TestDataFidelity*,
-          # TestTidyObservations*, TestM123LabIO*, TestPhotoRouteOptionsAndSafeWikiEmbed)
-          # and any future tests run by default.
-          # Excluded groups:
-          # 1) Legacy Runs.dll Rust-FFI tests retired by ADR-0002
-          # 2) Pre-v2 pure-Markdown / retired .asterml / retired Alt+Hover / pre-TabHome legacy UI assertions
-          SKIP_ROOT='^(TestProtocolBlockPreviewFixture|TestDesignHierarchyWithoutRunFixture|TestDesignHierarchyUsesNativeCore|TestNativeWorkflowTreeDesignAndRunContract|TestNativeWorkflowTreeHiddenModeRejectsMismatch|TestInspectTreeRejectsRunDesignMismatch|TestInspectTreeRunUsesFrozenRevisionNotLatest|TestInspectTreeRejectsWrongRevisionForRun|TestInspectTreeRunUsesFrozenRevision|TestClose04RecordFetchDecodesRNAFixture|TestClose04LegacyDeriveEvidenceAndAsterDocRefusal|TestPathBoundRunTreeProjection|TestPathBoundRunWorkspaceUsesNativeCore|TestFSM_AllSurfacesDialogsAndVaultSwitch|TestFSM_StatefulActionSequenceFuzzer|TestQA1_ChaosFS_CorruptTruncatedFilesNeverPanicOrLoseData|TestScenario_AllFourModernSOPWorkflowsEndToEnd|TestV2WorkbenchVisualGate|TestComplexHUVECFullWorkflowAudit|TestSciGraphAndCalculatorVisualEvidence|TestM123MobileToolbarActionDispatchAndCameraPhoto|TestM3_MobileAndHighDPIVisualMatrix|TestIPhonePantryTopClearanceAndAddReagent402x874|TestIPhoneDrawerSwipeOpenCloseAndRightPanelNoOverlap402x874|TestIPhoneUIGalleryMobileSection402x874|TestVisualArchiveSettingsMobileAndContextMenus|TestSciGraphDirectionA5DisciplineProtocolSuite|TestSciGraphDirectionAVisualEvidence|TestUnifiedLivePreviewLabModeAndInlineRelations|TestBlankNotebookBiofilmE2E|TestAsterDesignPageRendersThreeTabWorkbench|TestBrokenAsterMLSwitchesToSourceTabForRepair|TestPhase4InteractiveOpenStatesDogfoodAudit|TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening|TestM123UserGuideSeedSOP|TestIPhoneMobileSheetsWidthAndLabels402x874|TestMobileNativeGesturesScrimAndFootnoteUX402x874|TestMobileTouchPocketBenchWheelAndSheetDismiss402x874|TestMobileTouchGroupTableWrapAndTapToEdit402x874|TestStandalonePantrySingleClickOpensDetailAndBoxDialogs|TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip|TestP05MobileRunDeviationPersistenceAndFeedback|TestFloatingToolbarSlashSingleEscAndInlineEmbedTyping|TestRealAltHoverSweepAndNonOcclusion|TestWave1_BlankNotebookProductionE2E|TestWave1_Step3_FullRunLifecycleUIOnlyE2E|TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E|TestWave2_QuantitativeAssay_LLMOffE2E|TestWave3_HistologyIF_LLMOffE2E|TestWave4_MolecularWBAndQPCR_LLMOffE2E|TestWave4_CompleteRunAmendAndReopenReviewE2E|TestWave5_BlankComponentInsertion_NoFakeDataE2E|TestWave5_ComplexLongitudinal_LLMOffE2E|TestWave6_BlankComponentInsertion_NoFakeDataE2E)$'
-          go test -count=1 -skip "${SKIP_ROOT}" .
+          set -euo pipefail
+          (cd prototypes/mygo-run && go build -tags=mygo_noinspector -o "${RUNNER_TEMP}/asterlab-release" .)
+          (cd prototypes/mygo-run && go build -tags=e2e -o "${RUNNER_TEMP}/asterlab-e2e" .)
+          python3 scripts/ci/smoke_real_app.py \
+            --release-bin "${RUNNER_TEMP}/asterlab-release" \
+            --e2e-bin "${RUNNER_TEMP}/asterlab-e2e" \
+            --artifacts-dir ci-artifacts/real-window-smoke
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-verify-failure-diagnostics-${{ github.run_id }}
+          if-no-files-found: ignore
+          path: ci-artifacts/
 
   build-windows:
     name: build-windows
@@ -251,6 +255,10 @@ jobs:
           if (-not (Test-Path -LiteralPath (Join-Path $dir.FullName 'onnxruntime.dll'))) { throw "missing onnxruntime.dll in packaged release zip" }
           if (-not (Test-Path -LiteralPath (Join-Path $dir.FullName 'models\nl-router\router.int8.onnx'))) { throw "missing bundled router.int8.onnx in packaged release zip" }
           Remove-Item -LiteralPath $tmp -Recurse -Force
+      - name: Verify Windows release bundle integrity
+        run: |
+          python scripts/ci/verify_release_bundle.py --platform windows --version "${{ needs.verify.outputs.version }}" --require-nl-model
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: asterlab-windows-release
@@ -378,6 +386,8 @@ jobs:
             sz="$(stat -f%z "${f}")"
             echo "${h}  $(basename "${f}") (${sz} bytes)" >> "${SUMS_FILE}"
           done
+      - name: Verify macOS release bundle integrity
+        run: python3 scripts/ci/verify_release_bundle.py --platform macos --version "${{ needs.verify.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
           name: asterlab-macos-release
@@ -427,6 +437,8 @@ jobs:
           BETA_FEEDBACK_ENDPOINT: ${{ vars.BETA_FEEDBACK_ENDPOINT }}
           BETA_FEEDBACK_KEY: ${{ secrets.BETA_FEEDBACK_KEY }}
         run: bash scripts/mygo-package-linux.sh "${{ needs.verify.outputs.version }}"
+      - name: Verify Linux release bundle integrity
+        run: python3 scripts/ci/verify_release_bundle.py --platform linux --version "${{ needs.verify.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
           name: asterlab-linux-release
@@ -537,6 +549,8 @@ jobs:
             sz="$(stat -c%s "${f}")"
             echo "${h}  $(basename "${f}") (${sz} bytes)" >> "${SUMS_FILE}"
           done
+      - name: Verify Android release bundle integrity
+        run: python3 scripts/ci/verify_release_bundle.py --platform android --version "${{ needs.verify.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
           name: asterlab-android-release
@@ -605,6 +619,8 @@ jobs:
           h="$(shasum -a 256 "${IPA_OUT}" | awk '{print toupper($1)}')"
           sz="$(stat -f%z "${IPA_OUT}")"
           echo "${h}  $(basename "${IPA_OUT}") (${sz} bytes)" > "${SUMS_FILE}"
+      - name: Verify iOS release bundle integrity
+        run: python3 scripts/ci/verify_release_bundle.py --platform ios --version "${{ needs.verify.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
           name: asterlab-ios-release

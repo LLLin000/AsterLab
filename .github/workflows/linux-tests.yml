@@ -1,7 +1,7 @@
 name: linux-tests
 
-# Pure-Go Linux gate: validates AsterML SDK contract + Go build and test suite.
-# Historical Rust crates are archived and no longer built or tested at runtime.
+# Pure-Go Linux gate: SDK contract, UI hygiene, MyGo static vet, Go tests,
+# MYGO_CHECK_DAMAGE=1 UI invariants, and real Xvfb window mygo-automation E2E smoke.
 on:
   pull_request:
   push:
@@ -19,7 +19,7 @@ jobs:
   linux-tests:
     name: linux-tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -54,11 +54,11 @@ jobs:
             echo "docs/www-only change; Go tests skipped"
           fi
 
-      - name: Install CJK PDF test font
+      - name: Install CJK font and Xvfb for real-window tests
         if: env.RUN_HEAVY == '1'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-droid-fallback
+          sudo apt-get install -y --no-install-recommends fonts-droid-fallback xvfb xauth
 
       - name: Install Go
         if: env.RUN_HEAVY == '1'
@@ -67,13 +67,15 @@ jobs:
           go-version-file: prototypes/mygo-run/go.mod
           cache-dependency-path: prototypes/mygo-run/go.sum
 
-      - name: SDK contract & registration check
+      - name: SDK contract & UI design-system hygiene checks
         if: env.RUN_HEAVY == '1'
-        run: python3 scripts/sdk/check.py
+        run: |
+          python3 scripts/sdk/check.py
+          python3 scripts/ci/check_ui_hygiene.py
 
-      - name: UI design-system & typography hygiene check
+      - name: MyGo static reactivity & threading vet gate
         if: env.RUN_HEAVY == '1'
-        run: python3 scripts/ci/check_ui_hygiene.py
+        run: python3 scripts/ci/check_mygo_vet.py
 
       - name: AsterPlugin v1 SDK vet & race tests
         if: env.RUN_HEAVY == '1'
@@ -82,12 +84,25 @@ jobs:
           go vet ./...
           go test -race -count=1 ./...
 
-      - name: Go build, vet & tests (Pure-Go Vault + astercore + desktop)
+      - name: Go build, tests & MYGO_CHECK_DAMAGE=1 UI invariant gate
         if: env.RUN_HEAVY == '1'
-        working-directory: prototypes/mygo-run
+        run: python3 scripts/ci/run_go_gate.py --failure-dir ci-artifacts/go-gate
+
+      - name: Real-window mygo-automation & release-binary smoke gate
+        if: env.RUN_HEAVY == '1'
         run: |
-          go vet ./...
-          go build ./...
-          go test -count=1 ./internal/... ./cmd/... ./e2e
-          SKIP_ROOT='^(TestProtocolBlockPreviewFixture|TestDesignHierarchyWithoutRunFixture|TestDesignHierarchyUsesNativeCore|TestNativeWorkflowTreeDesignAndRunContract|TestNativeWorkflowTreeHiddenModeRejectsMismatch|TestInspectTreeRejectsRunDesignMismatch|TestInspectTreeRunUsesFrozenRevisionNotLatest|TestInspectTreeRejectsWrongRevisionForRun|TestInspectTreeRunUsesFrozenRevision|TestClose04RecordFetchDecodesRNAFixture|TestClose04LegacyDeriveEvidenceAndAsterDocRefusal|TestPathBoundRunTreeProjection|TestPathBoundRunWorkspaceUsesNativeCore|TestFSM_AllSurfacesDialogsAndVaultSwitch|TestFSM_StatefulActionSequenceFuzzer|TestQA1_ChaosFS_CorruptTruncatedFilesNeverPanicOrLoseData|TestScenario_AllFourModernSOPWorkflowsEndToEnd|TestV2WorkbenchVisualGate|TestComplexHUVECFullWorkflowAudit|TestSciGraphAndCalculatorVisualEvidence|TestM123MobileToolbarActionDispatchAndCameraPhoto|TestM3_MobileAndHighDPIVisualMatrix|TestIPhonePantryTopClearanceAndAddReagent402x874|TestIPhoneDrawerSwipeOpenCloseAndRightPanelNoOverlap402x874|TestIPhoneUIGalleryMobileSection402x874|TestVisualArchiveSettingsMobileAndContextMenus|TestSciGraphDirectionA5DisciplineProtocolSuite|TestSciGraphDirectionAVisualEvidence|TestUnifiedLivePreviewLabModeAndInlineRelations|TestBlankNotebookBiofilmE2E|TestAsterDesignPageRendersThreeTabWorkbench|TestBrokenAsterMLSwitchesToSourceTabForRepair|TestPhase4InteractiveOpenStatesDogfoodAudit|TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening|TestM123UserGuideSeedSOP|TestIPhoneMobileSheetsWidthAndLabels402x874|TestMobileNativeGesturesScrimAndFootnoteUX402x874|TestMobileTouchPocketBenchWheelAndSheetDismiss402x874|TestMobileTouchGroupTableWrapAndTapToEdit402x874|TestStandalonePantrySingleClickOpensDetailAndBoxDialogs|TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip|TestP05MobileRunDeviationPersistenceAndFeedback|TestFloatingToolbarSlashSingleEscAndInlineEmbedTyping|TestRealAltHoverSweepAndNonOcclusion|TestWave1_BlankNotebookProductionE2E|TestWave1_Step3_FullRunLifecycleUIOnlyE2E|TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E|TestWave2_QuantitativeAssay_LLMOffE2E|TestWave3_HistologyIF_LLMOffE2E|TestWave4_MolecularWBAndQPCR_LLMOffE2E|TestWave4_CompleteRunAmendAndReopenReviewE2E|TestWave5_BlankComponentInsertion_NoFakeDataE2E|TestWave5_ComplexLongitudinal_LLMOffE2E|TestWave6_BlankComponentInsertion_NoFakeDataE2E)$'
-          go test -count=1 -skip "${SKIP_ROOT}" .
+          set -euo pipefail
+          (cd prototypes/mygo-run && go build -tags=mygo_noinspector -o "${RUNNER_TEMP}/asterlab-release" .)
+          (cd prototypes/mygo-run && go build -tags=e2e -o "${RUNNER_TEMP}/asterlab-e2e" .)
+          python3 scripts/ci/smoke_real_app.py \
+            --release-bin "${RUNNER_TEMP}/asterlab-release" \
+            --e2e-bin "${RUNNER_TEMP}/asterlab-e2e" \
+            --artifacts-dir ci-artifacts/real-window-smoke
+
+      - name: Upload failure diagnostics (screenshots, snapshots, app logs)
+        if: failure() && env.RUN_HEAVY == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-ci-failure-diagnostics-${{ github.run_id }}
+          if-no-files-found: ignore
+          path: ci-artifacts/

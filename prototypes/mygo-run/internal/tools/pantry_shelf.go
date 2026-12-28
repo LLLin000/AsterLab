@@ -4664,7 +4664,12 @@ func (w *Workspace) renderPantryDetailDialog() {
 	w.syncDraftVesselSignal()
 	dirtySig := w.pantryDirtyConfirmSignal()
 	if dirtySig.Peek() != w.pantryDirtyConfirmOpen {
-		dirtySig.Set(w.pantryDirtyConfirmOpen)
+		target := w.pantryDirtyConfirmOpen
+		c.Post(func() {
+			if dirtySig.Peek() != target {
+				dirtySig.Set(target)
+			}
+		})
 	}
 	title := "新增储藏室试剂"
 	if w.PantryID != "" {

@@ -569,8 +569,7 @@ func (v *View) UnwrapStep(stepID string) bool {
 	if err != nil {
 		return false
 	}
-	v.openDayOffsetStepID = ""
-	v.openStepDurModeID = ""
+	v.closeStepSchedulePopover("")
 	v.openTimerStepID = ""
 	v.OnChange(nextSrc)
 	v.invalidate()
@@ -1438,7 +1437,7 @@ func (v *View) OpenReagentCapsule(stepID, code string) bool {
 	} else {
 		v.openReagentStepID = targetStep
 		v.openReagentCode = code
-		v.openDayOffsetStepID = ""
+		v.closeStepSchedulePopover("")
 		v.openTimerStepID = ""
 	}
 	v.invalidate()
@@ -1840,10 +1839,15 @@ func (v *View) attachStepSchedulePopover(anchor ui.Element, tok theme.Tokens, sn
 	stepID := sn.ID
 	openSig := v.stepScheduleSignal(stepID)
 	wantOpen := v.openDayOffsetStepID == stepID || v.openStepDurModeID == stepID
-	if wantOpen && !openSig.Peek() {
-		openSig.Set(true)
-	} else if !wantOpen && openSig.Peek() {
-		openSig.Set(false)
+	if wantOpen != openSig.Peek() {
+		if c := ui.Current(); c != nil {
+			target := wantOpen
+			c.Post(func() {
+				if openSig.Peek() != target {
+					openSig.Set(target)
+				}
+			})
+		}
 	}
 	ui.Watch(openSig.Get, func(nowOpen, prevOpen bool) {
 		if prevOpen && !nowOpen {
@@ -2545,7 +2549,7 @@ func (v *View) renderStepReagentCapsules(tok theme.Tokens, sn *StepNode) {
 					} else {
 						v.openReagentStepID = sn.ID
 						v.openReagentCode = ref.Code
-						v.openDayOffsetStepID = ""
+						v.closeStepSchedulePopover("")
 						v.openTimerStepID = ""
 					}
 					v.invalidate()

@@ -1,11 +1,23 @@
 name: windows-build
 
-# Pure-Go Windows build gate: builds Windows mygo-run.exe + asterlab.exe + tests.
+# Pure-Go Windows build & real-desktop gate:
+# MyGo static vet, Windows release/e2e binaries, Go tests + MYGO_CHECK_DAMAGE=1,
+# real Windows desktop mygo-automation smoke, and SHA256 artifact verification.
 on:
   pull_request:
     paths:
       - '.github/workflows/windows-build.yml'
       - 'prototypes/mygo-run/**'
+      - 'pluginsdk/**'
+      - 'scripts/mygo-build.ps1'
+      - 'scripts/mygo-installer.nsi'
+      - 'scripts/ci/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-build.yml'
+      - 'prototypes/mygo-run/**'
+      - 'pluginsdk/**'
       - 'scripts/mygo-build.ps1'
       - 'scripts/mygo-installer.nsi'
       - 'scripts/ci/**'
@@ -22,7 +34,7 @@ jobs:
   windows-build:
     name: windows-build
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 35
     defaults:
       run:
         shell: pwsh
@@ -73,22 +85,38 @@ jobs:
           key: windows-go-build-${{ hashFiles('prototypes/mygo-run/go.sum') }}
           restore-keys: windows-go-build-
 
-      - name: Build Pure-Go Windows desktop & CLI
+      - name: MyGo static reactivity & threading vet gate
         if: env.RUN_HEAVY == '1'
-        run: ./scripts/mygo-build.ps1
-
-      - name: Go vet & tests
-        if: env.RUN_HEAVY == '1'
-        working-directory: prototypes/mygo-run
         run: |
-          go vet ./...
+          python scripts/ci/check_mygo_vet.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # TestRootsResolveAndRejectTraversal compares EvalSymlinks against raw t.TempDir()
-          # (8.3 short-path mismatch on windows-2022 hosted runner; covered by linux-tests).
-          go test -count=1 -skip '^TestRootsResolveAndRejectTraversal$' ./internal/... ./cmd/... ./e2e
+
+      - name: Build Pure-Go Windows desktop (-tags=mygo_noinspector) & CLI
+        if: env.RUN_HEAVY == '1'
+        run: ./scripts/mygo-build.ps1 -Release
+
+      - name: Go tests & MYGO_CHECK_DAMAGE=1 UI invariant gate
+        if: env.RUN_HEAVY == '1'
+        run: |
+          python scripts/ci/run_go_gate.py --skip-build --failure-dir ci-artifacts/go-gate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $skipRoot = '^(TestProtocolBlockPreviewFixture|TestDesignHierarchyWithoutRunFixture|TestDesignHierarchyUsesNativeCore|TestNativeWorkflowTreeDesignAndRunContract|TestNativeWorkflowTreeHiddenModeRejectsMismatch|TestInspectTreeRejectsRunDesignMismatch|TestInspectTreeRunUsesFrozenRevisionNotLatest|TestInspectTreeRejectsWrongRevisionForRun|TestInspectTreeRunUsesFrozenRevision|TestClose04RecordFetchDecodesRNAFixture|TestClose04LegacyDeriveEvidenceAndAsterDocRefusal|TestPathBoundRunTreeProjection|TestPathBoundRunWorkspaceUsesNativeCore|TestFSM_AllSurfacesDialogsAndVaultSwitch|TestFSM_StatefulActionSequenceFuzzer|TestQA1_ChaosFS_CorruptTruncatedFilesNeverPanicOrLoseData|TestScenario_AllFourModernSOPWorkflowsEndToEnd|TestV2WorkbenchVisualGate|TestComplexHUVECFullWorkflowAudit|TestSciGraphAndCalculatorVisualEvidence|TestM123MobileToolbarActionDispatchAndCameraPhoto|TestM3_MobileAndHighDPIVisualMatrix|TestIPhonePantryTopClearanceAndAddReagent402x874|TestIPhoneDrawerSwipeOpenCloseAndRightPanelNoOverlap402x874|TestIPhoneUIGalleryMobileSection402x874|TestVisualArchiveSettingsMobileAndContextMenus|TestSciGraphDirectionA5DisciplineProtocolSuite|TestSciGraphDirectionAVisualEvidence|TestUnifiedLivePreviewLabModeAndInlineRelations|TestBlankNotebookBiofilmE2E|TestAsterDesignPageRendersThreeTabWorkbench|TestBrokenAsterMLSwitchesToSourceTabForRepair|TestPhase4InteractiveOpenStatesDogfoodAudit|TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening|TestM123UserGuideSeedSOP|TestIPhoneMobileSheetsWidthAndLabels402x874|TestMobileNativeGesturesScrimAndFootnoteUX402x874|TestMobileTouchPocketBenchWheelAndSheetDismiss402x874|TestMobileTouchGroupTableWrapAndTapToEdit402x874|TestStandalonePantrySingleClickOpensDetailAndBoxDialogs|TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip|TestP05MobileRunDeviationPersistenceAndFeedback|TestFloatingToolbarSlashSingleEscAndInlineEmbedTyping|TestRealAltHoverSweepAndNonOcclusion|TestWave1_BlankNotebookProductionE2E|TestWave1_Step3_FullRunLifecycleUIOnlyE2E|TestWave1_UserJourney_BlankToMultiPlateUIOnlyE2E|TestWave2_QuantitativeAssay_LLMOffE2E|TestWave3_HistologyIF_LLMOffE2E|TestWave4_MolecularWBAndQPCR_LLMOffE2E|TestWave4_CompleteRunAmendAndReopenReviewE2E|TestWave5_BlankComponentInsertion_NoFakeDataE2E|TestWave5_ComplexLongitudinal_LLMOffE2E|TestWave6_BlankComponentInsertion_NoFakeDataE2E)$'
-          go test -count=1 -skip $skipRoot .
+
+      - name: Real Windows desktop mygo-automation & release-binary smoke gate
+        if: env.RUN_HEAVY == '1'
+        run: |
+          $e2eExe = Join-Path $env:RUNNER_TEMP 'asterlab-e2e.exe'
+          Push-Location prototypes/mygo-run
+          try {
+            $env:CGO_ENABLED = '0'
+            go build -tags=e2e -ldflags="-H=windowsgui" -o $e2eExe .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+          python scripts/ci/smoke_real_app.py `
+            --release-bin prototypes/mygo-run/dist/mygo-run.exe `
+            --e2e-bin $e2eExe `
+            --artifacts-dir ci-artifacts/real-window-smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify artifacts and record SHA256
@@ -108,6 +136,14 @@ jobs:
           }
           Get-Content -LiteralPath (Join-Path $dist 'BUILD_INFO.txt')
           Get-Content -LiteralPath $sums
+
+      - name: Upload failure diagnostics (screenshots, snapshots, app logs)
+        if: failure() && env.RUN_HEAVY == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ci-failure-diagnostics-${{ github.run_id }}
+          if-no-files-found: ignore
+          path: ci-artifacts/
 
       - name: Upload artifacts
         if: env.RUN_HEAVY == '1'

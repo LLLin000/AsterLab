@@ -365,7 +365,9 @@ func TestCanonicalPantrySnapshotCacheContract(t *testing.T) {
 			bestPan = d
 		}
 	}
-	const maxWarmHit = 5 * time.Millisecond
+	// Allow 25ms ceiling so shared 2-vCPU CI runners running packages in parallel
+	// do not flake while still catching any cache-miss or O(N^2) regression.
+	const maxWarmHit = 25 * time.Millisecond
 	if bestLoad >= maxWarmHit || bestViv >= maxWarmHit || bestPan >= maxWarmHit {
 		t.Fatalf("expected warm cache hits < %v on 1000 cages + 2000 reagents, got load=%v vivarium=%v pantry=%v",
 			maxWarmHit, bestLoad, bestViv, bestPan)

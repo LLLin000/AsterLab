@@ -1258,10 +1258,12 @@ func (v *View) renderUnifiedGroupTable(
 													ui.Text("n=").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"))
 												}
 												renderIntField(idx, gid, "n", "independent_n", indStr, "n", float32(tok.Spacing24)+float32(tok.Spacing4), rowHover)
-												if repStr != "" || rowHover.Get() || v.MobileCompact {
+												ui.Show(func() bool {
+													return repStr != "" || rowHover.Get() || v.MobileCompact
+												}, func() {
 													ui.Text("×").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
 													renderIntField(idx, gid, "rep", "technical_repeats", repStr, "复孔", float32(tok.Spacing24)+float32(tok.Spacing8), rowHover)
-												}
+												})
 											})
 										}
 									} else {

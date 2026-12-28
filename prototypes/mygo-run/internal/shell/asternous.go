@@ -2733,8 +2733,6 @@ func (s *Shell) renderNousRootOverlays() {
 						mp.Set(isMob)
 					}
 				})
-			} else {
-				mp.Set(isMob)
 			}
 		}
 		cb := s.nousRootChatCallbacks()

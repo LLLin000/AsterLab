@@ -203,8 +203,6 @@ func syncPooledShellSignal[T comparable](m *map[string]*syncedSignal[T], key str
 					onChange(cur)
 				}
 			})
-		} else if syncPending && entry.sig.Peek() != val {
-			entry.sig.Set(val)
 		}
 	}
 	return entry.sig
