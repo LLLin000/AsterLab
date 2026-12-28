@@ -1581,11 +1581,11 @@ func monthCellMaxVisiblePills(estCellH float32, totalItems int) int {
 		return 0
 	}
 	// Vertical budget inside each desktop month cell (padY 8 + day header 24 + gap 2 = 34px;
-	// each compact pill row ~21px + 2px gap = 23px; overflow "+N 项" row ~18px + 2px gap = 20px).
+	// each compact pill row ~22px + 2px gap = 24px; overflow "+N 项" row ~18px + 2px gap = 20px).
 	const (
 		fixedOverhead  = float32(34)
 		overflowHeight = float32(20)
-		pillStep       = float32(23)
+		pillStep       = float32(24)
 		maxCap         = 3
 	)
 	fitAll := int((estCellH - fixedOverhead) / pillStep)
@@ -1602,8 +1602,8 @@ func monthCellMaxVisiblePills(estCellH float32, totalItems int) int {
 	if fitWithOverflow > maxCap {
 		fitWithOverflow = maxCap
 	}
-	if fitWithOverflow < 1 {
-		fitWithOverflow = 1
+	if fitWithOverflow < 0 {
+		fitWithOverflow = 0
 	}
 	return fitWithOverflow
 }
