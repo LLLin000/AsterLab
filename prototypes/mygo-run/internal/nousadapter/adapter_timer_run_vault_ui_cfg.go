@@ -134,15 +134,7 @@ func saveCanonicalBenchTimer(vaultRoot string, bt canonicalBenchTimer) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return atomicReplaceFile(path, data, 0o600)
 }
 
 func (t *timerAdapter) Read(_ context.Context, u host.ParsedURI) (any, error) {

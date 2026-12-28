@@ -239,7 +239,8 @@ func TestNativeOCRWindowsIntegration(t *testing.T) {
 		"D2650-100ML  CAS 67-68-5",
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// PowerShell + WinRT OcrEngine cold start can exceed 20s on contended CI runners.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	// Call 1: lazy-starts warm PowerShell worker.

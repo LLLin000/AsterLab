@@ -1242,18 +1242,50 @@ func saveCanonicalPantryStoreLocked(path, key string, st canonicalPantryStore) e
 	now := time.Now()
 	cachedSnap := normalizeCanonicalPantryStore(st, now)
 
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	if err := atomicReplaceFile(path, buf.Bytes(), 0o644); err != nil {
 		canonicalPantryCache.invalidate(key)
 		return err
 	}
 	fi, statErr := os.Stat(path)
 	canonicalPantryCache.putAfterSave(key, fi, statErr, now, cachedSnap)
 	return nil
+}
+
+// atomicReplaceFile writes data to a unique sibling temp file and atomically
+// renames it over path. On Windows, concurrent readers (os.ReadFile) or AV
+// scanners can transiently hold a handle on path and return Access Denied from
+// MoveFileExW; bounded backoff retries resolve that cleanly without data loss.
+func atomicReplaceFile(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".asterlab-atomic-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Chmod(perm); err != nil {
+		// Best-effort on Windows where chmod bits differ.
+		_ = err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	var lastErr error
+	for attempt := 0; attempt < 8; attempt++ {
+		if err := os.Rename(tmp, path); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+		time.Sleep(time.Duration(5*(attempt+1)) * time.Millisecond)
+	}
+	_ = os.Remove(tmp)
+	return lastErr
 }
 
 func saveCanonicalPantryStore(vaultRoot string, st canonicalPantryStore) error {

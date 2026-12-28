@@ -382,6 +382,34 @@ def run_phase_b_real_window_e2e(
         p.unlink(missing_ok=True)
         return str(p)
 
+    def press_control(
+        cli: AutomationClient,
+        *,
+        key: str | None = None,
+        text: str | None = None,
+        role: str | None = None,
+        label: str = "",
+    ) -> str:
+        for attempt in range(3):
+            snap_cur = cli.run("snapshot", "-i").stdout
+            ref = find_ref(snap_cur, key=key, text=text, role=role)
+            if not ref:
+                if attempt < 2:
+                    time.sleep(0.25)
+                    continue
+                raise AssertionError(
+                    f"control {label or text or key!r} not found in live window snapshot:\n{snap_cur[:2500]}"
+                )
+            res = cli.run("press", ref, "--settle", "--timeout", "10s", check=False)
+            if res.returncode == 0:
+                return ref
+            err_txt = (res.stderr or res.stdout or "").strip()
+            if "stale ref" in err_txt and attempt < 2:
+                time.sleep(0.2)
+                continue
+            raise AssertionError(f"mygo-automation press {ref} ({label or text or key}) failed: {err_txt}")
+        raise AssertionError(f"exhausted retries pressing {label or text or key}")
+
     # ---------- Session 1: Cold Launch -> Navigate -> Edit -> Save ----------
     sock1 = make_sock("s1")
     env1 = make_isolated_env(e2e_work, vault_dir, sock1)
@@ -397,10 +425,9 @@ def run_phase_b_real_window_e2e(
             cli1.run("screenshot", str(artifacts_dir / "01_cold_launch.png"))
 
         # Dismiss first-run Welcome dialog if shown.
-        skip_ref = find_ref(snap, key="welcome-opt-skip") or find_ref(snap, text="稍后")
-        if skip_ref:
-            print(f"  Dismissing first-run Welcome dialog ({skip_ref}) ...", flush=True)
-            cli1.run("press", skip_ref, "--settle", "--timeout", "10s")
+        if find_ref(snap, key="welcome-opt-skip") or find_ref(snap, text="稍后"):
+            ref = press_control(cli1, key="welcome-opt-skip", label="welcome-opt-skip") if find_ref(snap, key="welcome-opt-skip") else press_control(cli1, text="稍后", label="稍后")
+            print(f"  Dismissed first-run Welcome dialog ({ref}) ...", flush=True)
             snap = cli1.run("snapshot", "-i").stdout
 
         full_home = cli1.run("snapshot", "--full").stdout
@@ -409,25 +436,17 @@ def run_phase_b_real_window_e2e(
             cli1.run("screenshot", str(artifacts_dir / "02_home_ready.png"))
 
         # Open our seeded experiment from Home or File Tree.
-        exp_ref = (
-            find_ref(snap, text="GelMA 成骨分化实机冒烟测试")
-            or find_ref(snap, text="EXP-01-GelMA成骨分化")
-        )
-        if not exp_ref:
-            # Expand project folder in file tree if collapsed.
-            folder_ref = find_ref(snap, text="GelMA_水凝胶")
-            if folder_ref:
-                cli1.run("press", folder_ref, "--settle", "--timeout", "10s")
+        if not find_ref(snap, text="GelMA 成骨分化实机冒烟测试") and not find_ref(snap, text="EXP-01-GelMA成骨分化"):
+            if find_ref(snap, text="GelMA_水凝胶"):
+                press_control(cli1, text="GelMA_水凝胶", label="GelMA_水凝胶")
                 snap = cli1.run("snapshot", "-i").stdout
-                exp_ref = (
-                    find_ref(snap, text="GelMA 成骨分化实机冒烟测试")
-                    or find_ref(snap, text="EXP-01-GelMA成骨分化")
-                )
-        if not exp_ref:
-            raise AssertionError(f"could not locate seeded experiment in live window snapshot:\n{snap[:2500]}")
-
-        print(f"  Opening seeded experiment ({exp_ref}) ...", flush=True)
-        cli1.run("press", exp_ref, "--settle", "--timeout", "10s")
+        target_exp_text = (
+            "GelMA 成骨分化实机冒烟测试"
+            if find_ref(snap, text="GelMA 成骨分化实机冒烟测试")
+            else "EXP-01-GelMA成骨分化"
+        )
+        exp_ref = press_control(cli1, text=target_exp_text, label=target_exp_text)
+        print(f"  Opened seeded experiment ({exp_ref}) ...", flush=True)
         cli1.run("wait", "--text", "配制 5% GelMA 前体液", "--timeout", "10s")
         full_editor = cli1.run("snapshot", "--full").stdout
         assert_no_forbidden_leaks(full_editor, "Session1-Editor")
@@ -438,54 +457,38 @@ def run_phase_b_real_window_e2e(
 
         # Open right-rail Live Calendar (`实时日程`).
         snap_ed = cli1.run("snapshot", "-i").stdout
-        live_cal_ref = find_ref(snap_ed, text="实时日程")
-        if live_cal_ref:
-            print(f"  Opening live right-rail calendar ({live_cal_ref}) ...", flush=True)
-            cli1.run("press", live_cal_ref, "--settle", "--timeout", "10s")
+        if find_ref(snap_ed, text="实时日程"):
+            live_cal_ref = press_control(cli1, text="实时日程", label="实时日程")
+            print(f"  Opened live right-rail calendar ({live_cal_ref}) ...", flush=True)
             full_livecal = cli1.run("snapshot", "--full").stdout
             assert_no_forbidden_leaks(full_livecal, "Session1-LiveRightCal")
             if save_screenshots:
                 cli1.run("screenshot", str(artifacts_dir / "04_editor_live_calendar.png"))
 
         # Navigate to Full Calendar -> Pantry -> Settings -> Appearance -> Escape.
-        snap_nav = cli1.run("snapshot", "-i").stdout
-        cal_ref = find_ref(snap_nav, text="实验日程")
-        if cal_ref:
-            print(f"  Switching to Full Calendar ({cal_ref}) ...", flush=True)
-            cli1.run("press", cal_ref, "--settle", "--timeout", "10s")
+        if find_ref(cli1.run("snapshot", "-i").stdout, text="实验日程"):
+            cal_ref = press_control(cli1, text="实验日程", label="实验日程")
+            print(f"  Switched to Full Calendar ({cal_ref}) ...", flush=True)
             assert_no_forbidden_leaks(cli1.run("snapshot", "--full").stdout, "Session1-FullCalendar")
 
-        snap_nav = cli1.run("snapshot", "-i").stdout
-        pantry_ref = find_ref(snap_nav, text="储藏室")
-        if pantry_ref:
-            print(f"  Switching to Pantry ({pantry_ref}) ...", flush=True)
-            cli1.run("press", pantry_ref, "--settle", "--timeout", "10s")
+        if find_ref(cli1.run("snapshot", "-i").stdout, text="储藏室"):
+            pantry_ref = press_control(cli1, text="储藏室", label="储藏室")
+            print(f"  Switched to Pantry ({pantry_ref}) ...", flush=True)
             assert_no_forbidden_leaks(cli1.run("snapshot", "--full").stdout, "Session1-Pantry")
 
-        snap_nav = cli1.run("snapshot", "-i").stdout
-        settings_ref = find_ref(snap_nav, text="设置")
-        if not settings_ref:
-            raise AssertionError(f"Settings button not found in live window:\n{snap_nav[:2000]}")
-        print(f"  Opening Settings ({settings_ref}) and switching to 外观 ...", flush=True)
-        cli1.run("press", settings_ref, "--settle", "--timeout", "10s")
-        snap_set = cli1.run("snapshot", "-i").stdout
-        app_ref = find_ref(snap_set, text="外观")
-        if not app_ref:
-            raise AssertionError(f"Settings '外观' tab not found:\n{snap_set[:2000]}")
-        cli1.run("press", app_ref, "--settle", "--timeout", "10s")
+        settings_ref = press_control(cli1, text="设置", label="设置")
+        app_ref = press_control(cli1, text="外观", label="外观")
+        print(f"  Opened Settings ({settings_ref}) and switched to 外观 ({app_ref}) ...", flush=True)
         cli1.run("wait", "--text", "配色方案", "--timeout", "10s")
         if save_screenshots:
             cli1.run("screenshot", str(artifacts_dir / "05_settings_appearance.png"))
         cli1.run("key", "Escape", "--settle", "--timeout", "10s")
+        cli1.run("wait", "--text", "配色方案", "--gone", "--settle", "--timeout", "10s")
 
         # Create a new note via real UI (`新建笔记`) and confirm new .md file persists on disk!
         md_before = {p.relative_to(vault_dir).as_posix() for p in vault_dir.rglob("*.md")}
-        snap_after = cli1.run("snapshot", "-i").stdout
-        new_note_ref = find_ref(snap_after, text="新建笔记")
-        if not new_note_ref:
-            raise AssertionError(f"新建笔记 button not found in live window:\n{snap_after[:2000]}")
-        print(f"  Creating new blank experiment note ({new_note_ref}) ...", flush=True)
-        cli1.run("press", new_note_ref, "--settle", "--timeout", "10s")
+        new_note_ref = press_control(cli1, text="新建笔记", label="新建笔记")
+        print(f"  Created new blank experiment note ({new_note_ref}) ...", flush=True)
         time.sleep(0.4)
         md_after = {p.relative_to(vault_dir).as_posix() for p in vault_dir.rglob("*.md")}
         created = sorted(md_after - md_before)
@@ -520,9 +523,10 @@ def run_phase_b_real_window_e2e(
         cli2.open_with_retry(sock2, proc2, timeout_s=25.0)
         cli2.run("wait", "--timeout", "15s")
         snap2 = cli2.run("snapshot", "-i").stdout
-        skip2 = find_ref(snap2, key="welcome-opt-skip") or find_ref(snap2, text="稍后")
-        if skip2:
-            cli2.run("press", skip2, "--settle", "--timeout", "10s")
+        if find_ref(snap2, key="welcome-opt-skip"):
+            press_control(cli2, key="welcome-opt-skip", label="welcome-opt-skip")
+        elif find_ref(snap2, text="稍后"):
+            press_control(cli2, text="稍后", label="稍后")
         full2 = cli2.run("snapshot", "--full").stdout
         assert_no_forbidden_leaks(full2, "Session2-Restart")
         if "GelMA_水凝胶" not in full2 and "GelMA 成骨分化实机冒烟测试" not in full2:
