@@ -69,8 +69,12 @@ func countFilesRecursive(t *testing.T, root string) int {
 }
 
 func locateLivePaperForgeBinary() string {
+	envBin := strings.TrimSpace(os.Getenv("PAPERFORGE_CORE_BIN"))
+	if strings.EqualFold(envBin, "none") {
+		return ""
+	}
 	candidates := []string{
-		strings.TrimSpace(os.Getenv("PAPERFORGE_CORE_BIN")),
+		envBin,
 		"/tmp/zhouchen-bin/paperforge-core",
 	}
 	for _, c := range candidates {
@@ -381,8 +385,12 @@ stage: planned
 	// Render Settings -> 插件 after enabling.
 	ttInstalled := mountDesktop(false)
 	settleFrame(ttInstalled)
-	if !ttInstalled.HasText("核心已连接") && !ttInstalled.HasText("已就绪") {
-		t.Fatalf("expected honest live status in Settings -> 插件, got texts: %v", ttInstalled.Texts())
+	if coreBin != "" {
+		if !ttInstalled.HasText("核心已连接") && !ttInstalled.HasText("已就绪") {
+			t.Fatalf("expected honest live status in Settings -> 插件, got texts: %v", ttInstalled.Texts())
+		}
+	} else if !ttInstalled.HasText("未找到 paperforge-core") && !ttInstalled.HasText("已就绪") {
+		t.Fatalf("expected honest offline status in Settings -> 插件, got texts: %v", ttInstalled.Texts())
 	}
 	savePluginShot(t, shotDir, "03_settings_plugins_installed_light.png", ttInstalled)
 
