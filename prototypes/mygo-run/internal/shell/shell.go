@@ -31,9 +31,9 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
 	"asterlab-mygo-prototype/modules/runs"
+	"github.com/LLLin000/AsterLab/pluginsdk"
 	asternous "github.com/LLLin000/AsterNous"
 	nousui "github.com/LLLin000/AsterNous/ui"
-	"github.com/LLLin000/AsterLab/pluginsdk"
 )
 
 type Page int
@@ -460,17 +460,18 @@ type Shell struct {
 	pluginPermExpanded       map[string]bool
 	pluginRevSig             *ui.Signal[uint64]
 	pluginUnsub              func()
+	lastPluginThemeKey       string
 	RightCalc                RightCalcState
-	BenchTimer       BenchTimerState
-	PantryItems      []QuickPantryItem
-	OutlineSteps     []OutlineItem
-	OutlineOnlySteps bool
-	PaletteOpen      bool
-	PaletteMode      string // "" (Ctrl+O all) | "files" | "pantry" | "vivarium" | "commands" (Ctrl+P/K) | "templates" | "export" | "theme"
-	PaletteQuery     string
-	PaletteCursor    int
-	PaletteCommands  []PaletteCommand
-	DataRevision     uint64 // monotonic counter bumped on any vault/pantry/vivarium/calendar mutation
+	BenchTimer               BenchTimerState
+	PantryItems              []QuickPantryItem
+	OutlineSteps             []OutlineItem
+	OutlineOnlySteps         bool
+	PaletteOpen              bool
+	PaletteMode              string // "" (Ctrl+O all) | "files" | "pantry" | "vivarium" | "commands" (Ctrl+P/K) | "templates" | "export" | "theme"
+	PaletteQuery             string
+	PaletteCursor            int
+	PaletteCommands          []PaletteCommand
+	DataRevision             uint64 // monotonic counter bumped on any vault/pantry/vivarium/calendar mutation
 
 	// On-demand external reagent lookup callbacks (Ctrl+O Quick Switcher & Settings).
 	ExternalLookupOffline       bool
@@ -486,85 +487,85 @@ type Shell struct {
 	extLookupSeq                uint64
 
 	// Vault tree & file lifecycle callbacks
-	VaultTree             *vault.TreeNode
-	VaultFiles             []vault.FileEntry
-	VaultFolders           []string
-	TemplateFolder         string
-	OnSetTemplateFolder    func(folderRel string)
-	OnInsertTemplate       func(templateRelPath string)
-	OnSeedDefaultTemplates func()
-	PaletteCages           []PaletteCageItem
-	OnOpenVivariumCage     func(cageID string)
-	FolderTemplates        map[string]string
-	OnSetFolderTemplate    func(folderRel, templateRel string)
-	SelectedTreePath      string
-	CreateTargetFolder    string
-	CreateTargetTemplate  string
-	VaultSettingsOpen     bool
-	Layers                kit.LayerStack
-	Commands              *kit.CommandRegistry
-	Toasts                *kit.ToastQueue
-	RenderPantryInspector func(tok theme.Tokens)
-	SettingsView          SettingsState
-	AboutMonochromeLogo   bool
-	ThemeSource           string // system | light | dark
-	TextScale             float32
-	Density               string // comfortable | compact
-	ReduceMotion          bool
-	DefaultOpenMode       string // edit | read
-	DefaultProjectDir     string
-	DefaultPlateFormat    int
-	DefaultExcessPct      int
-	AutoArchiveAssets     bool
+	VaultTree                 *vault.TreeNode
+	VaultFiles                []vault.FileEntry
+	VaultFolders              []string
+	TemplateFolder            string
+	OnSetTemplateFolder       func(folderRel string)
+	OnInsertTemplate          func(templateRelPath string)
+	OnSeedDefaultTemplates    func()
+	PaletteCages              []PaletteCageItem
+	OnOpenVivariumCage        func(cageID string)
+	FolderTemplates           map[string]string
+	OnSetFolderTemplate       func(folderRel, templateRel string)
+	SelectedTreePath          string
+	CreateTargetFolder        string
+	CreateTargetTemplate      string
+	VaultSettingsOpen         bool
+	Layers                    kit.LayerStack
+	Commands                  *kit.CommandRegistry
+	Toasts                    *kit.ToastQueue
+	RenderPantryInspector     func(tok theme.Tokens)
+	SettingsView              SettingsState
+	AboutMonochromeLogo       bool
+	ThemeSource               string // system | light | dark
+	TextScale                 float32
+	Density                   string // comfortable | compact
+	ReduceMotion              bool
+	DefaultOpenMode           string // edit | read
+	DefaultProjectDir         string
+	DefaultPlateFormat        int
+	DefaultExcessPct          int
+	AutoArchiveAssets         bool
 	Hotkeys                   map[string]string
 	HotkeyFilter              string
 	hotkeyConflictSpecID      string
 	hotkeyConflictAcc         string
 	hotkeyConflictOtherID     string
 	hotkeyConflictOtherAction string
-	ThemePreset           string // paper | warm | amber | zinc | darkroom
-	lastLightPreset       string
-	LiquidGlass           bool
-	themeLookInited       bool
-	tabScrollGen          map[string]int
-	tabScrollApplied      map[string]string
-	openShellMenus        int
-	ForceMobilePreview    bool
-	MobileDrawer          string // "" | "tree" | "outline"
-	MobilePullAction      string // palette | new_exp | calc | tree
-	MobileAutoHideDock    bool
-	MobileEditToolbar     bool
-	MobileTabSwitcherOpen bool
-	MobileMenuSheetOpen   bool
-	MobileNousSheetOpen   bool
-	MobileMaterialsOpen   bool
-	MobileKeyboardOpen    bool
-	MobileDockForceNav    bool
-	MobileDockHidden      bool
-	MobileDrawerProgress  float32
-	MobileSwipeKind       string
-	MobilePullOffset      float32
-	mobileLastDrawerKind  string
-	mobilePrefsInited     bool
-	mobileScrollStates    map[string]*ui.ScrollState
-	mobileLastScrollY     map[string]float32
-	VaultPathInput        string
-	HideAssetsInTree      bool
-	TrashItems            []vault.TrashItem
-	VaultLauncherOpen     bool
-	VaultLauncherName     string
-	VaultLauncherParent   string
-	VaultLauncherSeedDemo bool
-	VaultLauncherErr      string
-	IsTempSandboxVault    bool
-	RecentVaults          []RecentVaultEntry
-	folderOpen            map[string]bool
-	renamingRelPath       string
-	renameDraft           string
-	renameSelectedRel     string
-	newFolderDialogOpen   bool
-	newFolderParent       string
-	newFolderName         string
+	ThemePreset               string // paper | warm | amber | zinc | darkroom
+	lastLightPreset           string
+	LiquidGlass               bool
+	themeLookInited           bool
+	tabScrollGen              map[string]int
+	tabScrollApplied          map[string]string
+	openShellMenus            int
+	ForceMobilePreview        bool
+	MobileDrawer              string // "" | "tree" | "outline"
+	MobilePullAction          string // palette | new_exp | calc | tree
+	MobileAutoHideDock        bool
+	MobileEditToolbar         bool
+	MobileTabSwitcherOpen     bool
+	MobileMenuSheetOpen       bool
+	MobileNousSheetOpen       bool
+	MobileMaterialsOpen       bool
+	MobileKeyboardOpen        bool
+	MobileDockForceNav        bool
+	MobileDockHidden          bool
+	MobileDrawerProgress      float32
+	MobileSwipeKind           string
+	MobilePullOffset          float32
+	mobileLastDrawerKind      string
+	mobilePrefsInited         bool
+	mobileScrollStates        map[string]*ui.ScrollState
+	mobileLastScrollY         map[string]float32
+	VaultPathInput            string
+	HideAssetsInTree          bool
+	TrashItems                []vault.TrashItem
+	VaultLauncherOpen         bool
+	VaultLauncherName         string
+	VaultLauncherParent       string
+	VaultLauncherSeedDemo     bool
+	VaultLauncherErr          string
+	IsTempSandboxVault        bool
+	RecentVaults              []RecentVaultEntry
+	folderOpen                map[string]bool
+	renamingRelPath           string
+	renameDraft               string
+	renameSelectedRel         string
+	newFolderDialogOpen       bool
+	newFolderParent           string
+	newFolderName             string
 
 	// Status Bar & Companion Diagnostics / Search fed by host
 	StatusSaveLabel        string
@@ -704,26 +705,26 @@ type Shell struct {
 	OnMobileDocToolbarAction func(tab WorkspaceTab, action string)
 	// AsterNous live-document hooks (optional; nil falls back to reading the
 	// active tab's file from VaultPathInput, not dirty, no reload callback).
-	NousDocSource          func() string
-	NousDocDirty           func() bool
-	IsFileDirty            func(relPath string) bool
-	IsDocumentSealed       func(relPath string) bool
-	NousActiveSelection    func() string
-	OnNousCommitted        func(newSource string)
-	OnNousInsertAsterML    func(asterml string) error
-	OnPickNousAttachments  func() ([]string, error)
-	OnExportNousMarkdown   func(markdown string) (string, error)
-	IsKRTModalOpen         func() bool
-	nousMgr                *nousui.SessionManager
-	nousStore              *nousui.ChatStore
-	nousCtrl               *nousadapter.LiveController
-	nousAdvisor            *nlengine.SemanticAdvisor
-	nousOpen               *ui.Signal[bool]
-	nousDockedSettings     *ui.Signal[bool]
-	nousStaticOrb          bool
-	lastScientificPageCtx  asternous.ActivePageContext
-	lastSyncedVaultTree    *vault.TreeNode
-	previewMetaByPath      map[string]string
+	NousDocSource           func() string
+	NousDocDirty            func() bool
+	IsFileDirty             func(relPath string) bool
+	IsDocumentSealed        func(relPath string) bool
+	NousActiveSelection     func() string
+	OnNousCommitted         func(newSource string)
+	OnNousInsertAsterML     func(asterml string) error
+	OnPickNousAttachments   func() ([]string, error)
+	OnExportNousMarkdown    func(markdown string) (string, error)
+	IsKRTModalOpen          func() bool
+	nousMgr                 *nousui.SessionManager
+	nousStore               *nousui.ChatStore
+	nousCtrl                *nousadapter.LiveController
+	nousAdvisor             *nlengine.SemanticAdvisor
+	nousOpen                *ui.Signal[bool]
+	nousDockedSettings      *ui.Signal[bool]
+	nousStaticOrb           bool
+	lastScientificPageCtx   asternous.ActivePageContext
+	lastSyncedVaultTree     *vault.TreeNode
+	previewMetaByPath       map[string]string
 	RenderTabContent        func(*PaneNode, WorkspaceTab)
 	RenderOutlineFooter     func(tok theme.Tokens)
 	RenderMobileMaterials   func(tok theme.Tokens)
@@ -746,21 +747,21 @@ type Shell struct {
 	narrowAutoCollapsed   bool
 	narrowUserExpandedAtW float32
 	leftSidebarW          *ui.Signal[float32]
-	rightDrawerW   *ui.Signal[float32]
-	rightNousW     *ui.Signal[float32]
-	hotkeySigs     map[string]*ui.Signal[ui.KeyShortcut]
-	reschedDT      *ui.Signal[time.Time]
-	reschedSyncKey string
-	splitRatios    map[string]*ui.Signal[float32]
-	tabScrolls      map[string]*ui.ScrollState
-	menuStates      map[string]*shellMenuState
-	actionLastAt    map[string]time.Time
-	fallbackFocusEl ui.Element
-	csvPreviewLimit map[string]int
-	csvPreviewCache map[string]csvPreviewCacheEntry
-	window          *kit.SidebarShell
-	desktopWin      *mygo.Window
-	mobileWin       *mygo.Window
+	rightDrawerW          *ui.Signal[float32]
+	rightNousW            *ui.Signal[float32]
+	hotkeySigs            map[string]*ui.Signal[ui.KeyShortcut]
+	reschedDT             *ui.Signal[time.Time]
+	reschedSyncKey        string
+	splitRatios           map[string]*ui.Signal[float32]
+	tabScrolls            map[string]*ui.ScrollState
+	menuStates            map[string]*shellMenuState
+	actionLastAt          map[string]time.Time
+	fallbackFocusEl       ui.Element
+	csvPreviewLimit       map[string]int
+	csvPreviewCache       map[string]csvPreviewCacheEntry
+	window                *kit.SidebarShell
+	desktopWin            *mygo.Window
+	mobileWin             *mygo.Window
 }
 
 // allowAction enforces a minimum cooldown window for rapid UI actions (e.g. accidental double-clicks
@@ -1094,7 +1095,7 @@ func (s *Shell) RightDrawerWidth() float32 {
 	if s == nil || !s.RightOpen {
 		return 0
 	}
-	if s.RightTab == 3 {
+	if s.RightTab == 3 || s.RightTab == RightTabPlugin {
 		if s.rightNousW != nil {
 			if w := s.rightNousW.Peek(); w > 0 {
 				return w
@@ -1749,6 +1750,13 @@ func (s *Shell) SyncThemeLook() theme.Tokens {
 		c.Root().Style(style.Background(func() style.Color {
 			return theme.GetTokens(c.Theme()).Canvas
 		}))
+		if s.PluginRegistry != nil {
+			ptKey := fmt.Sprintf("%v|%s", tok.Dark, s.ThemePreset)
+			if s.lastPluginThemeKey != ptKey {
+				s.lastPluginThemeKey = ptKey
+				s.PluginRegistry.NotifyThemeChanged(s.currentPluginThemeInfo(tok))
+			}
+		}
 		return tok
 	}
 	if c == nil {
@@ -3976,4 +3984,3 @@ func (s *Shell) previewStatusMetaForPath(relPath string) string {
 	}
 	return fmt.Sprintf("只读预览 · %s", extBadge)
 }
-

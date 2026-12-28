@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
@@ -39,7 +40,7 @@ type nousRefSnapshot struct {
 }
 
 var (
-	nousRefCaches    weakShellMap[*nousRefSnapshot]
+	nousRefCaches     weakShellMap[*nousRefSnapshot]
 	nousPlateIDLineRe = regexp.MustCompile(`(?m)^\s*(?:plate_id|id)\s*:\s*["']?([A-Za-z0-9._-]+)["']?`)
 )
 
@@ -773,6 +774,26 @@ func (s *Shell) queryNousReferences(scope, query string) []nousui.ReferenceCandi
 				Subtitle: "STAR Methods 试剂与模型汇总",
 				URI:      "krt://table",
 			}}, 1)
+		}
+	}
+
+	// 8. Enabled plugin references (e.g. PaperForge -> paper://doc/<citekey>).
+	// Dormant plugins return nil immediately with zero process launch.
+	if s.PluginRegistry != nil {
+		pctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+		plugRefs := s.PluginRegistry.SafeQueryReferences(pctx, sc, qTrim, perDomainCap)
+		cancel()
+		if len(plugRefs) > 0 {
+			cands := make([]nousui.ReferenceCandidate, 0, len(plugRefs))
+			for _, pr := range plugRefs {
+				cands = append(cands, nousui.ReferenceCandidate{
+					Kind:     pr.Kind,
+					Label:    pr.Label,
+					Subtitle: pr.Subtitle,
+					URI:      pr.URI,
+				})
+			}
+			appendCapped(cands, perDomainCap)
 		}
 	}
 

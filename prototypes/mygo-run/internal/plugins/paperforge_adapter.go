@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -36,18 +37,22 @@ type PaperForgePlugin struct {
 	store    *pfplugin.Store
 	searcher pfplugin.SearchProvider
 
-	mu        sync.Mutex
-	refreshed bool
+	mu         sync.Mutex
+	refreshed  bool
+	lastEnvSig string
 }
 
 // Compile-time interface assertions for all declared capabilities.
 var (
-	_ pluginsdk.Plugin           = (*PaperForgePlugin)(nil)
-	_ pluginsdk.SidebarProvider  = (*PaperForgePlugin)(nil)
-	_ pluginsdk.SettingsProvider = (*PaperForgePlugin)(nil)
-	_ pluginsdk.SearchProvider   = (*PaperForgePlugin)(nil)
-	_ pluginsdk.CommandProvider  = (*PaperForgePlugin)(nil)
-	_ pluginsdk.URIHandler       = (*PaperForgePlugin)(nil)
+	_ pluginsdk.Plugin            = (*PaperForgePlugin)(nil)
+	_ pluginsdk.SidebarProvider   = (*PaperForgePlugin)(nil)
+	_ pluginsdk.SettingsProvider  = (*PaperForgePlugin)(nil)
+	_ pluginsdk.SearchProvider    = (*PaperForgePlugin)(nil)
+	_ pluginsdk.CommandProvider   = (*PaperForgePlugin)(nil)
+	_ pluginsdk.URIHandler        = (*PaperForgePlugin)(nil)
+	_ pluginsdk.WorkspaceObserver = (*PaperForgePlugin)(nil)
+	_ pluginsdk.ResourceReader    = (*PaperForgePlugin)(nil)
+	_ pluginsdk.ReferenceProvider = (*PaperForgePlugin)(nil)
 )
 
 // NewPaperForgePlugin constructs an uninitialized PaperForgePlugin.
@@ -112,6 +117,8 @@ func (p *PaperForgePlugin) Manifest() pluginsdk.Manifest {
 			Commands: []pluginsdk.CommandContribution{
 				{ID: "open-sidebar", Title: "PaperForge: 打开文献侧边栏", Subtitle: "在右侧栏展开本地文献合集与 Zotero 书架"},
 				{ID: "search-papers", Title: "PaperForge: 检索文献与批注", Subtitle: "打开全局快速切换并定位到文献分区"},
+				{ID: "import-paper", Title: "PaperForge: 导入文献 (DOI / BibTeX / PDF)", Subtitle: "在文献侧边栏展开多格式快速导入面板"},
+				{ID: "open-reader", Title: "PaperForge: 打开独立 PDF 阅读批注器", Subtitle: "打开 Darkline 原生弹窗阅读当前或最新文献"},
 				{ID: "sync-zotero", Title: "PaperForge: 同步 Zotero 文献库", Subtitle: "无锁只读增量同步 Zotero 分类与条目"},
 			},
 			URISchemes: []string{"paper"},
@@ -201,8 +208,13 @@ func (p *PaperForgePlugin) Init(host pluginsdk.Host) error {
 			_ = p.host.OpenSettingsCategory("plugins")
 		}
 	}
+	p.lastEnvSig = paperForgeEnvSig(p.store.Config.Peek())
 	p.searcher = pfplugin.NewSearchProvider(p.store)
 	return nil
+}
+
+func paperForgeEnvSig(cfg pfplugin.PluginConfig) string {
+	return strings.TrimSpace(cfg.EasyScholarKey) + "\x00" + strings.TrimSpace(cfg.UnpaywallEmail)
 }
 
 func mapPaperForgeCtrlOTab(tab string) string {
@@ -312,13 +324,7 @@ func (p *PaperForgePlugin) RenderSettings(ctx pluginsdk.RenderContext, onChanged
 		return
 	}
 	pfplugin.RenderSettings(p.store, ctx.IsMobile, func(cfg pfplugin.PluginConfig) {
-		if cfg.Installed {
-			p.triggerInitialRefreshAsync()
-		} else {
-			p.mu.Lock()
-			p.refreshed = false
-			p.mu.Unlock()
-		}
+		p.ApplySavedConfig(cfg)
 		if onChanged != nil {
 			onChanged()
 		}
@@ -326,6 +332,77 @@ func (p *PaperForgePlugin) RenderSettings(ctx pluginsdk.RenderContext, onChanged
 			p.host.EmitStateChanged()
 		}
 	})
+}
+
+// ApplySavedConfig reconciles runtime env vars (EasyScholar / Unpaywall) and
+// auto-sync BibTeX export registration whenever PaperForge settings are saved.
+func (p *PaperForgePlugin) ApplySavedConfig(cfg pfplugin.PluginConfig) {
+	if p == nil || p.store == nil {
+		return
+	}
+	if !cfg.Installed {
+		p.mu.Lock()
+		p.refreshed = false
+		p.lastEnvSig = paperForgeEnvSig(cfg)
+		p.mu.Unlock()
+		return
+	}
+	sig := paperForgeEnvSig(cfg)
+	p.mu.Lock()
+	envChanged := sig != p.lastEnvSig
+	p.lastEnvSig = sig
+	p.mu.Unlock()
+
+	if envChanged && p.store.Runtime != nil {
+		if cl := p.store.Runtime.Client(); cl != nil && cl.Running() {
+			_ = p.store.Runtime.Close()
+		}
+	}
+	p.triggerInitialRefreshAsync()
+	if bibPath := strings.TrimSpace(cfg.BibExportPath); bibPath != "" {
+		p.registerBibExportPath(bibPath)
+	}
+}
+
+func (p *PaperForgePlugin) registerBibExportPath(bibPath string) {
+	if p == nil || p.store == nil || p.store.Runtime == nil || !p.Enabled() {
+		return
+	}
+	run := func() {
+		cl := p.store.Runtime.Client()
+		if cl == nil || !cl.Available() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		if _, err := cl.Run(ctx, "library.register_bib_export", map[string]any{
+			"output_path": bibPath,
+		}, nil, nil); err != nil && p.host != nil {
+			p.host.Notify("自动 BibTeX 导出注册失败：" + err.Error())
+		}
+	}
+	if testing.Testing() {
+		run()
+		return
+	}
+	go run()
+}
+
+// openReaderSafe opens Darkline PDF Reader in GUI sessions and selects the paper
+// directly in headless `go test` runs so UI tests never block on mygo.NewWindow.
+func (p *PaperForgePlugin) openReaderSafe(paperID string, opts pfplugin.ReaderOpenOptions) {
+	if p == nil || p.store == nil || strings.TrimSpace(paperID) == "" {
+		return
+	}
+	if opts.Page < 1 {
+		opts.Page = 1
+	}
+	p.store.OpenPaperDetail(paperID)
+	if testing.Testing() {
+		p.store.SelectReaderPaper(paperID, opts)
+	} else {
+		pfplugin.OpenPDFReader(p.store, paperID, opts)
+	}
 }
 
 // SearchTab configures PaperForge's zero-syntax Ctrl+O switcher tab.
@@ -373,26 +450,10 @@ func (p *PaperForgePlugin) Search(ctx context.Context, req pluginsdk.SearchReque
 		paperItems := make([]pluginsdk.SearchResultItem, 0, len(bundle.Papers))
 		for _, item := range bundle.Papers {
 			paper := item
-			subParts := []string{}
-			if auth := strings.TrimSpace(paper.ShortAuthors()); auth != "" {
-				if paper.Year > 0 {
-					subParts = append(subParts, fmt.Sprintf("%s (%d)", auth, paper.Year))
-				} else {
-					subParts = append(subParts, auth)
-				}
-			} else if paper.Year > 0 {
-				subParts = append(subParts, strconv.Itoa(paper.Year))
-			}
-			if j := strings.TrimSpace(paper.Journal); j != "" {
-				subParts = append(subParts, j)
-			}
-			if ck := paper.EffectiveCiteKey(); ck != "" {
-				subParts = append(subParts, "@"+ck)
-			}
 			paperItems = append(paperItems, pluginsdk.SearchResultItem{
 				ID:       "paper-" + paper.ID,
 				Title:    paper.Title,
-				Subtitle: strings.Join(subParts, " · "),
+				Subtitle: formatPaperSubtitle(paper),
 				Badge:    "文献",
 				Icon:     lucide.BookOpen(),
 				Keywords: strings.Join([]string{paper.CiteKey, paper.DOI, paper.Journal, paper.FirstAuthor}, " "),
@@ -461,8 +522,9 @@ func (p *PaperForgePlugin) Search(ctx context.Context, req pluginsdk.SearchReque
 				Badge:    badge,
 				Icon:     lucide.Quote(),
 				OnActivate: func(_ bool) {
-					pfplugin.OpenPDFReader(p.store, ev.PaperID, pfplugin.ReaderOpenOptions{
+					p.openReaderSafe(ev.PaperID, pfplugin.ReaderOpenOptions{
 						Page:      max(1, ev.Page),
+						AnnotID:   strings.TrimSpace(ev.AnnotID),
 						OpenNotes: strings.TrimSpace(ev.AnnotID) != "",
 					})
 				},
@@ -498,6 +560,26 @@ func (p *PaperForgePlugin) Search(ctx context.Context, req pluginsdk.SearchReque
 	return resp, nil
 }
 
+func formatPaperSubtitle(paper pfplugin.Paper) string {
+	subParts := []string{}
+	if auth := strings.TrimSpace(paper.ShortAuthors()); auth != "" {
+		if paper.Year > 0 {
+			subParts = append(subParts, fmt.Sprintf("%s (%d)", auth, paper.Year))
+		} else {
+			subParts = append(subParts, auth)
+		}
+	} else if paper.Year > 0 {
+		subParts = append(subParts, strconv.Itoa(paper.Year))
+	}
+	if j := strings.TrimSpace(paper.Journal); j != "" {
+		subParts = append(subParts, j)
+	}
+	if ck := paper.EffectiveCiteKey(); ck != "" {
+		subParts = append(subParts, "@"+ck)
+	}
+	return strings.Join(subParts, " · ")
+}
+
 // Commands returns Ctrl+P quick actions contributed by PaperForge when enabled.
 func (p *PaperForgePlugin) Commands() []pluginsdk.CommandAction {
 	if !p.Enabled() {
@@ -527,6 +609,48 @@ func (p *PaperForgePlugin) Commands() []pluginsdk.CommandAction {
 			},
 		},
 		{
+			ID:       "import-paper",
+			Title:    "PaperForge: 导入文献 (DOI / BibTeX / PDF)",
+			Subtitle: "在文献侧边栏展开多格式快速导入面板",
+			Icon:     lucide.Download(),
+			OnRun: func() {
+				if p.store != nil {
+					p.store.CaptureOpen.Set(true)
+				}
+				if p.host != nil {
+					_ = p.host.OpenPluginSidebar(PaperForgePluginID)
+				}
+			},
+		},
+		{
+			ID:       "open-reader",
+			Title:    "PaperForge: 打开独立 PDF 阅读批注器",
+			Subtitle: "打开 Darkline 原生弹窗阅读当前或最新文献",
+			Icon:     lucide.BookOpen(),
+			OnRun: func() {
+				if p.store == nil {
+					return
+				}
+				pid := strings.TrimSpace(p.store.ActivePaperID.Peek())
+				if pid == "" {
+					pid = strings.TrimSpace(p.store.ReaderActiveID.Peek())
+				}
+				if pid == "" {
+					papers := p.store.Papers.Peek()
+					if len(papers) > 0 {
+						pid = papers[0].ID
+					}
+				}
+				if pid == "" {
+					if p.host != nil {
+						p.host.Notify("当前文献库为空，请先导入 PDF 或 DOI")
+					}
+					return
+				}
+				p.openReaderSafe(pid, pfplugin.ReaderOpenOptions{Page: max(1, p.store.ReaderPage.Peek())})
+			},
+		},
+		{
 			ID:       "sync-zotero",
 			Title:    "PaperForge: 同步 Zotero 文献库",
 			Subtitle: "无锁只读增量同步 Zotero 分类与条目",
@@ -541,19 +665,47 @@ func (p *PaperForgePlugin) Commands() []pluginsdk.CommandAction {
 					}
 					return
 				}
-				if p.store.Runtime != nil {
-					if cl := p.store.Runtime.Client(); cl != nil && cl.Available() {
-						go func() {
-							ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-							defer cancel()
-							_, _ = cl.ZoteroSync(ctx, dir, cfg.ZoteroPDFMode, nil)
-							_ = p.store.RefreshFromCore(ctx)
-						}()
+				runSync := func() {
+					if p.store.Runtime == nil {
+						return
 					}
+					cl := p.store.Runtime.Client()
+					if cl == nil || !cl.Available() {
+						if p.host != nil {
+							p.host.Notify("未找到 paperforge-core，无法执行 Zotero 同步")
+						}
+						return
+					}
+					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					rep, err := cl.ZoteroSync(ctx, dir, cfg.ZoteroPDFMode, nil)
+					if err != nil {
+						if p.host != nil {
+							p.host.Notify("Zotero 同步失败：" + err.Error())
+						}
+						return
+					}
+					_ = p.RefreshFromCoreSafe(ctx)
+					if p.host != nil {
+						added := rep.Added
+						if added == 0 && rep.Imported > 0 {
+							added = rep.Imported
+						}
+						folders := rep.FoldersSynced
+						if folders == 0 && rep.FoldersCreated > 0 {
+							folders = rep.FoldersCreated
+						}
+						p.host.Notify(fmt.Sprintf("Zotero 同步完成（新增 %d，更新 %d，分类 %d）", added, rep.Updated, folders))
+					}
+				}
+				if testing.Testing() {
+					runSync()
+					return
 				}
 				if p.host != nil {
 					p.host.Notify("已触发 Zotero 只读增量同步")
 				}
+				go runSync()
 			},
 		},
 	}
@@ -584,20 +736,227 @@ func (p *PaperForgePlugin) HandleURI(ctx context.Context, rawURI string) (bool, 
 		}
 		return true, nil
 	}
-	if page < 1 {
-		page = 1
-	}
-	p.store.OpenPaperDetail(paper.ID)
-	openOpts := pfplugin.ReaderOpenOptions{
-		Page:      page,
+	p.openReaderSafe(paper.ID, pfplugin.ReaderOpenOptions{
+		Page:      max(1, page),
+		AnnotID:   annotID,
 		OpenNotes: annotID != "",
-	}
-	if testing.Testing() {
-		p.store.SelectReaderPaper(paper.ID, openOpts)
-	} else {
-		pfplugin.OpenPDFReader(p.store, paper.ID, openOpts)
-	}
+	})
 	return true, nil
+}
+
+// OnWorkspaceChanged restores the workspace-specific pinned collection bookmark
+// whenever AsterLab switches Vaults.
+func (p *PaperForgePlugin) OnWorkspaceChanged(_ string) {
+	if !p.Enabled() || p.store == nil {
+		return
+	}
+	p.store.ApplyWorkspaceBookmark()
+}
+
+// ReadResource exposes structured read-only literature data to AsterNous's `read`
+// tool (`paper://all`, `paper://search?q=...`, `paper://doc/<citekey>`,
+// `paper://<citekey>?p=<n>&annot=<id>`). Never starts child processes when disabled.
+func (p *PaperForgePlugin) ReadResource(ctx context.Context, rawURI string) (string, error) {
+	if !p.Enabled() || p.store == nil {
+		return "", pluginsdk.ErrPluginDisabled
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	u, err := url.Parse(strings.TrimSpace(rawURI))
+	if err != nil || !strings.EqualFold(u.Scheme, "paper") {
+		return "", fmt.Errorf("无效的 paper:// 链接：%q", rawURI)
+	}
+
+	hostKey := strings.ToLower(strings.TrimSpace(u.Host))
+	qParams := u.Query()
+	limit := 20
+	if ls := strings.TrimSpace(qParams.Get("limit")); ls != "" {
+		if n, convErr := strconv.Atoi(ls); convErr == nil && n > 0 && n <= 100 {
+			limit = n
+		}
+	}
+
+	switch hostKey {
+	case "", "all", "papers", "list":
+		_ = p.RefreshFromCoreSafe(ctx)
+		qStr := strings.TrimSpace(firstNonEmpty(qParams.Get("q"), qParams.Get("query")))
+		if qStr != "" && p.searcher != nil {
+			bundle := p.searcher.Search(ctx, qStr, limit)
+			return marshalPluginJSON(map[string]any{
+				"uri":          rawURI,
+				"query":        qStr,
+				"papers":       summarizePapers(bundle.Papers, limit),
+				"evidence":     bundle.Evidence,
+				"detected_doi": bundle.DetectedDOI,
+			})
+		}
+		papers := p.store.Papers.Peek()
+		return marshalPluginJSON(map[string]any{
+			"uri":     rawURI,
+			"total":   len(papers),
+			"folders": p.store.Folders.Peek(),
+			"papers":  summarizePapers(papers, limit),
+		})
+	case "search":
+		qStr := strings.TrimSpace(firstNonEmpty(qParams.Get("q"), qParams.Get("query"), strings.Trim(u.Path, "/")))
+		if p.searcher == nil {
+			return marshalPluginJSON(map[string]any{"uri": rawURI, "query": qStr, "papers": []any{}, "evidence": []any{}})
+		}
+		bundle := p.searcher.Search(ctx, qStr, limit)
+		return marshalPluginJSON(map[string]any{
+			"uri":          rawURI,
+			"query":        qStr,
+			"papers":       summarizePapers(bundle.Papers, limit),
+			"evidence":     bundle.Evidence,
+			"detected_doi": bundle.DetectedDOI,
+		})
+	}
+
+	citeKey, page, annotID, ok := parsePaperLinkURI(rawURI)
+	if !ok {
+		return "", fmt.Errorf("无法解析文献链接：%q", rawURI)
+	}
+	paper := p.store.FindPaper(citeKey)
+	if paper == nil {
+		_ = p.RefreshFromCoreSafe(ctx)
+		paper = p.store.FindPaper(citeKey)
+	}
+	if paper == nil {
+		return "", fmt.Errorf("未在 PaperForge 文献库中找到 @%s", citeKey)
+	}
+
+	var annotations []pfplugin.Annotation
+	var note pfplugin.PaperNote
+	if p.store.Runtime != nil {
+		if cl := p.store.Runtime.Client(); cl != nil && cl.Available() {
+			if fresh, gErr := cl.GetPaper(ctx, paper.ID); gErr == nil && fresh != nil {
+				paper = fresh
+			}
+			if list, aErr := cl.AnnotationsList(ctx, paper.ID); aErr == nil {
+				annotations = list
+			}
+			if nr, nErr := cl.NoteGet(ctx, paper.ID); nErr == nil {
+				note = nr
+			}
+		}
+	}
+	if len(annotations) == 0 {
+		annotations = p.store.AnnotationsForPaper(paper.ID)
+	}
+	if note.Content == "" && strings.EqualFold(strings.TrimSpace(p.store.ActivePaperID.Peek()), paper.ID) {
+		note.Content = p.store.NoteContent.Peek()
+		note.Path = p.store.NotePath.Peek()
+		note.Exists = strings.TrimSpace(note.Content) != ""
+	}
+	if annotID != "" && len(annotations) > 0 {
+		for _, a := range annotations {
+			if strings.EqualFold(a.ID, annotID) {
+				annotations = []pfplugin.Annotation{a}
+				break
+			}
+		}
+	}
+
+	return marshalPluginJSON(map[string]any{
+		"uri":           "paper://doc/" + paper.EffectiveCiteKey(),
+		"requested_uri": rawURI,
+		"page":          page,
+		"paper":         paper,
+		"annotations":   annotations,
+		"note_path":     note.Path,
+		"note_exists":   note.Exists,
+		"note_markdown": note.Content,
+	})
+}
+
+func summarizePapers(papers []pfplugin.Paper, limit int) []map[string]any {
+	if limit > 0 && len(papers) > limit {
+		papers = papers[:limit]
+	}
+	out := make([]map[string]any, 0, len(papers))
+	for _, p := range papers {
+		out = append(out, map[string]any{
+			"id":          p.ID,
+			"cite_key":    p.EffectiveCiteKey(),
+			"uri":         "paper://doc/" + p.EffectiveCiteKey(),
+			"title":       p.Title,
+			"authors":     p.ShortAuthors(),
+			"year":        p.Year,
+			"journal":     p.Journal,
+			"doi":         p.DOI,
+			"source_kind": p.SourceKind,
+			"starred":     p.Starred,
+			"abstract":    p.Abstract,
+		})
+	}
+	return out
+}
+
+func marshalPluginJSON(v any) (string, error) {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+// QueryReferences contributes PaperForge literature items to AsterNous's `@`
+// mention picker (`@paper:<query>` or global `@<citekey|title>`). Returns nil
+// immediately with zero process launch when PaperForge is disabled.
+func (p *PaperForgePlugin) QueryReferences(ctx context.Context, scope, query string, limit int) []pluginsdk.ReferenceItem {
+	if !p.Enabled() || p.store == nil {
+		return nil
+	}
+	sc := strings.ToLower(strings.TrimSpace(scope))
+	if sc != "" && sc != "paper" && sc != "papers" && sc != "文献" {
+		return nil
+	}
+	if limit <= 0 {
+		limit = 6
+	}
+	qLower := strings.ToLower(strings.TrimSpace(query))
+
+	papers := p.store.Papers.Peek()
+	if len(papers) == 0 && p.searcher != nil {
+		sctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		bundle := p.searcher.Search(sctx, query, limit)
+		cancel()
+		papers = bundle.Papers
+	}
+
+	out := make([]pluginsdk.ReferenceItem, 0, min(limit, len(papers)))
+	for _, paper := range papers {
+		ck := paper.EffectiveCiteKey()
+		if ck == "" {
+			continue
+		}
+		if qLower != "" {
+			hay := strings.ToLower(strings.Join([]string{
+				paper.Title, paper.CiteKey, paper.FirstAuthor, paper.Journal, paper.DOI, strconv.Itoa(paper.Year),
+			}, " "))
+			if !strings.Contains(hay, qLower) {
+				continue
+			}
+		}
+		lbl := strings.TrimSpace(paper.Title)
+		if r := []rune(lbl); len(r) > 42 {
+			lbl = string(r[:41]) + "…"
+		}
+		if lbl == "" {
+			lbl = "@" + ck
+		}
+		out = append(out, pluginsdk.ReferenceItem{
+			Kind:     "paper",
+			Label:    lbl,
+			Subtitle: formatPaperSubtitle(paper),
+			URI:      "paper://doc/" + ck,
+		})
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
 }
 
 // parsePaperLinkURI accepts both:

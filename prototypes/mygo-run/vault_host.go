@@ -19,14 +19,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"github.com/LLLin000/AsterNous/pkg/tx"
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"asterlab-mygo-prototype/internal/astercmd"
 	"asterlab-mygo-prototype/internal/astercore"
@@ -3089,6 +3089,9 @@ func (a *app) switchVaultRootErr(newPath string) error {
 	if a.vault != nil {
 		saveLastVaultRoot(a.vault.Root)
 		a.syncRecentVaultsToShell()
+		if a.plugins != nil {
+			a.plugins.NotifyWorkspaceChanged(a.vault.Root)
+		}
 	}
 	a.wireSyncAndBackupShellCallbacks()
 	if a.shell != nil {

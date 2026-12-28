@@ -108,3 +108,30 @@ type URIHandler interface {
 type ThemeObserver interface {
 	OnThemeChanged(info ThemeInfo)
 }
+
+// WorkspaceObserver is an optional capability for plugins that maintain per-workspace
+// view bookmarks (e.g. pinned literature collections) and react to Vault switches.
+type WorkspaceObserver interface {
+	OnWorkspaceChanged(workspaceKey string)
+}
+
+// ResourceReader is an optional capability for plugins that expose structured read-only
+// data for their declared URI schemes to AsterLab's AI Harness (`read("<scheme>://...")`).
+// Plugins MUST return ErrPluginDisabled and spawn zero processes when disabled.
+type ResourceReader interface {
+	ReadResource(ctx context.Context, rawURI string) (string, error)
+}
+
+// ReferenceItem describes one URI-backed candidate contributed to AsterNous's `@` picker.
+type ReferenceItem struct {
+	Kind     string // e.g. "paper"
+	Label    string
+	Subtitle string
+	URI      string // canonical read URI (e.g. "paper://doc/smith2025gel")
+}
+
+// ReferenceProvider is an optional capability for plugins contributing URI-backed
+// reference candidates into AsterNous's `@` mention picker when enabled.
+type ReferenceProvider interface {
+	QueryReferences(ctx context.Context, scope, query string, limit int) []ReferenceItem
+}

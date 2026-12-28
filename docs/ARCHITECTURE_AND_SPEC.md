@@ -134,7 +134,7 @@ Agent 对 AsterLab 的读写与操控严格收敛为**正交三分协议**，与
    - **设置 → 扩展 / 插件（`plugins`）**：统一展示插件元信息、`AsterPlugin v1.0` 协议徽章、诚实健康灯（零假绿）、可展开中文权限清单、启停开关与有界滚动插件设置区。
    - **零语法 `Ctrl+O` 分区检索与 `Ctrl+P` 命令**：`全部` 模式下严格按 `文件 → 附件 → 动物房 → 试剂库 → 插件分区（默认限 3 条 + 溢出跳转行防淹没） → 正文与批注片段 → 在线检索` 隔断；切换到插件专属标签（如 `文献`）可全量检索并触发 DOI 等高优动作卡片。
    - **外部纯 Markdown 标签页（`TabExternalFile`）**：供插件打开宿主 Vault 之外的独立 `.md` 笔记（如 `~/.paperforge/notes/<citekey>.md`），支持活文档编辑与原子写回原路径，**绝不污染 AsterLab Vault 文件树与索引**；仅在用户主动触发“复制到工作区”时将 `.md` 写入当前课题目录、图表写入 `<课题>/data/`。
-   - **自定义 URI 路由与模型角色复用**：活文档编辑器（非活动行点击胶囊 + `Ctrl+Hover/Click` 轻提示）与 AsterNous `handleWorkspaceURI` 统一分发自定义协议（如 `paper://doc/<citekey>/page/<n>` 与 `paper://<citekey>?p=<n>&annot=<id>`）；宿主通过 `ResolveModelRole("ocr"|"translate"|"fast")` 与 `TranslateText` 诚实复用 AsterNous 已配置模型（纯文本模型对 `ocr` 绝不假绿）。
-4. **首个一等官方插件**：`com.asterlab.paperforge`（`internal/plugins/paperforge_adapter.go`）直接嵌入公开子模块 `github.com/LLLin000/PaperForge-Desktop/plugin`，对接 Rust `paperforge-core 0.1.0`（数据独立存于 `~/.paperforge`）。
+   - **自定义 URI 路由、AI 只读数据面与模型角色复用**：活文档编辑器（非活动行点击胶囊 + `Ctrl+Hover/Click` 轻提示）、操作系统 Deep Link（`openRunWellLink`）与 AsterNous `handleWorkspaceURI` 统一分发自定义协议（如 `paper://doc/<citekey>/page/<n>` 与 `paper://<citekey>?p=<n>&annot=<id>`）；启用插件可通过可选 `ResourceReader` 向 AsterNous `read("<scheme>://...")` 暴露结构化只读数据（休眠时返回 `ErrPluginDisabled` 零启动），通过 `ReferenceProvider` 接入 `@` 引用面板（如 `@paper:` / `@文献:`），并通过 `ThemeObserver` / `WorkspaceObserver` 实时响应主题与实验库切换；宿主通过 `ResolveModelRole("ocr"|"translate"|"fast")` 与 `TranslateText` 诚实复用 AsterNous 已配置模型（纯文本模型对 `ocr` 绝不假绿）。
+4. **首个一等官方插件**：`com.asterlab.paperforge`（`internal/plugins/paperforge_adapter.go`）直接嵌入公开子模块 `github.com/LLLin000/PaperForge-Desktop/plugin`，对接 Rust `paperforge-core 0.1.0`（数据独立存于 `~/.paperforge`），并在保存配置时自动同步 `refs.bib` 导出注册与运行时环境变量变更。
 
 

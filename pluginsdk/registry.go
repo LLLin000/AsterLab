@@ -483,6 +483,120 @@ func (r *Registry) NotifyThemeChanged(info ThemeInfo) {
 	}
 }
 
+// NotifyWorkspaceChanged broadcasts active Vault switches to all enabled WorkspaceObserver plugins.
+func (r *Registry) NotifyWorkspaceChanged(workspaceKey string) {
+	if r == nil {
+		return
+	}
+	r.mu.RLock()
+	var targets []WorkspaceObserver
+	for _, id := range r.order {
+		rp := r.byID[id]
+		if rp == nil || !safeEnabled(rp.plugin) {
+			continue
+		}
+		if obs, ok := rp.plugin.(WorkspaceObserver); ok {
+			targets = append(targets, obs)
+		}
+	}
+	r.mu.RUnlock()
+	for _, obs := range targets {
+		_ = safeCall(func() error {
+			obs.OnWorkspaceChanged(workspaceKey)
+			return nil
+		})
+	}
+}
+
+// SafeReadResource dispatches a read-only plugin URI request to the owning ResourceReader
+// inside panic recovery. matched is true whenever a registered plugin owns rawURI's scheme
+// (even if currently disabled, in which case ErrPluginDisabled is returned).
+func (r *Registry) SafeReadResource(ctx context.Context, rawURI string) (content string, matched bool, err error) {
+	if r == nil {
+		return "", false, nil
+	}
+	scheme := extractURIScheme(rawURI)
+	if scheme == "" {
+		return "", false, nil
+	}
+	r.mu.RLock()
+	ownerID, ok := r.byScheme[scheme]
+	var rp *registeredPlugin
+	if ok {
+		rp = r.byID[ownerID]
+	}
+	r.mu.RUnlock()
+	if rp == nil {
+		return "", false, nil
+	}
+	if !safeEnabled(rp.plugin) {
+		return "", true, fmt.Errorf("%w: %q (for %s://)", ErrPluginDisabled, ownerID, scheme)
+	}
+	reader, ok := rp.plugin.(ResourceReader)
+	if !ok {
+		return "", false, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	err = safeCall(func() error {
+		var rerr error
+		content, rerr = reader.ReadResource(ctx, rawURI)
+		return rerr
+	})
+	return content, true, err
+}
+
+// SafeQueryReferences collects URI-backed `@` mention candidates from all enabled
+// ReferenceProvider plugins inside panic recovery.
+func (r *Registry) SafeQueryReferences(ctx context.Context, scope, query string, limit int) []ReferenceItem {
+	if r == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	r.mu.RLock()
+	var targets []ReferenceProvider
+	for _, id := range r.order {
+		rp := r.byID[id]
+		if rp == nil || !safeEnabled(rp.plugin) {
+			continue
+		}
+		if prov, ok := rp.plugin.(ReferenceProvider); ok {
+			targets = append(targets, prov)
+		}
+	}
+	r.mu.RUnlock()
+	if len(targets) == 0 {
+		return nil
+	}
+	var out []ReferenceItem
+	seen := make(map[string]bool)
+	for _, prov := range targets {
+		var items []ReferenceItem
+		_ = safeCall(func() error {
+			items = prov.QueryReferences(ctx, scope, query, limit)
+			return nil
+		})
+		for _, it := range items {
+			if strings.TrimSpace(it.Label) == "" || strings.TrimSpace(it.URI) == "" {
+				continue
+			}
+			key := strings.ToLower(strings.TrimSpace(it.URI))
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, it)
+			if limit > 0 && len(out) >= limit {
+				return out
+			}
+		}
+	}
+	return out
+}
+
 // CloseAll gracefully shuts down every registered plugin (reverse registration order).
 func (r *Registry) CloseAll() error {
 	if r == nil {

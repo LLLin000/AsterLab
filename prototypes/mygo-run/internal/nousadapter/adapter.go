@@ -104,6 +104,7 @@ type DocProvider struct {
 	OnTimerPlanAction  func(action, id string, seconds int, title string, steps []TimerPlanStep) error
 	OnAppAction        func(action, target string, props map[string]any) error
 	OnWorkspaceMutated func(scheme, id string)
+	OnPluginReadURI    func(ctx context.Context, rawURI string) (string, bool, error)
 	Bridge             WorkspaceBridge
 }
 

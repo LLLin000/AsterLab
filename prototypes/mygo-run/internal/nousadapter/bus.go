@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -268,6 +269,19 @@ func (b *WorkspaceBus) ReadURI(ctx context.Context, rawURI, extraQuery string, o
 	da := b.byScheme[normalizeBusScheme(u.Scheme)]
 	b.mu.RUnlock()
 	if da == nil {
+		if b.a != nil && b.a.p.OnPluginReadURI != nil {
+			effectiveURI := strings.TrimSpace(rawURI)
+			if q := strings.TrimSpace(extraQuery); q != "" && !strings.Contains(effectiveURI, "?") {
+				effectiveURI += "?q=" + url.QueryEscape(q)
+			}
+			body, matched, rerr := b.a.p.OnPluginReadURI(ctx, effectiveURI)
+			if matched {
+				if rerr != nil {
+					return "", rerr
+				}
+				return body, nil
+			}
+		}
 		return "", fmt.Errorf("[UNSUPPORTED_SCHEME] no domain adapter registered for scheme %q", u.Scheme)
 	}
 	res, err := da.Read(ctx, u)
@@ -1830,4 +1844,3 @@ func matchStringFilterFast(val string, expr host.FilterExpr) bool {
 	}
 	return m
 }
-

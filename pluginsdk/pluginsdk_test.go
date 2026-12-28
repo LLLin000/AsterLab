@@ -48,6 +48,9 @@ type stubPlugin struct {
 	handledURIs  []string
 	lastTheme    ThemeInfo
 	themeUpdates int
+	lastWS       string
+	wsUpdates    int
+	panicRead    bool
 }
 
 func (s *stubPlugin) Manifest() Manifest            { return s.manifest }
@@ -87,6 +90,25 @@ func (s *stubPlugin) HandleURI(_ context.Context, rawURI string) (bool, error) {
 func (s *stubPlugin) OnThemeChanged(info ThemeInfo) {
 	s.lastTheme = info
 	s.themeUpdates++
+}
+func (s *stubPlugin) OnWorkspaceChanged(ws string) {
+	s.lastWS = ws
+	s.wsUpdates++
+}
+func (s *stubPlugin) ReadResource(_ context.Context, rawURI string) (string, error) {
+	if s.panicRead {
+		panic("read boom")
+	}
+	return `{"uri":"` + rawURI + `"}`, nil
+}
+func (s *stubPlugin) QueryReferences(_ context.Context, scope, query string, limit int) []ReferenceItem {
+	if scope != "" && scope != "paper" {
+		return nil
+	}
+	return []ReferenceItem{
+		{Kind: "paper", Label: "Smith 2025", Subtitle: "Nature Materials", URI: "paper://doc/smith2025"},
+		{Kind: "paper", Label: "Duplicate", Subtitle: "Ignored", URI: "PAPER://DOC/SMITH2025"},
+	}
 }
 
 func validPaperManifest() Manifest {
@@ -130,6 +152,7 @@ func TestValidateManifestSafetyRules(t *testing.T) {
 		{"bad semver", func(m *Manifest) { m.Version = "beta" }},
 		{"unknown permission", func(m *Manifest) { m.Permissions = append(m.Permissions, "root:sudo") }},
 		{"hijack asterlab scheme", func(m *Manifest) { m.Contributions.URISchemes = []string{"asterlab"} }},
+		{"hijack pantry scheme", func(m *Manifest) { m.Contributions.URISchemes = []string{"pantry"} }},
 		{"hijack https scheme", func(m *Manifest) { m.Contributions.URISchemes = []string{"https"} }},
 		{"reserved search tab", func(m *Manifest) { m.Contributions.Search.TabKey = "files" }},
 		{"search without permission", func(m *Manifest) { m.Permissions = []Permission{PermURIScheme} }},
@@ -214,6 +237,12 @@ func TestRegistryLifecycleCollisionAndPanicIsolation(t *testing.T) {
 	if _, err := reg.SafeHandleURI(context.Background(), "paper://doc/smith2025/page/2"); !errors.Is(err, ErrPluginDisabled) {
 		t.Fatalf("expected ErrPluginDisabled when handling URI while dormant, got %v", err)
 	}
+	if _, matched, err := reg.SafeReadResource(context.Background(), "paper://doc/smith2025"); !matched || !errors.Is(err, ErrPluginDisabled) {
+		t.Fatalf("expected matched=true ErrPluginDisabled on dormant SafeReadResource, got matched=%v err=%v", matched, err)
+	}
+	if refs := reg.SafeQueryReferences(context.Background(), "", "", 10); len(refs) != 0 {
+		t.Fatalf("expected 0 references while dormant, got %d", len(refs))
+	}
 
 	// Duplicate ID and URI scheme collisions are rejected.
 	dupID := &stubPlugin{manifest: validPaperManifest()}
@@ -227,7 +256,7 @@ func TestRegistryLifecycleCollisionAndPanicIsolation(t *testing.T) {
 		t.Fatalf("expected ErrSchemeConflict, got %v", err)
 	}
 
-	// Enable plugin: sidebar, search, URI routing, theme observer all become live.
+	// Enable plugin: sidebar, search, URI routing, resource reader, references, theme & workspace observers all become live.
 	if err := reg.SetEnabled(p1.manifest.ID, true); err != nil {
 		t.Fatalf("SetEnabled(true) failed: %v", err)
 	}
@@ -244,16 +273,35 @@ func TestRegistryLifecycleCollisionAndPanicIsolation(t *testing.T) {
 	if err != nil || !handled || len(p1.handledURIs) != 1 {
 		t.Fatalf("SafeHandleURI failed: handled=%v err=%v uris=%v", handled, err, p1.handledURIs)
 	}
+	body, matched, err := reg.SafeReadResource(context.Background(), "paper://doc/smith2025")
+	if err != nil || !matched || body == "" {
+		t.Fatalf("SafeReadResource failed: matched=%v err=%v body=%q", matched, err, body)
+	}
+	if _, matched, err := reg.SafeReadResource(context.Background(), "unknown://foo"); matched || err != nil {
+		t.Fatalf("expected unmatched=false nil err for unknown scheme, got matched=%v err=%v", matched, err)
+	}
+	p1.panicRead = true
+	if _, matched, err := reg.SafeReadResource(context.Background(), "paper://doc/smith2025"); !matched || err == nil {
+		t.Fatalf("expected recovered panic error from SafeReadResource, got matched=%v err=%v", matched, err)
+	}
+	p1.panicRead = false
+	if refs := reg.SafeQueryReferences(context.Background(), "paper", "smith", 10); len(refs) != 1 {
+		t.Fatalf("expected 1 deduplicated paper reference, got %+v", refs)
+	}
 
 	// Panic isolation inside RenderSidebar.
 	if err := reg.SafeRenderSidebar(p1.manifest.ID, RenderContext{}); err == nil {
 		t.Fatalf("expected recovered panic error from SafeRenderSidebar")
 	}
 
-	// Theme propagation & clean shutdown.
+	// Theme & Workspace propagation & clean shutdown.
 	reg.NotifyThemeChanged(ThemeInfo{Dark: true, Preset: "oled"})
 	if p1.themeUpdates != 1 || !p1.lastTheme.Dark || p1.lastTheme.Preset != "oled" {
 		t.Fatalf("expected theme observer update, got updates=%d theme=%+v", p1.themeUpdates, p1.lastTheme)
+	}
+	reg.NotifyWorkspaceChanged("/vault/project-b")
+	if p1.wsUpdates != 1 || p1.lastWS != "/vault/project-b" {
+		t.Fatalf("expected workspace observer update, got updates=%d ws=%q", p1.wsUpdates, p1.lastWS)
 	}
 	if err := reg.CloseAll(); err != nil || !p1.closed {
 		t.Fatalf("expected CloseAll to close plugin cleanly, err=%v closed=%v", err, p1.closed)

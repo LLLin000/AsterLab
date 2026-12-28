@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"image/png"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,10 +15,13 @@ import (
 	"time"
 
 	"github.com/LLLin000/AsterLab/pluginsdk"
+	asternous "github.com/LLLin000/AsterNous"
+	nousui "github.com/LLLin000/AsterNous/ui"
 	pfplugin "github.com/LLLin000/PaperForge-Desktop/plugin"
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/nousadapter"
 	appplugins "asterlab-mygo-prototype/internal/plugins"
 	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/theme"
@@ -616,4 +623,579 @@ func TestPluginHostEditorPaperURILinksAndWorkspaceCopy(t *testing.T) {
 	if err := pluginsdk.ValidateManifest(p.Manifest()); err != nil {
 		t.Fatalf("PaperForge manifest invalid: %v", err)
 	}
+}
+
+// TestPluginHostPaperForgeFullFeatureMatrix exhaustively exercises every PaperForge
+// frontend button, host callback, Ctrl+O / Ctrl+P exposure, Settings integration,
+// Darkline PDF reader + AsterNous translate loop, OS deep link, Vault switch bookmark
+// restore, Mobile right drawer, and AsterNous @paper / read("paper://...") against
+// the live compiled Rust `paperforge-core 0.1.0` binary.
+func TestPluginHostPaperForgeFullFeatureMatrix(t *testing.T) {
+	coreBin := locateLivePaperForgeBinary()
+	if coreBin == "" {
+		t.Skip("live paperforge-core binary not present in environment")
+	}
+	t.Setenv("PAPERFORGE_CORE_BIN", coreBin)
+	shotDir := strings.TrimSpace(os.Getenv("ASTERLAB_PLUGIN_SHOT_DIR"))
+
+	vaultA := filepath.Join(t.TempDir(), "VaultA")
+	vaultB := filepath.Join(t.TempDir(), "VaultB")
+	pfVault := filepath.Join(t.TempDir(), "PaperForgeMatrixVault")
+	if err := os.MkdirAll(filepath.Join(vaultA, "GelMA"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(vaultB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	expRel := "GelMA/EXP-Matrix.md"
+	if err := os.WriteFile(filepath.Join(vaultA, filepath.FromSlash(expRel)), []byte("# GelMA 成骨实验记录\n\n待引用核心文献。\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, sh := newWiredFSMTestApp(t, vaultA)
+	a.initPluginHost(appplugins.PaperForgeOptions{VaultDir: pfVault})
+	defer a.closePluginHost()
+	a.openVaultFileInActivePane(expRel, "GelMA 成骨实验记录")
+
+	// Pre-enable dormant invariants for AsterNous read("paper://...") & @paper & Ctrl+P.
+	sh.EnsureNousInitialized()
+	if got := len(a.plugins.EnabledCommands()); got != 0 {
+		t.Fatalf("expected 0 plugin Ctrl+P commands while dormant, got %d", got)
+	}
+	nousStore := sh.ActiveNousStore()
+	if nousStore == nil {
+		t.Fatalf("expected ActiveNousStore initialized")
+	}
+	if _, refs := nousui.QueryAtReferences(nousStore, nousui.ChatCallbacks{}, "@paper:GelMA"); len(refs) != 0 {
+		t.Fatalf("expected 0 @paper references while dormant, got %d", len(refs))
+	}
+	_, nousHost := nousadapter.NewHostWithBus(nousadapter.DocProvider{
+		VaultRoot:       func() string { return a.vault.Root },
+		OnPluginReadURI: a.plugins.SafeReadResource,
+	})
+	if _, err := nousHost.ReadURI(context.Background(), "paper://doc/smith2025gel", "", 0, 0); !errors.Is(err, pluginsdk.ErrPluginDisabled) {
+		t.Fatalf("expected ErrPluginDisabled when reading paper:// while dormant, got %v", err)
+	}
+	if a.paperForgePlugin.Store().Runtime.Client() != nil {
+		t.Fatalf("dormant AsterNous read/query must NOT spawn paperforge-core")
+	}
+
+	// Enable PaperForge and seed real Rust SQLite + Markdown state.
+	if err := a.plugins.SetEnabled(appplugins.PaperForgePluginID, true); err != nil {
+		t.Fatalf("SetEnabled(true): %v", err)
+	}
+	pfStore := a.paperForgePlugin.Store()
+	cl := pfStore.Runtime.Client()
+	if cl == nil || !cl.Available() {
+		t.Fatalf("expected live CoreClient available")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// 1. Live Rust capabilities & honest pdf.doctor probe.
+	caps, err := cl.Capabilities(ctx)
+	if err != nil || len(caps) == 0 {
+		t.Fatalf("Capabilities failed: err=%v caps=%v", err, caps)
+	}
+	pdfDoc, _ := cl.PDFDoctor(ctx)
+	t.Logf("paperforge-core capabilities=%d pdf.doctor available=%v msg=%q", len(caps), pdfDoc.Available, pdfDoc.Message)
+
+	rootCol, err := cl.CreateFolderWithMeta(ctx, "水凝胶支架", "", "amber", "local", "")
+	if err != nil {
+		t.Fatalf("CreateFolderWithMeta(rootCol): %v", err)
+	}
+	subCol, err := cl.CreateFolderWithMeta(ctx, "应力松弛", rootCol.ID, "sage", "local", "")
+	if err != nil {
+		t.Fatalf("CreateFolderWithMeta(subCol): %v", err)
+	}
+	zotShelf, err := cl.CreateFolderWithMeta(ctx, "Nature-Biomaterials", "", "", "zotero", "ZCOL_MAT_01")
+	if err != nil {
+		t.Fatalf("CreateFolderWithMeta(zotShelf): %v", err)
+	}
+
+	seedPapers := []pfplugin.Paper{
+		{
+			ID:               "PF_M1",
+			CiteKey:          "smith2025gel",
+			Title:            "Fast-Relaxing GelMA Hydrogels Accelerate Osteogenic Differentiation",
+			FirstAuthor:      "Smith",
+			Year:             2025,
+			Journal:          "Nature Materials",
+			DOI:              "10.1038/s41563-025-02104-x",
+			Abstract:         "Viscoelastic GelMA hydrogels enhance MSC osteogenesis via YAP/TAZ nuclear translocation.",
+			SourceKind:       "zotero",
+			SourceExternalID: "ZITEM_SMITH25",
+			Starred:          true,
+		},
+		{
+			ID:          "PF_M2",
+			CiteKey:     "chen2024visco",
+			Title:       "Stress Relaxation in Injectable GelMA Bioinks Regulates Matrix Deposition",
+			FirstAuthor: "Chen",
+			Year:        2024,
+			Journal:     "Biomaterials",
+			DOI:         "10.1016/j.biomaterials.2024.122510",
+			Abstract:    "Stress relaxation kinetics regulate osteogenic matrix deposition.",
+			SourceKind:  "local",
+		},
+		{
+			ID:          "PF_M3",
+			CiteKey:     "wang2025osteogen",
+			Title:       "LAP Photoinitiator Concentration Effects on GelMA Crosslinking Kinetics",
+			FirstAuthor: "Wang",
+			Year:        2025,
+			Journal:     "Acta Biomaterialia",
+			DOI:         "10.1016/j.actbio.2025.01.018",
+			Abstract:    "Quantitative 405 nm photopolymerization kinetics of GelMA hydrogels.",
+			SourceKind:  "local",
+		},
+		{
+			ID:               "PF_M4",
+			CiteKey:          "li2024gelma",
+			Title:            "Dynamic GelMA Microgels for Bone Defect Regeneration In Vivo",
+			FirstAuthor:      "Li",
+			Year:             2024,
+			Journal:          "Advanced Functional Materials",
+			DOI:              "10.1002/adfm.202409123",
+			Abstract:         "Injectable GelMA microgels promote vascularized bone regeneration.",
+			SourceKind:       "zotero",
+			SourceExternalID: "ZITEM_LI24",
+		},
+	}
+	for _, sp := range seedPapers {
+		if _, uErr := cl.UpsertPaper(ctx, sp); uErr != nil {
+			t.Fatalf("UpsertPaper(%s): %v", sp.CiteKey, uErr)
+		}
+	}
+	_ = cl.AssignPapers(ctx, subCol.ID, []string{"PF_M1", "PF_M2"})
+	_ = cl.AssignPapers(ctx, rootCol.ID, []string{"PF_M3"})
+	_ = cl.AssignPapers(ctx, zotShelf.ID, []string{"PF_M1", "PF_M4"})
+
+	ann, err := cl.AnnotationUpsert(ctx, pfplugin.Annotation{
+		PaperID:     "PF_M1",
+		Page:        4,
+		Kind:        "translation",
+		Color:       "amber",
+		Quote:       "Fast-relaxing GelMA hydrogels elevated ALP activity 2.8-fold at day 7.",
+		Translation: "快速松弛 GelMA 水凝胶在第 7 天使 ALP 活性提升 2.8 倍。",
+		Comment:     "关键定量指标，支撑 EXP-Matrix。",
+	})
+	if err != nil {
+		t.Fatalf("AnnotationUpsert: %v", err)
+	}
+	if err := a.paperForgePlugin.RefreshFromCoreSafe(ctx); err != nil {
+		t.Fatalf("RefreshFromCoreSafe: %v", err)
+	}
+
+	mountDesktop := func(dark bool) *ui.Tester {
+		if dark {
+			sh.ThemeSource = "dark"
+			sh.ThemePreset = theme.PresetDarkroom
+		} else {
+			sh.ThemeSource = "light"
+			sh.ThemePreset = theme.PresetPaper
+		}
+		return ui.NewTesterWith(func() {
+			c := ui.Current()
+			if dark {
+				c.SetTheme(theme.DarkTheme())
+			} else {
+				c.SetTheme(theme.LightTheme())
+			}
+			sh.EnsureTabs()
+			sh.SyncThemeLook()
+			sh.RenderSplitView()
+		}, 1360, 860, ui.TesterOptions{Dark: dark})
+	}
+	settle := func(tt *ui.Tester) {
+		tt.Frame()
+		tt.Advance(250 * time.Millisecond)
+		tt.Frame()
+	}
+
+	// 2. Sidebar workbench interactive audit: [全部 | 合集 | Zotero], inline filter -> 全局 ⌘O,
+	//    folder creation, workspace bookmark + Vault switch restore, safe unassign, Zotero +合集,
+	//    BibTeX capture ingest, citation insert, Citation Basket multi-style bibliography, star toggle.
+	if err := sh.OpenPluginSidebar(appplugins.PaperForgePluginID); err != nil {
+		t.Fatalf("OpenPluginSidebar: %v", err)
+	}
+	tt := mountDesktop(false)
+	settle(tt)
+
+	// Inline filter -> 全局 ⌘O escalates cleanly to AsterLab Ctrl+O papers tab.
+	if err := tt.Click("当前列表筛选"); err != nil {
+		t.Fatalf("click inline filter button: %v", err)
+	}
+	settle(tt)
+	if !tt.HasText("全局 ⌘O") {
+		t.Fatalf("expected 全局 ⌘O escalation button when inline filter opens")
+	}
+	if err := tt.Click("全局 ⌘O"); err != nil {
+		t.Fatalf("click 全局 ⌘O: %v", err)
+	}
+	settle(tt)
+	if !sh.PaletteOpen || sh.PaletteMode != "papers" {
+		t.Fatalf("expected 全局 ⌘O to open Ctrl+O on papers tab, open=%v mode=%q", sh.PaletteOpen, sh.PaletteMode)
+	}
+	sh.ClosePalette()
+	settle(tt)
+
+	// Switch to 合集 -> pin workspace bookmark -> switch AsterLab Vault B -> switch back to Vault A!
+	pfStore.SourceMode.Set("local")
+	pfStore.LocalCursor.Set(subCol.ID)
+	pfStore.RememberCurrentViewAsBookmark()
+	if err := a.switchVaultRootErr(vaultB); err != nil {
+		t.Fatalf("switchVaultRootErr(vaultB): %v", err)
+	}
+	pfStore.SourceMode.Set("all")
+	pfStore.LocalCursor.Set("")
+	if err := a.switchVaultRootErr(vaultA); err != nil {
+		t.Fatalf("switchVaultRootErr(vaultA): %v", err)
+	}
+	if pfStore.SourceMode.Peek() != "local" || pfStore.LocalCursor.Peek() != subCol.ID {
+		t.Fatalf("expected Vault switch to restore workspace bookmark (local, %s), got (%s, %s)", subCol.ID, pfStore.SourceMode.Peek(), pfStore.LocalCursor.Peek())
+	}
+	a.openVaultFileInActivePane(expRel, "GelMA 成骨实验记录")
+
+	// Create local folder + safe unassign (removes from folder, NEVER deletes from library).
+	newCol := pfStore.CreateLocalFolder("体内植入", rootCol.ID, "blue")
+	if strings.TrimSpace(newCol.ID) == "" {
+		t.Fatalf("expected CreateLocalFolder to return valid folder ID")
+	}
+	pfStore.UnassignPaperFromFolder("PF_M2", subCol.ID)
+	time.Sleep(150 * time.Millisecond)
+	papersAfterUnassign, err := cl.ListPapers(ctx, pfplugin.ListPapersOptions{Limit: 50})
+	if err != nil || len(papersAfterUnassign) != 4 {
+		t.Fatalf("safe unassign must keep all 4 papers in library, got len=%d err=%v", len(papersAfterUnassign), err)
+	}
+
+	// Re-open PaperForge right drawer via REAL mouse click on the right-rail icon after Vault switch.
+	settle(tt)
+	if err := tt.Click("PaperForge 文献"); err != nil {
+		t.Fatalf("click PaperForge 文献 right-rail icon: %v", err)
+	}
+	settle(tt)
+
+	// Zotero read-only view + assign Zotero paper into local collection.
+	pfStore.SourceMode.Set("zotero")
+	pfStore.ZoteroCursor.Set(zotShelf.ID)
+	settle(tt)
+	if !tt.HasText("只读档案") {
+		t.Fatalf("expected Zotero read-only badge 只读档案 in Zotero mode (rightOpen=%v rightTab=%d mode=%q folders=%+v texts=%v)",
+			sh.RightOpen, sh.RightTab, pfStore.SourceMode.Peek(), pfStore.Folders.Peek(), tt.Texts())
+	}
+	pfStore.AssignPaperToFolder("PF_M4", newCol.ID)
+	time.Sleep(150 * time.Millisecond)
+
+	// Multi-format BibTeX capture via real Rust `ingest.batch`!
+	bibSample := `@article{zhou2026bioink,
+  title={Shear-Thinning GelMA Composite Bioinks for Cranial Bone Printing},
+  author={Zhou, Mei and Lin, Wei},
+  journal={Bioactive Materials},
+  year={2026},
+  doi={10.1016/j.bioactmat.2026.03.004}
+}`
+	if _, err := cl.IngestText(ctx, bibSample, rootCol.ID); err != nil {
+		t.Fatalf("live Rust IngestText(BibTeX) failed: %v", err)
+	}
+	if err := a.paperForgePlugin.RefreshFromCoreSafe(ctx); err != nil {
+		t.Fatalf("RefreshFromCoreSafe after BibTeX ingest: %v", err)
+	}
+	if got := len(pfStore.Papers.Peek()); got != 5 {
+		t.Fatalf("expected 5 papers after live BibTeX ingest, got %d", got)
+	}
+
+	// Citation insert from sidebar card + Citation Basket multi-style formatting + Star toggle.
+	pfStore.SourceMode.Set("all")
+	settle(tt)
+	if err := tt.Click("引用"); err != nil {
+		t.Fatalf("click 引用 button on paper card: %v", err)
+	}
+	settle(tt)
+	ldAfterCite, err := a.docStore.Open(expRel)
+	if err != nil || !strings.Contains(ldAfterCite.Source, "[@") {
+		t.Fatalf("expected citation inserted into active Markdown note, err=%v src=\n%s", err, ldAfterCite.Source)
+	}
+	pfStore.ToggleBasket("PF_M1")
+	pfStore.ToggleBasket("PF_M2")
+	for _, styleID := range []string{"gbt7714", "nature", "apa7", "bibtex"} {
+		bibOut := pfStore.FormatBasketBibliography(styleID)
+		if !strings.Contains(bibOut, "Fast-Relaxing GelMA") || !strings.Contains(bibOut, "Stress Relaxation") {
+			t.Fatalf("FormatBasketBibliography(%s) missing basket papers:\n%s", styleID, bibOut)
+		}
+	}
+	pfStore.ToggleStar("PF_M2")
+	time.Sleep(150 * time.Millisecond)
+
+	// 3. Push-in Detail view (原文 | 图表 | 笔记 | 题录): OCR gate -> Settings plugins,
+	//    笔记 -> 主区打开 + 存入工作区, 题录 -> CiteKey lock + 在 Zotero 中打开.
+	pfStore.OpenPaperDetail("PF_M1")
+	pfStore.BasketOpen.Set(true)
+	pfStore.DetailTab.Set(0) // 原文 tab (shows honest Cloud OCR gate)
+	settle(tt)
+	if !tt.HasText("前往设置配置 OCR") {
+		t.Fatalf("expected honest Cloud OCR gate button in unparsed detail view")
+	}
+	savePluginShot(t, shotDir, "10_desktop_paperforge_detail_and_basket.png", tt)
+
+	if err := tt.Click("前往设置配置 OCR"); err != nil {
+		t.Fatalf("click 前往设置配置 OCR: %v", err)
+	}
+	settle(tt)
+	if !sh.VaultSettingsOpen || sh.SettingsView.Category != "plugins" {
+		t.Fatalf("expected OCR gate CTA to jump to Settings -> plugins, open=%v cat=%q", sh.VaultSettingsOpen, sh.SettingsView.Category)
+	}
+	sh.CloseSettings()
+	pfStore.BasketOpen.Set(false)
+
+	// Detail 笔记 tab -> 主区打开 (TabExternalFile) & 存入工作区 (copies .md to GelMA/).
+	pfStore.DetailTab.Set(2)
+	settle(tt)
+	if err := tt.Click("主区打开"); err != nil {
+		t.Fatalf("click 主区打开 in Detail 笔记 tab: %v", err)
+	}
+	settle(tt)
+	if tab := sh.ActiveTab(); tab == nil || tab.Kind != shell.TabExternalFile || !strings.HasSuffix(tab.FilePath, "smith2025gel.md") {
+		t.Fatalf("expected 主区打开 to open external smith2025gel.md tab, got %+v", tab)
+	}
+	if err := tt.Click("存入工作区"); err != nil {
+		t.Fatalf("click 存入工作区 in Detail 笔记 tab: %v", err)
+	}
+	settle(tt)
+	if _, statErr := os.Stat(filepath.Join(vaultA, "GelMA", "smith2025gel.md")); statErr != nil {
+		t.Fatalf("expected 存入工作区 to copy smith2025gel.md into GelMA/, err=%v", statErr)
+	}
+
+	// Detail 题录 tab -> CiteKey lock + 在 Zotero 中打开 visible for Zotero paper.
+	pfStore.DetailTab.Set(3)
+	settle(tt)
+	if !tt.HasText("在 Zotero 中打开") {
+		t.Fatalf("expected 在 Zotero 中打开 button for Zotero-sourced paper PF_M1")
+	}
+	pfStore.ToggleCiteKeyPin("PF_M1")
+	if p1 := pfStore.FindPaper("PF_M1"); p1 == nil || !p1.CiteKeyPinned {
+		t.Fatalf("expected CiteKeyPinned toggled on PF_M1")
+	}
+
+	// 4. Settings -> 插件: 模型与角色 jump, honest 未绑定 ocr badge, auto refs.bib export registration, env-change core recycle.
+	pfStore.SettingsOCRBackend.Set("vlm_role")
+	sh.OpenSettingsCategory("plugins")
+	settle(tt)
+	if !tt.HasText("未绑定") {
+		t.Fatalf("expected honest 未绑定 ocr role label when no vision model is configured")
+	}
+	if err := tt.Click("模型与角色"); err != nil {
+		t.Fatalf("click 模型与角色 in Settings -> 插件: %v", err)
+	}
+	settle(tt)
+	if sh.SettingsView.Category != "asternous" {
+		t.Fatalf("expected 模型与角色 to navigate to Settings -> asternous, got %q", sh.SettingsView.Category)
+	}
+	sh.CloseSettings()
+
+	bibOutPath := filepath.Join(t.TempDir(), "exports", "refs.bib")
+	cfg := pfStore.Config.Peek()
+	cfg.BibExportPath = bibOutPath
+	cfg.EasyScholarKey = "es-key-updated"
+	pfStore.Config.Set(cfg)
+	a.paperForgePlugin.ApplySavedConfig(cfg)
+	bibBytes, err := os.ReadFile(bibOutPath)
+	if err != nil {
+		t.Fatalf("expected ApplySavedConfig to register & materialize refs.bib at %s: %v", bibOutPath, err)
+	}
+	if !strings.Contains(string(bibBytes), "smith2025gel") {
+		t.Fatalf("expected refs.bib to contain smith2025gel, got:\n%s", string(bibBytes))
+	}
+
+	// 5. Ctrl+O overflow row click keeps palette open & switches to papers tab;
+	//    evidence hit opens Darkline reader; Ctrl+P exposes all 5 commands.
+	sh.OpenPaletteWith("", "GelMA")
+	settle(tt)
+	if err := tt.Click("查看全部 5 篇匹配文献 →"); err != nil {
+		t.Fatalf("click Ctrl+O overflow row: %v", err)
+	}
+	settle(tt)
+	if !sh.PaletteOpen || sh.PaletteMode != "papers" {
+		t.Fatalf("expected overflow row KeepOpen=true and switch to papers tab, open=%v mode=%q", sh.PaletteOpen, sh.PaletteMode)
+	}
+	sh.ClosePalette()
+
+	searchResp, err := a.plugins.SafeSearch(ctx, appplugins.PaperForgePluginID, pluginsdk.SearchRequest{Query: "ALP", Tab: "papers", Limit: 10})
+	if err != nil {
+		t.Fatalf("SafeSearch(ALP): %v", err)
+	}
+	var triggeredEv bool
+	for _, sec := range searchResp.Sections {
+		if sec.ID == "evidence" && len(sec.Items) > 0 {
+			sec.Items[0].OnActivate(false)
+			triggeredEv = true
+		}
+	}
+	if !triggeredEv {
+		t.Fatalf("expected live Rust evidence hit for ALP")
+	}
+	if pfStore.ReaderActiveID.Peek() != "PF_M1" || pfStore.ReaderPage.Peek() != 4 || !pfStore.ReaderNoteOpen.Peek() {
+		t.Fatalf("expected evidence activation to open reader on PF_M1 p.4 with notes, got id=%q p=%d notes=%v",
+			pfStore.ReaderActiveID.Peek(), pfStore.ReaderPage.Peek(), pfStore.ReaderNoteOpen.Peek())
+	}
+
+	cmds := a.plugins.EnabledCommands()
+	if len(cmds) != 5 {
+		t.Fatalf("expected 5 enabled PaperForge Ctrl+P commands, got %d", len(cmds))
+	}
+	cmdMap := map[string]pluginsdk.CommandAction{}
+	for _, c := range cmds {
+		cmdMap[c.Command.ID] = c.Command
+	}
+	for _, id := range []string{"open-sidebar", "search-papers", "import-paper", "open-reader", "sync-zotero"} {
+		if _, ok := cmdMap[id]; !ok {
+			t.Fatalf("missing Ctrl+P command %q", id)
+		}
+	}
+	pfStore.CaptureOpen.Set(false)
+	cmdMap["import-paper"].OnRun()
+	if !pfStore.CaptureOpen.Peek() {
+		t.Fatalf("expected import-paper command to open Capture drawer")
+	}
+	cmdMap["open-reader"].OnRun()
+	if pfStore.ReaderActiveID.Peek() == "" {
+		t.Fatalf("expected open-reader command to activate a paper in reader")
+	}
+
+	// 6. Darkline PDF Reader body + live mock OpenAI translation via AsterNous TranslateText!
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "chatcmpl-pf-matrix",
+			"choices": []map[string]any{{
+				"index": 0,
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": "快速松弛 GelMA 水凝胶可显著促进间充质干细胞成骨分化。",
+				},
+				"finish_reason": "stop",
+			}},
+		})
+	}))
+	defer mockLLM.Close()
+
+	// Re-acquire ActiveNousStore after Vault switch (resetNousForVault creates a fresh per-vault store).
+	sh.EnsureNousInitialized()
+	nousStore = sh.ActiveNousStore()
+	if nousStore == nil {
+		t.Fatalf("expected ActiveNousStore after Vault switch")
+	}
+	nousStore.SetAPIKey("sk-matrix-test")
+	nst := nousStore.Settings.Peek()
+	nst.Dialect = asternous.DialectOpenAI
+	nst.BaseURL = mockLLM.URL + "/v1"
+	nst.ModelID = "deepseek-chat" // text-only -> translate resolves, ocr honestly empty!
+	nousStore.Settings.Set(nst)
+
+	if got := a.resolveHostModelRole("translate"); got != "deepseek-chat" {
+		t.Fatalf("expected translate role=deepseek-chat, got %q", got)
+	}
+	if got := a.resolveHostModelRole("ocr"); got != "" {
+		t.Fatalf("expected ocr role honestly empty for text-only deepseek-chat, got %q", got)
+	}
+	trOut := pfStore.TranslateSelection("Fast-relaxing GelMA hydrogels promote MSC osteogenesis.")
+	if !strings.Contains(trOut, "成骨分化") {
+		t.Fatalf("expected live AsterNous TranslateText result, got %q", trOut)
+	}
+
+	// Render Darkline PDF Reader body in Dark Paper mode with right .md notes drawer.
+	pfStore.ReaderPaperTheme.Set("dark")
+	pfStore.ReaderViewMode.Set("bilingual")
+	pfStore.ReaderNoteOpen.Set(true)
+	pfStore.ReaderLeftOpen.Set(true)
+	pfStore.ReaderLeftTab.Set("markups")
+	ttReader := ui.NewTesterWith(func() {
+		c := ui.Current()
+		c.SetTheme(theme.DarkTheme())
+		pfplugin.RenderPDFReaderBody(pfStore)
+	}, 1180, 780, ui.TesterOptions{Dark: true})
+	settle(ttReader)
+	if !ttReader.HasText("smith2025gel") {
+		t.Fatalf("expected Darkline PDF Reader to show smith2025gel")
+	}
+	savePluginShot(t, shotDir, "11_desktop_pdf_reader_body_dark.png", ttReader)
+
+	// 7. OS-level deep link (`openRunWellLink`) routing for paper://!
+	a.openRunWellLink("paper://doc/wang2025osteogen/page/3")
+	if sh.Error != "" {
+		t.Fatalf("openRunWellLink(paper://) should not set shell.Error, got %q", sh.Error)
+	}
+	if pfStore.ReaderActiveID.Peek() != "PF_M3" || pfStore.ReaderPage.Peek() != 3 {
+		t.Fatalf("expected OS deep link to route to PF_M3 page 3, got id=%q p=%d", pfStore.ReaderActiveID.Peek(), pfStore.ReaderPage.Peek())
+	}
+
+	// 8. AsterNous `@paper:` reference picker + `read("paper://...")` live Rust JSON!
+	_, paperRefs := nousui.QueryAtReferences(nousStore, nousui.ChatCallbacks{}, "@paper:GelMA")
+	if len(paperRefs) < 4 {
+		t.Fatalf("expected >=4 @paper:GelMA references when enabled, got %d: %+v", len(paperRefs), paperRefs)
+	}
+	if paperRefs[0].Kind != "paper" || !strings.HasPrefix(paperRefs[0].URI, "paper://doc/") {
+		t.Fatalf("unexpected @paper reference candidate: %+v", paperRefs[0])
+	}
+
+	// Render AsterNous drawer with @paper: popover open for pixel audit!
+	a.openVaultFileInActivePane(expRel, "GelMA 成骨实验记录")
+	ttNousAt := mountDesktop(false)
+	settle(ttNousAt)
+	if err := ttNousAt.Click("AsterNous AI"); err != nil {
+		t.Fatalf("click AsterNous AI right-rail button: %v", err)
+	}
+	if !sh.RightOpen || sh.RightTab != 3 {
+		t.Fatalf("expected clicking AsterNous AI right-rail icon to switch RightTab=3, open=%v tab=%d", sh.RightOpen, sh.RightTab)
+	}
+	nousStore = sh.ActiveNousStore()
+	nousStore.Input.Set("@paper:GelMA")
+	nousStore.SlashOpen.Set(true)
+	nousStore.SlashMode.Set("@")
+	nousStore.SlashQuery.Set("paper:GelMA")
+	ttNousAt = mountDesktop(false)
+	settle(ttNousAt)
+	if !ttNousAt.HasText("Fast-Relaxing GelMA") || !ttNousAt.HasText("Stress Relaxation") {
+		t.Fatalf("expected AsterNous @paper: popup to render live GelMA paper candidates, texts=%v", ttNousAt.Texts())
+	}
+	savePluginShot(t, shotDir, "12_asternous_at_paper_picker_light.png", ttNousAt)
+	nousStore.SlashOpen.Set(false)
+
+	// AsterNous WorkspaceBus.ReadURI for paper://doc, paper://search, and paper://all!
+	docJSON, err := nousHost.ReadURI(ctx, "paper://doc/smith2025gel", "", 0, 0)
+	if err != nil {
+		t.Fatalf("ReadURI(paper://doc/smith2025gel): %v", err)
+	}
+	if !strings.Contains(docJSON, "Fast-Relaxing GelMA") || !strings.Contains(docJSON, ann.ID) || !strings.Contains(docJSON, "note_markdown") {
+		t.Fatalf("ReadURI(paper://doc/smith2025gel) missing metadata/annotation/note:\n%s", docJSON)
+	}
+	searchJSON, err := nousHost.ReadURI(ctx, "paper://search?q=ALP", "", 0, 0)
+	if err != nil || !strings.Contains(searchJSON, "smith2025gel") {
+		t.Fatalf("ReadURI(paper://search?q=ALP) failed: err=%v body=%s", err, searchJSON)
+	}
+	allJSON, err := nousHost.ReadURI(ctx, "paper://all", "", 0, 0)
+	if err != nil || !strings.Contains(allJSON, "zhou2026bioink") {
+		t.Fatalf("ReadURI(paper://all) failed: err=%v body=%s", err, allJSON)
+	}
+
+	// 9. Mobile 402x874 right drawer displaying PaperForge sidebar!
+	pfStore.ActivePaperID.Set("")
+	pfStore.SourceMode.Set("all")
+	sh.ActiveRightPluginID = appplugins.PaperForgePluginID
+	sh.RightTab = shell.RightTabPlugin
+	sh.RightOpen = true
+	sh.MobileDrawer = "outline"
+	ttMobileSidebar := ui.NewTesterWith(func() {
+		c := ui.Current()
+		c.SetTheme(theme.LightTheme())
+		sh.EnsureTabs()
+		sh.SyncThemeLook()
+		sh.RenderSplitView()
+	}, 402, 874, ui.TesterOptions{Dark: false})
+	settle(ttMobileSidebar)
+	if !ttMobileSidebar.HasText("PaperForge 文献") || !ttMobileSidebar.HasText("Fast-Relaxing GelMA") {
+		t.Fatalf("expected Mobile 402x874 right drawer to render PaperForge sidebar cleanly")
+	}
+	savePluginShot(t, shotDir, "09_mobile_paperforge_sidebar_light.png", ttMobileSidebar)
 }

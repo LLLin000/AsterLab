@@ -50,6 +50,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LLLin000/AsterLab/pluginsdk"
+	"github.com/LLLin000/AsterNous/pkg/source"
+	"github.com/LLLin000/AsterUI/components"
 	mygo "github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/netproxy"
@@ -57,9 +60,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/richtext"
-	"github.com/LLLin000/AsterLab/pluginsdk"
-	"github.com/LLLin000/AsterNous/pkg/source"
-	"github.com/LLLin000/AsterUI/components"
 )
 
 type sample struct{ id, value string }
@@ -330,11 +330,11 @@ type app struct {
 	prevViewSelectedGroupSet    map[string]bool
 
 	// Isolated Wave 1 Step 3 Scientific Run Lifecycle UI state (never writes back into Design)
-	activeRunByDoc   map[string]string
-	reviewRunByDoc   map[string]string
-	runInputSigs     map[string]*ui.Signal[string]
-	runErrByDoc      map[string]string
-	runPlateStates   map[string]*plateui.InteractionState
+	activeRunByDoc map[string]string
+	reviewRunByDoc map[string]string
+	runInputSigs   map[string]*ui.Signal[string]
+	runErrByDoc    map[string]string
+	runPlateStates map[string]*plateui.InteractionState
 
 	reagentLookupMu       sync.Mutex
 	reagentLookup         *source.ReagentLookupService
@@ -2745,18 +2745,18 @@ func (a *app) retryLoadRun() {
 }
 
 type workspaceSession struct {
-	Project       string                                  `json:"project"`
-	AssetRoots    map[string]string                       `json:"asset_roots,omitempty"`
-	DesignPaths   map[string]string                       `json:"design_paths,omitempty"`
-	CanvasLayouts map[string]map[string]workflow.Position `json:"canvas_layouts,omitempty"`
-	DesignID      string                                  `json:"design_id"`
-	RunID         string                                  `json:"run_id"`
-	TaskKey       string                                  `json:"task_key,omitempty"`
-	TaskPath      string                                  `json:"task_path,omitempty"`
-	DesignFocus   string                                  `json:"design_focus,omitempty"`
-	DesignPreview bool                                    `json:"design_preview,omitempty"`
-	DesignSubflow string                                  `json:"design_subflow,omitempty"`
-	Collapsed     map[string]bool                         `json:"collapsed,omitempty"`
+	Project               string                                  `json:"project"`
+	AssetRoots            map[string]string                       `json:"asset_roots,omitempty"`
+	DesignPaths           map[string]string                       `json:"design_paths,omitempty"`
+	CanvasLayouts         map[string]map[string]workflow.Position `json:"canvas_layouts,omitempty"`
+	DesignID              string                                  `json:"design_id"`
+	RunID                 string                                  `json:"run_id"`
+	TaskKey               string                                  `json:"task_key,omitempty"`
+	TaskPath              string                                  `json:"task_path,omitempty"`
+	DesignFocus           string                                  `json:"design_focus,omitempty"`
+	DesignPreview         bool                                    `json:"design_preview,omitempty"`
+	DesignSubflow         string                                  `json:"design_subflow,omitempty"`
+	Collapsed             map[string]bool                         `json:"collapsed,omitempty"`
 	Page                  string                                  `json:"page"`
 	DesignTab             int                                     `json:"design_tab"`
 	ExternalLookupOffline bool                                    `json:"external_lookup_offline,omitempty"`
@@ -2986,8 +2986,15 @@ func (a *app) openRunLinkFromEnv() {
 }
 
 // openRunWellLink resolves all asterlab:// deep-link routes (`run`, `open`, `pantry`)
-// into in-process navigation intents. Invalid links surface a visible shell error.
+// and registered plugin URI schemes (e.g. `paper://`) into in-process navigation intents.
+// Invalid links surface a visible shell error.
 func (a *app) openRunWellLink(raw string) {
+	if a.handlePluginURI(raw) {
+		if a.shell != nil {
+			a.shell.Error = ""
+		}
+		return
+	}
 	intent, err := state.ParseAsterLabURI(raw)
 	if err != nil {
 		if a.shell != nil {

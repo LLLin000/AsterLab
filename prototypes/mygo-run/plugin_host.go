@@ -198,8 +198,11 @@ func (a *app) openPluginSystemPath(pathOrURL string) error {
 	if raw == "" {
 		return errors.New("路径为空")
 	}
-	if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-		return mygo.Shell.OpenExternal(u.String())
+	if u, err := url.Parse(raw); err == nil {
+		switch strings.ToLower(strings.TrimSpace(u.Scheme)) {
+		case "http", "https", "zotero", "mailto":
+			return mygo.Shell.OpenExternal(u.String())
+		}
 	}
 	abs, err := filepath.Abs(raw)
 	if err != nil {
@@ -238,7 +241,6 @@ func (a *app) insertTextIntoActiveEditor(text string) error {
 		if err := a.commitExternalMarkdownEdit(st.absPath, next); err != nil {
 			return err
 		}
-		a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已插入到外部笔记"})
 		a.invalidateUI()
 		return nil
 
@@ -270,7 +272,6 @@ func (a *app) insertTextIntoActiveEditor(text string) error {
 				v.Invalidate()
 			}
 		}
-		a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: "已插入引文"})
 		a.invalidateUI()
 		return nil
 
@@ -359,11 +360,34 @@ func (a *app) activeProjectFolderRel() string {
 	if a == nil {
 		return ""
 	}
+	dirFromRel := func(rel string) string {
+		clean := strings.TrimSpace(rel)
+		if clean == "" {
+			return ""
+		}
+		dir := filepath.ToSlash(filepath.Dir(clean))
+		if dir != "." && dir != "/" {
+			return strings.Trim(dir, "/")
+		}
+		return ""
+	}
 	if a.shell != nil {
-		if tab := a.shell.ActiveTab(); tab != nil && tab.Kind == shell.TabFile && tab.FilePath != "" {
-			dir := filepath.ToSlash(filepath.Dir(tab.FilePath))
-			if dir != "." && dir != "/" {
-				return strings.Trim(dir, "/")
+		if tab := a.shell.ActiveTab(); tab != nil && tab.Kind == shell.TabFile {
+			if d := dirFromRel(tab.FilePath); d != "" {
+				return d
+			}
+		}
+		if d := dirFromRel(a.shell.CurrentDocRelPath); d != "" {
+			return d
+		}
+		if pane := a.shell.ActivePane(); pane != nil {
+			for i := len(pane.Tabs) - 1; i >= 0; i-- {
+				t := pane.Tabs[i]
+				if t.Kind == shell.TabFile {
+					if d := dirFromRel(t.FilePath); d != "" {
+						return d
+					}
+				}
 			}
 		}
 	}

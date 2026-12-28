@@ -1039,6 +1039,12 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 				apply()
 			}
 		},
+		OnPluginReadURI: func(ctx context.Context, rawURI string) (string, bool, error) {
+			if s.PluginRegistry == nil {
+				return "", false, nil
+			}
+			return s.PluginRegistry.SafeReadResource(ctx, rawURI)
+		},
 		Bridge: s.nousWorkspaceBridge(),
 	}
 }
@@ -2440,7 +2446,7 @@ func (s *Shell) renderNousMediaLightbox() {
 						style.BorderWidth(1),
 						style.BorderColor(tok.Danger),
 					).Children(func() {
-						ui.Text("矢量图预览失败：" + err.Error()).Style(
+						ui.Text("矢量图预览失败："+err.Error()).Style(
 							style.FontSize(float32(tok.TextMeta)),
 							style.TextColor(tok.DangerText),
 						)
@@ -2459,8 +2465,8 @@ func (s *Shell) renderNousMediaLightbox() {
 					style.Overflow(style.Clip),
 				).Children(func() {
 					ui.Image(parsed).Fit(ui.Contain).Style(
-						style.Width(baseW * zoom),
-						style.Height(baseH * zoom),
+						style.Width(baseW*zoom),
+						style.Height(baseH*zoom),
 					)
 				})
 				return
@@ -2477,7 +2483,7 @@ func (s *Shell) renderNousMediaLightbox() {
 					style.BorderWidth(1),
 					style.BorderColor(tok.Danger),
 				).Children(func() {
-					ui.Text("图像预览失败：" + msg).Style(
+					ui.Text("图像预览失败："+msg).Style(
 						style.FontSize(float32(tok.TextMeta)),
 						style.TextColor(tok.DangerText),
 					)
@@ -2496,8 +2502,8 @@ func (s *Shell) renderNousMediaLightbox() {
 				style.Overflow(style.Clip),
 			).Children(func() {
 				ui.Image(func() ui.ImageSource { return img }).Fit(ui.Contain).Style(
-					style.Width(baseW * zoom),
-					style.Height(baseH * zoom),
+					style.Width(baseW*zoom),
+					style.Height(baseH*zoom),
 				)
 			})
 		},
@@ -2535,7 +2541,7 @@ func (s *Shell) renderNousZoomSVGLightbox() {
 					style.BorderWidth(1),
 					style.BorderColor(tok.Danger),
 				).Children(func() {
-					ui.Text("SVG 预览失败：" + err.Error()).Style(
+					ui.Text("SVG 预览失败："+err.Error()).Style(
 						style.FontSize(float32(tok.TextMeta)),
 						style.TextColor(tok.DangerText),
 					)
@@ -2563,8 +2569,8 @@ func (s *Shell) renderNousZoomSVGLightbox() {
 				style.Overflow(style.Clip),
 			).Children(func() {
 				ui.Image(parsed).Fit(ui.Contain).Style(
-					style.Width(baseW * zoom),
-					style.Height(baseH * zoom),
+					style.Width(baseW*zoom),
+					style.Height(baseH*zoom),
 				)
 			})
 		},
