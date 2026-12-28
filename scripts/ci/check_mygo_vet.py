@@ -27,6 +27,11 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROTO = ROOT / "prototypes" / "mygo-run"
 
@@ -36,7 +41,7 @@ LEGACY_THEME_VIEW_MAX = 102
 
 def resolve_mygo_module() -> tuple[str, pathlib.Path]:
     cmd = ["go", "list", "-m", "-f", "{{.Version}}|{{.Dir}}", "github.com/egoist/mygo"]
-    res = subprocess.run(cmd, cwd=PROTO, capture_output=True, text=True)
+    res = subprocess.run(cmd, cwd=PROTO, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0 or "|" not in res.stdout:
         raise RuntimeError(f"failed to resolve github.com/egoist/mygo: {res.stderr.strip()}")
     version, mod_dir = res.stdout.strip().split("|", 1)
@@ -46,10 +51,12 @@ def resolve_mygo_module() -> tuple[str, pathlib.Path]:
             cwd=PROTO,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if dl.returncode != 0:
             raise RuntimeError(f"go mod download github.com/egoist/mygo failed: {dl.stderr.strip()}")
-        res = subprocess.run(cmd, cwd=PROTO, capture_output=True, text=True)
+        res = subprocess.run(cmd, cwd=PROTO, capture_output=True, text=True, encoding="utf-8", errors="replace")
         version, mod_dir = res.stdout.strip().split("|", 1)
     mod_path = pathlib.Path(mod_dir)
     if not mod_path.is_dir():
@@ -80,6 +87,8 @@ def ensure_mygo_cli(explicit_bin: str | None) -> tuple[str, pathlib.Path]:
         cwd=mod_path,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if build.returncode != 0:
         tmp_bin.unlink(missing_ok=True)
@@ -112,6 +121,8 @@ def main() -> int:
         cwd=PROTO,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     raw = proc.stdout.strip() or proc.stderr.strip()
     if not raw:
