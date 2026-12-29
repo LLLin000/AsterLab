@@ -20,6 +20,8 @@ func (v *View) RequestFocusTailProse() {
 	v.pendingFocusCursorEnd = true
 	v.pendingFocusSelStart = 0
 	v.pendingFocusSelEnd = 0
+	v.pendingFocusGlobalSelStart = -1
+	v.pendingFocusGlobalSelEnd = -1
 	v.pendingInjectSlash = false
 }
 
@@ -33,13 +35,15 @@ func (v *View) RequestFocusStepBody(stepID string) {
 	v.pendingFocusCursorEnd = true
 	v.pendingFocusSelStart = 0
 	v.pendingFocusSelEnd = 0
+	v.pendingFocusGlobalSelStart = -1
+	v.pendingFocusGlobalSelEnd = -1
 	v.pendingInjectSlash = false
 }
 
 // RequestFocusNewStepBody finds the newly inserted `<step>` block in nextSrc (relative
 // to prevDoc / insertOffset), schedules immediate editor focus inside its body, and selects
 // the editable title placeholder (e.g. `步骤 1` right after `### `) so typing immediately
-// renames the step naturally.
+// renames the step naturally in both single-buffer and split-segment layouts.
 func (v *View) RequestFocusNewStepBody(prevDoc *Document, nextSrc string, insertOffset int) {
 	if v == nil || strings.TrimSpace(nextSrc) == "" {
 		return
@@ -89,8 +93,15 @@ func (v *View) RequestFocusNewStepBody(prevDoc *Document, nextSrc string, insert
 	if chosen != nil {
 		v.RequestFocusStepBody(chosen.ID)
 		if chosen.OpenTagEnd >= 0 && chosen.CloseTagStart >= chosen.OpenTagEnd && chosen.CloseTagStart <= len(nextSrc) {
+			bodyBase := chosen.OpenTagEnd
 			inner := nextSrc[chosen.OpenTagEnd:chosen.CloseTagStart]
-			inner = strings.TrimPrefix(strings.TrimPrefix(inner, "\r\n"), "\n")
+			if strings.HasPrefix(inner, "\r\n") {
+				bodyBase += 2
+				inner = inner[2:]
+			} else if strings.HasPrefix(inner, "\n") {
+				bodyBase++
+				inner = inner[1:]
+			}
 			lineEnd := len(inner)
 			if nl := strings.IndexByte(inner, '\n'); nl >= 0 {
 				lineEnd = nl
@@ -100,6 +111,11 @@ func (v *View) RequestFocusNewStepBody(prevDoc *Document, nextSrc string, insert
 				v.pendingFocusCursorEnd = false
 				v.pendingFocusSelStart = len("### ")
 				v.pendingFocusSelEnd = len(firstLine)
+				v.pendingFocusGlobalSelStart = bodyBase + len("### ")
+				v.pendingFocusGlobalSelEnd = bodyBase + len(firstLine)
+			} else {
+				v.pendingFocusGlobalSelStart = bodyBase
+				v.pendingFocusGlobalSelEnd = bodyBase
 			}
 		}
 	}
@@ -110,7 +126,41 @@ func (v *View) RequestFocusNewStepBody(prevDoc *Document, nextSrc string, insert
 // as `09:30</step>`, `/step</step>`, or `</step>foo`), while leaving fenced code blocks
 // and valid single-line `<step ...>...</step>` blocks untouched.
 func GuardStepTagLineBoundary(text string) (string, bool) {
-	if text == "" || !strings.Contains(strings.ToLower(text), "</step>") {
+	if text == "" {
+		return text, false
+	}
+	// Fast zero-allocation pre-scan: locate every `</step>` via SIMD IndexByte('<').
+	// If every occurrence sits cleanly on its own line (or valid single-line `<step...>...</step>`),
+	// return immediately with zero allocations and zero regex executions.
+	needsRepair := false
+	n := len(text)
+	for i := 0; i < n; {
+		off := strings.IndexByte(text[i:], '<')
+		if off < 0 {
+			break
+		}
+		p := i + off
+		if n-p >= 7 && text[p+1] == '/' && eqASCIIPrefixCI(text[p:], "</step>") {
+			ls := strings.LastIndexByte(text[:p], '\n') + 1
+			le := n
+			if nl := strings.IndexByte(text[p:], '\n'); nl >= 0 {
+				le = p + nl
+			}
+			line := text[ls:le]
+			if len(line) > 0 && line[len(line)-1] == '\r' {
+				line = line[:len(line)-1]
+			}
+			trimmed := strings.TrimSpace(line)
+			if !isStepCloseLineFast(trimmed) && !eqASCIIPrefixCI(trimmed, "<step") {
+				needsRepair = true
+				break
+			}
+			i = p + 7
+			continue
+		}
+		i = p + 1
+	}
+	if !needsRepair {
 		return text, false
 	}
 	lines := strings.SplitAfter(text, "\n")
@@ -375,7 +425,7 @@ func (v *View) activeWritableLiveKey() string {
 // In Lab Mode (locked == true), it renders in-place in a muted disabled state with zero layout jump.
 func (v *View) RenderFloatingToolbar(locked bool) {
 	c := ui.Current()
-	t := c.Theme()
+	t := ui.Untrack(c.Theme)
 	tok := theme.GetTokens(t)
 	if v.toolbarInsertOpenSig == nil {
 		v.toolbarInsertOpenSig = ui.NewSignal(false)

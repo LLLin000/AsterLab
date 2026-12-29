@@ -1367,257 +1367,279 @@ func renderMobilePantryBoxSheet(w *Workspace, tok theme.Tokens) {
 		label = box.Name
 	}
 
-	mobile.Sheet(boxSheetOpen, mobile.SheetOptions{
-		Detents: []float32{0.94},
-		Label:   label,
-	}, func() {
-		if !hasBox {
-			w.mobileBoxSheetOpen = false
-			boxSheetOpen.Set(false)
-			return
+	dismiss := func() {
+		w.mobileBoxSheetOpen = false
+		boxSheetOpen.Set(false)
+		if w.activeBoxID != "" {
+			w.ClosePantryBox()
+			w.mobileLastBoxID = ""
+			w.Invalidate()
 		}
-		t := ui.Untrack(c.Theme)
-		winH := c.Size().Peek().Height
-		bottomSafe := c.SafeArea().Peek().Bottom
-		sheetBodyH := winH*0.94 - float32(tok.Spacing24) - bottomSafe
-		if sheetBodyH < float32(tok.Spacing48)*6 {
-			sheetBodyH = float32(tok.Spacing48) * 6
-		}
-		spec := LookupPantryBoxSpec(box.Kind)
-		slotMap := w.BoxSlotMap(box)
-		occupied, _, alertCnt, _ := w.BoxStats(box, "")
-		totalSlots := box.Rows * box.Cols
-		if w.selectedBoxSlot == "" {
-			w.selectedBoxSlot = "A1"
-		} else if _, _, ok := ParseBoxSlot(w.selectedBoxSlot, box.Rows, box.Cols); !ok {
-			w.selectedBoxSlot = "A1"
-		}
-		if boxZoom.Peek().Scale == 0 {
-			z := boxZoom.Peek()
-			z.Scale = 1
-			boxZoom.Set(z)
-		}
-
-		ui.Column().Style(style.Width(style.Fill), style.Height(sheetBodyH), style.Padding(t.Space(3)), style.Gap(t.Space(2))).OverlayShortcut(0, ui.KeyEscape, func() {
-			if handlePantryBoxEscape(w, box) && w.activeBoxID == "" {
-				w.mobileBoxSheetOpen = false
-				boxSheetOpen.Set(false)
-				w.mobileLastBoxID = ""
-			}
-		}).Children(func() {
-			// iOS Sheet Navigation Bar: [关闭 | Box Name + Occupancy | 编辑]
-			ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-				closeBtn := components.Button("关闭", components.ButtonGhost).Style(style.NoShrink(true)).OnClick(func() {
-					mygo.Haptics.Light()
-					w.mobileBoxSheetOpen = false
-					boxSheetOpen.Set(false)
-					w.ClosePantryBox()
-					w.mobileLastBoxID = ""
-					w.Invalidate()
-				})
-				theme.ApplyTactilePress(closeBtn)
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space(0))).Children(func() {
-					ui.Text(box.Name).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.TextAlign(style.Center), style.SingleLine(true), style.Ellipsis("…"))
-					subLine := fmt.Sprintf("%d 孔 · 已放 %d", totalSlots, occupied)
-					if alertCnt > 0 {
-						subLine += fmt.Sprintf(" · %d 临期", alertCnt)
-					}
-					ui.Text(subLine).
-						Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.TextAlign(style.Center), style.SingleLine(true), style.Ellipsis("…"))
-				})
-				editBtn := components.Button("编辑", components.ButtonGhost).Style(style.NoShrink(true), style.TextColor(tok.InfoText), style.FontWeight(style.Semibold)).OnClick(func() {
-					w.OpenEditBoxDialog(box)
-					w.Invalidate()
-				})
-				theme.ApplyTactilePress(editBtn)
-			})
-
-			// Quick search + move mode status inside box
-			searchSig := w.pool().String("pantry-search", &w.pantrySearch)
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					mbSearch := components.TextBox(searchSig, components.TextBoxOptions{Placeholder: "搜盒内试剂、货号或孔位…"})
-					mbSearch.Key("pantry-box-search-mobile")
-					guardTextInputIME(mbSearch)
-					mbSearch.OnChange(func() {
-						if ui.Untrack(mbSearch.Composing) {
-							return
-						}
-						w.pantrySearch = searchSig.Peek()
-					})
-				})
-				if w.boxMoveItemID != "" {
-					components.Button("取消移动", components.ButtonSecondary).OnClick(func() {
-						w.boxMoveItemID = ""
-						w.boxMoveFromSlot = ""
-						w.Invalidate()
-					})
-				} else {
-					renderBoxColorModeToggle(w, tok, "mb-box-color-mode")
-				}
-			})
-
-			// Pinch-zoomable 9x9 (or custom) box slot grid with tucked floating zoom pill
-			zoomFrame := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Canvas), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip))
-			zoomFrame.Children(func() {
-				mobile.Zoomable(boxZoom, mobile.ZoomOptions{
-					Min:       1,
-					Max:       4,
-					DoubleTap: 2.2,
-				}, func() {
-					ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space(2))).Children(func() {
-						ui.DynamicOn(searchSig.Get, func(q string) {
-							w.pantrySearch = q
-							renderBoxSlotGrid(w, tok, box, spec, slotMap)
-						})
-					})
-				}).Style(style.Width(style.Fill), style.Height(style.Fill))
-
-				// Compact floating zoom pill tucked inside bottom-right of zoomFrame
-				ui.Row().Key("mb-box-zoom-pill").Style(
+	}
+	ui.Show(boxSheetOpen.Get, func() {
+		ui.Overlay(func() {
+			scrim := ui.Box().Key("pantry-mobile-box-sheet-scrim").Style(
+				style.Position(style.Absolute),
+				style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+				style.Background(tok.Scrim),
+			).Modal().OverlayShortcut(0, ui.KeyEscape, dismiss).OnClick(dismiss)
+			scrim.Children(func() {
+				panel := ui.Column().Key("pantry-mobile-box-sheet-panel").Style(
 					style.Position(style.Absolute),
-					style.Bottom(float32(tok.Spacing8)),
-					style.Right(float32(tok.Spacing8)),
-					style.Align(style.Center),
-					style.Gap(float32(tok.Spacing4)),
-					style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-					style.Radius(float32(tok.PillRadius)),
-					style.Background(tok.Surface),
-					style.BorderWidth(0),
-					style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: float32(tok.Spacing8), Spread: 0, Color: tok.ShadowAmbient}),
-				).Children(func() {
-					zOut := components.IconButton(lucide.Minus(), "缩小冻存盒", components.ButtonGhost).OnClick(func() {
-						z := boxZoom.Peek()
-						if z.Scale == 0 {
-							z.Scale = 1
-						}
-						z.Scale = max(1, z.Scale-0.5)
-						boxZoom.Set(z)
-					})
-					theme.ApplyTactilePress(zOut)
-					resetBtn := ui.ButtonBase().Key("mb-box-zoom-reset").Label("重置").
-						Style(style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius))).
-						OnClick(func() {
-							boxZoom.Set(mobile.Zoom{Scale: 1})
-						})
-					resetBtn.Children(func() {
-						ui.Text(func() string {
-							sc := boxZoom.Get().Scale
-							if sc == 0 {
-								sc = 1
-							}
-							return fmt.Sprintf("%.0f%%", sc*100)
-						}).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text))
-					})
-					theme.ApplyTactilePress(resetBtn)
-					zIn := components.IconButton(lucide.Plus(), "放大冻存盒", components.ButtonGhost).OnClick(func() {
-						z := boxZoom.Peek()
-						if z.Scale == 0 {
-							z.Scale = 1
-						}
-						z.Scale = min(4, z.Scale+0.5)
-						boxZoom.Set(z)
-					})
-					theme.ApplyTactilePress(zIn)
-				})
-			})
+					style.Left(0), style.Right(0), style.Bottom(0),
+					style.Height(style.Percent(94)),
+					style.Background(tok.Canvas),
+					style.Radius(float32(tok.PanelRadius)),
+					style.Shadow(style.BoxShadow{X: 0, Y: -2, Blur: float32(tok.Spacing16), Color: tok.ShadowAmbient}),
+				).Role(ui.RoleDialog).Label(label).OnClick(func() {})
+				panel.Children(func() {
+					if !hasBox {
+						return
+					}
+					t := ui.Untrack(c.Theme)
+					bottomSafe := c.SafeArea().Peek().Bottom
+					ui.Box().Style(
+						style.Width(float32(tok.Spacing32)+float32(tok.Spacing4)),
+						style.Height(float32(tok.Spacing4)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(tok.TextMuted.Alpha(0.35)),
+						style.AlignSelf(style.Center),
+						style.NoShrink(true),
+						style.Margin(float32(tok.Spacing8), 0, float32(tok.Spacing4), 0),
+					)
+					spec := LookupPantryBoxSpec(box.Kind)
+					slotMap := w.BoxSlotMap(box)
+					occupied, _, alertCnt, _ := w.BoxStats(box, "")
+					totalSlots := box.Rows * box.Cols
+					if w.selectedBoxSlot == "" {
+						w.selectedBoxSlot = "A1"
+					} else if _, _, ok := ParseBoxSlot(w.selectedBoxSlot, box.Rows, box.Cols); !ok {
+						w.selectedBoxSlot = "A1"
+					}
 
-			// Selected slot inspector card (thumb-friendly actions >= 48dp)
-			selSlot := w.selectedBoxSlot
-			item, isOcc := slotMap[selSlot]
-			ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
-					components.Badge("孔位 "+selSlot, components.BadgeAccent)
-					if isOcc {
-						effKey, effLbl := pantryEffectiveStatusKey(item, w.MetaForPantryItem(item), w.pantryAsOfTime())
-						components.Badge(effLbl, detailStatusTone(effKey))
-						ui.Text(item.Name).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-					} else {
-						components.Badge("空孔位", components.BadgeNeutral)
-					}
-				})
-				if isOcc {
-					meta := w.MetaForPantryItem(item)
-					if bioLine := formatBoxSlotBioSummary(meta); bioLine != "" {
-						ui.Text(bioLine).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text))
-					}
-					if catLot := formatBoxSlotCatalogLot(meta.CatalogNo, meta.LotNo); catLot != "" {
-						ui.Text(catLot).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
-					}
-				}
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(2))).Children(func() {
-					if isOcc {
-						components.Button("查看档案", components.ButtonPrimary).Label("查看档案").Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
-							w.OpenPantryDetail(item)
-							w.Invalidate()
-						})
-						components.Button("移至其他孔位", components.ButtonSecondary).Label("移至其他孔位").Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
-							w.boxMoveItemID = item.ID
-							w.boxMoveFromSlot = selSlot
-							w.Invalidate()
-						})
-						components.Button("移出本盒", components.ButtonGhost).Label("移出本盒").Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
-							_ = w.RemoveReagentFromBox(item.ID)
-							w.Invalidate()
-						})
-					} else {
-						newLbl := "+ 在 " + selSlot + " 新建试剂"
-						components.Button(newLbl, components.ButtonPrimary).Label(newLbl).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
-							w.OpenNewPantryDialogInBox(box, selSlot)
-							w.Invalidate()
-						})
-						if loose := w.looseReagentsForBox(box); len(loose) > 0 {
-							firstLoose := loose[0]
-							if strings.TrimSpace(w.boxBatchCountStr) == "" {
-								w.boxBatchCountStr = "1"
-							}
-							parsedBatch := 1
-							if n, err := strconv.Atoi(strings.TrimSpace(w.boxBatchCountStr)); err == nil && n > 0 {
-								parsedBatch = n
-							}
-							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
-								ui.Text("批量连放管数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
-								for _, presetN := range []int{1, 3, 6} {
-									pn := presetN
-									variant := components.ButtonGhost
-									if parsedBatch == pn {
-										variant = components.ButtonSecondary
-									}
-									components.Button(fmt.Sprintf("%d管", pn), variant).Key(fmt.Sprintf("mb-box-batch-preset-%d", pn)).Style(style.MinHeight(t.Space(11))).OnClick(func() {
-										w.boxBatchCountStr = strconv.Itoa(pn)
-										w.Invalidate()
-									})
-								}
-							})
-							if parsedBatch > 1 {
-								if previewSlots, err := w.FindConsecutiveEmptySlots(box, selSlot, parsedBatch); err == nil {
-									ui.Text("将自动顺填："+FormatSlotList(previewSlots)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Accent))
-								} else {
-									ui.Text(err.Error()).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText))
-								}
-							}
-							putLbl := "放入 " + truncateRunes(firstLoose.Name, 8)
-							if parsedBatch > 1 {
-								putLbl = fmt.Sprintf("连放%d管 %s", parsedBatch, truncateRunes(firstLoose.Name, 6))
-							}
-							components.Button(putLbl, components.ButtonSecondary).Key("mb-box-place-btn").Label(putLbl).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
-								if parsedBatch > 1 {
-									if _, err := w.PlaceReagentBatchInBox(firstLoose.ID, box.ID, selSlot, parsedBatch); err != nil {
-										w.Error = err.Error()
-									} else {
-										mygo.Haptics.Success()
-									}
-								} else {
-									if err := w.PlaceReagentInBoxSlot(firstLoose.ID, box.ID, selSlot, false); err != nil {
-										w.Error = err.Error()
-									} else {
-										mygo.Haptics.Success()
-									}
-								}
+					ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Padding(t.Space(3), t.Space(3), t.Space(3)+bottomSafe, t.Space(3)), style.Gap(t.Space(2))).OverlayShortcut(0, ui.KeyEscape, func() {
+						if handlePantryBoxEscape(w, box) && w.activeBoxID == "" {
+							w.mobileBoxSheetOpen = false
+							boxSheetOpen.Set(false)
+							w.mobileLastBoxID = ""
+						}
+					}).Children(func() {
+						// iOS Sheet Navigation Bar: [关闭 | Box Name + Occupancy | 编辑]
+						ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+							closeBtn := components.Button("关闭", components.ButtonGhost).Style(style.NoShrink(true)).OnClick(func() {
+								mygo.Haptics.Light()
+								w.mobileBoxSheetOpen = false
+								boxSheetOpen.Set(false)
+								w.ClosePantryBox()
+								w.mobileLastBoxID = ""
 								w.Invalidate()
 							})
-						}
-					}
+							theme.ApplyTactilePress(closeBtn)
+							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space(0))).Children(func() {
+								ui.Text(box.Name).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.TextAlign(style.Center), style.SingleLine(true), style.Ellipsis("…"))
+								subLine := fmt.Sprintf("%d 孔 · 已放 %d", totalSlots, occupied)
+								if alertCnt > 0 {
+									subLine += fmt.Sprintf(" · %d 临期", alertCnt)
+								}
+								ui.Text(subLine).
+									Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.TextAlign(style.Center), style.SingleLine(true), style.Ellipsis("…"))
+							})
+							editBtn := components.Button("编辑", components.ButtonGhost).Style(style.NoShrink(true), style.TextColor(tok.InfoText), style.FontWeight(style.Semibold)).OnClick(func() {
+								w.OpenEditBoxDialog(box)
+								w.Invalidate()
+							})
+							theme.ApplyTactilePress(editBtn)
+						})
+
+						// Quick search + move mode status inside box
+						searchSig := w.pool().String("pantry-search", &w.pantrySearch)
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+							ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+								mbSearch := components.TextBox(searchSig, components.TextBoxOptions{Placeholder: "搜盒内试剂、货号或孔位…"})
+								mbSearch.Key("pantry-box-search-mobile")
+								guardTextInputIME(mbSearch)
+								mbSearch.OnChange(func() {
+									if ui.Untrack(mbSearch.Composing) {
+										return
+									}
+									w.pantrySearch = searchSig.Peek()
+								})
+							})
+							if w.boxMoveItemID != "" {
+								components.Button("取消移动", components.ButtonSecondary).OnClick(func() {
+									w.boxMoveItemID = ""
+									w.boxMoveFromSlot = ""
+									w.Invalidate()
+								})
+							} else {
+								renderBoxColorModeToggle(w, tok, "mb-box-color-mode")
+							}
+						})
+
+						// Pinch-zoomable 9x9 (or custom) box slot grid with tucked floating zoom pill
+						zoomFrame := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Canvas), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip))
+						zoomFrame.Children(func() {
+							mobile.Zoomable(boxZoom, mobile.ZoomOptions{
+								Min:       1,
+								Max:       4,
+								DoubleTap: 2.2,
+							}, func() {
+								ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space(2))).Children(func() {
+									ui.DynamicOn(searchSig.Get, func(q string) {
+										w.pantrySearch = q
+										renderBoxSlotGrid(w, tok, box, spec, slotMap)
+									})
+								})
+							}).Style(style.Width(style.Fill), style.Height(style.Fill))
+
+							// Compact floating zoom pill tucked inside bottom-right of zoomFrame
+							ui.Row().Key("mb-box-zoom-pill").Style(
+								style.Position(style.Absolute),
+								style.Bottom(float32(tok.Spacing8)),
+								style.Right(float32(tok.Spacing8)),
+								style.Align(style.Center),
+								style.Gap(float32(tok.Spacing4)),
+								style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+								style.Radius(float32(tok.PillRadius)),
+								style.Background(tok.Surface),
+								style.BorderWidth(0),
+								style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: float32(tok.Spacing8), Spread: 0, Color: tok.ShadowAmbient}),
+							).Children(func() {
+								zOut := components.IconButton(lucide.Minus(), "缩小冻存盒", components.ButtonGhost).OnClick(func() {
+									z := boxZoom.Peek()
+									if z.Scale == 0 {
+										z.Scale = 1
+									}
+									z.Scale = max(1, z.Scale-0.5)
+									boxZoom.Set(z)
+								})
+								theme.ApplyTactilePress(zOut)
+								resetBtn := ui.ButtonBase().Key("mb-box-zoom-reset").Label("重置").
+									Style(style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)), style.Radius(float32(tok.ControlRadius))).
+									OnClick(func() {
+										boxZoom.Set(mobile.Zoom{Scale: 1})
+									})
+								resetBtn.Children(func() {
+									ui.Text(func() string {
+										sc := boxZoom.Get().Scale
+										if sc == 0 {
+											sc = 1
+										}
+										return fmt.Sprintf("%.0f%%", sc*100)
+									}).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text))
+								})
+								theme.ApplyTactilePress(resetBtn)
+								zIn := components.IconButton(lucide.Plus(), "放大冻存盒", components.ButtonGhost).OnClick(func() {
+									z := boxZoom.Peek()
+									if z.Scale == 0 {
+										z.Scale = 1
+									}
+									z.Scale = min(4, z.Scale+0.5)
+									boxZoom.Set(z)
+								})
+								theme.ApplyTactilePress(zIn)
+							})
+						})
+
+						// Selected slot inspector card (thumb-friendly actions >= 48dp)
+						selSlot := w.selectedBoxSlot
+						item, isOcc := slotMap[selSlot]
+						ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(3)), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border), style.Gap(t.Space(2))).Children(func() {
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2))).Children(func() {
+								components.Badge("孔位 "+selSlot, components.BadgeAccent)
+								if isOcc {
+									effKey, effLbl := pantryEffectiveStatusKey(item, w.MetaForPantryItem(item), w.pantryAsOfTime())
+									components.Badge(effLbl, detailStatusTone(effKey))
+									ui.Text(item.Name).Style(style.FontSize(float32(tok.TextBody)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+								} else {
+									components.Badge("空孔位", components.BadgeNeutral)
+								}
+							})
+							if isOcc {
+								meta := w.MetaForPantryItem(item)
+								if bioLine := formatBoxSlotBioSummary(meta); bioLine != "" {
+									ui.Text(bioLine).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Text))
+								}
+								if catLot := formatBoxSlotCatalogLot(meta.CatalogNo, meta.LotNo); catLot != "" {
+									ui.Text(catLot).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+								}
+							}
+							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(t.Space(2))).Children(func() {
+								if isOcc {
+									components.Button("查看档案", components.ButtonPrimary).Label("查看档案").Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
+										w.OpenPantryDetail(item)
+										w.Invalidate()
+									})
+									components.Button("移至其他孔位", components.ButtonSecondary).Label("移至其他孔位").Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
+										w.boxMoveItemID = item.ID
+										w.boxMoveFromSlot = selSlot
+										w.Invalidate()
+									})
+									components.Button("移出本盒", components.ButtonGhost).Label("移出本盒").Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
+										_ = w.RemoveReagentFromBox(item.ID)
+										w.Invalidate()
+									})
+								} else {
+									newLbl := "+ 在 " + selSlot + " 新建试剂"
+									components.Button(newLbl, components.ButtonPrimary).Label(newLbl).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
+										w.OpenNewPantryDialogInBox(box, selSlot)
+										w.Invalidate()
+									})
+									if loose := w.looseReagentsForBox(box); len(loose) > 0 {
+										firstLoose := loose[0]
+										if strings.TrimSpace(w.boxBatchCountStr) == "" {
+											w.boxBatchCountStr = "1"
+										}
+										parsedBatch := 1
+										if n, err := strconv.Atoi(strings.TrimSpace(w.boxBatchCountStr)); err == nil && n > 0 {
+											parsedBatch = n
+										}
+										ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space(1))).Children(func() {
+											ui.Text("批量连放管数").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+											for _, presetN := range []int{1, 3, 6} {
+												pn := presetN
+												variant := components.ButtonGhost
+												if parsedBatch == pn {
+													variant = components.ButtonSecondary
+												}
+												components.Button(fmt.Sprintf("%d管", pn), variant).Key(fmt.Sprintf("mb-box-batch-preset-%d", pn)).Style(style.MinHeight(t.Space(11))).OnClick(func() {
+													w.boxBatchCountStr = strconv.Itoa(pn)
+													w.Invalidate()
+												})
+											}
+										})
+										if parsedBatch > 1 {
+											if previewSlots, err := w.FindConsecutiveEmptySlots(box, selSlot, parsedBatch); err == nil {
+												ui.Text("将自动顺填："+FormatSlotList(previewSlots)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.Accent))
+											} else {
+												ui.Text(err.Error()).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText))
+											}
+										}
+										putLbl := "放入 " + truncateRunes(firstLoose.Name, 8)
+										if parsedBatch > 1 {
+											putLbl = fmt.Sprintf("连放%d管 %s", parsedBatch, truncateRunes(firstLoose.Name, 6))
+										}
+										components.Button(putLbl, components.ButtonSecondary).Key("mb-box-place-btn").Label(putLbl).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
+											if parsedBatch > 1 {
+												if _, err := w.PlaceReagentBatchInBox(firstLoose.ID, box.ID, selSlot, parsedBatch); err != nil {
+													w.Error = err.Error()
+												} else {
+													mygo.Haptics.Success()
+												}
+											} else {
+												if err := w.PlaceReagentInBoxSlot(firstLoose.ID, box.ID, selSlot, false); err != nil {
+													w.Error = err.Error()
+												} else {
+													mygo.Haptics.Success()
+												}
+											}
+											w.Invalidate()
+										})
+									}
+								}
+							})
+						})
+					})
 				})
 			})
 		})

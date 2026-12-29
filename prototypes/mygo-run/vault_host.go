@@ -504,12 +504,13 @@ func (a *app) initVaultWorkspace(vaultRoot string) error {
 		a.wireScientificNotebookV2Callbacks()
 		var persist shell.WorkspacePersistState
 		if err := v.LoadWorkspaceJSON(&persist); err == nil {
+			rewroteLegacy := rewriteLegacyAsterMLTabsInPane(persist.RootPane)
 			repaired := a.shell.RestorePersistState(persist)
 			pruned := a.shell.PruneMissingFileTabs(func(rel string) bool {
 				_, statErr := os.Stat(v.AbsPath(rel))
 				return statErr == nil
 			})
-			if repaired || pruned {
+			if rewroteLegacy || repaired || pruned {
 				a.saveVaultWorkspace()
 			}
 		}
@@ -1041,10 +1042,41 @@ func (a *app) openVaultFileInActivePane(relPath, title string) {
 	})
 }
 
+func rewriteLegacyAsterMLTabsInPane(node *shell.PaneNode) bool {
+	if node == nil {
+		return false
+	}
+	changed := false
+	for i := range node.Tabs {
+		if node.Tabs[i].Kind == shell.TabFile && node.Tabs[i].FilePath != "" {
+			if nextRel, ok := vault.RewriteLegacyAsterMLRel(node.Tabs[i].FilePath); ok {
+				node.Tabs[i].FilePath = nextRel
+				if strings.HasSuffix(strings.ToLower(node.Tabs[i].ID), ".asterml") {
+					node.Tabs[i].ID = node.Tabs[i].ID[:len(node.Tabs[i].ID)-8] + ".md"
+				}
+				changed = true
+			}
+		}
+	}
+	if node.First != nil && rewriteLegacyAsterMLTabsInPane(node.First) {
+		changed = true
+	}
+	if node.Second != nil && rewriteLegacyAsterMLTabsInPane(node.Second) {
+		changed = true
+	}
+	return changed
+}
+
 func (a *app) openVaultIntentInActivePane(intent shell.OpenExperimentIntent) {
 	relPath := strings.TrimSpace(intent.FilePath)
 	if a.shell == nil || relPath == "" {
 		return
+	}
+	if nextRel, isLegacy := vault.RewriteLegacyAsterMLRel(relPath); isLegacy {
+		if a.vault != nil {
+			_, _ = a.vault.MigrateLegacyAsterML()
+		}
+		relPath = nextRel
 	}
 	if _, _, isMedia := shell.IsMediaArtifactPath(relPath); isMedia {
 		if err := a.handleOpenMediaArtifact(relPath); err != nil {
@@ -1152,6 +1184,9 @@ type f1AppState struct {
 	pendingProsePaths        map[string]struct{}
 	pendingProseCancel       func()
 	pendingProseTimer        *time.Timer
+	diskDirtyPaths           map[string]struct{}
+	diskFlushSignal          chan struct{}
+	diskWorkerStarted        bool
 }
 
 var (
@@ -1301,27 +1336,137 @@ func (a *app) liveProseEditNeedsFullSync(relPath, prevSrc, nextSrc string) bool 
 	if a.countOpenTabsForFile(relPath) > 1 {
 		return true
 	}
-	if extractFrontmatterSlice(prevSrc) != extractFrontmatterSlice(nextSrc) {
+	// Fast O(changed-bytes) diff window: skip scanning the entire file when a plain prose
+	// edit neither touches frontmatter nor adds/removes any structural delimiter character.
+	pn, nn := len(prevSrc), len(nextSrc)
+	minN := pn
+	if nn < minN {
+		minN = nn
+	}
+	prefix := 0
+	for prefix < minN && prevSrc[prefix] == nextSrc[prefix] {
+		prefix++
+	}
+	pEnd, nEnd := pn, nn
+	for pEnd > prefix && nEnd > prefix && prevSrc[pEnd-1] == nextSrc[nEnd-1] {
+		pEnd--
+		nEnd--
+	}
+	if prefix == pn && prefix == nn {
+		return false
+	}
+	// Check if edit could touch YAML frontmatter (only starts at byte 0 with `---`).
+	if strings.HasPrefix(prevSrc, "---") || strings.HasPrefix(nextSrc, "---") {
+		fmEnd := len(extractFrontmatterSlice(prevSrc))
+		if prefix <= fmEnd+4 {
+			if extractFrontmatterSlice(prevSrc) != extractFrontmatterSlice(nextSrc) {
+				return true
+			}
+		}
+	}
+	ctxStart := prefix - 12
+	if ctxStart < 0 {
+		ctxStart = 0
+	}
+	pCtxEnd := pEnd + 12
+	if pCtxEnd > pn {
+		pCtxEnd = pn
+	}
+	nCtxEnd := nEnd + 12
+	if nCtxEnd > nn {
+		nCtxEnd = nn
+	}
+	pWin := prevSrc[ctxStart:pCtxEnd]
+	nWin := nextSrc[ctxStart:nCtxEnd]
+	hasMarker := func(s string) bool {
+		for i := 0; i < len(s); i++ {
+			switch s[i] {
+			case '`', '[', '<', '#':
+				return true
+			}
+		}
+		return false
+	}
+	if !hasMarker(pWin) && !hasMarker(nWin) {
+		return false
+	}
+	if strings.Count(pWin, "```") != strings.Count(nWin, "```") {
 		return true
 	}
-	if strings.Count(prevSrc, "```") != strings.Count(nextSrc, "```") {
-		return true
-	}
-	po, pc := countStepTagMarkersCI(prevSrc)
-	no, nc := countStepTagMarkersCI(nextSrc)
-	if po != no || pc != nc {
-		return true
-	}
-	if strings.Count(prevSrc, "![[") != strings.Count(nextSrc, "![[") ||
-		strings.Count(prevSrc, "[^") != strings.Count(nextSrc, "[^") ||
-		strings.Count(prevSrc, "<!-- aster:") != strings.Count(nextSrc, "<!-- aster:") ||
-		strings.Count(prevSrc, "#@") != strings.Count(nextSrc, "#@") {
+	if strings.Count(pWin, "![[") != strings.Count(nWin, "![[") ||
+		strings.Count(pWin, "[^") != strings.Count(nWin, "[^") ||
+		strings.Count(pWin, "<!-- aster:") != strings.Count(nWin, "<!-- aster:") ||
+		strings.Count(pWin, "#@") != strings.Count(nWin, "#@") {
 		return true
 	}
 	return false
 }
 
 const liveProseSyncDebounce = 400 * time.Millisecond
+
+// scheduleAsyncDiskWrite coalesces high-frequency live typing writes onto a single
+// background goroutine so the UI keystroke thread executes zero os.Stat/Write/fsync
+// syscalls while preserving ~2-5ms crash-safe atomic disk durability.
+func (a *app) scheduleAsyncDiskWrite(relPath string) {
+	if a == nil || a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
+		return
+	}
+	norm := normalizeVaultRelPath(relPath)
+	st := a.f1State()
+	st.mu.Lock()
+	if st.diskDirtyPaths == nil {
+		st.diskDirtyPaths = map[string]struct{}{}
+	}
+	st.diskDirtyPaths[norm] = struct{}{}
+	if st.diskFlushSignal == nil {
+		st.diskFlushSignal = make(chan struct{}, 1)
+	}
+	if !st.diskWorkerStarted {
+		st.diskWorkerStarted = true
+		sigCh := st.diskFlushSignal
+		go func() {
+			for range sigCh {
+				for {
+					st.mu.Lock()
+					if len(st.diskDirtyPaths) == 0 {
+						st.mu.Unlock()
+						break
+					}
+					batch := make([]string, 0, len(st.diskDirtyPaths))
+					for p := range st.diskDirtyPaths {
+						batch = append(batch, p)
+					}
+					st.diskDirtyPaths = map[string]struct{}{}
+					st.mu.Unlock()
+
+					wroteAny := false
+					for _, rp := range batch {
+						if a.vault == nil || a.docStore == nil {
+							continue
+						}
+						if _, statErr := os.Stat(a.vault.AbsPath(rp)); os.IsNotExist(statErr) {
+							continue
+						}
+						if ld, err := a.docStore.Open(rp); err == nil && ld != nil {
+							if err := ld.FlushDisk(); err == nil {
+								wroteAny = true
+							}
+						}
+					}
+					if wroteAny {
+						a.syncVaultWatcherAfterSelfWrite()
+					}
+				}
+			}
+		}()
+	}
+	sigCh := st.diskFlushSignal
+	st.mu.Unlock()
+	select {
+	case sigCh <- struct{}{}:
+	default:
+	}
+}
 
 func (a *app) scheduleDebouncedProseSync(relPath string) {
 	if a == nil || strings.TrimSpace(relPath) == "" {
@@ -1392,6 +1537,8 @@ func (a *app) flushPendingProseSync(invalidate bool) {
 		if err != nil || ld == nil {
 			continue
 		}
+		ld.ReparseFromSource()
+		_ = ld.FlushDisk()
 		ld.NotifySaved(a.vault, false)
 		_, _, _ = a.snapshotDocFile(relPath, "edit", false)
 		if a.vaultIndex != nil {
@@ -1409,6 +1556,7 @@ func (a *app) flushPendingProseSync(invalidate bool) {
 		anySynced = true
 	}
 	if anySynced {
+		a.syncVaultWatcherAfterSelfWrite()
 		a.refreshVaultTreeAndCalendar()
 		if a.shell != nil {
 			a.shell.BumpDataRevision()
@@ -1419,10 +1567,63 @@ func (a *app) flushPendingProseSync(invalidate bool) {
 	}
 }
 
+func (a *app) hasPendingProseSync() bool {
+	if a == nil {
+		return false
+	}
+	st := a.f1State()
+	st.mu.Lock()
+	pending := len(st.pendingProsePaths) > 0 || len(st.diskDirtyPaths) > 0
+	st.mu.Unlock()
+	return pending
+}
+
+func (a *app) hasActiveComposingEditor() bool {
+	if a == nil {
+		return false
+	}
+	for _, v := range a.liveViews {
+		if v != nil && v.HasComposingEditor() {
+			return true
+		}
+	}
+	for _, ed := range a.liveEditors {
+		if ed != nil && ui.Untrack(ed.Composing) {
+			return true
+		}
+	}
+	if a.asterSrcEditor != nil && ui.Untrack(a.asterSrcEditor.Composing) {
+		return true
+	}
+	return false
+}
+
+func (a *app) syncVaultWatcherAfterSelfWrite() {
+	if a == nil || a.vault == nil || strings.TrimSpace(a.vault.Root) == "" {
+		return
+	}
+	if a.vaultWatcher != nil {
+		a.vaultWatcher.SyncSnapshot()
+	}
+	a.lastVaultSig, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
+}
+
+func relatedDocsEqual(a, b []shell.RelatedDocItem) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // commitLiveProseEdit handles high-frequency plain-prose edits inside an already-mounted
-// live Markdown editor with instant atomic single-file persistence (crash-safe on SIGKILL),
-// skipping synchronous vault-wide re-indexing, docengine rebuilds, and root Shell rebuilds
-// until the coalesced 400ms debounce timer fires or an explicit flush occurs.
+// live Markdown editor with zero UI-thread syscalls and zero UI-thread full-document parses,
+// pairing instant in-memory updates with coalesced async atomic disk writes (~2-5ms crash
+// durability) and a 400ms debounced full index/AST/calendar sync.
 func (a *app) commitLiveProseEdit(relPath, nextSource string, activeView *asterdoc.View) error {
 	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
 		return nil
@@ -1437,10 +1638,6 @@ func (a *app) commitLiveProseEdit(relPath, nextSource string, activeView *asterd
 		}
 		return err
 	}
-	if _, statErr := os.Stat(a.vault.AbsPath(relPath)); os.IsNotExist(statErr) {
-		a.clearEmergencyDraft(relPath)
-		return statErr
-	}
 	ld, err := a.docStore.Open(relPath)
 	if err != nil {
 		if a.shell != nil {
@@ -1452,6 +1649,10 @@ func (a *app) commitLiveProseEdit(relPath, nextSource string, activeView *asterd
 		return nil
 	}
 	if a.liveProseEditNeedsFullSync(relPath, ld.Source, nextSource) {
+		if _, statErr := os.Stat(a.vault.AbsPath(relPath)); os.IsNotExist(statErr) {
+			a.clearEmergencyDraft(relPath)
+			return statErr
+		}
 		prevWide := docHasWideModule(ld.Parsed)
 		if err := a.commitDocumentEdit(relPath, nextSource, true); err != nil {
 			return err
@@ -1465,20 +1666,19 @@ func (a *app) commitLiveProseEdit(relPath, nextSource string, activeView *asterd
 		}
 		return nil
 	}
-	prevWide := docHasWideModule(ld.Parsed)
-	if err := ld.ApplyEdit(nextSource); err != nil {
+	if err := ld.ApplyLiveProseFast(nextSource); err != nil {
 		if a.shell != nil {
 			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "保存失败：" + err.Error()})
 		}
 		return err
 	}
-	if activeView != nil {
+	if activeView != nil && ld.Parsed != nil {
 		activeView.Doc = ld.Parsed
 	}
-	a.scheduleDebouncedProseSync(relPath)
-	if docHasWideModule(ld.Parsed) != prevWide {
-		a.invalidateUI()
+	if tryCurrentUI() != nil {
+		a.scheduleAsyncDiskWrite(relPath)
 	}
+	a.scheduleDebouncedProseSync(relPath)
 	return nil
 }
 
@@ -1526,6 +1726,7 @@ func (a *app) commitDocumentEdit(relPath, nextSource string, takeEditSnapshot bo
 	// Clear the crash-recovery draft once disk write succeeded so a subsequent move + restart
 	// can never resurrect the old path as a zombie duplicate.
 	a.clearEmergencyDraft(relPath)
+	a.syncVaultWatcherAfterSelfWrite()
 	ld.NotifySaved(a.vault, false)
 	if takeEditSnapshot {
 		_, _, _ = a.snapshotDocFile(relPath, "edit", false)
@@ -2846,9 +3047,6 @@ func (a *app) syncActiveDocCompanionState(relPath, source string, doc *asterdoc.
 			Overnight:    hasOvernight,
 			DaySteps:     liveSteps,
 		})
-		if a.shell.RightOpen && a.shell.RightTab == shell.RightTabCalendar {
-			a.shell.Invalidate()
-		}
 	}
 	a.shell.CurrentSnapshots = a.vault.ListSnapshots(relPath)
 	if a.vaultIndex != nil {
@@ -2954,8 +3152,11 @@ func (a *app) syncActiveDocCompanionState(relPath, source string, doc *asterdoc.
 				relHits := toShellRelated(idx.RelatedDocs(targetRel, 3))
 				mygo.RunOnMain(func() {
 					if a.shell != nil && a.shell.CurrentDocRelPath == targetRel {
+						changed := !relatedDocsEqual(a.shell.CurrentRelatedDocs, relHits)
 						a.shell.CurrentRelatedDocs = relHits
-						a.shell.Invalidate()
+						if changed && a.shell.RightOpen && (a.shell.RightTab == 0 || a.shell.RightTab == 1) && !a.hasActiveComposingEditor() {
+							a.shell.Invalidate()
+						}
 					}
 				})
 			}()
@@ -3400,6 +3601,9 @@ func (a *app) startVaultWatcher() {
 		OnChange: func(_ []vault.VaultEvent) {
 			a.postUI(func() {
 				if a.vault != curVault {
+					return
+				}
+				if a.hasPendingProseSync() || a.hasActiveComposingEditor() {
 					return
 				}
 				if a.syncVaultDiskChangesNow() {

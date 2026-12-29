@@ -216,9 +216,11 @@ type View struct {
 	lastActiveTailKey       string
 	pendingFocusLiveKey     string
 	pendingFocusCursorEnd   bool
-	pendingFocusSelStart    int
-	pendingFocusSelEnd      int
-	pendingInjectSlash      bool
+	pendingFocusSelStart       int
+	pendingFocusSelEnd         int
+	pendingFocusGlobalSelStart int
+	pendingFocusGlobalSelEnd   int
+	pendingInjectSlash         bool
 	toolbarInsertOpenSig    *ui.Signal[bool]
 	stepScheduleOpenSig     map[string]*ui.Signal[bool]
 	labBlankNotes           map[string]bool
@@ -341,6 +343,7 @@ type View struct {
 	footnoteFocusPending         string
 	calloutFolded                map[string]bool
 	calloutFoldGen               uint64
+	stepCollapseGen              uint64
 	dtStatusRev                  *ui.Signal[int]
 
 	// Mobile-native bottom sheets, touch swipe ergonomics, and active-context tracking.
@@ -422,6 +425,7 @@ type View struct {
 	frameResolvedBySpan    map[int]ResolvedRelation
 	frameUsedAnchors       map[string]bool
 	framePairedCloseStarts map[int]bool
+	prunedFootnoteDefs     map[string]string
 }
 
 // Dispose releases cached editor states, images, SVGs, and per-document maps when
@@ -454,6 +458,322 @@ func (v *View) Dispose() {
 	v.frameResolvedBySpan = nil
 	v.frameUsedAnchors = nil
 	v.framePairedCloseStarts = nil
+}
+
+// HasComposingEditor reports whether any live prose editor inside this View
+// currently has an active IME composition (e.g. Chinese/Japanese/Korean preedit).
+// Callers must avoid root Shell invalidations while true so Windows IMM32
+// does not emit CPS_CANCEL and drop in-progress preedit letters.
+func (v *View) HasComposingEditor() bool {
+	if v == nil || len(v.liveEditors) == 0 {
+		return false
+	}
+	for _, ent := range v.liveEditors {
+		if ent != nil && ent.state != nil && ui.Untrack(ent.state.Composing) {
+			return true
+		}
+	}
+	return false
+}
+
+// LiveEditorCount returns the number of mounted live Markdown editor buffers in
+// this View (1 for unified prose + <step> documents).
+func (v *View) LiveEditorCount() int {
+	if v == nil {
+		return 0
+	}
+	return len(v.liveEditors)
+}
+
+// FocusTailEnd focuses the trailing writable live Markdown editor and places the
+// caret at its very last byte (EOF). If the trailing buffer ends directly on a
+// closing `</step>` tag with no trailing newline, a clean `\n` is appended so
+// the caret lands outside `<step>` ready for normal Markdown prose.
+func (v *View) FocusTailEnd() bool {
+	if v == nil || v.ReadOnly || v.LabMode || len(v.liveEditors) == 0 {
+		return false
+	}
+	var targetKey string
+	var target *liveEditorEntry
+	if v.lastActiveTailKey != "" {
+		if ent := v.liveEditors[v.lastActiveTailKey]; ent != nil && ent.state != nil && ent.state.Buffer != nil && !ent.state.ReadOnly && ent.edEl.Valid() {
+			targetKey = v.lastActiveTailKey
+			target = ent
+		}
+	}
+	if target == nil {
+		bestOff := -1
+		for k, ent := range v.liveEditors {
+			if ent == nil || ent.state == nil || ent.state.Buffer == nil || ent.state.ReadOnly || !ent.edEl.Valid() {
+				continue
+			}
+			if ent.docOffset >= bestOff {
+				bestOff = ent.docOffset
+				targetKey = k
+				target = ent
+			}
+		}
+	}
+	if target == nil {
+		return false
+	}
+	st := target.state
+	cur := st.Buffer.String()
+	trimmedRight := strings.TrimRight(cur, " \t")
+	if strings.HasSuffix(strings.ToLower(trimmedRight), "</step>") {
+		end := st.Buffer.Len()
+		st.Buffer.Edit(editor.Edit{Start: end, End: end, Text: "\n"})
+		next := st.Buffer.String()
+		target.syncedText = next
+		target.lastVersion = ^uint64(0)
+		target.lastActiveLn = -1
+		if target.onCommit != nil {
+			target.lastOwnedSource = target.onCommit(next)
+			target.lastDocSrcForUndo = target.lastOwnedSource
+		}
+	}
+	eof := st.Buffer.Len()
+	st.Select(eof, eof)
+	v.lastFocusedLiveKey = targetKey
+	target.wasFocused = true
+	target.edEl.Focus(ui.FocusOptions{PreventScroll: true})
+	return true
+}
+
+// renderInlineStepHeaderBlock renders the frameless Notion-style step toggle eyebrow
+// natively inside a single-buffer MyGo editor.Block standing in for a `<step ...>` line.
+func (v *View) renderInlineStepHeaderBlock(e ui.Element, tok theme.Tokens, sn *StepNode, collapsed bool, bodyHasOwnTitle bool, colW float32) {
+	if v == nil || sn == nil {
+		return
+	}
+	stepLabel := "步骤"
+	if sn.Number != "" {
+		stepLabel = "步骤 " + sn.Number
+	}
+	titleTxt := strings.TrimSpace(sn.Title)
+	hasSched := stepHasExplicitSchedule(sn)
+	hasDurMode := stepHasAnyDurOrMode(sn)
+	_, hasStepTimerMod := v.stepTimerModule(sn)
+	hasActiveTimer := v.stepCyclicTimers[sn.ID] != nil || hasStepTimerMod != nil || sn.RunningTimers > 0
+	hasPopOpen := v.openDayOffsetStepID == sn.ID || v.openStepDurModeID == sn.ID || v.openTimerStepID == sn.ID
+	isDocCompleted := v.Doc != nil && strings.EqualFold(strings.TrimSpace(v.Doc.Frontmatter.Stage), "completed")
+	isStepDone := sn.Status == StepCompleted || (sn.ChecksTotal > 0 && sn.ChecksDone >= sn.ChecksTotal) || isDocCompleted
+	stackStepHdr := v.MobileCompact || (colW > 0 && colW < 520)
+
+	var buildStepMenu func(m *asterMenu)
+	if !v.ReadOnly {
+		stepID := sn.ID
+		snMode := sn.Mode
+		buildStepMenu = func(m *asterMenu) {
+			m.Item("设定天次 / 时间 / 时长").OnClick(func() {
+				if v.openDayOffsetStepID == stepID || v.openStepDurModeID == stepID {
+					v.closeStepSchedulePopover(stepID)
+				} else {
+					v.openStepSchedulePopover(stepID, false)
+				}
+			})
+			m.Item("切换 人工操作 / 等待孵育").OnClick(func() {
+				if v.Doc == nil || v.OnChange == nil {
+					return
+				}
+				curMode := snMode
+				if tree := ParseStepTree(v.Doc.Source, v.Doc); tree != nil {
+					if cur := tree.ByID[stepID]; cur != nil {
+						curMode = cur.Mode
+					}
+				}
+				nextMode := ActionWait
+				if curMode == ActionWait {
+					nextMode = ActionHandsOn
+				}
+				if nextSrc, err := UpdateStepTagAttrsInSource(v.Doc.Source, stepID, StepTagAttrPatch{
+					SetMode: true,
+					Mode:    nextMode,
+				}); err == nil {
+					v.OnChange(nextSrc)
+					v.invalidate()
+				}
+			})
+			m.Separator()
+			m.Item("解散为普通正文").OnClick(func() {
+				v.UnwrapStep(stepID)
+			})
+		}
+	}
+
+	e.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0, float32(tok.Spacing4)*0.5, 0))
+	e.Children(func() {
+		toggleCollapse := func() {
+			if v.stepCollapsed == nil {
+				v.stepCollapsed = map[string]bool{}
+			}
+			v.stepCollapsed[sn.ID] = !collapsed
+			v.stepCollapseGen++
+			v.activeFocusStepID = sn.ID
+			v.markManualStepCollapse()
+			v.invalidate()
+		}
+
+		hdrAttrs := []style.Attr{style.Width(style.Fill), style.Gap(float32(tok.Spacing4))}
+		var hdrRow ui.Element
+		if stackStepHdr {
+			hdrRow = ui.Column().Key("inline-step-hdr:" + sn.ID).Style(hdrAttrs...).Group()
+		} else {
+			hdrRow = ui.Row().Key("inline-step-hdr:" + sn.ID).Style(append(hdrAttrs, style.Align(style.Center), style.MinHeight(float32(tok.Spacing24)))...).Group()
+		}
+		if buildStepMenu != nil {
+			asterContextMenu(hdrRow, buildStepMenu)
+		}
+		if v.hoveredStepSig == nil {
+			v.hoveredStepSig = ui.NewSignal("")
+		}
+		hdrRow.OnHover(func(in bool) {
+			if in {
+				v.hoveredStepID = sn.ID
+				v.hoveredStepSig.Set(sn.ID)
+			} else if v.hoveredStepID == sn.ID {
+				v.hoveredStepID = ""
+				v.hoveredStepSig.Set("")
+			}
+		})
+
+		renderFoldAndTitle := func() {
+			chev := lucide.ChevronDown()
+			if collapsed {
+				chev = lucide.ChevronRight()
+			}
+			foldBtn := ui.ButtonBase().Key("inline-step-fold:"+sn.ID).
+				Style(
+					style.Width(float32(tok.Spacing20)),
+					style.Height(float32(tok.Spacing20)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Hover(style.Background(tok.Elevated)),
+					style.NoShrink(true),
+					ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
+				).
+				KeepFocus().
+				Label("折叠步骤 " + titleTxt)
+			foldBtn.Children(func() {
+				ui.Icon(chev).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+			})
+			foldBtn.OnClick(toggleCollapse)
+
+			ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				if collapsed {
+					sumBtn := ui.ButtonBase().Key("inline-step-expand:"+sn.ID).
+						Style(
+							style.Width(style.Fill),
+							style.Align(style.Center),
+							style.Justify(style.Start),
+							style.Gap(float32(tok.Spacing8)),
+							style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing4)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(style.Transparent),
+							style.Hover(style.Background(tok.GhostHover)),
+						).
+						KeepFocus().
+						Label("展开" + stepLabel)
+					sumBtn.Children(func() {
+						ui.Text(stepLabel).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
+						if titleTxt != "" && titleTxt != stepLabel {
+							ui.Text(titleTxt).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+						}
+					})
+					sumBtn.OnClick(toggleCollapse)
+				} else {
+					eyebrowBtn := ui.ButtonBase().Key("inline-step-eyebrow:"+sn.ID).
+						Style(
+							style.Align(style.Center),
+							style.Justify(style.Start),
+							style.Gap(float32(tok.Spacing8)),
+							style.Padding(0, float32(tok.Spacing4)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(style.Transparent),
+							style.Hover(style.Background(tok.GhostHover)),
+						).
+						KeepFocus().
+						Label(stepLabel)
+					eyebrowBtn.Children(func() {
+						ui.Text(stepLabel).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.FontWeight(style.Medium),
+							style.TextColor(tok.TextMuted),
+							style.FontFeatures("tnum"),
+							style.SingleLine(true),
+							style.NoShrink(true),
+						)
+						if !bodyHasOwnTitle && titleTxt != "" && titleTxt != stepLabel {
+							ui.Text("· "+titleTxt).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.FontWeight(style.Medium),
+								style.TextColor(tok.TextMuted),
+								style.SingleLine(true),
+							)
+						}
+					})
+					eyebrowBtn.OnClick(toggleCollapse)
+				}
+			})
+		}
+
+		renderPills := func() {
+			if sn.ChecksTotal > 0 || isStepDone || sn.RunningTimers > 0 {
+				ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+					if sn.ChecksTotal > 0 {
+						if sn.ChecksDone >= sn.ChecksTotal || isStepDone {
+							geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(14), geo.WithStatusLabel("检查项已完成"))
+						} else {
+							geo.ProgressRing(tok.Tokens, float32(sn.ChecksDone)/float32(sn.ChecksTotal), geo.WithProgressSize(14), geo.WithProgressLabel("检查项进度"))
+						}
+						ui.Textf("%d/%d", sn.ChecksDone, sn.ChecksTotal).
+							Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+					} else if isStepDone {
+						geo.StatusGlyph(tok.Tokens, geo.StatusDone, geo.WithStatusSize(14), geo.WithStatusLabel("步骤已完成"))
+					}
+					if sn.RunningTimers > 0 {
+						ui.Box().Style(style.Width(float32(tok.Spacing8)*0.75), style.Height(float32(tok.Spacing8)*0.75), style.Radius(float32(tok.PillRadius)), style.Background(tok.InfoText))
+					}
+				})
+			}
+			if !v.ReadOnly || hasSched || hasDurMode || hasActiveTimer || hasPopOpen {
+				schedAnchor := ui.Row().Key("inline-step-sched-anchor:"+sn.ID).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.End), style.Gap(float32(tok.Spacing4)))
+				schedAnchor.Children(func() {
+					needsHover := !v.ReadOnly && !hasSched && !hasDurMode && !hasActiveTimer && !hasPopOpen
+					if needsHover {
+						ui.Dynamic(func() {
+							_ = v.hoveredStepSig.Get()
+							hoveredNow := v.hoveredStepID == sn.ID
+							popOpenNow := v.openDayOffsetStepID == sn.ID || v.openStepDurModeID == sn.ID || v.openTimerStepID == sn.ID
+							if hoveredNow || popOpenNow {
+								ui.Row().Key("inline-step-pills:"+sn.ID).Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+									v.renderStepHeaderGeometricPills(tok, sn, !v.ReadOnly)
+								})
+							}
+						})
+					} else {
+						ui.Row().Key("inline-step-pills:"+sn.ID).Style(style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+							v.renderStepHeaderGeometricPills(tok, sn, !v.ReadOnly)
+						})
+					}
+				})
+				if !v.ReadOnly {
+					v.attachStepSchedulePopover(schedAnchor, tok, sn)
+				}
+			}
+		}
+
+		hdrRow.Children(func() {
+			if stackStepHdr {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(renderFoldAndTitle)
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(renderPills)
+			} else {
+				renderFoldAndTitle()
+				renderPills()
+			}
+		})
+	})
 }
 
 func (v *View) emitProseChange(nextSrc string) {
@@ -914,7 +1234,7 @@ func (v *View) renderUnifiedLiveDocument() {
 	// Partition Prose segments at step-header / step-exit boundaries ONLY when the document
 	// uses heading steps, so each STEP and Sub-step renders inside a TRUE continuous nested
 	// layout container with unbroken guide rails and strictly aligned indented components!
-	visualSegs := expandSegmentsForStepContainers(src, segs, stepTree, stepExcludeOff)
+	visualSegs := expandSegmentsForStepContainersEx(src, segs, stepTree, stepExcludeOff, !v.LabMode)
 	fnDoc := v.parsedFootnotes()
 	v.prepareLiveFrameCache(src, stepTree, resolvedBySpan, fnDoc)
 	if v.footnoteAnchorY == nil {
@@ -926,7 +1246,16 @@ func (v *View) renderUnifiedLiveDocument() {
 	if v.footnoteCollapsed == nil {
 		v.footnoteCollapsed = map[string]bool{}
 	}
-	showSidenotes := !v.MobileCompact && v.ShowRightSidenotes && fnDoc != nil && len(fnDoc.Entries) > 0
+	hasReferencedFN := false
+	if fnDoc != nil {
+		for _, fe := range fnDoc.Entries {
+			if fe.FirstRefOffset >= 0 {
+				hasReferencedFN = true
+				break
+			}
+		}
+	}
+	showSidenotes := !v.MobileCompact && v.ShowRightSidenotes && hasReferencedFN
 	sideW := v.SidenoteWidth
 	if sideW <= 0 {
 		sideW = float32(tok.Spacing48)*4 + float32(tok.Spacing32)
@@ -1306,8 +1635,9 @@ func (v *View) renderUnifiedLiveDocument() {
 									}
 								}
 							}
+							prevDocSrc := v.Doc.Source
 							writtenText := leadDelim + nextText + trailDelim
-							if nextSrc, err := ReplaceByteRange(v.Doc.Source, curStart, curEnd, writtenText); err == nil {
+							if nextSrc, err := ReplaceByteRange(prevDocSrc, curStart, curEnd, writtenText); err == nil {
 								oldEnd := curEnd
 								newUserStart := curStart + len(leadDelim)
 								newUserEnd := newUserStart + len(nextText)
@@ -1323,7 +1653,48 @@ func (v *View) renderUnifiedLiveDocument() {
 								if delta := writtenEnd - oldEnd; delta != 0 {
 									v.shiftSpansAfterEdit(editorKey, oldEnd, delta)
 								}
+								fnMutated := false
+								if strings.Contains(prevDocSrc, "[^") || strings.Contains(nextSrc, "[^") {
+									if prunedSrc, removed := PruneOrphanedFootnoteDefs(prevDocSrc, nextSrc); len(removed) > 0 {
+										if v.prunedFootnoteDefs == nil {
+											v.prunedFootnoteDefs = map[string]string{}
+										}
+										for _, rem := range removed {
+											v.prunedFootnoteDefs[rem.ID] = rem.Body
+											if v.editingFootnoteID == rem.ID {
+												v.editingFootnoteID = ""
+											}
+											if v.openFootnotePopoverID == rem.ID {
+												v.openFootnotePopoverID = ""
+											}
+											if v.mobileFootnoteSheetID == rem.ID {
+												v.mobileFootnoteSheetID = ""
+												v.mobileFootnoteSheetOpen = false
+											}
+										}
+										nextSrc = prunedSrc
+										fnMutated = true
+									}
+									// If the user pressed Ctrl+Z inside the editor and restored a recently
+									// deleted inline `[^id]` reference, restore its paired definition too.
+									if len(v.prunedFootnoteDefs) > 0 && strings.Contains(nextSrc, "[^") {
+										if fnAfter := ParseFootnotes(nextSrc); fnAfter != nil {
+											for _, fe := range fnAfter.Entries {
+												if fe.FirstRefOffset >= 0 && fe.DefStart < 0 {
+													if savedBody, ok := v.prunedFootnoteDefs[fe.ID]; ok {
+														nextSrc = UpsertFootnoteBody(nextSrc, fe.ID, savedBody)
+														delete(v.prunedFootnoteDefs, fe.ID)
+														fnMutated = true
+													}
+												}
+											}
+										}
+									}
+								}
 								v.emitProseChange(nextSrc)
+								if fnMutated {
+									v.invalidate()
+								}
 								return nextSrc
 							}
 							return ""
@@ -1355,15 +1726,40 @@ func (v *View) renderUnifiedLiveDocument() {
 						var buildProseMenu func(m *asterMenu)
 						inTagStep := vs.inStepBody && vs.stepNode != nil && vs.stepNode.IsStepTag
 						if !vs.isStepHeader && (trimmed != "" || (inTagStep && !v.ReadOnly)) {
-							canWrapStep := editableDesign && !inTagStep && StepOwnerAtOffset(stepTree, editStart) == nil && trimmed != ""
 							wrapStart, wrapEnd := editStart, editEnd
 							copyText := trimmed
 							cCtx := ui.Current()
 							stepForMenu := vs.stepNode
+							menuKey := segKey
 							buildProseMenu = func(m *asterMenu) {
-								if inTagStep && !v.ReadOnly && stepForMenu != nil {
-									sID := stepForMenu.ID
-									sMode := stepForMenu.Mode
+								activeStep := stepForMenu
+								if activeStep == nil && !v.ReadOnly && v.Doc != nil && containsStepTagCI(editText) {
+									if tree := ParseStepTree(v.Doc.Source, v.Doc); tree != nil {
+										if v.hoveredStepID != "" {
+											if cur := tree.ByID[v.hoveredStepID]; cur != nil && cur.IsStepTag {
+												activeStep = cur
+											}
+										}
+										if activeStep == nil {
+											probeOff := editStart
+											if ent := v.liveEditors[menuKey]; ent != nil && ent.state != nil {
+												if ent.pointerInside {
+													if off, ok := ent.state.OffsetAt(ent.lastPointerPt); ok {
+														probeOff = ent.docOffset + off
+													}
+												} else if cur := ui.Untrack(ent.state.Cursor); cur > 0 {
+													probeOff = ent.docOffset + cur
+												}
+											}
+											if ow := StepOwnerAtOffset(tree, probeOff); ow != nil && ow.IsStepTag {
+												activeStep = ow
+											}
+										}
+									}
+								}
+								if activeStep != nil && activeStep.IsStepTag && !v.ReadOnly {
+									sID := activeStep.ID
+									sMode := activeStep.Mode
 									m.Item("设定天次 / 时间 / 时长").OnClick(func() {
 										v.openStepSchedulePopover(sID, false)
 									})
@@ -1395,7 +1791,7 @@ func (v *View) renderUnifiedLiveDocument() {
 									if copyText != "" {
 										m.Separator()
 									}
-								} else if canWrapStep {
+								} else if editableDesign && !inTagStep && StepOwnerAtOffset(stepTree, editStart) == nil && trimmed != "" {
 									m.Item("转为步骤").OnClick(func() {
 										v.WrapRangeAsStep(wrapStart, wrapEnd, StepTagAttrs{})
 									})
@@ -2720,6 +3116,9 @@ func (v *View) renderSidenoteRail(tok theme.Tokens, fnDoc *FootnoteDoc, editable
 
 	rail.Children(func() {
 		for _, fn := range fnDoc.Entries {
+			if fn.FirstRefOffset < 0 {
+				continue
+			}
 			fn := fn
 			collapsed := v.footnoteCollapsed[fn.ID]
 			isEditing := editable && v.editingFootnoteID == fn.ID
@@ -6047,10 +6446,34 @@ type visualFlowSeg struct {
 // ONE continuous native Markdown editor for its entire inner content (never splitting
 // line 1 from the body or dropping empty step bodies).
 func expandSegmentsForStepContainers(source string, segs []DocSegment, stepTree *StepTree, activeByteOffset int) []visualFlowSeg {
+	return expandSegmentsForStepContainersEx(source, segs, stepTree, activeByteOffset, false)
+}
+
+func expandSegmentsForStepContainersEx(source string, segs []DocSegment, stepTree *StepTree, activeByteOffset int, singleBufferSteps bool) []visualFlowSeg {
 	hasStepContainers := false
 	closeTagByStart := map[int]*StepNode{}
+	inlineSingleBufSteps := map[string]bool{}
 	if stepTree != nil {
+		if singleBufferSteps {
+			for _, sn := range stepTree.Flat {
+				if sn == nil || !sn.IsStepTag || sn.CloseTagStart < sn.OpenTagEnd || sn.CloseTagEnd <= sn.CloseTagStart {
+					continue
+				}
+				// A paired <step>...</step> whose entire span lives inside one SegmentProse
+				// stays inside that SINGLE native editor.Buffer (rendered via native editor.Block
+				// stand-ins + left step rail overlay, never shattered into disconnected islands).
+				for _, seg := range segs {
+					if seg.Kind == SegmentProse && sn.LineStart >= seg.Start && sn.CloseTagEnd <= seg.End {
+						inlineSingleBufSteps[sn.ID] = true
+						break
+					}
+				}
+			}
+		}
 		for _, sn := range stepTree.Flat {
+			if sn == nil || inlineSingleBufSteps[sn.ID] {
+				continue
+			}
 			if sn.SourceKind == "heading" || sn.IsStepTag {
 				hasStepContainers = true
 			}
@@ -6061,8 +6484,14 @@ func expandSegmentsForStepContainers(source string, segs []DocSegment, stepTree 
 	}
 	if !hasStepContainers {
 		out := make([]visualFlowSeg, len(segs))
+		proseOrd := 0
 		for i, s := range segs {
-			out[i] = visualFlowSeg{seg: s}
+			vs := visualFlowSeg{seg: s}
+			if s.Kind == SegmentProse && len(inlineSingleBufSteps) > 0 {
+				proseOrd++
+				vs.stableKey = fmt.Sprintf("prose-flow:root:%d", proseOrd)
+			}
+			out[i] = vs
 		}
 		return out
 	}
@@ -6182,7 +6611,7 @@ func expandSegmentsForStepContainers(source string, segs []DocSegment, stepTree 
 					off = lineEnd
 					continue
 				}
-				if sn := stepTree.ByLineStart[off]; sn != nil && sn.IsStepTag {
+				if sn := stepTree.ByLineStart[off]; sn != nil && sn.IsStepTag && !inlineSingleBufSteps[sn.ID] {
 					flushProse(off)
 					// Single-line `<step ...>inner</step>`: non-text toggle chrome + single continuous editor over inner slice.
 					if sn.CloseTagEnd <= lineEnd && sn.OpenTagEnd <= sn.CloseTagStart && sn.CloseTagStart <= len(source) {

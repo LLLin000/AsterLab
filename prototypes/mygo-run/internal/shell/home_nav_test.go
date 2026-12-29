@@ -329,10 +329,15 @@ func TestHomeResponsiveThreeTiersAndResumePriority(t *testing.T) {
 		t.Fatalf("expected 60/40 side-by-side columns at 1360x880, left=%+v(%v) right=%+v(%v)", leftHdr, okL, rightHdr, okR)
 	}
 
-	// Verify templates excluded from Recent Experiments, bottom orange alert boxes removed,
-	// fixed "+ 新建笔记", deterministic oldest overdue spotlight, and overdue deduplication.
-	if ttWide.HasText("模板不应出现在最近实验") {
-		t.Fatalf("templates must not appear in recent experiments")
+	// Verify templates excluded from Recent Experiments (while surfaced separately under 常用实验模板),
+	// bottom orange alert boxes removed, fixed "+ 新建笔记", deterministic oldest overdue spotlight, and overdue deduplication.
+	for _, rec := range s.homeRecentExperiments(10) {
+		if rec.RelPath == "templates/tpl.md" || rec.Title == "模板不应出现在最近实验" {
+			t.Fatalf("templates must not appear in recent experiments: %+v", rec)
+		}
+	}
+	if !ttWide.HasText("常用实验模板") {
+		t.Fatalf("expected dedicated 常用实验模板 section on Home dashboard")
 	}
 	if ttWide.HasText("需关注提醒") {
 		t.Fatalf("legacy orange alert boxes (需关注提醒) must be removed")

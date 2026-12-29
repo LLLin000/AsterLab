@@ -1101,7 +1101,7 @@ func (v *View) renderUnifiedPlateFloatingBar(
 		selText = fmt.Sprintf("已选 %s", selected[0])
 	}
 
-	outer := ui.Column().Key("pl-float-bar:" + plate.ID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)))
+	outer := ui.Column().Key("pl-float-bar:"+plate.ID).Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4)))
 	if inOverlay {
 		kit.ApplyElevation(outer, tok, kit.ElevationFloating)
 	}
@@ -1160,7 +1160,7 @@ func (v *View) renderUnifiedPlateFloatingBar(
 			// Right: progressive-disclosure Unpin action for pinned wells, serial dilution popover, overflow menu, optional overlay zoom, close.
 			if canEdit && v.hasPinnedInSelection(plate, selected) {
 				components.Button("取消锁定", components.ButtonGhost).
-					Key("pl-unpin-btn:" + plate.ID).
+					Key("pl-unpin-btn:"+plate.ID).
 					Label("取消锁定").
 					Style(style.NoShrink(true), style.SingleLine(true)).
 					OnClick(func() {
@@ -1176,7 +1176,7 @@ func (v *View) renderUnifiedPlateFloatingBar(
 			}
 			if len(selected) >= 2 && canEdit {
 				serialBtn := components.Button("梯度", components.ButtonGhost).
-					Key("pl-serial-btn:" + plate.ID).
+					Key("pl-serial-btn:"+plate.ID).
 					Label("梯度稀释").
 					Style(style.NoShrink(true), style.SingleLine(true)).
 					OnClick(func() {
@@ -1249,7 +1249,7 @@ func (v *View) renderUnifiedPlateFloatingBar(
 					pbsLabel = fmt.Sprintf("▢ 外圈 PBS (%d)", ringCount)
 				}
 				pbsBtn := components.Button(pbsLabel, map[bool]components.ButtonVariant{true: components.ButtonPrimary, false: components.ButtonGhost}[pbsActive]).
-					Key("pl-pbs-btn:" + plate.ID).
+					Key("pl-pbs-btn:"+plate.ID).
 					Label("外圈 PBS").
 					Style(style.NoShrink(true), style.SingleLine(true)).
 					OnClick(func() {
@@ -1261,7 +1261,7 @@ func (v *View) renderUnifiedPlateFloatingBar(
 				components.Tooltip(pbsBtn, "一键将外圈孔位设为防蒸发 PBS 屏障（÷3.162 半对数等比可用「梯度」）")
 
 				exclBtn := components.Button("⊘ 标污染孔", components.ButtonGhost).
-					Key("pl-excl-btn:" + plate.ID).
+					Key("pl-excl-btn:"+plate.ID).
 					Label("标污染孔").
 					Style(style.NoShrink(true), style.SingleLine(true)).
 					OnClick(func() {
@@ -2676,210 +2676,233 @@ func (v *View) RenderMobilePlateStudio(plate *Plate, ownerStepID string, open *b
 	}
 
 	openSig := boolSignalFromPtr(v, "pl-mob-sheet-open:"+plate.ID, open)
-	mobile.Sheet(openSig, mobile.SheetOptions{
-		Detents: []float32{0.94},
-		Label:   title,
-	}, func() {
-		sz := c.Size().Peek()
-		vw, winH := sz.Width, sz.Height
-		bottomSafe := c.SafeArea().Peek().Bottom
-		sheetBodyH := winH*0.94 - float32(tok.Spacing24) - bottomSafe
-		if sheetBodyH < float32(tok.Spacing48)*6 {
-			sheetBodyH = float32(tok.Spacing48) * 6
-		}
-		fitZoom := plateui.ComputeFullscreenFitZoom(vw, geometry.Rows, geometry.Columns, plate.Topology, tok)
-		maxZoom := float32(4)
-		if geometry.Rows*geometry.Columns > 96 {
-			maxZoom = 6
-		}
-		zoomSig := st.EnsureZoom()
-		if zoomSig.Peek().Scale == 0 {
-			zoomSig.Set(mobile.Zoom{Scale: 1})
-		}
-
-		draft := v.plateInputDrafts[plate.ID]
-		if draft == nil {
-			empty := ""
-			draft = &empty
-			v.plateInputDrafts[plate.ID] = draft
-		}
-		draftSig := stringSignalFromPtr(v, "pl-mob-draft:"+plate.ID, draft)
-
-		ui.Column().Style(style.Width(style.Fill), style.Height(sheetBodyH), style.Padding(float32(tok.Spacing12)), style.Gap(float32(tok.Spacing8))).Children(func() {
-			// Header
-			ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
-					ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
-					assignedCount, _ := plateui.CountAssignedWellsIncludingPBS(wells, plate.Roles, geometry.Rows, geometry.Columns, false)
-					sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", assignedCount, geometry.Rows*geometry.Columns, len(selected))
-					ui.Text(sub).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true)).ContentTransition(ui.ContentTransition{Numeric: true})
-				})
-				compactIconButton(lucide.ZoomOut(), "缩小孔板").OnClick(func() {
-					cur := zoomSig.Peek()
-					if cur.Scale <= 0 {
-						cur.Scale = 1
+	dismiss := func() {
+		*open = false
+		openSig.Set(false)
+		v.invalidate()
+	}
+	ui.Show(openSig.Get, func() {
+		ui.Overlay(func() {
+			scrim := ui.Box().Key("pl-mob-studio-scrim:"+plate.ID).Style(
+				style.Position(style.Absolute),
+				style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+				style.Background(tok.Scrim),
+			).Modal().OverlayShortcut(0, ui.KeyEscape, dismiss).OnClick(dismiss)
+			scrim.Children(func() {
+				panel := ui.Column().Key("pl-mob-studio-panel:"+plate.ID).Style(
+					style.Position(style.Absolute),
+					style.Left(0), style.Right(0), style.Bottom(0),
+					style.Height(style.Percent(94)),
+					style.Background(tok.Canvas),
+					style.Radius(float32(tok.PanelRadius)),
+					style.Shadow(style.BoxShadow{X: 0, Y: -2, Blur: float32(tok.Spacing16), Color: tok.ShadowAmbient}),
+				).Role(ui.RoleDialog).Label(title).OnClick(func() {})
+				panel.Children(func() {
+					sz := c.Size().Peek()
+					vw := sz.Width
+					bottomSafe := c.SafeArea().Peek().Bottom
+					ui.Box().Style(
+						style.Width(float32(tok.Spacing32)+float32(tok.Spacing4)),
+						style.Height(float32(tok.Spacing4)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(tok.TextMuted.Alpha(0.35)),
+						style.AlignSelf(style.Center),
+						style.NoShrink(true),
+						style.Margin(float32(tok.Spacing8), 0, float32(tok.Spacing4), 0),
+					)
+					fitZoom := plateui.ComputeFullscreenFitZoom(vw, geometry.Rows, geometry.Columns, plate.Topology, tok)
+					maxZoom := float32(4)
+					if geometry.Rows*geometry.Columns > 96 {
+						maxZoom = 6
 					}
-					cur.Scale = max(1, cur.Scale-0.5)
-					zoomSig.Set(cur)
-				})
-				ui.DynamicOn(func() float32 { return zoomSig.Get().Scale }, func(sc float32) {
-					if sc <= 0 {
-						sc = 1
+					zoomSig := st.EnsureZoom()
+
+					draft := v.plateInputDrafts[plate.ID]
+					if draft == nil {
+						empty := ""
+						draft = &empty
+						v.plateInputDrafts[plate.ID] = draft
 					}
-					ui.Textf("%.0f%%", sc*100).
-						Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
-				})
-				compactIconButton(lucide.ZoomIn(), "放大孔板").OnClick(func() {
-					cur := zoomSig.Peek()
-					if cur.Scale <= 0 {
-						cur.Scale = 1
-					}
-					cur.Scale = min(maxZoom, cur.Scale+0.5)
-					zoomSig.Set(cur)
-				})
-				components.Button("重置", components.ButtonGhost).OnClick(func() {
-					st.ResetZoom()
-				})
-				components.Button("完成", components.ButtonPrimary).Style(style.MinHeight(float32(tok.ButtonHeight))).OnClick(func() {
-					mygo.Haptics.Light()
-					*open = false
-					openSig.Set(false)
-					v.invalidate()
-				})
-			})
+					draftSig := stringSignalFromPtr(v, "pl-mob-draft:"+plate.ID, draft)
 
-			// Pinch-zoomable grid
-			zoomBox := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Canvas), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip))
-			zoomBox.Children(func() {
-				mobile.Zoomable(zoomSig, mobile.ZoomOptions{
-					Min:       1,
-					Max:       maxZoom,
-					DoubleTap: 2.2,
-				}, func() {
-					ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing8))).Children(func() {
-						sheetProps := baseProps
-						sheetProps.FullscreenSheet = true
-						sheetProps.MobileCompact = false
-						sheetProps.Zoom = fitZoom
-						sheetProps.TouchMode = &st.TouchMode
-						plateui.View(sheetProps)
-					})
-				}).Style(style.Width(style.Fill), style.Height(style.Fill))
-			})
+					ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Padding(float32(tok.Spacing12), float32(tok.Spacing12), float32(tok.Spacing12)+bottomSafe, float32(tok.Spacing12)), style.Gap(float32(tok.Spacing8))).Children(func() {
+						// Header
+						ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+								ui.Text(title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+								assignedCount, _ := plateui.CountAssignedWellsIncludingPBS(wells, plate.Roles, geometry.Rows, geometry.Columns, false)
+								sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", assignedCount, geometry.Rows*geometry.Columns, len(selected))
+								ui.Text(sub).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.SingleLine(true)).ContentTransition(ui.ContentTransition{Numeric: true})
+							})
+							compactIconButton(lucide.ZoomOut(), "缩小孔板").OnClick(func() {
+								cur := zoomSig.Peek()
+								if cur.Scale <= 0 {
+									cur.Scale = 1
+								}
+								cur.Scale = max(1, cur.Scale-0.5)
+								zoomSig.Set(cur)
+							})
+							ui.DynamicOn(func() float32 { return zoomSig.Get().Scale }, func(sc float32) {
+								if sc <= 0 {
+									sc = 1
+								}
+								ui.Textf("%.0f%%", sc*100).
+									Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+							})
+							compactIconButton(lucide.ZoomIn(), "放大孔板").OnClick(func() {
+								cur := zoomSig.Peek()
+								if cur.Scale <= 0 {
+									cur.Scale = 1
+								}
+								cur.Scale = min(maxZoom, cur.Scale+0.5)
+								zoomSig.Set(cur)
+							})
+							components.Button("重置", components.ButtonGhost).OnClick(func() {
+								st.ResetZoom()
+							})
+							components.Button("完成", components.ButtonPrimary).Style(style.MinHeight(float32(tok.ButtonHeight))).OnClick(func() {
+								mygo.Haptics.Light()
+								*open = false
+								openSig.Set(false)
+								v.invalidate()
+							})
+						})
 
-			// Bottom 3-mode touch selector
-			plateui.RenderTouchModeSelector(st, func() {
-				v.plateSelections[plate.ID] = nil
-				v.invalidate()
-			})
+						// Pinch-zoomable grid
+						zoomBox := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Radius(float32(tok.PanelRadius)), style.Background(tok.Canvas), style.BorderWidth(1), style.BorderColor(tok.Border), style.Overflow(style.Clip))
+						zoomBox.Children(func() {
+							mobile.Zoomable(zoomSig, mobile.ZoomOptions{
+								Min:       1,
+								Max:       maxZoom,
+								DoubleTap: 2.2,
+							}, func() {
+								ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(float32(tok.Spacing8))).Children(func() {
+									sheetProps := baseProps
+									sheetProps.FullscreenSheet = true
+									sheetProps.MobileCompact = false
+									sheetProps.Zoom = fitZoom
+									sheetProps.TouchMode = &st.TouchMode
+									plateui.View(sheetProps)
+								})
+							}).Style(style.Width(style.Fill), style.Height(style.Fill))
+						})
 
-			// Thumb-friendly group assignment & quick annotation bar
-			if canEdit {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						components.TextBox(draftSig, components.TextBoxOptions{
-							Placeholder: "输入分组/样本（如 WT、Vehicle、100/2 uM）",
-						}).Style(style.Width(style.Fill))
-					})
-					components.Button("标注", components.ButtonPrimary).
-						Style(style.MinHeight(float32(tok.Spacing48))).
-						Disabled(func() bool {
-							return len(selected) == 0 || strings.TrimSpace(draftSig.Get()) == ""
-						}).
-						OnClick(func() {
-							if err := v.applyUnifiedPlateInput(plate, ownerStepID, selected, *draft); err != nil {
-								v.PlateSampleError = err.Error()
-							} else {
-								mygo.Haptics.Success()
-								v.PlateSampleError = ""
-								*draft = ""
-								draftSig.Set("")
-								v.plateSelections[plate.ID] = nil
-							}
+						// Bottom 3-mode touch selector
+						plateui.RenderTouchModeSelector(st, func() {
+							v.plateSelections[plate.ID] = nil
 							v.invalidate()
 						})
-				})
 
-				var groups []string
-				seenGrp := map[string]bool{}
-				if v.Doc != nil {
-					for _, g := range v.Doc.GroupList() {
-						if g.ID != "" && !seenGrp[g.ID] {
-							seenGrp[g.ID] = true
-							groups = append(groups, g.ID)
-						}
-					}
-				}
-				for _, gid := range plate.GroupNames() {
-					if gid != "" && !seenGrp[gid] {
-						seenGrp[gid] = true
-						groups = append(groups, gid)
-					}
-				}
-				grpScrollSt := ui.NewScrollState()
-				grpScroll := ui.ScrollView().Scrollbars(false).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Key("pl-mob-grp-scroll:" + plate.ID).TrackScroll(grpScrollSt)
-				theme.ApplyEdgeFadeX(grpScroll, tok, grpScrollSt.X() > 2, grpScrollSt.MaxX() > 2 && grpScrollSt.X() < grpScrollSt.MaxX()-2)
-				grpScroll.Children(func() {
-					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-						for _, gid := range groups {
-							gid := gid
-							lbl := firstNonEmpty(lblMap[gid], gid)
-							chip := ui.ButtonBase().Key("studio-sheet-grp-"+gid).Label("归入分组 "+lbl).
-								Style(style.MinHeight(float32(tok.Spacing48)), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border)).
-								OnClick(func() {
-									curSel := v.plateSelections[plate.ID]
-									if len(curSel) == 0 {
-										v.PlateSampleError = "请先点选或涂抹要标注的孔位"
-										v.invalidate()
-										return
-									}
-									if err := v.applyUnifiedPlateInput(plate, ownerStepID, curSel, gid); err != nil {
-										v.PlateSampleError = err.Error()
-										v.invalidate()
-										return
-									}
-									mygo.Haptics.Success()
-									v.PlateSampleError = ""
-									v.plateSelections[plate.ID] = nil
-									v.invalidate()
+						// Thumb-friendly group assignment & quick annotation bar
+						if canEdit {
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+								ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+									components.TextBox(draftSig, components.TextBoxOptions{
+										Placeholder: "输入分组/样本（如 WT、Vehicle、100/2 uM）",
+									}).Style(style.Width(style.Fill))
 								})
-							chip.Children(func() {
-								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-									ui.Box().
-										Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(plateui.GroupColorIndexed(gid, idxMap, dark)))
-									ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true))
-								})
+								components.Button("标注", components.ButtonPrimary).
+									Style(style.MinHeight(float32(tok.Spacing48))).
+									Disabled(func() bool {
+										return len(selected) == 0 || strings.TrimSpace(draftSig.Get()) == ""
+									}).
+									OnClick(func() {
+										if err := v.applyUnifiedPlateInput(plate, ownerStepID, selected, *draft); err != nil {
+											v.PlateSampleError = err.Error()
+										} else {
+											mygo.Haptics.Success()
+											v.PlateSampleError = ""
+											*draft = ""
+											draftSig.Set("")
+											v.plateSelections[plate.ID] = nil
+										}
+										v.invalidate()
+									})
 							})
-						}
-						components.Button("空白(PBS)", components.ButtonSecondary).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
-							curSel := v.plateSelections[plate.ID]
-							if len(curSel) > 0 {
-								mygo.Haptics.Success()
-								_ = v.applyUnifiedPlateInput(plate, ownerStepID, curSel, "空白")
-								v.plateSelections[plate.ID] = nil
-								v.invalidate()
-							}
-						})
-						if len(selected) > 0 {
-							components.Button("清空所选", components.ButtonGhost).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
-								curSel := v.plateSelections[plate.ID]
-								mygo.Haptics.Light()
-								if v.OnClearWells != nil && ownerStepID == "" {
-									v.OnClearWells(plate.ID, append([]string(nil), curSel...))
-								} else {
-									_ = v.assign(curSel, "")
+
+							var groups []string
+							seenGrp := map[string]bool{}
+							if v.Doc != nil {
+								for _, g := range v.Doc.GroupList() {
+									if g.ID != "" && !seenGrp[g.ID] {
+										seenGrp[g.ID] = true
+										groups = append(groups, g.ID)
+									}
 								}
-								v.plateSelections[plate.ID] = nil
-								v.invalidate()
+							}
+							for _, gid := range plate.GroupNames() {
+								if gid != "" && !seenGrp[gid] {
+									seenGrp[gid] = true
+									groups = append(groups, gid)
+								}
+							}
+							grpScrollSt := ui.NewScrollState()
+							grpScroll := ui.ScrollView().Scrollbars(false).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Key("pl-mob-grp-scroll:" + plate.ID).TrackScroll(grpScrollSt)
+							theme.ApplyEdgeFadeX(grpScroll, tok, grpScrollSt.X() > 2, grpScrollSt.MaxX() > 2 && grpScrollSt.X() < grpScrollSt.MaxX()-2)
+							grpScroll.Children(func() {
+								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+									for _, gid := range groups {
+										gid := gid
+										lbl := firstNonEmpty(lblMap[gid], gid)
+										chip := ui.ButtonBase().Key("studio-sheet-grp-"+gid).Label("归入分组 "+lbl).
+											Style(style.MinHeight(float32(tok.Spacing48)), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(tok.Surface), style.BorderWidth(1), style.BorderColor(tok.Border)).
+											OnClick(func() {
+												curSel := v.plateSelections[plate.ID]
+												if len(curSel) == 0 {
+													v.PlateSampleError = "请先点选或涂抹要标注的孔位"
+													v.invalidate()
+													return
+												}
+												if err := v.applyUnifiedPlateInput(plate, ownerStepID, curSel, gid); err != nil {
+													v.PlateSampleError = err.Error()
+													v.invalidate()
+													return
+												}
+												mygo.Haptics.Success()
+												v.PlateSampleError = ""
+												v.plateSelections[plate.ID] = nil
+												v.invalidate()
+											})
+										chip.Children(func() {
+											ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+												ui.Box().
+													Style(style.Width(float32(tok.Spacing12)), style.Height(float32(tok.Spacing12)), style.Radius(float32(tok.ControlRadius)), style.Background(plateui.GroupColorIndexed(gid, idxMap, dark)))
+												ui.Text(lbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Bold), style.TextColor(tok.Text), style.SingleLine(true))
+											})
+										})
+									}
+									components.Button("空白(PBS)", components.ButtonSecondary).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
+										curSel := v.plateSelections[plate.ID]
+										if len(curSel) > 0 {
+											mygo.Haptics.Success()
+											_ = v.applyUnifiedPlateInput(plate, ownerStepID, curSel, "空白")
+											v.plateSelections[plate.ID] = nil
+											v.invalidate()
+										}
+									})
+									if len(selected) > 0 {
+										components.Button("清空所选", components.ButtonGhost).Style(style.MinHeight(float32(tok.Spacing48))).OnClick(func() {
+											curSel := v.plateSelections[plate.ID]
+											mygo.Haptics.Light()
+											if v.OnClearWells != nil && ownerStepID == "" {
+												v.OnClearWells(plate.ID, append([]string(nil), curSel...))
+											} else {
+												_ = v.assign(curSel, "")
+											}
+											v.plateSelections[plate.ID] = nil
+											v.invalidate()
+										})
+									}
+								})
 							})
+						}
+
+						if v.PlateSampleError != "" {
+							ui.Text(v.PlateSampleError).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger))
 						}
 					})
 				})
-			}
-
-			if v.PlateSampleError != "" {
-				ui.Text(v.PlateSampleError).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Danger))
-			}
+			})
 		})
 	})
 }

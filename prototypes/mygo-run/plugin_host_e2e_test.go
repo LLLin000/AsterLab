@@ -178,19 +178,49 @@ stage: planned
 	sh.ClosePalette()
 	settleFrame(ttDormant)
 
-	// 2. Settings -> 插件 before install.
+	// 2. Settings -> 插件 before core binary is installed: Level 1 list + Level 2 honest missing-core gate.
 	sh.OpenSettingsCategory("plugins")
 	settleFrame(ttDormant)
 	if !ttDormant.HasText("PaperForge 文献工作台") || !ttDormant.HasText("AsterPlugin v1.0") {
 		t.Fatalf("Settings -> 插件 missing plugin metadata or protocol badge: %v", ttDormant.Texts())
 	}
-	if !ttDormant.HasText("安装并启用") {
-		t.Fatalf("expected PaperForge uninstalled card with 安装并启用 CTA")
+	if !ttDormant.HasText("需先安装核心") || !ttDormant.HasText("详情与设置") {
+		t.Fatalf("expected honest missing-core badge & detail CTA on Level 1 plugin list, got: %v", ttDormant.Texts())
+	}
+	if ttDormant.HasText("安装并启用") || ttDormant.HasText("打开侧边栏") {
+		t.Fatalf("missing-core plugin must NOT show 安装并启用 or 打开侧边栏, got: %v", ttDormant.Texts())
+	}
+	// Attempting to enable when paperforge-core is absent must be honestly refused.
+	if err := a.plugins.SetEnabled(appplugins.PaperForgePluginID, true); err == nil {
+		t.Fatalf("expected SetEnabled(true) to refuse when paperforge-core is absent")
+	}
+	if a.paperForgePlugin.Enabled() {
+		t.Fatalf("expected PaperForge to remain disabled when paperforge-core is absent")
+	}
+	// Drill into Level 2 detail and verify `返回插件列表` + missing-core card + back navigation.
+	if err := ttDormant.Click("详情与设置"); err != nil {
+		t.Fatalf("Click 详情与设置: %v", err)
+	}
+	settleFrame(ttDormant)
+	if !ttDormant.HasText("返回插件列表") || !ttDormant.HasText("前置核心组件尚未安装") {
+		t.Fatalf("expected Level 2 plugin detail with 返回插件列表 and missing-core card, got: %v", ttDormant.Texts())
+	}
+	if err := ttDormant.Click("返回插件列表"); err != nil {
+		t.Fatalf("Click 返回插件列表: %v", err)
+	}
+	settleFrame(ttDormant)
+	if !ttDormant.HasText("详情与设置") {
+		t.Fatalf("expected 返回插件列表 to return to Level 1 plugin list, got: %v", ttDormant.Texts())
 	}
 
-	// 3. Enable plugin -> honest missing-core state & Ctrl+O/sidebar registration.
+	// 3. Provision a local paperforge-core binary stub -> enabling now succeeds cleanly.
+	stubCore := filepath.Join(t.TempDir(), "paperforge-core")
+	if err := os.WriteFile(stubCore, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write stub core: %v", err)
+	}
+	t.Setenv("PAPERFORGE_CORE_BIN", stubCore)
 	if err := a.plugins.SetEnabled(appplugins.PaperForgePluginID, true); err != nil {
-		t.Fatalf("SetEnabled(true): %v", err)
+		t.Fatalf("SetEnabled(true) with core binary present: %v", err)
 	}
 	if !a.paperForgePlugin.Enabled() {
 		t.Fatalf("expected PaperForge enabled after SetEnabled(true)")
@@ -199,8 +229,8 @@ stage: planned
 
 	ttInstalled := mountDesktop(false)
 	settleFrame(ttInstalled)
-	if !ttInstalled.HasText("未找到 paperforge-core") && !ttInstalled.HasText("已就绪") {
-		t.Fatalf("expected honest missing-core status in Settings -> 插件, got texts: %v", ttInstalled.Texts())
+	if !ttInstalled.HasText("已就绪") && !ttInstalled.HasText("核心已连接") {
+		t.Fatalf("expected ready status in Settings -> 插件 once core binary is present, got texts: %v", ttInstalled.Texts())
 	}
 
 	sh.CloseSettings()

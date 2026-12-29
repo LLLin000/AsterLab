@@ -525,7 +525,22 @@ func TestSettingsHotkeyUnbindConflictAndBackslash(t *testing.T) {
 		t.Fatalf("expected non-blank Ctrl+\\ keycap in hotkey settings; texts=%q", tt.Texts())
 	}
 	if err := tt.Click("清除快捷键 向右分屏"); err != nil {
-		t.Fatalf("click clear Ctrl+\\: %v", err)
+		// MyGo beta.17+ renders KeyBackslash natively inside ShortcutRecorder with an inline Clear button.
+		r, ok := tt.Find("Ctrl+\\")
+		if !ok {
+			t.Fatalf("find Ctrl+\\ rect: %v", err)
+		}
+		clicked := false
+		for _, ai := range tt.AccessAll() {
+			if ai.Name == "Clear" && ai.Bounds.Y <= r.Y+r.H && ai.Bounds.Y+ai.Bounds.H >= r.Y {
+				tt.ClickAt(ui.Point{X: ai.Bounds.X + ai.Bounds.W/2, Y: ai.Bounds.Y + ai.Bounds.H/2})
+				clicked = true
+				break
+			}
+		}
+		if !clicked {
+			t.Fatalf("could not locate inline Clear button for Ctrl+\\ row (r=%+v)", r)
+		}
 	}
 	tt.Frame()
 	if s.Hotkeys["pane.split_right"] != "none" {

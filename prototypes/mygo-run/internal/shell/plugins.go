@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -355,8 +356,42 @@ func (s *Shell) buildPluginsSettingsCategory(tok theme.Tokens) settingsCategory 
 	}
 }
 
+func pluginPlatformShortcut(key string) string {
+	if runtime.GOOS == "darwin" {
+		return "⌘" + key
+	}
+	return "Ctrl+" + key
+}
+
+func (s *Shell) ensurePluginSettingsUISig() *ui.Signal[int] {
+	if s.pluginSettingsUISig == nil {
+		s.pluginSettingsUISig = ui.NewSignal(s.pluginSettingsUIRev)
+	}
+	return s.pluginSettingsUISig
+}
+
+func (s *Shell) bumpPluginSettingsUI() {
+	if s == nil {
+		return
+	}
+	s.pluginSettingsUIRev++
+	s.ensurePluginSettingsUISig().Set(s.pluginSettingsUIRev)
+	s.Invalidate()
+}
+
+func (s *Shell) setSelectedSettingsPluginID(id string) {
+	if s == nil {
+		return
+	}
+	s.selectedSettingsPluginID = id
+	s.signalPool().String("settings-plugin-selected", &s.selectedSettingsPluginID).Set(id)
+	s.bumpPluginSettingsUI()
+}
+
 func (s *Shell) renderPluginsSettingsBody(tok theme.Tokens, isMobile bool) {
 	revSig := s.ensurePluginRevSig()
+	selSig := s.signalPool().String("settings-plugin-selected", &s.selectedSettingsPluginID)
+	uiRevSig := s.ensurePluginSettingsUISig()
 	ui.Column().Key("settings-plugins-root").Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
@@ -365,6 +400,8 @@ func (s *Shell) renderPluginsSettingsBody(tok theme.Tokens, isMobile bool) {
 	).Children(func() {
 		ui.Dynamic(func() {
 			_ = revSig.Get()
+			selID := selSig.Get()
+			_ = uiRevSig.Get()
 			if s.PluginRegistry == nil {
 				s.renderPluginsEmptyState(tok)
 				return
@@ -375,215 +412,468 @@ func (s *Shell) renderPluginsSettingsBody(tok theme.Tokens, isMobile bool) {
 				return
 			}
 
-			// Resolve selected plugin cleanly.
-			var selected pluginsdk.Plugin
-			for _, p := range list {
-				if p.Manifest().ID == s.selectedSettingsPluginID {
-					selected = p
-					break
-				}
-			}
-			if selected == nil {
-				selected = list[0]
-				s.selectedSettingsPluginID = selected.Manifest().ID
-			}
-			m := selected.Manifest()
-			enabled := selected.Enabled()
-			health := s.PluginRegistry.SafeHealth(context.Background(), m.ID)
-
 			padH := float32(tok.Spacing24)
 			if isMobile {
 				padH = float32(tok.Spacing12)
 			}
 
-			// Plugin selector strip when multiple plugins are registered.
-			if len(list) > 1 {
-				ui.Row().Style(
-					style.Width(style.Fill),
-					style.Padding(float32(tok.Spacing12), padH, 0, padH),
-					style.Gap(float32(tok.Spacing8)),
-					style.Wrap(true),
-					style.NoShrink(true),
-				).Children(func() {
-					for _, p := range list {
-						pm := p.Manifest()
-						isSel := pm.ID == m.ID
-						bg := tok.RecessedWell
-						fg := tok.TextMuted
-						if isSel {
-							bg = tok.SelectedRow
-							fg = tok.Text
-						}
-						btn := ui.ButtonBase().Key("plugin-sel-"+pm.ID).Label(pm.Name).Style(
-							style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
-							style.Radius(float32(tok.PillRadius)),
-							style.Background(bg),
-							style.BorderWidth(1),
-							style.BorderColor(tok.BorderSubtle),
-							style.Align(style.Center),
-							style.Gap(float32(tok.Spacing4)),
-						).OnClick(func() {
-							s.selectedSettingsPluginID = pm.ID
-							s.Invalidate()
-						})
-						btn.Children(func() {
-							ui.Text(pm.Name).Style(
-								style.FontSize(float32(tok.TextMeta)),
-								style.FontWeight(style.Medium),
-								style.TextColor(fg),
-							)
-						})
+			// Level 1: Plugin List when no plugin is drilled into.
+			var selected pluginsdk.Plugin
+			if selID != "" {
+				for _, p := range list {
+					if p.Manifest().ID == selID {
+						selected = p
+						break
 					}
-				})
+				}
+				if selected == nil {
+					s.selectedSettingsPluginID = ""
+				}
+			}
+			if selected == nil {
+				s.renderPluginsListView(tok, list, padH, isMobile)
+				return
 			}
 
-			// Compact calm plugin metadata & lifecycle header strip.
-			ui.Column().Style(
+			// Level 2: Plugin Detail with explicit `← 返回插件列表` navigation.
+			s.renderPluginDetailView(tok, selected, padH, isMobile)
+		})
+	})
+}
+
+func (s *Shell) renderPluginsListView(tok theme.Tokens, list []pluginsdk.Plugin, padH float32, isMobile bool) {
+	ui.ScrollView().Key("settings-plugins-list-scroll").Style(
+		style.Width(style.Fill),
+		style.Grow(1),
+		style.Basis(0),
+		style.MinHeight(0),
+	).Children(func() {
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing16), padH, float32(tok.Spacing32), padH),
+			style.Gap(float32(tok.Spacing12)),
+		).Children(func() {
+			ui.Row().Style(
 				style.Width(style.Fill),
-				style.Padding(float32(tok.Spacing12), padH),
+				style.Align(style.Center),
+				style.Justify(style.SpaceBetween),
 				style.Gap(float32(tok.Spacing8)),
-				style.Background(tok.Surface),
-				style.BorderWidth(0, 0, 1, 0),
-				style.BorderColor(tok.HairlineDivider),
-				style.NoShrink(true),
 			).Children(func() {
-				ui.Row().Style(
-					style.Width(style.Fill),
-					style.Align(style.Center),
-					style.Justify(style.SpaceBetween),
-					style.Gap(float32(tok.Spacing12)),
-				).Children(func() {
-					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
-						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
-							ui.Text(m.Name).Style(
-								style.FontSize(float32(tok.TextBody)),
-								style.FontWeight(style.Semibold),
-								style.TextColor(tok.Text),
-							)
-							ui.Text("v"+m.Version).Style(
-								style.FontSize(float32(tok.TextMeta)),
-								style.FontFeatures("tnum"),
-								style.TextColor(tok.TextMuted),
-							)
-							ui.Text("AsterPlugin v"+m.ProtocolVersion).Style(
-								style.FontSize(float32(tok.TextMeta)),
-								style.TextColor(tok.TextMuted),
-								style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-								style.Radius(float32(tok.PillRadius)),
-								style.Background(tok.RecessedWell),
-							)
-						})
-						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
-							glyphState := geo.StatusPlanned
-							if health.State == pluginsdk.HealthReady {
-								glyphState = geo.StatusDone
-							}
-							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
-								geo.StatusGlyph(tok.Tokens, glyphState, geo.WithStatusSize(float32(tok.Spacing8)))
-								ui.Text(health.Summary).Style(
-									style.FontSize(float32(tok.TextMeta)),
-									style.TextColor(tok.TextMuted),
-								)
-							})
-							if len(m.Permissions) > 0 {
-								if s.pluginPermExpanded == nil {
-									s.pluginPermExpanded = map[string]bool{}
-								}
-								permOpen := s.pluginPermExpanded[m.ID]
-								permBtn := ui.ButtonBase().Key("plugin-perms-btn-"+m.ID).Label("查看插件权限").Style(
-									style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-									style.Radius(float32(tok.ControlRadius)),
-									style.Background(tok.RecessedWell),
-									style.Hover(style.Background(tok.GhostHover)),
-								).OnClick(func() {
-									s.pluginPermExpanded[m.ID] = !s.pluginPermExpanded[m.ID]
-									s.Invalidate()
-								})
-								permBtn.Children(func() {
-									lbl := fmt.Sprintf("权限 %d 项", len(m.Permissions))
-									if permOpen {
-										lbl += " ▾"
-									} else {
-										lbl += " ▸"
-									}
-									ui.Text(lbl).Style(
-										style.FontSize(float32(tok.TextMeta)),
-										style.TextColor(tok.TextMuted),
-									)
-								})
-							}
-						})
-					})
-
-					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.NoShrink(true)).Children(func() {
-						if enabled {
-							if _, isSidebar := selected.(pluginsdk.SidebarProvider); isSidebar {
-								components.Button("打开侧边栏", components.ButtonOutline).OnClick(func() {
-									s.CloseSettings()
-									_ = s.OpenPluginSidebar(m.ID)
-								})
-							}
-						}
-						enSig := ui.NewSignal(enabled)
-						components.Switch(enSig, "").Label("启用 " + m.Name).OnChange(func() {
-							next := enSig.Peek()
-							if err := s.PluginRegistry.SetEnabled(m.ID, next); err != nil {
-								s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "切换插件状态失败：" + err.Error()})
-							}
-						})
-					})
-				})
-
-				if s.pluginPermExpanded != nil && s.pluginPermExpanded[m.ID] {
-					ui.Row().Style(
-						style.Width(style.Fill),
-						style.Wrap(true),
-						style.Gap(float32(tok.Spacing4)),
-						style.Padding(float32(tok.Spacing4), 0, 0, 0),
-					).Children(func() {
-						for _, perm := range m.Permissions {
-							ui.Text(pluginPermissionLabel(perm)).Style(
-								style.FontSize(float32(tok.TextMeta)),
-								style.TextColor(tok.TextMuted),
-								style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-								style.Radius(float32(tok.ControlRadius)),
-								style.Background(tok.RecessedWell),
-							)
-						}
-					})
-				}
-			})
-
-			// Plugin-owned settings body inside bounded container (supports plugin's own ScrollView + sticky Save bar).
-			if _, hasSettings := selected.(pluginsdk.SettingsProvider); hasSettings {
-				rctx := pluginsdk.RenderContext{
-					Theme:    s.currentPluginThemeInfo(tok),
-					IsMobile: isMobile,
-				}
-				ui.Box().Key("plugin-settings-body-"+m.ID).Style(
-					style.Width(style.Fill),
-					style.Grow(1),
-					style.Basis(0),
-					style.MinHeight(0),
-					style.Overflow(style.Clip),
-				).Children(func() {
-					if err := s.PluginRegistry.SafeRenderSettings(m.ID, rctx, s.syncPluginRegistryChange); err != nil {
-						s.renderPluginErrorCard(tok, m.Name, err)
-					}
-				})
-			} else if strings.TrimSpace(m.Description) != "" {
-				ui.Column().Style(
-					style.Width(style.Fill),
-					style.Padding(float32(tok.Spacing16), padH),
-					style.Gap(float32(tok.Spacing8)),
-				).Children(func() {
-					ui.Text(m.Description).Style(
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+					ui.Text(fmt.Sprintf("已注册插件（%d）", len(list))).Style(
 						style.FontSize(float32(tok.TextData)),
+						style.FontWeight(style.Semibold),
+						style.TextColor(tok.Text),
+					)
+					ui.Text("所有插件默认休眠、零后台进程，可按需启用并进入详情页配置。").Style(
+						style.FontSize(float32(tok.TextMeta)),
 						style.TextColor(tok.TextMuted),
 						style.Wrap(true),
 					)
 				})
+				components.Button("重新检测", components.ButtonGhost).Key("plugins-list-redetect").OnClick(func() {
+					if s.PluginRegistry != nil {
+						s.syncPluginRegistryChange()
+					}
+					s.bumpPluginSettingsUI()
+					s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已重新检测本地插件核心状态"})
+				})
+			})
+
+			for _, p := range list {
+				p := p
+				pm := p.Manifest()
+				enabled := p.Enabled()
+				health := s.PluginRegistry.SafeHealth(context.Background(), pm.ID)
+				missingCore := health.State == pluginsdk.HealthMissingBinary
+				desc := strings.ReplaceAll(strings.TrimSpace(pm.Description), "⌘O", pluginPlatformShortcut("O"))
+				desc = strings.ReplaceAll(desc, "Ctrl+O", pluginPlatformShortcut("O"))
+
+				ui.Column().Key("plugin-list-card-"+pm.ID).Style(
+					style.Width(style.Fill),
+					style.Padding(float32(tok.Spacing16)),
+					style.Gap(float32(tok.Spacing12)),
+					style.Radius(float32(tok.PanelRadius)),
+					style.Background(tok.Surface),
+					style.BorderWidth(1),
+					style.BorderColor(tok.Border),
+				).Children(func() {
+					ui.Row().Style(
+						style.Width(style.Fill),
+						style.Align(style.Start),
+						style.Justify(style.SpaceBetween),
+						style.Gap(float32(tok.Spacing12)),
+						style.Wrap(isMobile),
+					).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
+								ui.Text(pm.Name).Style(
+									style.FontSize(float32(tok.TextBody)),
+									style.FontWeight(style.Semibold),
+									style.TextColor(tok.Text),
+								)
+								ui.Text("v"+pm.Version).Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.FontFeatures("tnum"),
+									style.TextColor(tok.TextMuted),
+								)
+								ui.Text("AsterPlugin v"+pm.ProtocolVersion).Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.TextColor(tok.TextMuted),
+									style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+									style.Radius(float32(tok.PillRadius)),
+									style.Background(tok.RecessedWell),
+								)
+							})
+							if desc != "" {
+								ui.Text(desc).Style(
+									style.FontSize(float32(tok.TextData)),
+									style.TextColor(tok.TextMuted),
+									style.Wrap(true),
+								)
+							}
+							ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
+								glyphState := geo.StatusPlanned
+								statusColor := tok.TextMuted
+								if health.State == pluginsdk.HealthReady {
+									glyphState = geo.StatusDone
+								} else if missingCore {
+									statusColor = tok.Warning
+								}
+								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+									geo.StatusGlyph(tok.Tokens, glyphState, geo.WithStatusSize(float32(tok.Spacing8)))
+									ui.Text(health.Summary).Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.TextColor(statusColor),
+									)
+								})
+							})
+						})
+
+						ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.NoShrink(true), style.Wrap(true)).Children(func() {
+							if enabled && !missingCore {
+								if _, isSidebar := p.(pluginsdk.SidebarProvider); isSidebar {
+									components.Button("打开侧边栏", components.ButtonOutline).Key("plugin-list-sidebar-"+pm.ID).OnClick(func() {
+										s.CloseSettings()
+										_ = s.OpenPluginSidebar(pm.ID)
+									})
+								}
+							}
+							if !missingCore {
+								enSig := ui.NewSignal(enabled)
+								components.Switch(enSig, "").Key("plugin-list-switch-"+pm.ID).Label("启用 " + pm.Name).OnChange(func() {
+									next := enSig.Peek()
+									if err := s.PluginRegistry.SetEnabled(pm.ID, next); err != nil {
+										enSig.Set(p.Enabled())
+										s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: err.Error()})
+									}
+								})
+							} else if enabled {
+								components.Button("停用", components.ButtonOutline).Key("plugin-list-disable-"+pm.ID).OnClick(func() {
+									_ = s.PluginRegistry.SetEnabled(pm.ID, false)
+								})
+							} else {
+								ui.Text("需先安装核心").Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.TextColor(tok.Warning),
+									style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+									style.Radius(float32(tok.ControlRadius)),
+									style.Background(tok.WarningBg),
+								)
+							}
+							components.Button("详情与设置", components.ButtonOutline).Key("plugin-open-"+pm.ID).OnClick(func() {
+								s.setSelectedSettingsPluginID(pm.ID)
+							})
+						})
+					})
+				})
 			}
+		})
+	})
+}
+
+func (s *Shell) renderPluginDetailView(tok theme.Tokens, selected pluginsdk.Plugin, padH float32, isMobile bool) {
+	m := selected.Manifest()
+	enabled := selected.Enabled()
+	health := s.PluginRegistry.SafeHealth(context.Background(), m.ID)
+	missingCore := health.State == pluginsdk.HealthMissingBinary
+
+	// Detail header bar with explicit `← 返回插件列表` navigation.
+	ui.Column().Key("plugin-detail-header-"+m.ID).Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing12), padH),
+		style.Gap(float32(tok.Spacing8)),
+		style.Background(tok.Surface),
+		style.BorderWidth(0, 0, 1, 0),
+		style.BorderColor(tok.HairlineDivider),
+		style.NoShrink(true),
+	).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
+			backBtn := ui.ButtonBase().Key("plugin-back-to-list").Label("返回插件列表").Style(
+				style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(style.Transparent),
+				style.Hover(style.Background(tok.GhostHover)),
+				style.Align(style.Center),
+				style.Gap(float32(tok.Spacing4)),
+			).OnClick(func() {
+				s.setSelectedSettingsPluginID("")
+			})
+			backBtn.Children(func() {
+				ui.Icon(lucide.ArrowLeft()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+				ui.Text("返回插件列表").Style(
+					style.FontSize(float32(tok.TextData)),
+					style.FontWeight(style.Medium),
+					style.TextColor(tok.Text),
+				)
+			})
+		})
+
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Align(style.Center),
+			style.Justify(style.SpaceBetween),
+			style.Gap(float32(tok.Spacing12)),
+			style.Wrap(isMobile),
+		).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4))).Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
+					ui.Text(m.Name).Style(
+						style.FontSize(float32(tok.TextBody)),
+						style.FontWeight(style.Semibold),
+						style.TextColor(tok.Text),
+					)
+					ui.Text("v"+m.Version).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontFeatures("tnum"),
+						style.TextColor(tok.TextMuted),
+					)
+					ui.Text("AsterPlugin v"+m.ProtocolVersion).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+						style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(tok.RecessedWell),
+					)
+				})
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
+					glyphState := geo.StatusPlanned
+					statusCol := tok.TextMuted
+					if health.State == pluginsdk.HealthReady {
+						glyphState = geo.StatusDone
+					} else if missingCore {
+						statusCol = tok.Warning
+					}
+					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
+						geo.StatusGlyph(tok.Tokens, glyphState, geo.WithStatusSize(float32(tok.Spacing8)))
+						ui.Text(health.Summary).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(statusCol),
+						)
+					})
+					if len(m.Permissions) > 0 {
+						if s.pluginPermExpanded == nil {
+							s.pluginPermExpanded = map[string]bool{}
+						}
+						permOpen := s.pluginPermExpanded[m.ID]
+						permBtn := ui.ButtonBase().Key("plugin-perms-btn-"+m.ID).Label("查看插件权限").Style(
+							style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(tok.RecessedWell),
+							style.Hover(style.Background(tok.GhostHover)),
+						).OnClick(func() {
+							s.pluginPermExpanded[m.ID] = !s.pluginPermExpanded[m.ID]
+							s.bumpPluginSettingsUI()
+						})
+						permBtn.Children(func() {
+							lbl := fmt.Sprintf("权限 %d 项", len(m.Permissions))
+							if permOpen {
+								lbl += " ▾"
+							} else {
+								lbl += " ▸"
+							}
+							ui.Text(lbl).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.TextColor(tok.TextMuted),
+							)
+						})
+					}
+				})
+			})
+
+			ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.NoShrink(true)).Children(func() {
+				if enabled && !missingCore {
+					if _, isSidebar := selected.(pluginsdk.SidebarProvider); isSidebar {
+						components.Button("打开侧边栏", components.ButtonOutline).Key("plugin-detail-sidebar-"+m.ID).OnClick(func() {
+							s.CloseSettings()
+							_ = s.OpenPluginSidebar(m.ID)
+						})
+					}
+				}
+				if !missingCore {
+					enSig := ui.NewSignal(enabled)
+					components.Switch(enSig, "").Key("plugin-detail-switch-"+m.ID).Label("启用 " + m.Name).OnChange(func() {
+						next := enSig.Peek()
+						if err := s.PluginRegistry.SetEnabled(m.ID, next); err != nil {
+							enSig.Set(selected.Enabled())
+							s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: err.Error()})
+						}
+					})
+				} else if enabled {
+					components.Button("停用插件", components.ButtonOutline).Key("plugin-detail-disable-"+m.ID).OnClick(func() {
+						_ = s.PluginRegistry.SetEnabled(m.ID, false)
+					})
+				}
+			})
+		})
+
+		if s.pluginPermExpanded != nil && s.pluginPermExpanded[m.ID] {
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Wrap(true),
+				style.Gap(float32(tok.Spacing4)),
+				style.Padding(float32(tok.Spacing4), 0, 0, 0),
+			).Children(func() {
+				for _, perm := range m.Permissions {
+					ui.Text(pluginPermissionLabel(perm)).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+						style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(tok.RecessedWell),
+					)
+				}
+			})
+		}
+	})
+
+	// Honest Missing-Core Gate: never render a broken "安装并启用" CTA or squeezed Zotero rows
+	// when the native core binary is absent.
+	if missingCore {
+		s.renderPluginMissingCoreCard(tok, m, health, padH)
+		return
+	}
+
+	// Plugin-owned settings body inside bounded container.
+	// Always pass stacked compact rows (IsMobile=true) inside the Settings modal right pane
+	// so multi-control rows like "Zotero 数据目录" never collapse titles into vertical columns.
+	if _, hasSettings := selected.(pluginsdk.SettingsProvider); hasSettings {
+		rctx := pluginsdk.RenderContext{
+			Theme:    s.currentPluginThemeInfo(tok),
+			IsMobile: true,
+		}
+		ui.Box().Key("plugin-settings-body-"+m.ID).Style(
+			style.Width(style.Fill),
+			style.Grow(1),
+			style.Basis(0),
+			style.MinHeight(0),
+			style.Overflow(style.Clip),
+		).Children(func() {
+			if err := s.PluginRegistry.SafeRenderSettings(m.ID, rctx, s.syncPluginRegistryChange); err != nil {
+				s.renderPluginErrorCard(tok, m.Name, err)
+			}
+		})
+	} else if strings.TrimSpace(m.Description) != "" {
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing16), padH),
+			style.Gap(float32(tok.Spacing8)),
+		).Children(func() {
+			ui.Text(m.Description).Style(
+				style.FontSize(float32(tok.TextData)),
+				style.TextColor(tok.TextMuted),
+				style.Wrap(true),
+			)
+		})
+	}
+}
+
+func (s *Shell) renderPluginMissingCoreCard(tok theme.Tokens, m pluginsdk.Manifest, health pluginsdk.HealthStatus, padH float32) {
+	binName := "paperforge-core"
+	installPathHint := "~/.paperforge/bin/paperforge-core"
+	if runtime.GOOS == "windows" {
+		binName = "paperforge-core.exe"
+		installPathHint = "%USERPROFILE%\\.paperforge\\bin\\paperforge-core.exe"
+	}
+	quickShortcut := pluginPlatformShortcut("O")
+	ui.ScrollView().Key("plugin-missing-core-scroll-"+m.ID).Style(
+		style.Width(style.Fill),
+		style.Grow(1),
+		style.Basis(0),
+		style.MinHeight(0),
+	).Children(func() {
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing20), padH, float32(tok.Spacing32), padH),
+			style.Gap(float32(tok.Spacing16)),
+		).Children(func() {
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing20)),
+				style.Gap(float32(tok.Spacing12)),
+				style.Radius(float32(tok.PanelRadius)),
+				style.Background(tok.Surface),
+				style.BorderWidth(1),
+				style.BorderColor(tok.Border),
+			).Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Icon(lucide.CircleAlert()).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Warning))
+					ui.Text("前置核心组件尚未安装").Style(
+						style.FontSize(float32(tok.TextBody)),
+						style.FontWeight(style.Semibold),
+						style.TextColor(tok.Text),
+					)
+				})
+				ui.Text("当前系统未检测到本地 "+binName+" 核心进程，因此无法启用 "+m.Name+"。安装后即可使用文献库管理、Zotero 只读同步、独立 PDF 批注以及全局 "+quickShortcut+" 文献分区检索。").Style(
+					style.FontSize(float32(tok.TextData)),
+					style.TextColor(tok.TextMuted),
+					style.Wrap(true),
+				)
+				if strings.TrimSpace(health.Detail) != "" {
+					ui.Column().Style(
+						style.Width(style.Fill),
+						style.Padding(float32(tok.Spacing12)),
+						style.Gap(float32(tok.Spacing4)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(tok.RecessedWell),
+					).Children(func() {
+						ui.Text("放置路径（二选一）").Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.FontWeight(style.Semibold),
+							style.TextColor(tok.Text),
+						)
+						ui.Text("1. 将 "+binName+" 放入："+installPathHint).Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(tok.TextMuted),
+							style.Wrap(true),
+						)
+						ui.Text("2. 或设置环境变量 PAPERFORGE_CORE_BIN 指向 "+binName+" 可执行文件路径。").Style(
+							style.FontSize(float32(tok.TextMeta)),
+							style.TextColor(tok.TextMuted),
+							style.Wrap(true),
+						)
+					})
+				}
+				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
+					components.Button("重新检测核心", components.ButtonPrimary).Key("plugin-redetect-core-"+m.ID).OnClick(func() {
+						if s.PluginRegistry != nil {
+							s.syncPluginRegistryChange()
+							s.bumpPluginSettingsUI()
+							h := s.PluginRegistry.SafeHealth(context.Background(), m.ID)
+							if h.State == pluginsdk.HealthMissingBinary {
+								s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "仍未检测到 " + binName + "，请确认文件路径后重试"})
+							} else {
+								s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已检测到 " + binName + "，现在可以启用插件"})
+							}
+						}
+					})
+					if m.Homepage != "" && s.OnOpenSystemFile != nil {
+						components.Button("前往发布页下载", components.ButtonOutline).Key("plugin-download-core-"+m.ID).OnClick(func() {
+							s.OnOpenSystemFile(m.Homepage + "/releases")
+						})
+					}
+				})
+			})
 		})
 	})
 }

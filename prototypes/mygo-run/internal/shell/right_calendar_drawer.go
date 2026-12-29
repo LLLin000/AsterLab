@@ -56,6 +56,26 @@ type rightCalResizeDrag struct {
 // automatically anchors the right-sidebar calendar to the document's scheduled
 // date whenever the user switches documents or edits the document's date,
 // while preserving manual day/week/month browsing on the same document.
+func (s *Shell) ensureRightCalRevSig() *ui.Signal[uint64] {
+	if s.rightCalRevSig == nil {
+		s.rightCalRevSig = ui.NewSignal(uint64(0))
+	}
+	return s.rightCalRevSig
+}
+
+func (s *Shell) bumpRightCalRev() {
+	if s == nil {
+		return
+	}
+	// Avoid OwnedWrites during an active MyGo render pass; the current frame already
+	// reads the freshly updated s.LiveDocSchedule directly.
+	if kit.SafeCurrentContext() != nil {
+		return
+	}
+	sig := s.ensureRightCalRevSig()
+	sig.Set(sig.Peek() + 1)
+}
+
 func (s *Shell) SyncLiveDocCalendar(snap *LiveDocCalendarSnapshot) {
 	if s == nil {
 		return
@@ -71,6 +91,7 @@ func (s *Shell) SyncLiveDocCalendar(snap *LiveDocCalendarSnapshot) {
 		s.rightCalAnchorRel = snap.RelPath
 		s.rightCalAnchorDate = ""
 	}
+	s.bumpRightCalRev()
 }
 
 // OpenRightCalendarDrawer opens the right companion drawer directly on the live Calendar
@@ -566,28 +587,31 @@ func (s *Shell) collectRightCalDayData(ymd string, exps []ExperimentItem) (
 }
 
 func (s *Shell) renderRightCalendarBody(tok theme.Tokens) {
-	ymd := s.ensureRightCalendarDate()
-	todayYMD := s.resolvedToday().Format("2006-01-02")
-	curDate, err := time.ParseInLocation("2006-01-02", ymd, time.Local)
-	if err != nil {
-		curDate = s.resolvedToday()
-		ymd = curDate.Format("2006-01-02")
-	}
-	exps := s.liveMergedExperiments()
-
+	revSig := s.ensureRightCalRevSig()
 	ui.Column().Key("rd-body-calendar").Style(
 		style.Width(style.Fill),
 		style.Grow(1),
 		style.MinHeight(0),
 		theme.LiquidDrawerTransition(),
 	).Children(func() {
-		// Top date navigation bar (clean, airy, single row)
-		ui.Row().Style(
-			style.Width(style.Fill),
-			style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-			style.Align(style.Center),
-			style.Gap(float32(tok.Spacing4)),
-		).Children(func() {
+		ui.Dynamic(func() {
+			_ = revSig.Get()
+			ymd := s.ensureRightCalendarDate()
+			todayYMD := s.resolvedToday().Format("2006-01-02")
+			curDate, err := time.ParseInLocation("2006-01-02", ymd, time.Local)
+			if err != nil {
+				curDate = s.resolvedToday()
+				ymd = curDate.Format("2006-01-02")
+			}
+			exps := s.liveMergedExperiments()
+			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+				// Top date navigation bar (clean, airy, single row)
+				ui.Row().Style(
+					style.Width(style.Fill),
+					style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+					style.Align(style.Center),
+					style.Gap(float32(tok.Spacing4)),
+				).Children(func() {
 			prevBtn := ui.ButtonBase().Key("rcal-prev").
 				Style(
 					style.Width(float32(tok.Spacing24)),
@@ -690,6 +714,8 @@ func (s *Shell) renderRightCalendarBody(tok theme.Tokens) {
 		default:
 			s.renderRightCalendarDayView(tok, ymd, todayYMD, exps)
 		}
+			})
+		})
 	})
 }
 

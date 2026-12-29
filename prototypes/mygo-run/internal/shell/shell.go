@@ -464,10 +464,13 @@ type Shell struct {
 	rightCalAnchorRel        string
 	rightCalAnchorDate       string
 	LiveDocSchedule          *LiveDocCalendarSnapshot
+	rightCalRevSig           *ui.Signal[uint64]
 	rightCalDrag             rightCalResizeDrag
 	ActiveRightPluginID      string
 	PluginRegistry           *pluginsdk.Registry
 	selectedSettingsPluginID string
+	pluginSettingsUIRev      int
+	pluginSettingsUISig      *ui.Signal[int]
 	pluginPermExpanded       map[string]bool
 	pluginRevSig             *ui.Signal[uint64]
 	pluginUnsub              func()
