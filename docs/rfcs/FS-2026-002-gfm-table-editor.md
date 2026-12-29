@@ -1,8 +1,8 @@
 # [FS-2026-002] 增强型原地直编 Markdown（GFM）表格编辑器
 
-- **状态**：`Audited · Prototype Ready`（已完成 MyGo `editor.Block` 生命周期深审，待终审开工）
+- **状态**：`Implemented · L1 Verified`（`gfm_table_session.go` + `gfm_table_widget.go` + `live_markdown.go` 单缓冲全量接线，11/11 `-race` 与 `mygo vet` 全绿）
 - **模板类型**：前后端混合全链路需求（`FS-RFC`）
-- **归属模块**：内核解析/变更/序列化 `internal/asterdoc/markdown_table.go` + 编辑渲染 `internal/asterdoc/{inline_blocks.go, live_markdown.go}`
+- **归属模块**：内核解析/变更/序列化 `internal/asterdoc/gfm_table_session.go` + 编辑渲染 `internal/asterdoc/{gfm_table_widget.go, inline_blocks.go, live_markdown.go}`
 - **对标标杆**：Typora（原地直编 + 网格建表）、Notion / Craft（边缘 `+` 行列条 + 悬停手柄）、Obsidian Advanced Tables（`Tab`/`Enter` 键盘流 + 底层管道符自动对齐）+ 科研数据流（Excel/Prism TSV 双向互通 + 数值感知排序）
 
 ---
@@ -11,10 +11,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` 已深审待批 | 6 步流 + 8 列语法表 + Excel/Prism TSV 双向互通 | 2026-12-29 |
-| **中环 · 内核 + 前端七维契约** | `7/7` 已深审 | 修正 `editor.Block.Key` 防丢焦陷阱、明确 `takesInnerKey` 与 BOF/EOF/`<step>` 嵌套 | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | Round-trip / 键盘矩阵 / TSV 粘贴 / IME / 性能基准 | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口（含 402px 宽表）× 4 主题实机 `@2x` 审验 | — |
+| **外环 · 业务与纯 `.md` 真源闭环** | `[x]` 已落地 | 6 步流 + 东亚宽度对齐写回 + Excel/Prism TSV 双向互通（`FormatGFMTableAsTSV` 剥离行内 Markdown）+ 多行 TSV 粘贴自动建表 | 2026-12-29 |
+| **中环 · 内核 + 前端七维契约** | `7/7` 已落地 | 稳定 `gfm-blk:<ordinal>:<dark>` Block Key、`GFMTableSessionHub` 响应式单格直编、`hub.TakesInnerKey` + IME 守卫、BOF/EOF/`<step>` 嵌套护栏与 `DragSelSig` 遮罩 | 2026-12-29 |
+| **内环 · L1 机器下限** | `[x]` 通过 | `TestGFMTable*` + `TestContextMenus_GFMTableCopyTSVAndMarkdown`（`-race -count=1` 全绿）；基准 `Parse50x8` 21.0µs / `Sort200Rows` 108.7µs (2 allocs) / `Serialize200x10` 179.6µs (1 alloc)；`check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规 | 2026-12-29 |
+| **内环 · L2 像素上限** | `[~]` 待总验收 | 4 视口（含 402px/520px 宽表）× 4 主题实机 `@2x` 审验 | 2026-12-29 |
 
 ---
 

@@ -70,7 +70,7 @@ func (v *View) renderFactorialMatrix(tok theme.Tokens, data map[string]any, edit
 		raw := st.Model.ToBlockMap(moduleID)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|s=%d|c=%d|%v", st.Model.Title, st.Model.Seed, len(st.Model.Cells), patch["rows"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderFactorialMatrixContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -105,7 +105,7 @@ func (v *View) renderWorkflowDAG(tok theme.Tokens, data map[string]any, editable
 		raw := st.Model.ToBlockMap(moduleID)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|n=%d|%v", st.Model.Title, len(st.Model.Nodes), patch["items"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderWorkflowDAGContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -140,7 +140,7 @@ func (v *View) renderAliquotTransfer(tok theme.Tokens, data map[string]any, edit
 		raw := st.Model.ToBlockMap(moduleID)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|r=%d|%v", st.Model.Title, len(st.Model.Rows), patch["rows"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderAliquotTransferContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -175,7 +175,7 @@ func (v *View) renderQCGate(tok theme.Tokens, data map[string]any, editableDesig
 		raw := st.Model.ToBlockMap(moduleID)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|g=%d|%v", st.Model.Title, len(st.Model.Gates), patch["items"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderQCGateContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -372,7 +372,7 @@ func (v *View) renderScheduleCalendar(tok theme.Tokens, data map[string]any, edi
 		raw := st.Model.ToBlockMap(moduleID)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|d=%d|e=%d|%v", st.Model.Title, st.Model.TotalDays, len(st.Model.Events), patch["phases"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	v.renderScheduleCalendarUI(tok, st, v.StepID == "")
 }
@@ -403,7 +403,7 @@ func (v *View) renderGroupCompare(tok theme.Tokens, data map[string]any, editabl
 		raw := st.Model.ToBlockMap(moduleID)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|tk=%s|b=%v|r=%d|%v", st.Model.Title, st.Model.TestKind, st.Model.Blinded, len(st.Model.Rows), patch["rows"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderGroupCompareContent(tok.Tokens, st, isMobileAsterdocViewport(v))

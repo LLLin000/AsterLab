@@ -1,8 +1,8 @@
 # [FS-2026-005] 单缓冲内嵌科学组件（` ```asterlab `）全生命周期、表单稳定与防闪烁拖拽契约
 
-- **状态**：`Audited · Ready for Review`（由真机实测暴露的 3 类组合缺陷反向立项）
+- **状态**：`Implemented · L1 Verified`（插入即渲染 + 逐模块 `RevSig`/`LastSelfHash` 防自回声 + 拖选高度冻结 + `vizui` 原子表单稳态全绿通过 `-race` 与 `mygo vet`）
 - **模板类型**：前后端混合全链路需求（`FS-RFC`）
-- **归属模块**：`AsterLab/prototypes/mygo-run/internal/asterdoc/{inline_blocks.go, live_markdown.go, floating_toolbar.go, view.go, widget_*.go}` + `AsterCore/vizui/{cell_seeding_block.go, serial_dilution_block.go, ratio_prep_block.go, mastermix_block.go, plate_designer.go, ...}`
+- **归属模块**：`AsterLab/prototypes/mygo-run/internal/asterdoc/{inline_blocks.go, live_markdown.go, floating_toolbar.go, view.go, widget_ops.go, wave3..6_editors.go}` + `AsterCore/vizui/{cell_seeding_block.go, serial_dilution_block.go, ratio_prep_block.go, wave1_shared.go, ...}`
 - **对标标杆**：Obsidian / Notion / CodeMirror 6（块级组件插入即渲染、跨块拖选零布局震荡、组件内表单零丢焦）
 
 ---
@@ -11,10 +11,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` 待审 | 6 步流 + 插入即渲染不变量 + 全系列科学组件统一行为 | 2026-12-29 |
-| **中环 · 八维完备契约（含六轴组合矩阵）** | `8/8` 已深审 | 根治 3 大组合级缺陷（插入炸 YAML / 改字丢焦 / 1→2 拖拽 60Hz 狂闪）+ 原子 `Label+Input` 防孤立换行 | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 全科学组件真实填表交互测试 + 拖拽防震荡断言 + 插入即渲染断言 | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 全部计算器/孔板/表格/计时器在 4 视口 × 4 主题实机填表后 `@2x` 审验 | — |
+| **外环 · 业务与纯 `.md` 真源闭环** | `[x]` 已落地 | 插入自动补尾部换行 + 光标精准落 `CloseLine+1` + `RequestFocusAfterInsertedBlock`（含 `<step>` 内插块不碰 `</step>`） | 2026-12-29 |
+| **中环 · 八维完备契约（含六轴组合矩阵）** | `8/8` 已落地 | 逐模块 `RevSig` + `LastSelfHash` 自回声屏蔽 + 静默 `quietSyncUnifiedBufferFromDoc` + 拖选高度冻结 + `DragSelSig` 半透明遮罩 + `vizui` 原子 `Label+Input` 防折行 | 2026-12-29 |
+| **内环 · L1 机器下限** | `[x]` 通过 | `TestFS005_*` + `TestSciBlock_*` + `internal/asterdoc` 全包 `-race -count=1` 绿灯；`check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规 | 2026-12-29 |
+| **内环 · L2 像素上限** | `[~]` 待总验收 | 全部计算器/孔板/表格/计时器在 4 视口 × 4 主题实机填表后 `@2x` 审验 | 2026-12-29 |
 
 ---
 

@@ -25,6 +25,24 @@ func (v *View) RequestFocusTailProse() {
 	v.pendingInjectSlash = false
 }
 
+// RequestFocusAfterInsertedBlock ensures the newly inserted ```asterlab or ```mermaid
+// block has a trailing newline and schedules editor focus strictly at CloseLine + 1
+// (outside the closing fence) so the new block renders immediately as an interactive card
+// with zero raw-YAML flash (FS-2026-005 §2).
+func (v *View) RequestFocusAfterInsertedBlock(nextSrc, insertedID string, insertHint int) string {
+	normSrc, afterOff := EnsureBlockTrailingNewline(nextSrc, insertedID, insertHint)
+	if v != nil {
+		v.pendingFocusLiveKey = "__tail__"
+		v.pendingFocusCursorEnd = false
+		v.pendingFocusSelStart = 0
+		v.pendingFocusSelEnd = 0
+		v.pendingFocusGlobalSelStart = afterOff
+		v.pendingFocusGlobalSelEnd = afterOff
+		v.pendingInjectSlash = false
+	}
+	return normSrc
+}
+
 // RequestFocusStepBody schedules keyboard focus to land directly inside the continuous
 // Markdown body of stepID.
 func (v *View) RequestFocusStepBody(stepID string) {

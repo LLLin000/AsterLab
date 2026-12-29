@@ -1,8 +1,8 @@
 # [FS-2026-006] 纯 `.md` 活文档全量 Markdown 语法（对标 Obsidian）+ 极简 LaTeX + `<step>` 边界标准记录表
 
-- **状态**：`Audited · Ready for Review`（收敛全部 Markdown 语法、等高网格、LaTeX、`<step>` 退出与「等待」术语红线）
+- **状态**：`Implemented · L1 Verified`（22 项 Markdown 语法 + 等高网格 + 极简 LaTeX + `<step>` 6px 底界收口 + 全仓「等待」术语统一已全绿通过 `-race` / `hygiene` / `mygo vet`）
 - **模板类型**：前后端混合全链路需求（`FS-RFC`）
-- **归属模块**：`AsterLab/prototypes/mygo-run/internal/asterdoc/{live_markdown.go, live_md_fast.go, live_latex.go, calc_latex.go, inline_live.go, view.go}` + `internal/shell/{calendar*.go, right_drawer.go}`
+- **归属模块**：`AsterLab/prototypes/mygo-run/internal/asterdoc/{live_markdown.go, live_md_fast.go, live_latex.go, calc_latex.go, inline_live.go, view.go}` + `internal/shell/{calendar*.go, right_drawer.go}` + `AsterCore/vizui`
 - **对标标杆**：Obsidian Live Preview（全量 GFM + Obsidian 语法一致行为、等高行距、极简斜体变色 LaTeX 编辑态）+ Notion（清晰无框容器边界）
 
 ---
@@ -11,10 +11,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` 待审 | 22 项完整 8 列语法标准记录表 + `<step>` 3 路径退出 + 「等待」权威词汇统一 | 2026-12-29 |
-| **中环 · 八维完备契约（含六轴组合矩阵）** | `8/8` 已深审 | 删空行 `0.52×` 压缩、修复 `activeLineDecorFingerprint` 列表漏网、重做 LaTeX 基线与无灰框、明确 `<step>` × ` ```asterlab ` 嵌套规则 | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 22 项语法对抗式输入/Enter/Tab/Backspace 矩阵 + 术语 Lint + 等高断言 | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 全语法样本文档（含 LaTeX/列表/代码块/Callout/Step）4 主题 `@2x` 审验 | — |
+| **外环 · 业务与纯 `.md` 真源闭环** | `[x]` 已落地 | 22 项语法全覆盖 + `<step>` 6px 收口底界与 3 路径退出 + 「等待」权威词汇全仓统一 | 2026-12-29 |
+| **中环 · 八维完备契约（含六轴组合矩阵）** | `8/8` 已落地 | 移除空行 `0.52×` 压缩、升级 `activeLineDecorFingerprint`（H1–H6/列表）、透明 Math Serif `Height(Fill)` 基线居中与 `TokenRegexp` 极简编辑态、全 13 类 Callout、1–3 级引用、安全 HTTP/HTML/Tag/转义/注释与 `![[note]]` 防环嵌入 | 2026-12-29 |
+| **内环 · L1 机器下限** | `[x]` 通过 | `TestFS006_*` + `TestFS003_MermaidBlockInlineRenderAndUnfold` + `internal/asterdoc` 全包 `-race -count=1` 全绿；`check_ui_hygiene.py` 0 违规、`check_mygo_vet.py` `go=0/nativeUI_critical=0` | 2026-12-29 |
+| **内环 · L2 像素上限** | `[~]` 待总验收 | 全语法样本文档（含 LaTeX/列表/代码块/Callout/Step）4 主题 `@2x` 审验 | 2026-12-29 |
 
 ---
 

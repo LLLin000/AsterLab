@@ -1,8 +1,8 @@
 # [FE-2026-001] 编辑区极简对象感知右键菜单系统
 
-- **状态**：`Audited · Prototype Ready`（已完成代码约束深审，待终审开工）
+- **状态**：`Implemented · L1 Verified`（`AsterUI/craft.Menu.QuickStrip` + `context_menu_spec.go` + `view.go` / `live_markdown.go` 单缓冲全量接线并全绿通过 `-race` 与 `mygo vet`）
 - **模板类型**：纯前端 UI / 交互需求（`FE-RFC`）
-- **影响仓库与包**：`AsterUI/craft/context_menu.go`（新增 `QuickStrip` 原语）+ `AsterLab/prototypes/mygo-run/internal/asterdoc/{context_menu.go, view.go, live_markdown.go}`
+- **影响仓库与包**：`AsterUI/craft/context_menu.go`（新增 `QuickStrip` 原语）+ `AsterLab/prototypes/mygo-run/internal/asterdoc/{context_menu.go, context_menu_spec.go, view.go, live_markdown.go}`
 - **对标标杆**：Apple Notes / Bear（顶部迷你图标条）、Linear / Raycast（2–4 字短动词 + 右对齐原生快捷键）、Obsidian / Microsoft Fluent 2（三层分层上下文菜单）
 
 ---
@@ -11,10 +11,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务流闭环** | `[~]` 已深审待批 | 6 步面包板流、主菜单直出智能识别（含读取范围与卡片落点）、7 类互斥命中区 | 2026-12-29 |
-| **中环 · 七维完备契约** | `7/7` 已深审 | 补齐 `craft.Menu.QuickStrip` 前置 API、`ui.ShortcutText` 跨端快捷键、兄弟右键清扫清单 | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 对抗式跨区命中测试 + 7 类矩阵 + 术语 Lint + Hygiene/Vet | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 主题桌面右键 + 402×874 移动端 Action Sheet `@2x` 审验 | — |
+| **外环 · 业务流闭环** | `[x]` 已落地 | 6 步面包板流、主菜单直出智能识别（`配液计算` / `转为表格`）、7 类互斥命中区与锚定 `InlineCalcCard` 已接入单缓冲编辑区 | 2026-12-29 |
+| **中环 · 七维完备契约** | `7/7` 已落地 | `craft.Menu.QuickStrip`、`ui.ShortcutText` 跨端快捷键、`BottomPadding` 隔离、零 `hoveredStepID` 双重校验、统一「等待」术语 | 2026-12-29 |
+| **内环 · L1 机器下限** | `[x]` 通过 | `TestContextMenu_*`、`TestContextMenus_*`、`TestFE001_FE004_UnifiedHostWiring`（`-race -count=1`）、`check_ui_hygiene.py` 0 违规、`check_mygo_vet.py` `go=0/nativeUI_critical=0` | 2026-12-29 |
+| **内环 · L2 像素上限** | `[~]` 待总验收 | 4 主题桌面右键 + 402×874 移动端 Action Sheet `@2x` 审验 | 2026-12-29 |
 
 ---
 

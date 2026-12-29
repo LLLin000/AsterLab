@@ -3,6 +3,8 @@ package asterdoc
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +32,7 @@ import (
 	"github.com/LLLin000/AsterCore/docengine"
 	"github.com/LLLin000/AsterCore/vizui"
 	"github.com/LLLin000/AsterCore/vizui/chatfence"
+	"github.com/LLLin000/AsterCore/vizui/mermaidview"
 	"github.com/LLLin000/AsterUI/geo/interact"
 )
 
@@ -426,8 +429,23 @@ type View struct {
 	frameUsedAnchors       map[string]bool
 	framePairedCloseStarts map[int]bool
 	prunedFootnoteDefs     map[string]string
-	inlineBlocksRevSig     *ui.Signal[int]
+	inlineModStates        map[string]*inlineModuleHostState
+	inlineEmbedRevSig      *ui.Signal[int]
 	inlineBlocksSrcHash    uint64
+
+	// FE-2026-001 (unified context menu + anchored InlineCalcCard) & FE-2026-004 (Ctrl+Hover wikilink preview)
+	OnAskNous            func(promptKind, selectedText string)
+	OnOpenVaultLinkSplit func(relPath string)
+	OnCreateWikiNote     func(target string)
+	LoadWikiPreview      func(target, heading string) (WikiPreviewData, bool)
+	inlineCalcCard       *InlineCalcCardState
+	wikiPreviewCtrl      *WikiPreviewController
+	wikiPreviewCache     *WikiPreviewCache
+	wikiMobileOpenSig    *ui.Signal[bool]
+	wikiMobileTarget     string
+	wikiMobileHeading    string
+	wikiMobileData       WikiPreviewData
+	mermaidStates        map[string]*mermaidview.State
 }
 
 // Dispose releases cached editor states, images, SVGs, and per-document maps when
@@ -443,7 +461,18 @@ func (v *View) Dispose() {
 		}
 		delete(v.liveEditors, k)
 	}
+	if v.inlineCalcCard != nil {
+		v.inlineCalcCard.Close()
+		v.inlineCalcCard = nil
+	}
+	if v.wikiPreviewCtrl != nil {
+		v.wikiPreviewCtrl.Dismiss()
+		v.wikiPreviewCtrl = nil
+	}
+	v.wikiPreviewCache = nil
+	v.mermaidStates = nil
 	v.liveEditors = nil
+	v.inlineModStates = nil
 	v.svgCache = nil
 	v.imgCache = nil
 	v.imgLoading = nil
@@ -460,6 +489,479 @@ func (v *View) Dispose() {
 	v.frameResolvedBySpan = nil
 	v.frameUsedAnchors = nil
 	v.framePairedCloseStarts = nil
+}
+
+func (v *View) ensureInlineCalcCard() *InlineCalcCardState {
+	if v == nil {
+		return nil
+	}
+	if v.inlineCalcCard == nil {
+		v.inlineCalcCard = NewInlineCalcCardState()
+	}
+	return v.inlineCalcCard
+}
+
+func (v *View) ensureWikiPreviewCtrl(c *ui.Context) *WikiPreviewController {
+	if v == nil {
+		return nil
+	}
+	if v.wikiPreviewCache == nil {
+		v.wikiPreviewCache = NewWikiPreviewCache(WikiPreviewCacheCap)
+	}
+	if v.wikiPreviewCtrl == nil {
+		var postUI func(func())
+		if c != nil {
+			postUI = func(fn func()) {
+				c.Post(fn)
+			}
+		}
+		v.wikiPreviewCtrl = NewWikiPreviewController(WikiPreviewControllerOptions{
+			Cache: v.wikiPreviewCache,
+			LoadPreview: func(target, heading string) (WikiPreviewData, bool) {
+				if v.LoadWikiPreview != nil {
+					return v.LoadWikiPreview(target, heading)
+				}
+				return v.defaultLoadWikiPreview(target, heading)
+			},
+			StatMeta: func(target string) (int64, uint64) {
+				abs, ok := v.resolveWikiNotePath(target)
+				if !ok {
+					return 0, 0
+				}
+				fi, err := os.Stat(abs)
+				if err != nil {
+					return 0, 0
+				}
+				return fi.ModTime().Unix(), 0
+			},
+			PostUI: postUI,
+		})
+	}
+	return v.wikiPreviewCtrl
+}
+
+func (v *View) resolveWikiNotePath(target string) (string, bool) {
+	if v == nil || strings.TrimSpace(v.BaseDir) == "" {
+		return "", false
+	}
+	baseAbs, err := filepath.Abs(v.BaseDir)
+	if err != nil {
+		return "", false
+	}
+	cleanTarget := strings.TrimSpace(target)
+	if cleanTarget == "" {
+		return "", false
+	}
+	cands := []string{cleanTarget}
+	if !strings.HasSuffix(strings.ToLower(cleanTarget), ".md") {
+		cands = append(cands, cleanTarget+".md")
+	}
+	for _, rel := range v.VaultCompletionTargets {
+		if strings.EqualFold(trimWikiNoteExt(rel), trimWikiNoteExt(cleanTarget)) ||
+			strings.EqualFold(filepath.Base(rel), filepath.Base(cleanTarget)) ||
+			strings.EqualFold(trimWikiNoteExt(filepath.Base(rel)), trimWikiNoteExt(cleanTarget)) {
+			cands = append(cands, rel)
+		}
+	}
+	prefix := baseAbs + string(os.PathSeparator)
+	for _, cand := range cands {
+		joined := filepath.Join(baseAbs, filepath.FromSlash(cand))
+		abs, err := filepath.Abs(joined)
+		if err != nil {
+			continue
+		}
+		if abs != baseAbs && !strings.HasPrefix(abs, prefix) {
+			continue // path traversal guard
+		}
+		if fi, err := os.Stat(abs); err == nil && !fi.IsDir() {
+			return abs, true
+		}
+	}
+	return "", false
+}
+
+func (v *View) defaultLoadWikiPreview(target, heading string) (WikiPreviewData, bool) {
+	abs, ok := v.resolveWikiNotePath(target)
+	if !ok {
+		return WikiPreviewData{Exists: false, Title: trimWikiNoteExt(target), RelPath: target}, true
+	}
+	fi, statErr := os.Stat(abs)
+	if statErr != nil {
+		return WikiPreviewData{Exists: false, Title: trimWikiNoteExt(target), RelPath: target, ErrText: "无法读取文件"}, false
+	}
+	rawBytes, err := os.ReadFile(abs)
+	if err != nil {
+		return WikiPreviewData{Exists: false, Title: trimWikiNoteExt(target), RelPath: target, ErrText: "无法读取文件内容"}, false
+	}
+	raw := string(rawBytes)
+	title, date, status := ParseWikiFrontmatterMeta(raw)
+	if title == "" {
+		title = trimWikiNoteExt(filepath.Base(abs))
+	}
+	rel := target
+	if baseAbs, err := filepath.Abs(v.BaseDir); err == nil {
+		if r, err := filepath.Rel(baseAbs, abs); err == nil {
+			rel = filepath.ToSlash(r)
+		}
+	}
+	excerpt, anchorLn := ExtractWikiPreviewExcerpt(raw, heading, WikiPreviewMaxBytes)
+	return WikiPreviewData{
+		Exists:       true,
+		Title:        title,
+		RelPath:      rel,
+		Date:         date,
+		Status:       status,
+		MarkdownBody: excerpt,
+		AnchorOffset: anchorLn,
+		ModTimeUnix:  fi.ModTime().Unix(),
+		ContentHash:  FastSourceHash(rel, excerpt),
+	}, true
+}
+
+func (v *View) wikiPreviewCallbacks() WikiPreviewCallbacks {
+	return WikiPreviewCallbacks{
+		OnOpen: func(target, _ string) {
+			if v.wikiPreviewCtrl != nil {
+				v.wikiPreviewCtrl.Dismiss()
+			}
+			if v.OnOpenVaultLink != nil {
+				v.OnOpenVaultLink(target)
+			}
+		},
+		OnOpenSplit: func(target, _ string) {
+			if v.wikiPreviewCtrl != nil {
+				v.wikiPreviewCtrl.Dismiss()
+			}
+			if v.OnOpenVaultLinkSplit != nil {
+				v.OnOpenVaultLinkSplit(target)
+			} else if v.OnOpenVaultLink != nil {
+				v.OnOpenVaultLink(target)
+			}
+		},
+		OnCreateNote: func(target string) {
+			if v.wikiPreviewCtrl != nil {
+				v.wikiPreviewCtrl.Dismiss()
+			}
+			if v.OnCreateWikiNote != nil {
+				v.OnCreateWikiNote(target)
+			}
+		},
+		OnRefreshIndex: func(target, _ string) {
+			if v.wikiPreviewCache != nil {
+				v.wikiPreviewCache.Invalidate(target)
+			}
+			if v.wikiPreviewCtrl != nil {
+				v.wikiPreviewCtrl.Reload()
+			}
+		},
+	}
+}
+
+func (v *View) buildUnifiedProseContextMenu(segKey string, cCtx *ui.Context, isReadOnly bool) func(m *asterMenu) {
+	return func(m *asterMenu) {
+		ent := v.liveEditors[segKey]
+		if ent == nil || ent.state == nil || ent.state.Buffer == nil {
+			return
+		}
+		st := ent.state
+		buf := st.Buffer.String()
+		sel := ui.Untrack(st.Selection)
+		selLo, selHi := sel.Start(), sel.End()
+		if selLo > selHi {
+			selLo, selHi = selHi, selLo
+		}
+		clickPt := ent.lastPointerPt
+		hasOff := false
+		clickOff := ui.Untrack(st.Cursor)
+		if ent.pointerInside {
+			if off, ok := st.OffsetAt(clickPt); ok {
+				hasOff = true
+				clickOff = off
+			}
+		} else {
+			hasOff = true
+		}
+		textBottom := float32(st.LineTop(st.Buffer.LineCount()) - st.ScrollY())
+		clickInSel := selHi > selLo && (!hasOff || (clickOff >= selLo && clickOff <= selHi))
+
+		var tree *StepTree
+		if v.Doc != nil && containsStepTagCI(buf) {
+			tree = ParseStepTree(v.Doc.Source, v.Doc)
+		}
+		var stepRails []StepRailGeom
+		if tree != nil && len(ent.stepRails) > 0 {
+			scrollY := st.ScrollY()
+			for _, rl := range ent.stepRails {
+				sn := tree.ByID[rl.StepID]
+				if sn == nil {
+					continue
+				}
+				y0 := float32(st.LineTop(rl.FirstBodyLine) - scrollY)
+				y1 := float32(st.LineTop(rl.LastBodyLine+1) - scrollY)
+				stepRails = append(stepRails, StepRailGeom{
+					StepID:       rl.StepID,
+					TopY:         y0,
+					BottomY:      y1,
+					OpenTagStart: sn.OpenTagStart,
+					CloseTagEnd:  sn.CloseTagEnd,
+				})
+			}
+		}
+		hit := ResolveContextHit(ContextHitInput{
+			Source:           buf,
+			DocOffset:        ent.docOffset,
+			ClickPt:          clickPt,
+			TextBottom:       textBottom,
+			HasClickOffset:   hasOff,
+			ClickOffset:      clickOff,
+			SelStart:         selLo,
+			SelEnd:           selHi,
+			ClickInSelection: clickInSel,
+			StepTree:         tree,
+			StepRails:        stepRails,
+			Pantry:           v.pantrySnapshotsForInlineCalc(),
+			Composing:        ui.Untrack(st.Composing),
+		})
+		var stepMode ActionKind
+		if hit.StepID != "" && tree != nil {
+			if sn := tree.ByID[hit.StepID]; sn != nil {
+				stepMode = sn.Mode
+			}
+		}
+		hasClip := false
+		if cCtx != nil {
+			hasClip = strings.TrimSpace(cCtx.Clipboard().Text()) != ""
+		}
+		menuState := EditorMenuState{
+			ReadOnly:     isReadOnly || v.ReadOnly,
+			HasClipboard: hasClip,
+			CanUndo:      v.OnDocUndo != nil || st.Buffer.CanUndo(),
+			CanRedo:      v.OnDocRedo != nil || st.Buffer.CanRedo(),
+			Composing:    ui.Untrack(st.Composing),
+			StepMode:     stepMode,
+		}
+		commitEdit := func() {
+			nextAll := st.Buffer.String()
+			ent.syncedText = nextAll
+			ent.lastVersion = ^uint64(0)
+			ent.lastActiveLn = -1
+			if ent.onCommit != nil {
+				ent.lastOwnedSource = ent.onCommit(nextAll)
+				ent.lastDocSrcForUndo = ent.lastOwnedSource
+			}
+		}
+		replaceSpan := func(s, e int, txt string) {
+			cur := st.Buffer.String()
+			if s < 0 {
+				s = 0
+			}
+			if e > len(cur) {
+				e = len(cur)
+			}
+			if e < s {
+				e = s
+			}
+			st.Buffer.Edit(editor.Edit{Start: s, End: e, Text: txt})
+			st.Select(s+len(txt), s+len(txt))
+			commitEdit()
+		}
+		act := EditorMenuActions{
+			OnCopy: func() {
+				if cCtx == nil {
+					return
+				}
+				txt := hit.SelectedText
+				if txt == "" {
+					txt = st.SelectedText()
+				}
+				if txt != "" {
+					cCtx.WriteClipboard(txt)
+				}
+			},
+			OnCut: func() {
+				if cCtx == nil || isReadOnly {
+					return
+				}
+				txt := hit.SelectedText
+				if txt == "" {
+					txt = st.SelectedText()
+				}
+				if txt != "" {
+					cCtx.WriteClipboard(txt)
+					replaceSpan(hit.SelStart, hit.SelEnd, "")
+				}
+			},
+			OnPaste: func() {
+				if cCtx == nil || isReadOnly {
+					return
+				}
+				if txt := cCtx.Clipboard().Text(); txt != "" {
+					replaceSpan(selLo, selHi, txt)
+				}
+			},
+			OnPastePlainText: func() {
+				if cCtx == nil || isReadOnly {
+					return
+				}
+				if txt := cCtx.Clipboard().Text(); txt != "" {
+					cleaned, _ := stripInvisibleArtifacts(txt)
+					replaceSpan(selLo, selHi, cleaned)
+				}
+			},
+			OnSelectAll: func() {
+				st.Select(0, st.Buffer.Len())
+			},
+			OnUndo: func() {
+				if v.OnDocUndo != nil {
+					v.OnDocUndo()
+				} else {
+					st.Buffer.Undo()
+				}
+			},
+			OnRedo: func() {
+				if v.OnDocRedo != nil {
+					v.OnDocRedo()
+				} else {
+					st.Buffer.Redo()
+				}
+			},
+			OnToggleBold:      func() { v.lastFocusedLiveKey = segKey; v.applyMarkdownInlineWrap("**", "**") },
+			OnToggleItalic:    func() { v.lastFocusedLiveKey = segKey; v.applyMarkdownInlineWrap("*", "*") },
+			OnToggleHighlight: func() { v.lastFocusedLiveKey = segKey; v.applyMarkdownInlineWrap("==", "==") },
+			OnToggleMath:      func() { v.lastFocusedLiveKey = segKey; v.applyMarkdownInlineWrap("$", "$") },
+			OnOpenDilutionCalc: func(match *DilutionContextMatch) {
+				if match == nil {
+					return
+				}
+				anchor := ui.Rect{X: clickPt.X, Y: clickPt.Y, W: 4, H: 18}
+				if rc, ok := st.Rect(match.ReplaceStart); ok {
+					anchor = rc
+				}
+				v.ensureInlineCalcCard().Show(match, anchor)
+			},
+			OnConvertToTable: func(gfmTable string) {
+				if isReadOnly || gfmTable == "" {
+					return
+				}
+				replaceSpan(hit.SelStart, hit.SelEnd, gfmTable+"\n")
+			},
+			OnInsertBlock: func(kind string) {
+				if isReadOnly || v.Doc == nil || v.OnChange == nil {
+					return
+				}
+				insOff := ent.docOffset + clickOff
+				switch kind {
+				case "step":
+					prev := v.Doc
+					if nextSrc, _, err := InsertNewHeadingStepInSource(v.Doc.Source, insOff, ""); err == nil {
+						v.RequestFocusNewStepBody(prev, nextSrc, insOff)
+						v.OnChange(nextSrc)
+					}
+				case "table":
+					tbl := "| 列1 | 列2 |\n| :--- | :--- |\n|  |  |\n"
+					replaceSpan(clickOff, clickOff, tbl)
+				case "math":
+					replaceSpan(clickOff, clickOff, "\n$$\n\n$$\n")
+				case "mermaid":
+					blk := "```mermaid\nflowchart LR\n  A[开始] --> B[结束]\n```\n"
+					replaceSpan(clickOff, clickOff, "\n"+blk)
+				default:
+					blk := DefaultStarterBlockWithPrefs(v.Doc, "", kind, v.DefaultPlateFormat, v.DefaultExcessPct)
+					if nextSrc, createdID, err := InsertTopLevelModuleInSource(v.Doc.Source, insOff, blk); err == nil {
+						nextSrc = v.RequestFocusAfterInsertedBlock(nextSrc, createdID, insOff)
+						v.OnChange(nextSrc)
+					}
+				}
+			},
+			OnConvertSelection: func(target string) {
+				if isReadOnly {
+					return
+				}
+				switch target {
+				case "step":
+					v.WrapRangeAsStep(ent.docOffset+hit.SelStart, ent.docOffset+hit.SelEnd, StepTagAttrs{})
+				case "todo":
+					replaceSpan(hit.SelStart, hit.SelEnd, "- [ ] "+hit.SelectedText)
+				case "callout":
+					replaceSpan(hit.SelStart, hit.SelEnd, "> [!note] "+hit.SelectedText)
+				case "footnote":
+					v.lastFocusedLiveKey = segKey
+					v.InsertFootnoteAtActiveCursor()
+				case "wikilink":
+					replaceSpan(hit.SelStart, hit.SelEnd, "[["+strings.TrimSpace(hit.SelectedText)+"]]")
+				}
+			},
+			OnCopyAs: func(format string) {
+				if cCtx == nil || hit.SelectedText == "" {
+					return
+				}
+				switch format {
+				case "plain":
+					cCtx.WriteClipboard(cleanInlineMarkdownForPreview(hit.SelectedText))
+				case "latex":
+					cCtx.WriteClipboard("$" + strings.Trim(hit.SelectedText, "$") + "$")
+				case "link":
+					cCtx.WriteClipboard("[[" + strings.TrimSpace(hit.SelectedText) + "]]")
+				}
+			},
+			OnStepSchedule: func(stepID string) {
+				v.openStepSchedulePopover(stepID, false)
+			},
+			OnStepToggleMode: func(stepID string) {
+				if v.Doc == nil || v.OnChange == nil {
+					return
+				}
+				curMode := stepMode
+				if curMode == "" {
+					curMode = ActionHandsOn
+				}
+				nextMode := ActionWait
+				if curMode == ActionWait {
+					nextMode = ActionHandsOn
+				}
+				if nextSrc, err := UpdateStepTagAttrsInSource(v.Doc.Source, stepID, StepTagAttrPatch{
+					SetMode: true,
+					Mode:    nextMode,
+				}); err == nil {
+					v.OnChange(nextSrc)
+					v.invalidate()
+				}
+			},
+			OnStepUnwrap: func(stepID string) {
+				v.UnwrapStep(stepID)
+			},
+			OnLinkOpen: func(target, _ string, isWiki bool) {
+				if isWiki && v.OnOpenVaultLink != nil {
+					v.OnOpenVaultLink(target)
+				} else if !isWiki && isSafeExternalURL(target) {
+					_ = mygo.Shell.OpenExternal(target)
+				}
+			},
+			OnLinkOpenNewTab: func(target, _ string, isWiki bool) {
+				if isWiki && v.OnOpenVaultLinkSplit != nil {
+					v.OnOpenVaultLinkSplit(target)
+				} else if isWiki && v.OnOpenVaultLink != nil {
+					v.OnOpenVaultLink(target)
+				}
+			},
+			OnLinkCopy: func(target, _ string, _ bool) {
+				if cCtx != nil && target != "" {
+					cCtx.WriteClipboard(target)
+				}
+			},
+			OnMathCopyLaTeX: func(raw string) {
+				if cCtx != nil && raw != "" {
+					cCtx.WriteClipboard(raw)
+				}
+			},
+		}
+		if v.OnAskNous != nil {
+			act.OnAskNous = func(promptKind string) {
+				v.OnAskNous(promptKind, hit.SelectedText)
+			}
+		}
+		BuildEditorContextMenu(m, hit, menuState, act)
+	}
 }
 
 // HasComposingEditor reports whether any live prose editor inside this View
@@ -574,7 +1076,7 @@ func (v *View) renderInlineStepHeaderBlock(e ui.Element, tok theme.Tokens, sn *S
 					v.openStepSchedulePopover(stepID, false)
 				}
 			})
-			m.Item("切换 人工操作 / 等待孵育").OnClick(func() {
+			m.Item("切换 人工操作 / 等待").OnClick(func() {
 				if v.Doc == nil || v.OnChange == nil {
 					return
 				}
@@ -1225,17 +1727,24 @@ func (v *View) renderUnifiedLiveDocument() {
 		v.docZoomTab = 2
 		v.docZoomInit = true
 	}
-	if v.inlineBlocksRevSig == nil {
-		v.inlineBlocksRevSig = ui.NewSignal(0)
+	if v.inlineEmbedRevSig == nil {
+		v.inlineEmbedRevSig = ui.NewSignal(0)
 	}
 	if srcHash := FastSourceHash(src, ""); srcHash != v.inlineBlocksSrcHash {
 		prevHash := v.inlineBlocksSrcHash
 		v.inlineBlocksSrcHash = srcHash
-		if prevHash != 0 && c != nil {
-			sig := v.inlineBlocksRevSig
-			c.Post(func() {
-				sig.Set(sig.Peek() + 1)
-			})
+		if prevHash != 0 {
+			v.syncInlineModuleRevs(c)
+			if strings.Contains(src, "![[") || strings.Contains(src, "![") {
+				sig := v.inlineEmbedRevSig
+				if c != nil {
+					c.Post(func() {
+						sig.Set(sig.Peek() + 1)
+					})
+				} else {
+					sig.Set(sig.Peek() + 1)
+				}
+			}
 		}
 	}
 	modByID := make(map[string]*Module, len(v.Doc.Modules))
@@ -1769,13 +2278,16 @@ func (v *View) renderUnifiedLiveDocument() {
 						proseWrap := ui.Box().Key("prose-ctx:" + segKey).Style(style.Width(style.Fill))
 						var buildProseMenu func(m *asterMenu)
 						inTagStep := vs.inStepBody && vs.stepNode != nil && vs.stepNode.IsStepTag
-						if !vs.isStepHeader && (trimmed != "" || (inTagStep && !v.ReadOnly)) {
+						if !vs.isStepHeader && (unifiedSingleBuf || trimmed != "" || (inTagStep && !v.ReadOnly)) {
 							wrapStart, wrapEnd := editStart, editEnd
 							copyText := trimmed
 							cCtx := ui.Current()
 							stepForMenu := vs.stepNode
 							menuKey := segKey
-							buildProseMenu = func(m *asterMenu) {
+							if unifiedSingleBuf {
+								buildProseMenu = v.buildUnifiedProseContextMenu(segKey, cCtx, isReadOnly)
+							} else {
+								buildProseMenu = func(m *asterMenu) {
 								activeStep := stepForMenu
 								if activeStep == nil && !v.ReadOnly && v.Doc != nil && containsStepTagCI(editText) {
 									if tree := ParseStepTree(v.Doc.Source, v.Doc); tree != nil {
@@ -1807,7 +2319,7 @@ func (v *View) renderUnifiedLiveDocument() {
 									m.Item("设定天次 / 时间 / 时长").OnClick(func() {
 										v.openStepSchedulePopover(sID, false)
 									})
-									m.Item("切换 人工操作 / 等待孵育").OnClick(func() {
+									m.Item("切换 人工操作 / 等待").OnClick(func() {
 										if v.Doc == nil || v.OnChange == nil {
 											return
 										}
@@ -1848,6 +2360,7 @@ func (v *View) renderUnifiedLiveDocument() {
 										cCtx.WriteClipboard(copyText)
 										cCtx.AddToast(ui.Toast{Title: "已复制段落", Type: "success"})
 									})
+								}
 								}
 							}
 							asterContextMenu(proseWrap, buildProseMenu)
@@ -2127,7 +2640,7 @@ func (v *View) renderUnifiedLiveDocument() {
 											v.openStepSchedulePopover(stepID, false)
 										}
 									})
-									m.Item("切换 人工操作 / 等待孵育").OnClick(func() {
+									m.Item("切换 人工操作 / 等待").OnClick(func() {
 										if v.Doc == nil || v.OnChange == nil {
 											return
 										}
@@ -4930,6 +5443,7 @@ func (v *View) applyPlateProps(plateID, ownerStepID string, props map[string]any
 	}
 	if v.OnUpdateModule != nil {
 		v.OnUpdateModule(plateID, props)
+		v.afterInlineModuleMutation(plateID, false)
 		return nil
 	}
 	if v.Doc != nil && v.Can(PermDocumentEdit) {
@@ -4939,6 +5453,7 @@ func (v *View) applyPlateProps(plateID, ownerStepID string, props map[string]any
 		if v.OnChange != nil {
 			v.OnChange(v.Doc.Source)
 		}
+		v.afterInlineModuleMutation(plateID, false)
 	}
 	return nil
 }
@@ -4950,6 +5465,7 @@ func (v *View) ClearTextDrafts() {
 		return
 	}
 	v.liveEditors = nil
+	v.inlineModStates = nil
 	v.labBlankNotes = nil
 	v.widgetTextDrafts = nil
 	v.widgetBoolDrafts = nil
@@ -6283,7 +6799,153 @@ func (v *View) ensureWidgetBoolInit(key string, initial bool) *bool {
 	return v.widgetBoolDrafts[key]
 }
 
+func (v *View) isInlineModuleMounted(moduleID string) bool {
+	if v == nil || moduleID == "" || v.inlineModStates == nil || v.liveEditors == nil {
+		return false
+	}
+	st := v.inlineModStates[moduleID]
+	if st == nil || !st.Mounted {
+		return false
+	}
+	ent := v.liveEditors["prose-flow:root:1"]
+	return ent != nil && ent.state != nil && ent.state.Buffer != nil && ent.mounted
+}
+
+// quietSyncUnifiedBufferFromDoc patches the unified single-buffer editor's Rope in-place
+// with minimal byte edits after an inline scientific module writes back to v.Doc.Source,
+// keeping every mounted editor.Block element, child TextInput focus, and IME session intact.
+func (v *View) quietSyncUnifiedBufferFromDoc() {
+	if v == nil || v.Doc == nil || v.liveEditors == nil {
+		return
+	}
+	ent := v.liveEditors["prose-flow:root:1"]
+	if ent == nil || ent.state == nil || ent.state.Buffer == nil {
+		return
+	}
+	st := ent.state
+	if ui.Untrack(st.Composing) {
+		return
+	}
+	src := v.Doc.Source
+	if ent.docOffset < 0 || ent.docOffset > len(src) {
+		return
+	}
+	want := strings.ReplaceAll(src[ent.docOffset:], "\r\n", "\n")
+	cur := strings.ReplaceAll(st.Buffer.String(), "\r\n", "\n")
+	if want == cur {
+		ent.syncedText = want
+		ent.lastOwnedSource = src
+		ent.lastDocSrcForUndo = src
+		ent.lastVersion = st.Buffer.Version()
+		return
+	}
+	// Minimal common-prefix / common-suffix diff so MyGo edits ONLY the hidden YAML bytes
+	// inside the collapsed Replacement without disturbing surrounding lines or Blocks.
+	prefix := 0
+	minN := len(cur)
+	if len(want) < minN {
+		minN = len(want)
+	}
+	for prefix < minN && cur[prefix] == want[prefix] {
+		prefix++
+	}
+	oldEnd, newEnd := len(cur), len(want)
+	for oldEnd > prefix && newEnd > prefix && cur[oldEnd-1] == want[newEnd-1] {
+		oldEnd--
+		newEnd--
+	}
+	delta := (newEnd - prefix) - (oldEnd - prefix)
+	st.Buffer.Edit(editor.Edit{Start: prefix, End: oldEnd, Text: want[prefix:newEnd]})
+	// Keep entry.baseRepls byte offsets in lockstep with the hidden edit.
+	if delta != 0 {
+		for i := range ent.baseRepls {
+			if ent.baseRepls[i].Start >= oldEnd {
+				ent.baseRepls[i].Start += delta
+				ent.baseRepls[i].End += delta
+			} else if ent.baseRepls[i].End >= oldEnd {
+				ent.baseRepls[i].End += delta
+			}
+		}
+		for _, mst := range v.inlineModStates {
+			if mst == nil {
+				continue
+			}
+			if mst.OpenStart >= oldEnd {
+				mst.OpenStart += delta
+				mst.CloseRawEnd += delta
+			} else if mst.CloseRawEnd >= oldEnd {
+				mst.CloseRawEnd += delta
+			}
+		}
+	}
+	ent.syncedText = want
+	ent.lastOwnedSource = src
+	ent.lastDocSrcForUndo = src
+	ent.cachedLineCount = st.Buffer.LineCount()
+	ent.cachedBufLen = st.Buffer.Len()
+	ent.lastVersion = st.Buffer.Version()
+	if v.Doc != nil {
+		v.inlineBlocksSrcHash = FastSourceHash(v.Doc.Source, "")
+	}
+}
+
+// afterInlineModuleMutation stamps LastSelfHash for moduleID, quietly syncs the unified
+// buffer, and refreshes ONLY the required module(s) via per-module RevSig without tearing
+// down the unified editor.View or sibling components (returns true when handled inline).
+func (v *View) afterInlineModuleMutation(moduleID string, selfReactive bool) bool {
+	if !v.isInlineModuleMounted(moduleID) {
+		return false
+	}
+	modSt := v.inlineModStates[moduleID]
+	var modKind string
+	if v.Doc != nil {
+		if m := findModuleByID(v.Doc, moduleID); m != nil {
+			modKind = m.Kind
+			h := fastModuleHash(v.Doc.Source, m)
+			modSt.LastSelfHash = h
+			modSt.LastSeenHash = h
+		}
+	}
+	v.quietSyncUnifiedBufferFromDoc()
+	// When a non-self-reactive widget (or structural scenario switch) mutates itself,
+	// refresh ONLY this single module's RevSig rather than rebuilding the whole View.
+	if !selfReactive && modSt.RevSig != nil {
+		modSt.RevSig.Set(modSt.RevSig.Peek() + 1)
+	}
+	// If a container/group/parameter source module changed, refresh downstream non-editing modules.
+	if modKind == "plate" || modKind == "group_table" || modKind == "param_table" {
+		for otherID, ost := range v.inlineModStates {
+			if otherID == moduleID || ost == nil || !ost.Mounted || ost.LocalEditGuard || ost.RevSig == nil {
+				continue
+			}
+			ost.RevSig.Set(ost.RevSig.Peek() + 1)
+		}
+	}
+	return true
+}
+
+// emitModuleSelfEdit persists an edit originating from a self-reactive widget (e.g. vizui
+// calculators/forms with internal Signal state) while suppressing self-echo subtree rebuilds
+// so input focus, caret position, and IME preedit remain 100% intact (FS-2026-005 §3.1).
+func (v *View) emitModuleSelfEdit(moduleID string, props map[string]any) {
+	v.emitModuleEditInternal(moduleID, props, true)
+}
+
 func (v *View) emitAnyModuleEdit(moduleID string, props map[string]any) {
+	v.emitModuleEditInternal(moduleID, props, false)
+}
+
+func (v *View) emitModuleEditInternal(moduleID string, props map[string]any, selfReactive bool) {
+	// Structural switches (mode/kind/format) always need this module's RevSig refreshed.
+	if selfReactive {
+		if _, hasMode := props["mode"]; hasMode {
+			selfReactive = false
+		} else if _, hasKind := props["kind"]; hasKind {
+			selfReactive = false
+		} else if _, hasFmt := props["format"]; hasFmt {
+			selfReactive = false
+		}
+	}
 	if v.StepID != "" && v.OnUpdateStepBlock != nil {
 		v.OnUpdateStepBlock(v.StepID, moduleID, props)
 		v.invalidate()
@@ -6291,7 +6953,9 @@ func (v *View) emitAnyModuleEdit(moduleID string, props map[string]any) {
 	}
 	if v.OnUpdateModule != nil {
 		v.OnUpdateModule(moduleID, props)
-		v.invalidate()
+		if !v.afterInlineModuleMutation(moduleID, selfReactive) {
+			v.invalidate()
+		}
 		return
 	}
 	if v.Doc == nil || !v.Can(PermDocumentEdit) {
@@ -6310,6 +6974,7 @@ func (v *View) emitAnyModuleEdit(moduleID string, props map[string]any) {
 			},
 		})
 		if txErr == nil {
+			v.afterInlineModuleMutation(moduleID, selfReactive)
 			return
 		}
 		var sealErr *docengine.ErrSealedDesign
@@ -6329,7 +6994,9 @@ func (v *View) emitAnyModuleEdit(moduleID string, props map[string]any) {
 	if v.OnChange != nil {
 		v.OnChange(source)
 	}
-	v.invalidate()
+	if !v.afterInlineModuleMutation(moduleID, selfReactive) {
+		v.invalidate()
+	}
 }
 
 func (v *View) emitModuleDirectiveEdit(moduleID, dirKey, dirVal string, props map[string]any) {
@@ -6348,7 +7015,9 @@ func (v *View) emitModuleDirectiveEdit(moduleID, dirKey, dirVal string, props ma
 		if v.OnChange != nil {
 			v.OnChange(source)
 		}
-		v.invalidate()
+		if !v.afterInlineModuleMutation(moduleID, false) {
+			v.invalidate()
+		}
 		return
 	}
 	if len(props) > 0 {

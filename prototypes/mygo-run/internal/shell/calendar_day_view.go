@@ -1092,7 +1092,7 @@ func (s *Shell) renderDaySwimlanesView(
 						summary += " · 人工操作 " + formatMinutesCompact(totalHO)
 					}
 					if totalWait > 0 {
-						summary += " · 孵育空档 " + formatMinutesCompact(totalWait)
+						summary += " · 等待空档 " + formatMinutesCompact(totalWait)
 					}
 					ui.Text(summary).Style(
 						style.FontSize(float32(tok.TextMeta)),
@@ -1241,7 +1241,7 @@ func (s *Shell) renderDaySwimlanesView(
 										meta += " · 操作 " + formatMinutesCompact(lane.HandsOnMin)
 									}
 									if lane.WaitMin > 0 {
-										meta += " · 孵育 " + formatMinutesCompact(lane.WaitMin)
+										meta += " · 等待 " + formatMinutesCompact(lane.WaitMin)
 									}
 									ui.Text(meta).Style(
 										style.FontSize(float32(tok.TextMeta)),
@@ -1674,7 +1674,7 @@ func (s *Shell) attachDayStepContextMenu(el ui.Element, tok theme.Tokens, lane d
 			s.openCalendarStep(lane.Exp, st.Step.StepID)
 		})
 		if s.OnCalendarStepToggleMode != nil || st.Step.StepID != "" {
-			m.Item("切换 人工操作 / 等待孵育").OnClick(func() {
+			m.Item("切换 人工操作 / 等待").OnClick(func() {
 				s.applyDayStepToggleMode(lane.ExpIdx, st.StepIdx, lane.RelPath, st.Step.StepID, st.ActionKind)
 			})
 		}
@@ -2069,7 +2069,7 @@ func (s *Shell) renderDaySwimlaneStep(
 		modeBg := lane.Accent.Alpha(0.16)
 		modeFg := tok.Text
 		if isWait {
-			modeLabel = "孵育"
+			modeLabel = "等待"
 			modeBg = tok.Elevated
 			modeFg = tok.TextMuted
 		}
@@ -2117,7 +2117,7 @@ func (s *Shell) renderDaySwimlaneStep(
 			}
 			ui.Text(timeTxt).Style(timeAttrs...)
 
-			// Tiny mode toggle pill (操作 <-> 孵育)
+			// Tiny mode toggle pill (操作 <-> 等待)
 			modeBtn := ui.ButtonBase().Key("day-mode-"+stepKey).Label("切换模式 "+st.Step.Title).Style(
 				style.Padding(0, modePadX),
 				style.Radius(float32(tok.PillRadius)),
@@ -2135,7 +2135,7 @@ func (s *Shell) renderDaySwimlaneStep(
 					style.SingleLine(true),
 				)
 			})
-			components.Tooltip(modeBtn, "点击切换人工操作 / 孵育等待")
+			components.Tooltip(modeBtn, "点击切换人工操作 / 等待")
 			modeBtn.OnClick(func() {
 				s.applyDayStepToggleMode(lane.ExpIdx, st.StepIdx, lane.RelPath, st.Step.StepID, st.ActionKind)
 			})
@@ -2203,7 +2203,7 @@ func (s *Shell) renderDaySwimlaneStep(
 							style.BorderWidth(1),
 							style.BorderColor(tok.BorderSubtle),
 						).Children(func() {
-							ui.Text("孵育空档 · 可并行").Style(
+							ui.Text("等待空档 · 可并行").Style(
 								style.FontSize(float32(tok.TextMeta)),
 								style.TextColor(tok.TextMuted),
 								style.SingleLine(true),

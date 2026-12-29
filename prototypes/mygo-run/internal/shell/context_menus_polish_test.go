@@ -496,12 +496,12 @@ func TestContextMenusPolish_CalendarUntimedAndDayStepMenus(t *testing.T) {
 		t.Fatalf("OnSetExperimentDate = (%q, %q), want (proj/untimed.md, \"\")", clearedRel, clearedDate)
 	}
 
-	// Swimlane step card context menu: 打开并定位步骤 / 切换 人工操作 / 等待孵育 / 调整时长 -> 1 小时 / 顺延 30 分钟
+	// Swimlane step card context menu: 打开并定位步骤 / 切换 人工操作 / 等待 / 调整时长 -> 1 小时 / 顺延 30 分钟
 	if err := tt.RightClick("打开步骤 PBS清洗"); err != nil {
 		t.Fatalf("RightClick day swimlane step: %v", err)
 	}
 	tt.Frame()
-	for _, want := range []string{"打开并定位步骤", "切换 人工操作 / 等待孵育", "调整时长", "顺延 30 分钟"} {
+	for _, want := range []string{"打开并定位步骤", "切换 人工操作 / 等待", "调整时长", "顺延 30 分钟"} {
 		if !menuContains(tt, want) {
 			t.Fatalf("expected day step menu item %q, menu=%v texts=%v", want, tt.Menu(), tt.Texts())
 		}
@@ -516,7 +516,7 @@ func TestContextMenusPolish_CalendarUntimedAndDayStepMenus(t *testing.T) {
 		t.Fatalf("RightClick day step for toggle: %v", err)
 	}
 	tt.Frame()
-	clickMenuItem(t, tt, "切换 人工操作 / 等待孵育")
+	clickMenuItem(t, tt, "切换 人工操作 / 等待")
 	if toggleRel != "proj/cell_assay.md" || toggleStepID != "step-wash" || toggleMode != "wait" {
 		t.Fatalf("OnCalendarStepToggleMode = (%q, %q, %q), want (proj/cell_assay.md, step-wash, wait)", toggleRel, toggleStepID, toggleMode)
 	}

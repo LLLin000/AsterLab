@@ -297,8 +297,8 @@ func TestWorkerC_RichBlocksCalloutQuoteChecklistAndMobileStepHeader(t *testing.T
 	defer tt.Close()
 	tt.Frame()
 
-	// Title and pills should both render cleanly and pills ("2/2", "1h 孵育") sit on Row 2 below Row 1.
-	if !tt.HasText("2/2") || !tt.HasText("1h 孵育") {
-		t.Fatalf("expected mobile step header pills '2/2' and '1h 孵育', texts=%v", tt.Texts())
+	// Title and pills should both render cleanly and pills ("2/2", "1h 等待") sit on Row 2 below Row 1.
+	if !tt.HasText("2/2") || !tt.HasText("1h 等待") {
+		t.Fatalf("expected mobile step header pills '2/2' and '1h 等待', texts=%v", tt.Texts())
 	}
 }

@@ -2046,14 +2046,20 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			})
 			if res.OK {
 				nextSrc := res.NextSource
-				if len(insertDirectives) > 0 && len(res.AffectedIDs) > 0 {
-					nextSrc = applyInsertDirectives(nextSrc, res.AffectedIDs[0], insertDirectives)
+				insertedID := ""
+				if len(res.AffectedIDs) > 0 {
+					insertedID = res.AffectedIDs[0]
+				}
+				if len(insertDirectives) > 0 && insertedID != "" {
+					nextSrc = applyInsertDirectives(nextSrc, insertedID, insertDirectives)
+				}
+				if op.CommandID != "step.create" && op.CommandID != "doc.append_note" {
+					nextSrc = v.RequestFocusAfterInsertedBlock(nextSrc, insertedID, insertOffset)
+				} else if stepID == "" {
+					v.RequestFocusTailProse()
 				}
 				applyLiveSource(nextSrc)
 				v.Doc = ld.Parsed
-				if stepID == "" {
-					v.RequestFocusTailProse()
-				}
 				v.Invalidate()
 			} else if res.Error != nil {
 				addPageToast(res.Error.Message, "warning")

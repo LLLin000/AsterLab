@@ -4175,7 +4175,7 @@ func (a *app) renderRunStepCountdownCapsule(tok theme.Tokens, relPath string, ru
 
 	startVerb := fmt.Sprintf("开始 %s 计时", plannedLbl)
 	if isWait {
-		startVerb = fmt.Sprintf("开始 %s 孵育计时", plannedLbl)
+		startVerb = fmt.Sprintf("开始 %s 等待计时", plannedLbl)
 	}
 	btnMinH := float32(tok.Spacing32)
 	if mobileRun {
@@ -4230,7 +4230,7 @@ func (a *app) renderRunStepCountdownCapsule(tok theme.Tokens, relPath string, ru
 				a.saveUpdatedRun(relPath, run)
 			})
 			if isWait {
-				ui.Text("等待孵育 · 可后台倒计时").Style(
+				ui.Text("等待 · 可后台倒计时").Style(
 					style.FontSize(float32(tok.TextMeta)),
 					style.TextColor(tok.TextMuted),
 				)

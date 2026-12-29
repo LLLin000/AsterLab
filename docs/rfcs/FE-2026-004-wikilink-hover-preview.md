@@ -1,8 +1,8 @@
 # [FE-2026-004] `[[双链]]` `Ctrl/Cmd+Hover` 悬浮页面预览卡片
 
-- **状态**：`Audited · Prototype Ready`（响应实机审阅补齐缺口，待终审开工）
+- **状态**：`Implemented · L1 Verified`（`wikilink_preview.go` + `view.go` / `live_markdown.go` 单缓冲接线完成，全绿通过 `-race` 与 `mygo vet`）
 - **模板类型**：纯前端 UI / 交互需求（`FE-RFC`）
-- **影响表面**：`internal/asterdoc/{live_markdown.go, view.go}` + `internal/shell`（只读预览内容提供回调）
+- **影响表面**：`internal/asterdoc/{wikilink_preview.go, live_markdown.go, view.go}` + `internal/shell`（可选覆写预览回调，默认内置防越界 `BaseDir` 读取）
 - **对标标杆**：Obsidian Core **Page Preview**（`Ctrl/Cmd+Hover` 悬浮卡片、锚点章节精准滚入、移入卡片内部可滚动、不打断当前光标与写作流）
 
 ---
@@ -11,10 +11,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务流闭环** | `[~]` 已深审待批 | 6 步流、正常/标题锚点/断链/空笔记 4 态完整闭环 | 2026-12-29 |
-| **中环 · 七维完备契约** | `7/7` 已深审 | 220ms 驻留 + 260ms 移入宽限 + 4KB 摘录缓存 + 递归防套娃 + 移动端长按降级 | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | Hover/Grace/Esc/断链/锚点定位/缓存命中单测 + Hygiene/Vet | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 主题正常态 + 锚点高亮 + 断链态 `@2x` 审验 | — |
+| **外环 · 业务流闭环** | `[x]` 已落地 | 6 步流、正常/标题锚点/断链一键创建/空笔记/错误刷新 5 态完整闭环 | 2026-12-29 |
+| **中环 · 七维完备契约** | `7/7` 已落地 | 220ms 驻留 + 260ms 移入宽限 + 80ms 骨架 + 64 篇 LRU 4KB 摘录缓存 + `KeepFocus()` 零抢焦 + `BaseDir` 路径逃逸拦截 + 递归防套娃 + 移动端 Sheet | 2026-12-29 |
+| **内环 · L1 机器下限** | `[x]` 通过 | `TestWikiLinkHoverPreview_*` + `TestFE001_FE004_UnifiedHostWiring`（`-race -count=1` 全绿）、`check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规 | 2026-12-29 |
+| **内环 · L2 像素上限** | `[~]` 待总验收 | 4 主题正常态 + 锚点高亮 + 断链态 `@2x` 审验 | 2026-12-29 |
 
 ---
 

@@ -107,24 +107,20 @@ func RenderMathNode(tok theme.Tokens, node MathNode, baseSize float32, textColor
 	}
 	switch x := node.(type) {
 	case MathNum:
-		ui.Text(x.Raw).Style(style.FontSize(baseSize), style.TextColor(textColor), style.FontFeatures("tnum"), style.SingleLine(true))
+		ui.Text(x.Raw).Style(style.Font(mathSerifFont), style.FontSize(baseSize), style.TextColor(textColor), style.FontFeatures("tnum"), style.SingleLine(true))
 	case MathIdent:
 		if x.Sub != "" {
 			ui.Row().Style(style.Align(style.End), style.Gap(1)).Children(func() {
-				ui.Text(x.Display).Style(style.FontSize(baseSize), style.Italic(true), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.SingleLine(true))
+				ui.Text(x.Display).Style(style.Font(mathSerifFont), style.FontSize(baseSize), style.Italic(true), style.TextColor(textColor), style.SingleLine(true))
 				ui.Box().Style(style.Padding(0, 0, 0, 0)).Children(func() {
-					ui.Text(x.Sub).Style(style.FontSize(maxFloat32(10, baseSize*0.66)), style.FontWeight(style.Bold), style.TextColor(tok.Accent.Alpha(0.88)), style.SingleLine(true))
+					ui.Text(x.Sub).Style(style.Font(mathSerifFont), style.FontSize(maxFloat32(10, baseSize*0.66)), style.TextColor(textColor.Alpha(0.88)), style.SingleLine(true))
 				})
 			})
 		} else {
-			col := tok.Accent
-			if x.Display == "□" || strings.EqualFold(x.Name, "pi") {
-				col = textColor
-			}
 			attrs := []style.Attr{
+				style.Font(mathSerifFont),
 				style.FontSize(baseSize),
-				style.FontWeight(style.Bold),
-				style.TextColor(col),
+				style.TextColor(textColor),
 				style.SingleLine(true),
 			}
 			if !x.IsGreek && x.Display != "□" {
@@ -138,14 +134,14 @@ func RenderMathNode(tok theme.Tokens, node MathNode, baseSize float32, textColor
 			if op == "-" {
 				op = "−"
 			}
-			ui.Text(op).Style(style.FontSize(baseSize), style.TextColor(textColor), style.SingleLine(true))
+			ui.Text(op).Style(style.Font(mathSerifFont), style.FontSize(baseSize), style.TextColor(textColor), style.SingleLine(true))
 			RenderMathNode(tok, x.Expr, baseSize, textColor)
 		})
 	case MathParen:
 		ui.Row().Style(style.Align(style.Center), style.Gap(2)).Children(func() {
-			ui.Text("(").Style(style.FontSize(baseSize*1.08), style.TextColor(tok.TextMuted), style.SingleLine(true))
+			ui.Text("(").Style(style.Font(mathSerifFont), style.FontSize(baseSize*1.06), style.TextColor(tok.TextMuted), style.SingleLine(true))
 			RenderMathNode(tok, x.Inner, baseSize, textColor)
-			ui.Text(")").Style(style.FontSize(baseSize*1.08), style.TextColor(tok.TextMuted), style.SingleLine(true))
+			ui.Text(")").Style(style.Font(mathSerifFont), style.FontSize(baseSize*1.06), style.TextColor(tok.TextMuted), style.SingleLine(true))
 		})
 	case MathBinOp:
 		opSym := x.Op
@@ -161,9 +157,9 @@ func RenderMathNode(tok theme.Tokens, node MathNode, baseSize float32, textColor
 		case "-":
 			opSym = "−"
 		}
-		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)*1.2)).Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)*0.85)).Children(func() {
 			RenderMathNode(tok, x.Left, baseSize, textColor)
-			ui.Text(opSym).Style(style.FontSize(baseSize), style.TextColor(tok.TextMuted), style.SingleLine(true))
+			ui.Text(opSym).Style(style.Font(mathSerifFont), style.FontSize(baseSize), style.TextColor(textColor.Alpha(0.85)), style.SingleLine(true))
 			RenderMathNode(tok, x.Right, baseSize, textColor)
 		})
 	case MathFrac:
@@ -172,26 +168,28 @@ func RenderMathNode(tok theme.Tokens, node MathNode, baseSize float32, textColor
 			ui.Row().Style(style.Align(style.Center), style.Padding(0, float32(tok.Spacing4))).Children(func() {
 				RenderMathNode(tok, x.Num, subSz, textColor)
 			})
-			ui.Box().Style(style.Width(style.Fill), style.Height(1.5), style.Background(textColor.Alpha(0.75)))
+			ui.Box().Style(style.Width(style.Fill), style.Height(1.25), style.Background(textColor.Alpha(0.75)))
 			ui.Row().Style(style.Align(style.Center), style.Padding(0, float32(tok.Spacing4))).Children(func() {
 				RenderMathNode(tok, x.Den, subSz, textColor)
 			})
 		})
 	case MathSup:
-		ui.Row().Style(style.Align(style.Start), style.Gap(1)).Children(func() {
-			ui.Box().Style(style.Padding(baseSize*0.20, 0, 0, 0)).Children(func() {
-				RenderMathNode(tok, x.Base, baseSize, textColor)
+		ui.Row().Style(style.Align(style.Center), style.Gap(1)).Children(func() {
+			RenderMathNode(tok, x.Base, baseSize, textColor)
+			ui.Box().Style(style.Padding(0, 0, baseSize*0.28, 0)).Children(func() {
+				RenderMathNode(tok, x.Exp, maxFloat32(10, baseSize*0.66), textColor)
 			})
-			RenderMathNode(tok, x.Exp, maxFloat32(10, baseSize*0.66), textColor)
 		})
 	case MathSub:
-		ui.Row().Style(style.Align(style.End), style.Gap(1)).Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(1)).Children(func() {
 			RenderMathNode(tok, x.Base, baseSize, textColor)
-			RenderMathNode(tok, x.Sub, maxFloat32(10, baseSize*0.66), textColor)
+			ui.Box().Style(style.Padding(baseSize*0.24, 0, 0, 0)).Children(func() {
+				RenderMathNode(tok, x.Sub, maxFloat32(10, baseSize*0.66), textColor)
+			})
 		})
 	case MathSqrt:
 		ui.Row().Style(style.Align(style.Center), style.Gap(1)).Children(func() {
-			ui.Text("√").Style(style.FontSize(baseSize*1.15), style.TextColor(textColor), style.SingleLine(true))
+			ui.Text("√").Style(style.Font(mathSerifFont), style.FontSize(baseSize*1.12), style.TextColor(textColor), style.SingleLine(true))
 			ui.Column().Style(style.Align(style.Start), style.Gap(1)).Children(func() {
 				ui.Box().Style(style.Width(style.Fill), style.Height(1.25), style.Background(textColor.Alpha(0.75)))
 				ui.Row().Style(style.Padding(0, float32(tok.Spacing4)*0.5), style.Align(style.Center)).Children(func() {
@@ -203,11 +201,11 @@ func RenderMathNode(tok theme.Tokens, node MathNode, baseSize float32, textColor
 		ui.Row().Style(style.Align(style.Center), style.Gap(2)).Children(func() {
 			if x.Sub != nil {
 				ui.Row().Style(style.Align(style.End), style.Gap(1)).Children(func() {
-					ui.Text(x.Name).Style(style.FontSize(baseSize), style.TextColor(textColor), style.SingleLine(true))
+					ui.Text(x.Name).Style(style.Font(mathSerifFont), style.FontSize(baseSize), style.TextColor(textColor), style.SingleLine(true))
 					RenderMathNode(tok, x.Sub, maxFloat32(10, baseSize*0.64), tok.TextMuted)
 				})
 			} else {
-				ui.Text(x.Name).Style(style.FontSize(baseSize), style.TextColor(textColor), style.SingleLine(true))
+				ui.Text(x.Name).Style(style.Font(mathSerifFont), style.FontSize(baseSize), style.TextColor(textColor), style.SingleLine(true))
 			}
 			RenderMathNode(tok, x.Arg, baseSize, textColor)
 		})

@@ -113,7 +113,7 @@ func TestClosedLoop_BenchTimerSegmentedStepsRenderAndAdvance(t *testing.T) {
 		if txt == "操作" {
 			hasHandsOn = true
 		}
-		if txt == "孵育·RT" {
+		if txt == "等待·RT" {
 			hasIncubation = true
 		}
 		if txt == "WB 封闭与一抗" {
@@ -121,7 +121,7 @@ func TestClosedLoop_BenchTimerSegmentedStepsRenderAndAdvance(t *testing.T) {
 		}
 	}
 	if !hasHandsOn || !hasIncubation || !hasTitle {
-		t.Fatalf("expected segmented BenchTimer steps with 操作 / 孵育·RT / plan title, got texts=%v", texts)
+		t.Fatalf("expected segmented BenchTimer steps with 操作 / 等待·RT / plan title, got texts=%v", texts)
 	}
 
 	// Advancing moves to step 1 (3600s incubation) without blending durations.
