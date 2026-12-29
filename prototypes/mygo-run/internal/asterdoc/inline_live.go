@@ -511,7 +511,7 @@ func FormatStepDayBadge(sn *StepNode) string {
 	return fmt.Sprintf("D%d", day)
 }
 
-// FormatStepDurationModeBadge renders the compact 时长 / 模式 micro-capsule text (e.g. "30s", "30m", "2h 孵育", "过夜").
+// FormatStepDurationModeBadge renders the compact 时长 / 模式 micro-capsule text (e.g. "30s", "30m", "2h 等待", "过夜").
 func FormatStepDurationModeBadge(sn *StepNode) string {
 	if sn == nil {
 		return ""
@@ -530,13 +530,13 @@ func FormatStepDurationModeBadge(sn *StepNode) string {
 	}
 	switch {
 	case dur != "" && sn.Mode == ActionWait:
-		return dur + " 孵育"
+		return dur + " 等待"
 	case dur != "":
 		return dur
 	case sn.InferredOvernight:
 		return "过夜"
 	case sn.Mode == ActionWait:
-		return "等待孵育"
+		return "等待"
 	case sn.Mode == ActionHandsOn:
 		return "人工操作"
 	default:
@@ -1689,7 +1689,7 @@ func (v *View) renderStepHeaderGeometricPills(tok theme.Tokens, sn *StepNode, wr
 			tip := "设置时长与操作模式"
 			if hasDurMode && isInferredOnly {
 				if sn.InferredHandsOnSec > 0 && sn.InferredWaitSec > 0 {
-					tip = fmt.Sprintf("正文自动识别：人工 %s · 孵育 %s（点击可手动覆盖）",
+					tip = fmt.Sprintf("正文自动识别：人工 %s · 等待 %s（点击可手动覆盖）",
 						FormatDurationCompact(time.Duration(sn.InferredHandsOnSec)*time.Second),
 						FormatDurationCompact(time.Duration(sn.InferredWaitSec)*time.Second))
 				} else {
@@ -2160,7 +2160,7 @@ func (v *View) renderStepScheduleMicroPopover(tok theme.Tokens, sn *StepNode) {
 
 // renderStepDurationMicroPopover renders a razor-thin 2-row geometry-first duration & mode control:
 // Row 1: 5 quick duration ticks (`15m · 30m · 1h · 2h · 过夜`, 1-click apply)
-// Row 2: Single inline custom duration input + compact 2-icon `[ Hand 人工 | Hourglass 孵育 ]` switch.
+// Row 2: Single inline custom duration input + compact 2-icon `[ Hand 人工 | Hourglass 等待 ]` switch.
 func (v *View) renderStepDurationMicroPopover(tok theme.Tokens, sn *StepNode) {
 	if sn == nil || v.Doc == nil {
 		return
@@ -2264,7 +2264,7 @@ func (v *View) renderStepDurationMicroPopover(tok theme.Tokens, sn *StepNode) {
 		}
 	})
 
-	// Row 2: Quiet custom duration input + compact 2-icon `[ 人工 | 孵育 ]` mode toggle
+	// Row 2: Quiet custom duration input + compact 2-icon `[ 人工 | 等待 ]` mode toggle
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 		ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 			durSig := stringSignalFromPtr(v, "step-dur-custom:"+sn.ID, durBuf)
@@ -2294,7 +2294,7 @@ func (v *View) renderStepDurationMicroPopover(tok theme.Tokens, sn *StepNode) {
 				mode  ActionKind
 			}{
 				{"人工", "人工操作", lucide.Hand(), ActionHandsOn},
-				{"孵育", "等待孵育", lucide.Hourglass(), ActionWait},
+				{"等待", "等待", lucide.Hourglass(), ActionWait},
 			} {
 				mOpt := mOpt
 				active := sn.Mode == mOpt.mode || (mOpt.mode == ActionHandsOn && sn.Mode == ActionActive)

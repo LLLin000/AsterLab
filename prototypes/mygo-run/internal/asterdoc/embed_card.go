@@ -127,9 +127,11 @@ func (v *View) renderEmbedCard(seg DocSegment, resolvedBySpan map[int]ResolvedRe
 		// 2. Interactive relation chips strip + unified hover card + `+ 关联` editor
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 			chipScroll := ui.ScrollView().Scrollbars(false).Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(0)).Key("emb-rel-scroll:" + cardKey)
-			chipScrollSt := ui.NewScrollState()
+			chipScrollSt := v.ensureGFMTableScroll("emb-rel:" + cardKey)
 			chipScroll.TrackScroll(chipScrollSt)
-			theme.ApplyEdgeFadeX(chipScroll, tok, chipScrollSt.X() > 2, chipScrollSt.MaxX() > 2 && chipScrollSt.X() < chipScrollSt.MaxX()-2)
+			ui.Effect(func() {
+				theme.ApplyEdgeFadeX(chipScroll, tok, chipScrollSt.X() > 2, chipScrollSt.MaxX() > 2 && chipScrollSt.X() < chipScrollSt.MaxX()-2)
+			})
 			chipScroll.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 					if len(rr.Contexts) > 0 {
@@ -527,9 +529,11 @@ func (v *View) renderPlateWellRelationsStrip(tok theme.Tokens, p *Plate, selecte
 		if len(matched) > 0 {
 			chipRad := tok.InnerControlRadius(tok.Spacing4)
 			relStrip := ui.ScrollView().Scrollbars(false).Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill)).Key("pl-rel-strip:" + p.ID)
-			relScrollSt := ui.NewScrollState()
+			relScrollSt := v.ensureGFMTableScroll("pl-rel:" + p.ID)
 			relStrip.TrackScroll(relScrollSt)
-			theme.ApplyEdgeFadeX(relStrip, tok, relScrollSt.X() > 2, relScrollSt.MaxX() > 2 && relScrollSt.X() < relScrollSt.MaxX()-2)
+			ui.Effect(func() {
+				theme.ApplyEdgeFadeX(relStrip, tok, relScrollSt.X() > 2, relScrollSt.MaxX() > 2 && relScrollSt.X() < relScrollSt.MaxX()-2)
+			})
 			relStrip.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(float32(tok.Spacing8))).Children(func() {
 					for mi, r := range matched {

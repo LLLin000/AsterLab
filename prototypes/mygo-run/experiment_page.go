@@ -2046,14 +2046,20 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			})
 			if res.OK {
 				nextSrc := res.NextSource
-				if len(insertDirectives) > 0 && len(res.AffectedIDs) > 0 {
-					nextSrc = applyInsertDirectives(nextSrc, res.AffectedIDs[0], insertDirectives)
+				insertedID := ""
+				if len(res.AffectedIDs) > 0 {
+					insertedID = res.AffectedIDs[0]
+				}
+				if len(insertDirectives) > 0 && insertedID != "" {
+					nextSrc = applyInsertDirectives(nextSrc, insertedID, insertDirectives)
+				}
+				if op.CommandID != "step.create" && op.CommandID != "doc.append_note" {
+					nextSrc = v.RequestFocusAfterInsertedBlock(nextSrc, insertedID, insertOffset)
+				} else if stepID == "" {
+					v.RequestFocusTailProse()
 				}
 				applyLiveSource(nextSrc)
 				v.Doc = ld.Parsed
-				if stepID == "" {
-					v.RequestFocusTailProse()
-				}
 				v.Invalidate()
 			} else if res.Error != nil {
 				addPageToast(res.Error.Message, "warning")
@@ -3703,7 +3709,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 												Allowed:     map[string]bool{},
 												AsyncDecode: a.windowReady,
 												OnAsyncInvalidate: func() {
-													if a.shell != nil {
+													if a.shell != nil && !a.hasActiveComposingEditor() {
 														a.shell.Invalidate()
 													}
 												},
@@ -3840,20 +3846,8 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							})
 						}
 
-						// Full-remaining-height blank canvas click target below document body:
-						// clicking anywhere in the lower half focuses the live Markdown editor at EOF.
-						if tab.Mode == shell.ModeEdit && !isSealed && !isTemplateReadOnly {
-							ui.Box().Key("doc-bottom-eof-pad:" + pane.ID + ":" + tab.ID).
-								Style(
-									style.Width(style.Fill),
-									style.Grow(1),
-									style.MinHeight(float32(tok.Spacing48)*4),
-									style.Cursor(style.CursorText),
-								).
-								OnClick(func() {
-									v.FocusTailEnd()
-								})
-						}
+						// Bottom blank canvas is now owned natively inside editor.View via State.BottomPadding
+						// so clicking or dragging upward from the lower blank area anchors cleanly at EOF.
 
 					})
 				})

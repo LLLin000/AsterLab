@@ -25,12 +25,40 @@ func TestWorkspaceBusParityContractAll67Actions(t *testing.T) {
 
 	reg := runtime.DefaultActionRegistry()
 	specs := reg.List()
-	if len(specs) != 69 {
-		t.Fatalf("expected 69 canonical actions in DefaultActionRegistry, got %d", len(specs))
+	if len(specs) != 71 {
+		t.Fatalf("expected 71 canonical actions in DefaultActionRegistry (69 host + 2 in-process mermaid), got %d", len(specs))
+	}
+
+	var hostSpecs []runtime.ActionSpec
+	var inProcessMermaid []string
+	for _, sp := range specs {
+		if sp.Domain == "mermaid" {
+			inProcessMermaid = append(inProcessMermaid, sp.Action)
+			continue
+		}
+		hostSpecs = append(hostSpecs, sp)
+	}
+	if len(inProcessMermaid) != 2 {
+		t.Fatalf("expected 2 in-process mermaid actions (mermaid.validate, mermaid.render), got %d: %v", len(inProcessMermaid), inProcessMermaid)
+	}
+	wantMermaid := map[string]bool{"mermaid.validate": false, "mermaid.render": false}
+	for _, act := range inProcessMermaid {
+		if _, ok := wantMermaid[act]; !ok {
+			t.Fatalf("unexpected in-process mermaid action %q", act)
+		}
+		wantMermaid[act] = true
+	}
+	for act, seen := range wantMermaid {
+		if !seen {
+			t.Fatalf("missing expected in-process mermaid action %q", act)
+		}
+	}
+	if len(hostSpecs) != 69 {
+		t.Fatalf("expected 69 host WorkspaceBus actions, got %d", len(hostSpecs))
 	}
 
 	var missing []string
-	for _, sp := range specs {
+	for _, sp := range hostSpecs {
 		if !bus.HasAction(sp.Action) {
 			missing = append(missing, sp.Action)
 		}
@@ -38,8 +66,8 @@ func TestWorkspaceBusParityContractAll67Actions(t *testing.T) {
 	if len(missing) > 0 {
 		t.Fatalf("WorkspaceBus is missing %d registered actions: %v", len(missing), missing)
 	}
-	if got := len(bus.RegisteredActions()); got != len(specs) {
-		t.Fatalf("expected exact parity %d actions, bus registered %d", len(specs), got)
+	if got := len(bus.RegisteredActions()); got != len(hostSpecs) {
+		t.Fatalf("expected exact parity %d host actions, bus registered %d", len(hostSpecs), got)
 	}
 }
 

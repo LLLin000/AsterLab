@@ -3154,6 +3154,9 @@ func (a *app) startActiveTimerTicker() {
 						a.activeTimerCount.Store(0)
 						return
 					}
+					if a.hasActiveComposingEditor() {
+						return
+					}
 					a.timersPoll = time.Time{}
 					a.pollTimers()
 					a.shell.Invalidate()
@@ -5708,6 +5711,13 @@ func main() {
 		mygo.App.SetLanguages("zh-Hans")
 	}
 
+	for _, arg := range os.Args[1:] {
+		if arg == "--ime-debug" || arg == "-ime-debug" {
+			ui.SetIMELogEnabled(true)
+			log.Printf("asterlab: IME debug trace enabled -> %s", ui.IMELogPath())
+			break
+		}
+	}
 	// A startup-URL deep link (mygo-run.exe asterlab://run/…/well/…) takes
 	// precedence over the ASTERLAB_RUN_LINK automation hook. UX-IA-3.
 	runLink := deepLinkArg(os.Args[1:])

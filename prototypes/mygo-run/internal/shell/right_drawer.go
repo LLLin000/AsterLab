@@ -1707,7 +1707,7 @@ func formatBenchStepDur(sec int) string {
 func benchStepModeMeta(mode string, tok theme.Tokens) (string, style.Color, style.Color) {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "incubation", "wait", "incubate", "passive", "rest":
-		return "孵育", tok.InfoText, tok.InfoBg
+		return "等待", tok.InfoText, tok.InfoBg
 	default:
 		return "操作", tok.Accent, tok.AccentSoftBg
 	}

@@ -265,8 +265,8 @@ func TestCalendar3Views_DayViewParallelSwimlanesAndConflictSemantics(t *testing.
 		t.Fatalf("expected 2 parallel swimlanes side-by-side: A=%+v(%v) B=%+v(%v)", laneAHdr, okA, laneBHdr, okB)
 	}
 	// Wait step displays parallel availability badge
-	if !tt.HasText("孵育空档 · 可并行") {
-		t.Fatalf("expected wait step badge '孵育空档 · 可并行', texts=%v", tt.Texts())
+	if !tt.HasText("等待空档 · 可并行") {
+		t.Fatalf("expected wait step badge '等待空档 · 可并行', texts=%v", tt.Texts())
 	}
 	// Milestone tick displays crisp inline label without fabricated duration
 	if !tt.HasText("· 11:30 镜检拍照") {
@@ -411,7 +411,7 @@ func TestCalendar3Views_DayViewDirectManipulationDurationPullMoveAndModeToggle(t
 	if len(modeCalls) != 1 || modeCalls[0] != (modeCall{"proj/cell.md", "a1", "wait"}) {
 		t.Fatalf("expected OnCalendarStepToggleMode(proj/cell.md, a1, wait), got %+v", modeCalls)
 	}
-	if s.Experiments[0].DaySteps[0].ActionKind != "wait" || !tt.HasText("孵育空档 · 可并行") {
+	if s.Experiments[0].DaySteps[0].ActionKind != "wait" || !tt.HasText("等待空档 · 可并行") {
 		t.Fatalf("expected a1 toggled to wait with parallel badge, step=%+v texts=%v", s.Experiments[0].DaySteps[0], tt.Texts())
 	}
 

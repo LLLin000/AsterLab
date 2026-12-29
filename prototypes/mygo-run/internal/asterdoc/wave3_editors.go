@@ -134,7 +134,7 @@ func (v *View) renderAllocationMatrix(tok theme.Tokens, data map[string]any, edi
 		serialized := coreasterdoc.SerializeAllocationMatrix(moduleID, st.Model.Title, st.Model)
 		patch := stripModuleMetaKeys(serialized)
 		cached.sig = fmt.Sprintf("t=%s|a=%d|s=%d|c=%d|%v", st.Model.Title, len(st.Model.Assays), len(st.Model.Samples), len(st.Model.Controls), patch["rows"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	st.OnSyncSlide = func(model coreasterdoc.AllocationMatrixModel) {
 		v.syncSlideRackFromAllocation(moduleID, model)
@@ -257,7 +257,7 @@ func (v *View) renderSlideRack(p *Plate) {
 			}
 		}
 		cached.sig = fmt.Sprintf("t=%s|p=%d|r=%d|vol=%.2f|%v|%v", st.Model.Title, len(st.Model.Panels), len(st.Model.Regions), st.Model.DefaultVolumePerRegionUL, patch["groups"], patch["layers"])
-		v.emitAnyModuleEdit(p.ID, patch)
+		v.emitModuleSelfEdit(p.ID, patch)
 	}
 	st.OnSyncAlloc = nil
 	if v.Doc != nil {
@@ -332,7 +332,7 @@ func (v *View) renderProportionalTimeline(tok theme.Tokens, data map[string]any,
 			serialized := coreasterdoc.SerializeProportionalTimelineToTimer(moduleID, st.Model.Title, st.Model)
 			patch := stripModuleMetaKeys(serialized)
 			cached.sig = fmt.Sprintf("t=%s|n=%d|%v", st.Model.Title, len(st.Model.Intervals), patch["phases"])
-			v.emitAnyModuleEdit(moduleID, patch)
+			v.emitModuleSelfEdit(moduleID, patch)
 		}
 	}
 	if v.OnTimerAction != nil {
@@ -444,7 +444,7 @@ func (v *View) renderImageCompare(tok theme.Tokens, data map[string]any, editabl
 		serialized := coreasterdoc.SerializeImageCompareToAttachment(moduleID, st.Model.Title, st.Model)
 		patch := stripModuleMetaKeys(serialized)
 		cached.sig = fmt.Sprintf("t=%s|c=%d|ch=%d|s=%d|%v", st.Model.Title, len(st.Model.Conditions), len(st.Model.Channels), len(st.Model.Slots), patch["files"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	mobile := isMobileAsterdocViewport(v)
 	if st.Embedded {

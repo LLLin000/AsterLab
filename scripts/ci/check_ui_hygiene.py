@@ -83,6 +83,7 @@ UNNAMED_NOUS_CALLBACK_RE = re.compile(
     r"\bnousui\.RenderSettings\(.*func\(\s*(?:_\s+)?nousui\.SettingsState\s*\)"
 )
 SPACING_ARITH_RE = re.compile(r"Spacing[0-9]+\)\s*[+-]\s*[0-9]")
+BANNED_WAIT_TERM_RE = re.compile(r'"[^"]*(?:等待孵育|孵育空档|孵育等待)[^"]*"')
 
 
 def iter_go_files(dirs: list[pathlib.Path], files: list[pathlib.Path], *, recursive: bool = True):
@@ -139,6 +140,8 @@ def main() -> int:
                 violations.append(f"{rel}:{lineno}: literal {pad} banned; use tok.Spacing* or t.Space(...)")
             if LITERAL_RADIUS_RE.search(line):
                 violations.append(f"{rel}:{lineno}: literal Radius(...) banned; use tok.ControlRadius/PanelRadius/DialogRadius/PillRadius")
+            if m := BANNED_WAIT_TERM_RE.search(line):
+                violations.append(f"{rel}:{lineno}: banned ActionWait UI term {m.group(0)}; use 等待 per FS-2026-006")
             if m := GRADIENT_RE.search(line):
                 active_ratchet_hits["Gradient"].append(
                     f"{rel}:{lineno}: {m.group(0)} banned in active UI; use solid theme Tokens surfaces"

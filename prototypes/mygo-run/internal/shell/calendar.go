@@ -3003,7 +3003,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 													handsOnMin, waitMin := weekExperimentActionSummary(exp, ymd)
 													actionSummary := ""
 													if handsOnMin > 0 && waitMin > 0 {
-														actionSummary = fmt.Sprintf("操作 %s · 孵育 %s", formatMinutesCompact(handsOnMin), formatMinutesCompact(waitMin))
+														actionSummary = fmt.Sprintf("操作 %s · 等待 %s", formatMinutesCompact(handsOnMin), formatMinutesCompact(waitMin))
 													}
 													tip := exp.Title + "\n" + formatEventClockRange(it.startMin/60.0, effDur)
 													if exp.DayBadge != "" {

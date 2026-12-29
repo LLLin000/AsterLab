@@ -68,8 +68,13 @@ type pairedStepLineSpan struct {
 }
 
 type liveStepBlockHooks struct {
-	view *View
-	colW float32
+	view           *View
+	colW           float32
+	inlineBlocks   bool
+	editableDesign bool
+	dragFrozen     bool
+	dragSelSig     *ui.Signal[[3]int]
+	gfmHub         *GFMTableSessionHub
 }
 
 func containsStepTagCI(s string) bool {
@@ -191,6 +196,7 @@ type liveEditorEntry struct {
 	spanStart           int
 	spanEnd             int
 	hasSpan             bool
+	baseStyles          []editor.LineStyle
 	baseRepls           []editor.Replacement
 	baseBlocks          []editor.Block
 	lastBlocksSig       string
@@ -211,6 +217,8 @@ type liveEditorEntry struct {
 	semanticCues        []inlineSemanticCue
 	semanticCuesStale   bool
 	cachedLineCount     int
+	cachedBufLen        int
+	structuralLines     map[int]bool
 	cachedActiveLineSig uint64
 	cachedActiveCanSkip bool
 	plainCursorLines    []bool
@@ -221,11 +229,24 @@ type liveEditorEntry struct {
 	lastReplsSig        uint64
 	lastDiagsSig        uint64
 	lastInlaysSig       uint64
-	lastThemeSig        uint64
-	lastDecorApplied    bool
-	stepID              string
-	edEl                ui.Element
-	onCommit            func(nextText string) (ownedSource string)
+	lastThemeSig             uint64
+	lastTextBgsSig           uint64
+	lastLineBgsSig           uint64
+	lastSemToksSig           uint64
+	lastDecorApplied         bool
+	eofPadPressActive        bool
+	eofPadPressDragged       bool
+	eofPadPressPt            ui.Point
+	pointerDown              bool
+	pointerDragging          bool
+	pointerDownPt            ui.Point
+	dragSelectedVisualFreeze bool
+	dragSelSig               *ui.Signal[[3]int]
+	frozenBlockSpans         [][2]int
+	gfmHub                   *GFMTableSessionHub
+	stepID                   string
+	edEl                     ui.Element
+	onCommit                 func(nextText string) (ownedSource string)
 }
 
 type liveEditorWatchKey struct {
@@ -246,6 +267,10 @@ type liveFrameDecorCtx struct {
 	visFirst          int
 	visLast           int
 	plainLines        []bool
+	textBgs           []editor.TextBackground
+	lineBgs           []editor.LineBackground
+	semToks           []editor.SemanticToken
+	frozenBlockSpans  [][2]int
 }
 
 type wikiBracketMatch struct {
@@ -553,14 +578,15 @@ func (v *View) segmentDepHash(segText string, docOffset int) uint64 {
 }
 
 const (
-	inlineCueWikiLink  inlineCueKind = inlineCueLegacyDilution + 1
-	inlineCueCage      inlineCueKind = inlineCueLegacyDilution + 2
-	inlineCuePluginURI inlineCueKind = inlineCueLegacyDilution + 3
+	inlineCueWikiLink    inlineCueKind = inlineCueLegacyDilution + 1
+	inlineCueCage        inlineCueKind = inlineCueLegacyDilution + 2
+	inlineCuePluginURI   inlineCueKind = inlineCueLegacyDilution + 3
+	inlineCueExternalURL inlineCueKind = inlineCueLegacyDilution + 4
 )
 
 var (
-	reMDHeading       = regexp.MustCompile(`^(#{1,4})([ \t]+)`)
-	reMDCalloutHeader = regexp.MustCompile(`(?i)^[ \t]*>[ \t]*\[!(note|tip|info|warning|caution|important|danger|check|todo)\]([+-])?[ \t]*(.*)$`)
+	reMDHeading       = regexp.MustCompile(`^(#{1,6})([ \t]+)`)
+	reMDCalloutHeader = regexp.MustCompile(`(?i)^[ \t]*>[ \t]*\[!(note|abstract|summary|tldr|info|todo|tip|hint|important|success|check|done|question|help|faq|warning|caution|attention|failure|fail|missing|danger|error|bug|example|quote|cite|obs|observation|dev|deviation)\]([+-])?[ \t]*(.*)$`)
 	reMDEmojiCallout  = regexp.MustCompile(`^[ \t]*>[ \t]*(⚠️|⚠|💡|📌|❗|ℹ️|ℹ|✅)[ \t]*`)
 	reMDBlockquote    = regexp.MustCompile(`^[ \t]*>[ \t]?`)
 	reMDTask          = regexp.MustCompile(`^([ \t]*)([-*+][ \t]+)\[([ xX])\]`)
@@ -610,9 +636,12 @@ func liveEditorTheme(t *ui.Theme, tok theme.Tokens) *editor.Theme {
 	ct.Tokens[editor.TokenHeading] = editor.TokenStyle{Color: tok.Text, Bold: true}
 	ct.Tokens[editor.TokenStrong] = editor.TokenStyle{Color: tok.Text, Bold: true}
 	ct.Tokens[editor.TokenEmphasis] = editor.TokenStyle{Color: tok.Text, Italic: true}
-	ct.Tokens[editor.TokenLink] = editor.TokenStyle{Color: tok.Accent}
-	ct.Tokens[editor.TokenCode] = editor.TokenStyle{Color: tok.Accent}
-	ct.Tokens[editor.TokenComment] = editor.TokenStyle{Color: tok.TextMuted}
+	ct.Tokens[editor.TokenInserted] = editor.TokenStyle{Color: tok.Text, Bold: true, Italic: true}
+	ct.Tokens[editor.TokenDeleted] = editor.TokenStyle{Color: tok.TextMuted, Strikethrough: true}
+	ct.Tokens[editor.TokenLink] = editor.TokenStyle{Color: tok.Accent, Underline: true}
+	ct.Tokens[editor.TokenCode] = editor.TokenStyle{Color: tok.Accent, Font: "monospace"}
+	ct.Tokens[editor.TokenRegexp] = editor.TokenStyle{Color: tok.Accent.Alpha(0.84), Italic: true}
+	ct.Tokens[editor.TokenComment] = editor.TokenStyle{Color: tok.TextMuted, Italic: true}
 	return ct
 }
 
@@ -997,16 +1026,10 @@ func computeLivePreviewDecorationsEx(
 						if nl >= 0 {
 							end = pos + nl
 						}
-						lt := strings.TrimLeft(bodySlice[pos:end], " \t")
-						if len(lt) >= 6 && (lt[0] == '-' || lt[0] == '*' || lt[0] == '+') && (lt[1] == ' ' || lt[1] == '\t') {
-							rest := strings.TrimLeft(lt[1:], " \t")
-							if len(rest) >= 4 && rest[0] == '[' && rest[2] == ']' && (rest[3] == ' ' || rest[3] == '\t') {
-								if rest[1] == ' ' {
-									totC++
-								} else if rest[1] == 'x' || rest[1] == 'X' {
-									totC++
-									doneC++
-								}
+						if _, _, _, ch, ok := matchTaskLiveFast(bodySlice[pos:end]); ok {
+							totC++
+							if ch == 'x' || ch == 'X' {
+								doneC++
 							}
 						}
 						if nl < 0 {
@@ -1149,6 +1172,509 @@ func computeLivePreviewDecorationsEx(
 		}
 	}
 
+	freezeBlocks := stepHooks != nil && stepHooks.dragFrozen
+	var dragSelSig *ui.Signal[[3]int]
+	if stepHooks != nil {
+		dragSelSig = stepHooks.dragSelSig
+	}
+	if frameCtx != nil {
+		frameCtx.textBgs = frameCtx.textBgs[:0]
+		frameCtx.lineBgs = frameCtx.lineBgs[:0]
+		frameCtx.semToks = frameCtx.semToks[:0]
+		frameCtx.frozenBlockSpans = frameCtx.frozenBlockSpans[:0]
+	}
+
+	// Obsidian image-style scientific blocks (` ```asterlab ... ``` `) inside a single unified buffer:
+	// - Normal state (not touched by caret/selection) OR drag-frozen state (`pointerDragging == true`):
+	//   rendered as interactive native editor.Block (zero height oscillation during 1->2->3 drag-select!).
+	// - Touched state (caret entered via Up/Down arrow or non-drag programmatic selection):
+	//   unfolds full raw YAML/Markdown source in-place; moving caret away folds it right back.
+	if stepHooks != nil && stepHooks.view != nil && stepHooks.inlineBlocks && strings.Contains(text, "```") {
+		inlineMods := scanInlineAsterlabModules(text, doc, docOffset)
+		if len(inlineMods) > 0 {
+			vHost := stepHooks.view
+			blockDark := t != nil && t.Dark
+			edDesign := stepHooks.editableDesign
+			for _, ms := range inlineMods {
+				if ms.Module == nil {
+					continue
+				}
+				if collapsedSkipLines != nil && collapsedSkipLines[ms.OpenLine] {
+					continue
+				}
+				modTouched := !freezeBlocks && ((focused && activeLine >= ms.OpenLine && activeLine <= ms.CloseLine) ||
+					(hasSel && selHi > ms.OpenLineStart && selLo <= ms.CloseLineEnd))
+				if modTouched {
+					continue
+				}
+				if frameCtx != nil {
+					frameCtx.frozenBlockSpans = append(frameCtx.frozenBlockSpans, [2]int{ms.OpenLineStart, ms.CloseRawEnd})
+				}
+				if collapsedSkipLines == nil {
+					collapsedSkipLines = map[int]bool{}
+				}
+				for ln := ms.OpenLine; ln <= ms.CloseLine; ln++ {
+					collapsedSkipLines[ln] = true
+				}
+				if ms.CloseRawEnd > ms.CloseLineEnd {
+					repls = append(repls, editor.Replacement{
+						Start: ms.OpenLineStart,
+						End:   ms.CloseRawEnd,
+						Text:  "",
+					})
+				} else {
+					styles = append(styles, editor.LineStyle{
+						Line:       ms.CloseLine,
+						Font:       editor.Font{Family: fontFamily, Size: 1},
+						LineHeight: 0.01,
+					})
+					repls = append(repls, editor.Replacement{
+						Start: ms.OpenLineStart,
+						End:   ms.CloseLineEnd,
+						Text:  "",
+					})
+				}
+				if !ms.IsWorkflow {
+					modCopy := *ms.Module
+					openS, closeE := ms.OpenLineStart, ms.CloseRawEnd
+					estH := float32(tok.Spacing48) * 3
+					if modCopy.Kind == "plate" {
+						estH = float32(tok.Spacing48) * 6
+					}
+					modKey := fmt.Sprintf("mod-blk:%s:%s:%t", modCopy.Kind, modCopy.ID, blockDark)
+					blocks = append(blocks, editor.Block{
+						Line:        ms.OpenLine,
+						Above:       false,
+						Height:      estH,
+						Interactive: true,
+						Label:       firstNonEmpty(textValue(modCopy.Data, "title"), modCopy.Kind),
+						Key:         modKey,
+						Content: func(e ui.Element, _ editor.Block) {
+							vHost.renderInlineModuleBlock(e, tok, modCopy, edDesign, dragSelSig, openS, closeE)
+						},
+					})
+				}
+			}
+		}
+	}
+
+	// Obsidian/Typora-style GFM pipe tables (`| col1 | col2 |`, FS-2026-002) inside a single unified buffer:
+	// rendered natively via stable-key interactive NewGFMTableBlock; drag-frozen during pointer drag.
+	if stepHooks != nil && stepHooks.view != nil && stepHooks.inlineBlocks && strings.IndexByte(text, '|') >= 0 {
+		inlineTables := ScanGFMTables(text)
+		if stepHooks.gfmHub != nil {
+			stepHooks.gfmHub.PruneFrom(len(inlineTables))
+		}
+		if len(inlineTables) > 0 {
+			vHost := stepHooks.view
+			blockDark := t != nil && t.Dark
+			edDesign := stepHooks.editableDesign
+			hub := stepHooks.gfmHub
+			for ti, tb := range inlineTables {
+				if collapsedSkipLines != nil && collapsedSkipLines[tb.OpenLine] {
+					continue
+				}
+				tblTouched := !freezeBlocks && ((focused && activeLine >= tb.OpenLine && activeLine <= tb.CloseLine) ||
+					(hasSel && selHi > tb.OpenLineStart && selLo <= tb.CloseLineEnd))
+				if tblTouched {
+					continue
+				}
+				if frameCtx != nil {
+					frameCtx.frozenBlockSpans = append(frameCtx.frozenBlockSpans, [2]int{tb.OpenLineStart, tb.CloseRawEnd})
+				}
+				if collapsedSkipLines == nil {
+					collapsedSkipLines = map[int]bool{}
+				}
+				for ln := tb.OpenLine; ln <= tb.CloseLine; ln++ {
+					collapsedSkipLines[ln] = true
+				}
+				if tb.CloseRawEnd > tb.CloseLineEnd {
+					repls = append(repls, editor.Replacement{
+						Start: tb.OpenLineStart,
+						End:   tb.CloseRawEnd,
+						Text:  "",
+					})
+				} else {
+					styles = append(styles, editor.LineStyle{
+						Line:       tb.CloseLine,
+						Font:       editor.Font{Family: fontFamily, Size: 1},
+						LineHeight: 0.01,
+					})
+					repls = append(repls, editor.Replacement{
+						Start: tb.OpenLineStart,
+						End:   tb.CloseLineEnd,
+						Text:  "",
+					})
+				}
+				openStartCap := tb.OpenLineStart
+				closeEndCap := tb.CloseRawEnd
+				if hub != nil {
+					inStep := IsGFMTableInsideStep(text, tb.OpenLineStart, tb.CloseLineEnd)
+					sessSig := hub.EnsureSession(ti, tb, !edDesign, inStep)
+					scrollSt := hub.ScrollState(ti)
+					if vHost.gfmTableScrolls == nil {
+						vHost.gfmTableScrolls = map[string]*ui.ScrollState{}
+					}
+					vHost.gfmTableScrolls[GFMTableStableID(ti)] = scrollSt
+					rightClear := float32(0)
+					if !vHost.MobileCompact {
+						rightClear = float32(tok.Spacing12)
+					}
+					blocks = append(blocks, NewGFMTableBlock(tok, GFMTableBlockOptions{
+						Ordinal:       ti,
+						Line:          tb.OpenLine,
+						Dark:          blockDark,
+						ReadOnly:      !edDesign,
+						MobileCompact: vHost.MobileCompact,
+						RightClear:    rightClear,
+						SessionSig:    sessSig,
+						ScrollState:   scrollSt,
+						DragSelSig:    dragSelSig,
+						Callbacks: GFMTableCallbacks{
+							OnCommit: func(sess *GFMTableSession, serializedMD string) {
+								ent := vHost.liveEditors["prose-flow:root:1"]
+								if ent == nil || ent.state == nil || ent.state.Buffer == nil || sess == nil || sess.Table == nil {
+									return
+								}
+								cur := ent.state.Buffer.String()
+								nextSrc, newStart, newEnd, _, err := ApplyGFMTableWriteback(cur, sess.ByteStart, sess.ByteEnd, sess.Table)
+								if err != nil || nextSrc == cur {
+									return
+								}
+								// Minimal surgical Rope edit inside collapsed table span so focus & IME stay alive.
+								delta := (newEnd - newStart) - (sess.ByteEnd - sess.ByteStart)
+								oldEnd := sess.ByteEnd
+								ent.state.Buffer.Edit(editor.Edit{
+									Start: sess.ByteStart,
+									End:   sess.ByteEnd,
+									Text:  nextSrc[newStart:newEnd],
+								})
+								sess.ByteStart = newStart
+								sess.ByteEnd = newEnd
+								sess.RawEnd = newEnd
+								if newEnd < len(nextSrc) && nextSrc[newEnd] == '\n' {
+									sess.RawEnd = newEnd + 1
+								}
+								if delta != 0 {
+									for i := range ent.baseRepls {
+										if ent.baseRepls[i].Start >= oldEnd {
+											ent.baseRepls[i].Start += delta
+											ent.baseRepls[i].End += delta
+										} else if ent.baseRepls[i].End >= oldEnd {
+											ent.baseRepls[i].End += delta
+										}
+									}
+								}
+								ent.syncedText = ent.state.Buffer.String()
+								ent.cachedLineCount = ent.state.Buffer.LineCount()
+								ent.cachedBufLen = ent.state.Buffer.Len()
+								ent.lastVersion = ent.state.Buffer.Version()
+								if ent.onCommit != nil {
+									ent.lastOwnedSource = ent.onCommit(ent.syncedText)
+									ent.lastDocSrcForUndo = ent.lastOwnedSource
+								}
+							},
+							OnExitAbove: func(sess *GFMTableSession) {
+								ent := vHost.liveEditors["prose-flow:root:1"]
+								if ent == nil || ent.state == nil || ent.state.Buffer == nil || sess == nil {
+									return
+								}
+								cur := ent.state.Buffer.String()
+								nextSrc, caretOff, prepended := ExitGFMTableAbove(cur, sess.ByteStart)
+								if prepended {
+									ent.state.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "\n"})
+									ent.syncedText = nextSrc
+									ent.lastVersion = ^uint64(0)
+									ent.lastActiveLn = -1
+									if ent.onCommit != nil {
+										ent.lastOwnedSource = ent.onCommit(ent.state.Buffer.String())
+										ent.lastDocSrcForUndo = ent.lastOwnedSource
+									}
+								}
+								ent.state.Select(caretOff, caretOff)
+								if ent.edEl.Valid() {
+									ent.edEl.Focus(ui.FocusOptions{PreventScroll: true})
+								}
+							},
+							OnExitBelow: func(sess *GFMTableSession) {
+								ent := vHost.liveEditors["prose-flow:root:1"]
+								if ent == nil || ent.state == nil || ent.state.Buffer == nil || sess == nil {
+									return
+								}
+								cur := ent.state.Buffer.String()
+								nextSrc, caretOff, appended := ExitGFMTableBelow(cur, sess.ByteEnd)
+								if appended {
+									end := ent.state.Buffer.Len()
+									if len(nextSrc) > len(cur) {
+										ent.state.Buffer.Edit(editor.Edit{Start: end, End: end, Text: nextSrc[len(cur):]})
+									}
+									ent.syncedText = ent.state.Buffer.String()
+									ent.lastVersion = ^uint64(0)
+									ent.lastActiveLn = -1
+									if ent.onCommit != nil {
+										ent.lastOwnedSource = ent.onCommit(ent.syncedText)
+										ent.lastDocSrcForUndo = ent.lastOwnedSource
+									}
+								}
+								ent.state.Select(caretOff, caretOff)
+								if ent.edEl.Valid() {
+									ent.edEl.Focus(ui.FocusOptions{PreventScroll: true})
+								}
+							},
+							OnEditSource: func(sess *GFMTableSession) {
+								ent := vHost.liveEditors["prose-flow:root:1"]
+								if ent == nil || ent.state == nil {
+									return
+								}
+								off := openStartCap
+								if sess != nil {
+									off = sess.ByteStart
+								}
+								ent.state.Select(off, off)
+								if ent.edEl.Valid() {
+									ent.edEl.Focus(ui.FocusOptions{PreventScroll: true})
+								}
+							},
+						},
+					}))
+				} else {
+					tblCap := tb.Table
+					tblKey := fmt.Sprintf("inline-gfm:%d:%d", docOffset+tb.OpenLineStart, ti)
+					blockKey := GFMTableBlockKey(ti, blockDark)
+					estH := float32(tok.Spacing32) * float32(len(tblCap.Rows)+2)
+					if estH < float32(tok.Spacing48)*2 {
+						estH = float32(tok.Spacing48) * 2
+					}
+					blocks = append(blocks, editor.Block{
+						Line:        tb.OpenLine,
+						Above:       false,
+						Height:      estH,
+						Interactive: true,
+						Label:       "Markdown 表格",
+						Key:         blockKey,
+						Content: func(e ui.Element, _ editor.Block) {
+							vHost.renderInlineGFMTableBlock(e, tok, tblKey, tblCap, edDesign, func() {
+								if ent := vHost.liveEditors["prose-flow:root:1"]; ent != nil && ent.state != nil {
+									ent.state.Select(openStartCap, openStartCap)
+									if ent.edEl.Valid() {
+										ent.edEl.Focus(ui.FocusOptions{PreventScroll: true})
+									}
+								}
+							}, dragSelSig, openStartCap, closeEndCap)
+						},
+					})
+				}
+			}
+		}
+	}
+
+	// Obsidian-style native GPU Mermaid diagrams (` ```mermaid ... ``` `, FS-2026-003) inside a single unified buffer:
+	// zero-relayout 4-theme switching, hover path highlighting, drag-select freeze, and source unfold on caret/click.
+	if stepHooks != nil && stepHooks.view != nil && stepHooks.inlineBlocks && strings.Contains(text, "```") {
+		mermaidSpans := scanInlineFencedBlocks(text, func(info string) bool {
+			return info == "mermaid" || strings.HasPrefix(info, "mermaid ") || strings.HasPrefix(info, "mermaid\t")
+		})
+		if len(mermaidSpans) > 0 {
+			vHost := stepHooks.view
+			blockDark := t != nil && t.Dark
+			edDesign := stepHooks.editableDesign
+			for mi, ms := range mermaidSpans {
+				if collapsedSkipLines != nil && collapsedSkipLines[ms.OpenLine] {
+					continue
+				}
+				mTouched := !freezeBlocks && ((focused && activeLine >= ms.OpenLine && activeLine <= ms.CloseLine) ||
+					(hasSel && selHi > ms.OpenLineStart && selLo <= ms.CloseLineEnd))
+				if mTouched {
+					continue
+				}
+				if frameCtx != nil {
+					frameCtx.frozenBlockSpans = append(frameCtx.frozenBlockSpans, [2]int{ms.OpenLineStart, ms.CloseRawEnd})
+				}
+				if collapsedSkipLines == nil {
+					collapsedSkipLines = map[int]bool{}
+				}
+				for ln := ms.OpenLine; ln <= ms.CloseLine; ln++ {
+					collapsedSkipLines[ln] = true
+				}
+				if ms.CloseRawEnd > ms.CloseLineEnd {
+					repls = append(repls, editor.Replacement{
+						Start: ms.OpenLineStart,
+						End:   ms.CloseRawEnd,
+						Text:  "",
+					})
+				} else {
+					styles = append(styles, editor.LineStyle{
+						Line:       ms.CloseLine,
+						Font:       editor.Font{Family: fontFamily, Size: 1},
+						LineHeight: 0.01,
+					})
+					repls = append(repls, editor.Replacement{
+						Start: ms.OpenLineStart,
+						End:   ms.CloseLineEnd,
+						Text:  "",
+					})
+				}
+				mSrc := text[ms.OpenRawEnd:ms.CloseLineStart]
+				openS, closeE := ms.OpenLineStart, ms.CloseRawEnd
+				stateKey := fmt.Sprintf("mermaid:%d", mi)
+				blkKey := fmt.Sprintf("mermaid-blk:%d:%t", mi, blockDark)
+				blocks = append(blocks, editor.Block{
+					Line:        ms.OpenLine,
+					Above:       false,
+					Height:      float32(tok.Spacing48) * 5,
+					Interactive: true,
+					Label:       "Mermaid 流程图",
+					Key:         blkKey,
+					Content: func(e ui.Element, _ editor.Block) {
+						vHost.renderInlineMermaidBlock(e, tok, stateKey, mSrc, !edDesign, func() {
+							if ent := vHost.liveEditors["prose-flow:root:1"]; ent != nil && ent.state != nil {
+								ent.state.Select(openS, openS)
+								if ent.edEl.Valid() {
+									ent.edEl.Focus(ui.FocusOptions{PreventScroll: true})
+								}
+							}
+						}, dragSelSig, openS, closeE)
+					},
+				})
+			}
+		}
+	}
+
+	// Multi-line display LaTeX blocks (`$$\n...\n$$`, FS-2026-006 Item #14):
+	// Editing state: italic + soft theme accent tint (zero floating popup).
+	// Rendered state: transparent centered Math Serif 2D block, drag-frozen during pointer drag.
+	if strings.Contains(text, "$$") {
+		mathBlocks := scanInlineDisplayMathBlocks(text)
+		blockDark := t != nil && t.Dark
+		for mi, dm := range mathBlocks {
+			if collapsedSkipLines != nil && collapsedSkipLines[dm.OpenLine] {
+				continue
+			}
+			mathTouched := !freezeBlocks && ((focused && activeLine >= dm.OpenLine && activeLine <= dm.CloseLine) ||
+				(hasSel && selHi > dm.OpenLineStart && selLo <= dm.CloseLineEnd))
+			if mathTouched {
+				if frameCtx != nil {
+					frameCtx.semToks = append(frameCtx.semToks, editor.SemanticToken{
+						Start: dm.OpenLineStart,
+						End:   dm.CloseLineEnd,
+						Kind:  editor.TokenRegexp,
+					})
+				}
+				continue
+			}
+			if frameCtx != nil {
+				frameCtx.frozenBlockSpans = append(frameCtx.frozenBlockSpans, [2]int{dm.OpenLineStart, dm.CloseRawEnd})
+			}
+			if collapsedSkipLines == nil {
+				collapsedSkipLines = map[int]bool{}
+			}
+			for ln := dm.OpenLine; ln <= dm.CloseLine; ln++ {
+				collapsedSkipLines[ln] = true
+			}
+			if dm.CloseRawEnd > dm.CloseLineEnd {
+				repls = append(repls, editor.Replacement{
+					Start: dm.OpenLineStart,
+					End:   dm.CloseRawEnd,
+					Text:  "",
+				})
+			} else {
+				styles = append(styles, editor.LineStyle{
+					Line:       dm.CloseLine,
+					Font:       editor.Font{Family: fontFamily, Size: 1},
+					LineHeight: 0.01,
+				})
+				repls = append(repls, editor.Replacement{
+					Start: dm.OpenLineStart,
+					End:   dm.CloseLineEnd,
+					Text:  "",
+				})
+			}
+			exprCap := dm.Expr
+			openS, closeE := dm.OpenLineStart, dm.CloseRawEnd
+			mathRows := splitDisplayMathRows(exprCap)
+			estH := float32(tok.Spacing32) * float32(max(1, len(mathRows)))
+			if estH < float32(tok.Spacing48) {
+				estH = float32(tok.Spacing48)
+			}
+			mathSize := float32(tok.TextProse) * 1.15
+			mKey := fmt.Sprintf("math-blk:%d:%x:%t", mi, FastSourceHash("", exprCap), blockDark)
+			blocks = append(blocks, editor.Block{
+				Line:   dm.OpenLine,
+				Above:  false,
+				Height: estH,
+				Label:  formatLatexInlinePretty(exprCap),
+				Key:    mKey,
+				Content: func(e ui.Element, _ editor.Block) {
+					e.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0))
+					attachBlockDragSelectionOverlay(e, tok, dragSelSig, openS, closeE)
+					e.Children(func() {
+						ui.Column().Style(
+							style.Width(style.Fill),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							style.Gap(float32(tok.Spacing4)),
+						).Children(func() {
+							for _, rowExpr := range mathRows {
+								rowExpr := strings.TrimSpace(rowExpr)
+								if rowExpr == "" {
+									continue
+								}
+								parsedNode, pErr := ParseLatexMath(rowExpr)
+								use2D := pErr == nil && parsedNode != nil && canUse2DMathNode(rowExpr)
+								ui.Row().Style(style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+									if use2D {
+										RenderMathNode(tok, parsedNode, mathSize, tok.Text)
+									} else {
+										renderNativeScriptRow(tok, rowExpr, mathSize, tok.Text, true, false)
+									}
+								})
+							}
+						})
+					})
+				},
+			})
+		}
+	}
+
+	// Multi-line Obsidian hidden comments (`%%\n...\n%%`, FS-2026-006 Item #4):
+	// Touched: reveal muted italic source; Untouched: hide completely.
+	if strings.Contains(text, "%%") {
+		mlComments := scanMultiLineObsidianComments(text)
+		for _, cm := range mlComments {
+			if collapsedSkipLines != nil && collapsedSkipLines[cm.OpenLine] {
+				continue
+			}
+			cmTouched := (focused && activeLine >= cm.OpenLine && activeLine <= cm.CloseLine) ||
+				(hasSel && selHi > cm.OpenLineStart && selLo <= cm.CloseLineEnd)
+			if cmTouched {
+				if frameCtx != nil {
+					frameCtx.semToks = append(frameCtx.semToks, editor.SemanticToken{
+						Start: cm.OpenLineStart,
+						End:   cm.CloseLineEnd,
+						Kind:  editor.TokenComment,
+					})
+				}
+				continue
+			}
+			if collapsedSkipLines == nil {
+				collapsedSkipLines = map[int]bool{}
+			}
+			for ln := cm.OpenLine; ln <= cm.CloseLine; ln++ {
+				collapsedSkipLines[ln] = true
+			}
+			if cm.CloseRawEnd > cm.CloseLineEnd {
+				repls = append(repls, editor.Replacement{Start: cm.OpenLineStart, End: cm.CloseRawEnd, Text: ""})
+			} else {
+				styles = append(styles, editor.LineStyle{
+					Line:       cm.CloseLine,
+					Font:       editor.Font{Family: fontFamily, Size: 1},
+					LineHeight: 0.01,
+				})
+				repls = append(repls, editor.Replacement{Start: cm.OpenLineStart, End: cm.CloseLineEnd, Text: ""})
+			}
+		}
+	}
+
 	var plainLines []bool
 	if frameCtx != nil {
 		if cap(frameCtx.plainLines) >= len(lines) {
@@ -1165,6 +1691,7 @@ func computeLivePreviewDecorationsEx(
 		inlineWinFirst = max(0, frameCtx.visFirst-80)
 		inlineWinLast = min(len(lines)-1, frameCtx.visLast+120)
 	}
+	codeFenceOpenLine := -1
 
 	for lineIdx, rawLine := range lines {
 		if collapsedSkipLines != nil && collapsedSkipLines[lineIdx] {
@@ -1183,26 +1710,94 @@ func computeLivePreviewDecorationsEx(
 			if ticks := countLeadingBackticks(trimmed); ticks >= 3 {
 				inCodeFence = true
 				fenceTicks = ticks
+				codeFenceOpenLine = lineIdx
 				lineStart += len(rawLine)
 				continue
 			}
 		} else {
 			if isClosingBacktickFence(trimmed, fenceTicks) {
+				if frameCtx != nil && codeFenceOpenLine >= 0 {
+					frameCtx.lineBgs = append(frameCtx.lineBgs, editor.LineBackground{
+						First: codeFenceOpenLine,
+						Last:  lineIdx,
+						Color: tok.Elevated.Alpha(0.55),
+					})
+				}
 				inCodeFence = false
 				fenceTicks = 0
+				codeFenceOpenLine = -1
 			}
 			lineStart += len(rawLine)
 			continue
 		}
 
-		// Editorial blank-line rhythm: keep pure `\n\n` in `.md`, but compress non-active
-		// interior blank lines so heading->paragraph and paragraph->list gaps stay consistent.
-		if trimmed == "" && !isActive && lineIdx < len(lines)-1 {
-			styles = append(styles, editor.LineStyle{
-				Line:       lineIdx,
-				Font:       editor.Font{Family: fontFamily, Size: float32(tok.TextProse) * 0.52},
-				LineHeight: 1.0,
-			})
+		// Obsidian image-style standalone embed (`![[img.png]]`, `![alt](img.png)`, `![[note]]`) inside single buffer:
+		// clicking interacts with image/note card; drag-frozen during pointer drag to prevent height oscillation.
+		embedTouched := !freezeBlocks && isActive
+		if stepHooks != nil && stepHooks.view != nil && stepHooks.inlineBlocks && !embedTouched && len(trimmed) >= 5 && trimmed[0] == '!' && trimmed[1] == '[' {
+			if emb, ok := matchStandaloneInlineEmbedLine(lineText, rawLine, lineIdx, lineStart, docOffset); ok {
+				vHost := stepHooks.view
+				blockDark := t != nil && t.Dark
+				edDesign := stepHooks.editableDesign
+				segCap := emb.Seg
+				openS, closeE := emb.LineStart, emb.RawEnd
+				if frameCtx != nil {
+					frameCtx.frozenBlockSpans = append(frameCtx.frozenBlockSpans, [2]int{openS, closeE})
+				}
+				if emb.RawEnd > emb.LineEnd {
+					repls = append(repls, editor.Replacement{
+						Start: emb.LineStart,
+						End:   emb.RawEnd,
+						Text:  "",
+					})
+				} else {
+					styles = append(styles, editor.LineStyle{
+						Line:       lineIdx,
+						Font:       editor.Font{Family: fontFamily, Size: 1},
+						LineHeight: 0.01,
+					})
+					repls = append(repls, editor.Replacement{
+						Start: emb.LineStart,
+						End:   emb.LineEnd,
+						Text:  "",
+					})
+				}
+				if emb.IsNote {
+					noteRefCap := emb.NoteRef
+					embKey := fmt.Sprintf("note-emb-blk:%d:%s:%t", segCap.Start, noteRefCap, blockDark)
+					blocks = append(blocks, editor.Block{
+						Line:        lineIdx,
+						Above:       false,
+						Height:      float32(tok.Spacing48) + float32(tok.Spacing12),
+						Interactive: true,
+						Label:       "引用笔记 " + trimWikiNoteExt(noteRefCap),
+						Key:         embKey,
+						Content: func(e ui.Element, _ editor.Block) {
+							vHost.renderInlineNoteEmbedBlock(e, tok, noteRefCap, dragSelSig, openS, closeE)
+						},
+					})
+				} else {
+					embKey := fmt.Sprintf("emb-blk:%d:%s:%t", segCap.Start, segCap.Embed.Asset, blockDark)
+					blocks = append(blocks, editor.Block{
+						Line:        lineIdx,
+						Above:       false,
+						Height:      float32(tok.Spacing48) * 4,
+						Interactive: true,
+						Label:       "嵌入图片",
+						Key:         embKey,
+						Content: func(e ui.Element, _ editor.Block) {
+							vHost.renderInlineEmbedBlock(e, tok, segCap, edDesign, dragSelSig, openS, closeE)
+						},
+					})
+				}
+				lineStart += len(rawLine)
+				continue
+			}
+		}
+
+		// Uniform line-height grid (FS-2026-006 Item #19): blank lines keep full body line height
+		// with zero 0.52x compression so caret navigation and free layout never jump.
+		if trimmed == "" {
 			lineStart += len(rawLine)
 			continue
 		}
@@ -1412,48 +2007,59 @@ func computeLivePreviewDecorationsEx(
 		}
 		}
 
-		// 1a-math. Standalone display LaTeX block (`$$ ... $$`) -> Obsidian-style rendered math block
-		if !isActive && len(trimmed) >= 4 && trimmed[0] == '$' && trimmed[1] == '$' {
-		if m := reMDDisplayMath.FindStringSubmatchIndex(lineText); m != nil {
-			expr := strings.TrimSpace(lineText[m[2]:m[3]])
-			if expr != "" {
-				pretty := formatLatexInlinePretty(expr)
-				parsedNode, pErr := ParseLatexMath(expr)
-				mathW := max(estimateChipWidth(pretty, float32(tok.TextProse)+1)+float32(tok.Spacing24), float32(tok.Spacing48)*4)
-				styles = append(styles, editor.LineStyle{
-					Line:       lineIdx,
-					Font:       editor.Font{Family: fontFamily, Size: float32(tok.TextProse) + 2, Weight: 500},
-					LineHeight: 1.9,
-				})
-				repls = append(repls, editor.Replacement{
-					Start: lineStart + m[0],
-					End:   lineStart + m[1],
-					Width: mathW,
-					Label: pretty,
-					Content: func(e ui.Element, r editor.Replacement) {
-						e.Children(func() {
-							ui.Row().Style(
-								style.Align(style.Center),
-								style.Justify(style.Center),
-								style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
-								style.Radius(float32(tok.ControlRadius)),
-								style.Background(tok.Elevated.Alpha(0.75)),
-								style.BorderWidth(1),
-								style.BorderColor(tok.Border.Alpha(0.7)),
-							).Children(func() {
-								if pErr == nil && parsedNode != nil {
-									RenderMathNode(tok, parsedNode, float32(tok.TextProse)+1, tok.Text)
-								} else {
-									ui.Text(pretty).Style(style.FontSize(float32(tok.TextProse)+1), style.Italic(true), style.TextColor(tok.Text), style.SingleLine(true))
-								}
+		// 1a-math. Standalone single-line display LaTeX (`$$ ... $$`, FS-2026-006 Item #14):
+		// Active/editing state: minimalist italic + theme accent tint (zero floating popup).
+		// Rendered state: transparent centered Math Serif, Height(Fill) baseline centered.
+		if len(trimmed) >= 4 && trimmed[0] == '$' && trimmed[1] == '$' {
+			if m := reMDDisplayMath.FindStringSubmatchIndex(lineText); m != nil {
+				expr := strings.TrimSpace(lineText[m[2]:m[3]])
+				if expr != "" {
+					if isActive {
+						if frameCtx != nil {
+							frameCtx.semToks = append(frameCtx.semToks, editor.SemanticToken{
+								Start: lineStart + m[0],
+								End:   lineStart + m[1],
+								Kind:  editor.TokenRegexp,
 							})
+						}
+					} else {
+						pretty := formatLatexInlinePretty(expr)
+						parsedNode, pErr := ParseLatexMath(expr)
+						use2D := pErr == nil && parsedNode != nil && canUse2DMathNode(expr)
+						mathSize := float32(tok.TextProse) * 1.15
+						mathW := max(measureInlineLatexNodeWidth(tok, expr, pretty, parsedNode, use2D, mathSize)+float32(tok.Spacing24), float32(tok.Spacing48)*4)
+						styles = append(styles, editor.LineStyle{
+							Line:       lineIdx,
+							Font:       editor.Font{Family: fontFamily, Size: mathSize, Weight: 400},
+							LineHeight: 1.8,
 						})
-					},
-				})
-				lineStart += len(rawLine)
-				continue
+						repls = append(repls, editor.Replacement{
+							Start: lineStart + m[0],
+							End:   lineStart + m[1],
+							Width: mathW,
+							Label: pretty,
+							Content: func(e ui.Element, r editor.Replacement) {
+								e.Style(style.Height(style.Fill))
+								e.Children(func() {
+									ui.Row().Style(
+										style.Height(style.Fill),
+										style.Align(style.Center),
+										style.Justify(style.Center),
+									).Children(func() {
+										if use2D {
+											RenderMathNode(tok, parsedNode, mathSize, tok.Text)
+										} else {
+											renderNativeScriptRow(tok, expr, mathSize, tok.Text, true, false)
+										}
+									})
+								})
+							},
+						})
+					}
+					lineStart += len(rawLine)
+					continue
+				}
 			}
-		}
 		}
 
 		// 1a-fndef. Markdown footnote definition lines (`[^1]: ...` + indented continuation)
@@ -1511,7 +2117,7 @@ func computeLivePreviewDecorationsEx(
 			continue
 		}
 
-		// 1b. Plain Headings (# .. ####) -> Editorial typographic scale;
+		// 1b. Plain Headings (# .. ######, H1–H6 per FS-2026-006 Item #1) -> Editorial typographic scale;
 		// NEVER prepend step numbers onto plain headings outside <step>, and NEVER double-prefix
 		// headings inside <step> whose title already starts with explicit numbering (01, 1., 二、, etc.).
 		isPlainHeading := false
@@ -1544,8 +2150,14 @@ func computeLivePreviewDecorationsEx(
 			case 3:
 				fSize = float32(tok.TextSection) + 1
 				lh = 1.45
-			default:
+			case 4:
+				fSize = float32(tok.TextProse) + 1
+				lh = 1.45
+			case 5:
 				fSize = float32(tok.TextProse)
+				lh = 1.45
+			default:
+				fSize = float32(tok.TextData)
 				lh = 1.45
 			}
 			var pillLabel string
@@ -1605,7 +2217,7 @@ func computeLivePreviewDecorationsEx(
 			}
 		}
 
-		// 2-quote. UI-01: Obsidian Callouts (`> [!warning]`, `> [!note]-`, `> ⚠️ ...`) & crisp blockquotes (`> ...`)
+		// 2-quote. UI-01: Obsidian Callouts (all 13 types + aliases) & 1-3 level nested blockquotes (`> `, `>> `, `>>> `)
 		if len(trimmed) > 0 && trimmed[0] == '>' {
 			if strings.Contains(lineText, "[!") {
 				if cm := reMDCalloutHeader.FindStringSubmatchIndex(lineText); cm != nil {
@@ -1656,7 +2268,7 @@ func computeLivePreviewDecorationsEx(
 									ui.Row().Style(style.Height(style.Fill), style.Align(style.Center), style.Padding(0, float32(tok.Spacing4), 0, 0), style.Gap(float32(tok.Spacing4))).Children(func() {
 										ui.Box().Style(style.Width(3), style.Height(style.Fill), style.Background(col))
 										labelCol := tok.TextMuted
-										if activeCalloutTone == "warning" || activeCalloutTone == "danger" {
+										if activeCalloutTone == "warning" || activeCalloutTone == "danger" || activeCalloutTone == "failure" || activeCalloutTone == "bug" {
 											labelCol = col
 										}
 										pillBtn := ui.ButtonBase().Key("callout-fold:"+calloutKey).
@@ -1710,7 +2322,7 @@ func computeLivePreviewDecorationsEx(
 						},
 					})
 				}
-			} else if bmEnd, okBQ := matchBlockquoteFast(lineText); okBQ {
+			} else if bqDepth, bmEnd, okBQ := matchNestedBlockquoteFast(lineText); okBQ {
 				if activeCalloutTone == "" {
 					activeCalloutTone = "quote"
 				}
@@ -1728,15 +2340,25 @@ func computeLivePreviewDecorationsEx(
 						})
 					} else {
 						col, _, _ := calloutVisualMeta(tok, activeCalloutTone)
+						depthCap := bqDepth
+						barGap := float32(tok.Spacing8)
+						totalW := float32(depthCap)*float32(tok.Spacing12) + float32(depthCap-1)*2
 						repls = append(repls, editor.Replacement{
 							Start: lineStart,
 							End:   lineStart + bmEnd,
-							Width: float32(tok.Spacing12),
+							Width: totalW,
+							Label: "引用",
 							Content: func(e ui.Element, r editor.Replacement) {
 								e.Style(style.Height(style.Fill))
 								e.Children(func() {
-									ui.Row().Style(style.Height(style.Fill), style.Align(style.Center)).Children(func() {
-										ui.Box().Style(style.Width(3), style.Height(style.Fill), style.Background(col))
+									ui.Row().Style(style.Height(style.Fill), style.Align(style.Center), style.Gap(barGap)).Children(func() {
+										for d := 0; d < depthCap; d++ {
+											barCol := col
+											if d > 0 {
+												barCol = col.Alpha(0.65)
+											}
+											ui.Box().Style(style.Width(3), style.Height(style.Fill), style.Background(barCol))
+										}
 									})
 								})
 							},
@@ -1753,13 +2375,14 @@ func computeLivePreviewDecorationsEx(
 		}
 	afterQuoteCheck:
 
-		// 2. Task list `- [ ] ` / `- [x] ` (strictly requiring trailing space to match GFM & MyGo
-		// markdownNewline continuation). Keep checkbox visible while typing text AFTER the space,
-		// and unfold raw `- [ ] ` whenever selection or caret enters `[boxStart, boxEnd)`.
+		// 2. Task list `- [ ] ` / `- [x] `, Unordered list `- ` / `* ` / `+ `, and Ordered list `1. `:
+		// Obsidian Live Preview parity (FS-2026-006 Items #6-#8): keep checkbox / bullet / number
+		// rendered even on the active caret line whenever caret is AFTER the prefix, unfolding raw
+		// syntax only when selection touches the line or caret enters `[0, prefixEnd)`.
 		if indEnd, mBoxStart, mBoxEnd, chByte, okTask := matchTaskLiveFast(lineText); okTask {
 			boxStart := lineStart + mBoxStart
 			boxEnd := lineStart + mBoxEnd
-			if !spanTouched(boxStart, boxEnd) {
+			if !isSelectedLine && !spanTouched(boxStart, boxEnd) {
 				indentLvl := listIndentLevel(lineText[:indEnd])
 				indentPx := float32(indentLvl) * float32(tok.Spacing24)
 				checked := chByte != ' '
@@ -1816,9 +2439,8 @@ func computeLivePreviewDecorationsEx(
 					},
 				})
 			}
-		} else if !isActive {
-			if indEnd, markerPos, bPrefixEnd, okBul := matchBulletFast(lineText); okBul {
-				// UI-04a: Bullet `- ` with real visual nesting indentation (`24px`/level) + crisp dot
+		} else if indEnd, markerPos, bPrefixEnd, okBul := matchBulletFast(lineText); okBul {
+			if !isSelectedLine && !spanTouched(lineStart, lineStart+bPrefixEnd) {
 				indentLvl := listIndentLevel(lineText[:indEnd])
 				if indentLvl > 0 {
 					indentPx := float32(indentLvl) * float32(tok.Spacing24)
@@ -1848,18 +2470,25 @@ func computeLivePreviewDecorationsEx(
 						Color: tok.Accent,
 					})
 				}
-			} else if ordEnd, okOrd := matchOrderedListFast(lineText); okOrd {
-				// Clean tabular accent number for ordered list items `1. `
-				numTok := strings.TrimSpace(lineText[:ordEnd])
+			}
+		} else if indEnd, numS, numE, ordEnd, okOrd := matchOrderedListFullFast(lineText); okOrd {
+			if !isSelectedLine && !spanTouched(lineStart, lineStart+ordEnd) {
+				indentLvl := listIndentLevel(lineText[:indEnd])
+				indentPx := float32(indentLvl) * float32(tok.Spacing24)
+				numTok := lineText[numS:numE] + "."
+				numW := float32(tok.Spacing24)
+				if len(numTok) > 3 {
+					numW = float32(tok.Spacing32)
+				}
 				repls = append(repls, editor.Replacement{
 					Start: lineStart,
 					End:   lineStart + ordEnd,
-					Width: float32(tok.Spacing24),
+					Width: indentPx + numW,
 					Label: numTok,
 					Content: func(e ui.Element, r editor.Replacement) {
 						e.Style(style.Height(style.Fill))
 						e.Children(func() {
-							ui.Row().Style(style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Start)).Children(func() {
+							ui.Row().Style(style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Start), style.Padding(0, 0, 0, indentPx)).Children(func() {
 								ui.Text(numTok).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Bold), style.TextColor(tok.Accent), style.FontFeatures("tnum"), style.SingleLine(true))
 							})
 						})
@@ -1868,44 +2497,48 @@ func computeLivePreviewDecorationsEx(
 			}
 		}
 
-		// 3. Inline Markdown syntax hiding on non-active lines (**bold**, `code`, ~~strike~~, *italic*)
+		// 3. Obsidian 3A token-level inline Markdown syntax hiding:
+		//    - Selected lines always unfold full raw Markdown source.
+		//    - Caret line unfolds ONLY the token overlapping the caret (or whole line for legacy callers with selStart < 0).
+		//    - Non-active lines hide all inline syntax delimiters.
+		tokTouched := func(relS, relE int) bool {
+			if isSelectedLine {
+				return true
+			}
+			if !isCaretLine {
+				return false
+			}
+			if selStart < 0 || selEnd < 0 {
+				return true
+			}
+			return curOff >= lineStart+relS && curOff <= lineStart+relE
+		}
 		inInlineWin := !useInlineViewportWin || (lineIdx >= inlineWinFirst && lineIdx <= inlineWinLast)
-		if !isActive && inInlineWin {
-			if strings.Contains(lineText, "**") {
-				for _, m := range reMDBold.FindAllStringSubmatchIndex(lineText, -1) {
-					repls = append(repls,
-						editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 2},
-						editor.Replacement{Start: lineStart + m[1] - 2, End: lineStart + m[1]},
-					)
-				}
-			}
-			if strings.Contains(lineText, "~~") {
-				for _, m := range reMDStrike.FindAllStringSubmatchIndex(lineText, -1) {
-					repls = append(repls,
-						editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 2},
-						editor.Replacement{Start: lineStart + m[1] - 2, End: lineStart + m[1]},
-					)
-				}
-			}
+		if !isSelectedLine && inInlineWin {
+			// Scan inline code spans FIRST so nothing inside `code` is ever parsed as Markdown/LaTeX/link/tag.
 			var codeSpans [][]int
 			if strings.IndexByte(lineText, '`') >= 0 {
 				codeSpans = reMDCode.FindAllStringSubmatchIndex(lineText, -1)
 				for _, m := range codeSpans {
+					if frameCtx != nil {
+						frameCtx.textBgs = append(frameCtx.textBgs, editor.TextBackground{
+							Start: lineStart + m[2],
+							End:   lineStart + m[3],
+							Color: tok.Elevated,
+						})
+						frameCtx.semToks = append(frameCtx.semToks, editor.SemanticToken{
+							Start: lineStart + m[2],
+							End:   lineStart + m[3],
+							Kind:  editor.TokenCode,
+						})
+					}
+					if tokTouched(m[0], m[1]) {
+						continue
+					}
 					repls = append(repls,
 						editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 1},
 						editor.Replacement{Start: lineStart + m[1] - 1, End: lineStart + m[1]},
 					)
-				}
-			}
-			if strings.IndexByte(lineText, '*') >= 0 {
-				for _, m := range reMDItalic.FindAllStringSubmatchIndex(lineText, -1) {
-					// m[2]..m[3] is the inner text; '*' sits immediately before m[2] and after m[3]
-					if m[2] > 0 && m[3] < len(lineText) {
-						repls = append(repls,
-							editor.Replacement{Start: lineStart + m[2] - 1, End: lineStart + m[2]},
-							editor.Replacement{Start: lineStart + m[3], End: lineStart + m[3] + 1},
-						)
-					}
 				}
 			}
 			inCodeSpan := func(pos int) bool {
@@ -1916,15 +2549,113 @@ func computeLivePreviewDecorationsEx(
 				}
 				return false
 			}
-			occupiedRanges := make([][2]int, 0, len(codeSpans)+4)
+			occupiedRanges := make([][2]int, 0, len(codeSpans)+8)
 			for _, cs := range codeSpans {
 				occupiedRanges = append(occupiedRanges, [2]int{cs[0], cs[1]})
+			}
+			inOccupied := func(pos int) bool {
+				for _, occ := range occupiedRanges {
+					if pos >= occ[0] && pos < occ[1] {
+						return true
+					}
+				}
+				return false
+			}
+			// Obsidian single-line hidden comments (`%% ... %%`, FS-2026-006 Item #4)
+			if strings.Contains(lineText, "%%") {
+				for _, cm := range scanInlineObsidianComments(lineText, inCodeSpan) {
+					occupiedRanges = append(occupiedRanges, cm)
+					if tokTouched(cm[0], cm[1]) {
+						if frameCtx != nil {
+							frameCtx.semToks = append(frameCtx.semToks, editor.SemanticToken{
+								Start: lineStart + cm[0],
+								End:   lineStart + cm[1],
+								Kind:  editor.TokenComment,
+							})
+						}
+						continue
+					}
+					repls = append(repls, editor.Replacement{
+						Start: lineStart + cm[0],
+						End:   lineStart + cm[1],
+						Text:  "",
+					})
+				}
+			}
+			// Emphasis: `***bi***`, `___bi___`, `**b**`, `__b__`, `*i*`, `_i_` (guards `a_b_c` & `\*`/`\_`, Item #2)
+			if strings.IndexByte(lineText, '*') >= 0 || strings.IndexByte(lineText, '_') >= 0 {
+				for _, em := range scanEmphasisSpans(lineText, inOccupied) {
+					if frameCtx != nil {
+						tk := editor.TokenEmphasis
+						if em.Kind == 2 {
+							tk = editor.TokenStrong
+						} else if em.Kind == 3 {
+							tk = editor.TokenInserted
+						}
+						frameCtx.semToks = append(frameCtx.semToks, editor.SemanticToken{
+							Start: lineStart + em.Start + em.DelimLen,
+							End:   lineStart + em.End - em.DelimLen,
+							Kind:  tk,
+						})
+					}
+					if tokTouched(em.Start, em.End) {
+						continue
+					}
+					repls = append(repls,
+						editor.Replacement{Start: lineStart + em.Start, End: lineStart + em.Start + em.DelimLen},
+						editor.Replacement{Start: lineStart + em.End - em.DelimLen, End: lineStart + em.End},
+					)
+				}
+			}
+			// Strikethrough `~~del~~` (Item #3)
+			if strings.Contains(lineText, "~~") {
+				for _, m := range reMDStrike.FindAllStringSubmatchIndex(lineText, -1) {
+					if inOccupied(m[0]) || isEscapedAt(lineText, m[0]) {
+						continue
+					}
+					if frameCtx != nil {
+						frameCtx.semToks = append(frameCtx.semToks, editor.SemanticToken{
+							Start: lineStart + m[2],
+							End:   lineStart + m[3],
+							Kind:  editor.TokenDeleted,
+						})
+					}
+					if tokTouched(m[0], m[1]) {
+						continue
+					}
+					repls = append(repls,
+						editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 2},
+						editor.Replacement{Start: lineStart + m[1] - 2, End: lineStart + m[1]},
+					)
+				}
+			}
+			// Highlight `==mark==` (warm amber paper tint in edit & render states, Item #3)
+			if strings.Contains(lineText, "==") {
+				for _, hl := range scanInlineHighlights(lineText, inOccupied) {
+					if frameCtx != nil {
+						frameCtx.textBgs = append(frameCtx.textBgs, editor.TextBackground{
+							Start: lineStart + hl[0] + 2,
+							End:   lineStart + hl[1] - 2,
+							Color: tok.WarningBg,
+						})
+					}
+					if tokTouched(hl[0], hl[1]) {
+						continue
+					}
+					repls = append(repls,
+						editor.Replacement{Start: lineStart + hl[0], End: lineStart + hl[0] + 2},
+						editor.Replacement{Start: lineStart + hl[1] - 2, End: lineStart + hl[1]},
+					)
+				}
 			}
 			for _, wm := range scanLineWikiBrackets(lineText) {
 				if inCodeSpan(wm.start) {
 					continue
 				}
 				occupiedRanges = append(occupiedRanges, [2]int{wm.start, wm.end})
+				if tokTouched(wm.start, wm.end) {
+					continue
+				}
 				isEmbed := wm.isEmbed
 				target := strings.TrimSpace(lineText[wm.targetStart:wm.targetEnd])
 				disp := target
@@ -1984,6 +2715,9 @@ func computeLivePreviewDecorationsEx(
 					continue
 				}
 				occupiedRanges = append(occupiedRanges, [2]int{m[0], m[1]})
+				if tokTouched(m[0], m[1]) {
+					continue
+				}
 				rawLabel := strings.TrimSpace(lineText[m[2]:m[3]])
 				href := strings.TrimSpace(lineText[m[4]:m[5]])
 				if rawLabel == "" || href == "" {
@@ -2111,6 +2845,9 @@ func computeLivePreviewDecorationsEx(
 						continue
 					}
 					occupiedRanges = append(occupiedRanges, [2]int{m[0], m[1]})
+					if tokTouched(m[0], m[1]) {
+						continue
+					}
 					if calloutHooks != nil && calloutHooks.onOpenPluginURI != nil {
 						hrefCapture := href
 						labelCapture := rawLabel
@@ -2169,6 +2906,9 @@ func computeLivePreviewDecorationsEx(
 							continue
 						}
 						occupiedRanges = append(occupiedRanges, [2]int{dm.Start, dm.End})
+						if tokTouched(dm.Start, dm.End) {
+							continue
+						}
 						dmCap := dm
 						refLabel, shortRes := formatCollapsedLegacyToken(dmCap.Token)
 						dispText := refLabel
@@ -2223,6 +2963,9 @@ func computeLivePreviewDecorationsEx(
 						continue
 					}
 					occupiedRanges = append(occupiedRanges, [2]int{m[0], m[1]})
+					if tokTouched(m[0], m[1]) {
+						continue
+					}
 					kind := lineText[m[2]:m[3]]
 					ref := lineText[m[4]:m[5]]
 					res := resolveInlineSciRef(doc, sciGraph, kind, ref, useDark)
@@ -2366,6 +3109,9 @@ func computeLivePreviewDecorationsEx(
 			if strings.IndexByte(lineText, '@') >= 0 {
 				if bareMatches := findBareAtReagentMatches(lineText, occupiedRanges); len(bareMatches) > 0 {
 					for _, bm := range bareMatches {
+						if tokTouched(bm.Start, bm.End) {
+							continue
+						}
 						repls = append(repls, editor.Replacement{
 							Start: lineStart + bm.Start,
 							End:   lineStart + bm.Start + 1,
@@ -2376,10 +3122,13 @@ func computeLivePreviewDecorationsEx(
 					}
 				}
 			}
-			// Obsidian/Tufte inline Markdown footnote superscript pills `[^1]` on non-active lines
+			// Obsidian/Tufte inline Markdown footnote superscript pills `[^1]` on non-touched tokens
 			if strings.Contains(lineText, "[^") && reFootnoteDefLine.FindStringIndex(lineText) == nil {
 				for _, m := range reMDFootnoteRef.FindAllStringSubmatchIndex(lineText, -1) {
 					if inCodeSpan(m[0]) || (m[1] < len(lineText) && lineText[m[1]] == ':') {
+						continue
+					}
+					if tokTouched(m[0], m[1]) {
 						continue
 					}
 					fnID := strings.TrimSpace(lineText[m[2]:m[3]])
@@ -2489,11 +3238,34 @@ func computeLivePreviewDecorationsEx(
 					})
 				}
 			}
-			// Obsidian-style inline LaTeX (`$...$`) on non-active lines (skipping code spans & currency like $10)
+			// Standard external links `[label](https://...)` / `mailto:` (FS-2026-006 Item #9; rejects javascript:/data:)
+			if strings.Contains(lineText, "](") {
+				for _, lm := range scanStandardHTTPLinks(lineText, inOccupied) {
+					occupiedRanges = append(occupiedRanges, [2]int{lm.Start, lm.End})
+					if frameCtx != nil {
+						frameCtx.semToks = append(frameCtx.semToks, editor.SemanticToken{
+							Start: lineStart + lm.LabelStart,
+							End:   lineStart + lm.LabelEnd,
+							Kind:  editor.TokenLink,
+						})
+					}
+					if tokTouched(lm.Start, lm.End) {
+						continue
+					}
+					repls = append(repls,
+						editor.Replacement{Start: lineStart + lm.Start, End: lineStart + lm.LabelStart},
+						editor.Replacement{Start: lineStart + lm.LabelEnd, End: lineStart + lm.End},
+					)
+				}
+			}
+			// Minimalist inline LaTeX (`$...$`, FS-2026-006 Item #13):
+			// - Editing state: italic + soft theme accent tint via TokenRegexp (ZERO floating preview bubble!)
+			// - Rendered state: transparent paper surface (NO gray pill box!), Math Serif TextProse*1.05,
+			//   Height(Fill) vertical baseline centering, tight width with zero trailing gap.
 			var mathSpans [][]int
 			if strings.IndexByte(lineText, '$') >= 0 {
 				for _, m := range reMDInlineMath.FindAllStringSubmatchIndex(lineText, -1) {
-					if inCodeSpan(m[0]) || inCodeSpan(m[1]-1) {
+					if inOccupied(m[0]) || inOccupied(m[1]-1) || isEscapedAt(lineText, m[0]) || isEscapedAt(lineText, m[1]-1) {
 						continue
 					}
 					// Skip `$$` display delimiters
@@ -2505,42 +3277,159 @@ func computeLivePreviewDecorationsEx(
 						continue
 					}
 					mathSpans = append(mathSpans, []int{m[0], m[1]})
+					occupiedRanges = append(occupiedRanges, [2]int{m[0], m[1]})
+					if tokTouched(m[0], m[1]) {
+						if frameCtx != nil {
+							frameCtx.semToks = append(frameCtx.semToks, editor.SemanticToken{
+								Start: lineStart + m[0],
+								End:   lineStart + m[1],
+								Kind:  editor.TokenRegexp,
+							})
+						}
+						continue
+					}
 					expr := strings.TrimSpace(inner)
 					pretty := formatLatexInlinePretty(expr)
 					parsedNode, pErr := ParseLatexMath(expr)
-					// Use 2D RenderMathNode when scimath parses cleanly AND contains no unsupported TeX macros;
-					// otherwise render native raised/lowered superscript/subscript spans (UI-01).
-					use2D := pErr == nil && parsedNode != nil &&
-						!strings.Contains(expr, `\approx`) && !strings.Contains(expr, `\text`) &&
-						!strings.Contains(expr, `\%`) && !strings.Contains(expr, `\sim`) &&
-						!strings.Contains(expr, `\circ`) && !strings.Contains(expr, `\degree`) &&
-						!strings.Contains(expr, `\pm`) && !strings.Contains(expr, `\le`) &&
-						!strings.Contains(expr, `\ge`) && !strings.Contains(expr, `\ne`) &&
-						!strings.Contains(expr, `\infty`) && !strings.Contains(expr, `\to`) &&
-						!strings.Contains(expr, `\right`) && !strings.Contains(expr, `\left`) &&
-						!reLatexOpCmd.MatchString(expr)
-					chipW := measureInlineLatexNodeWidth(tok, expr, pretty, parsedNode, use2D, float32(tok.TextBody)-0.5)
+					use2D := pErr == nil && parsedNode != nil && canUse2DMathNode(expr)
+					mathSize := float32(tok.TextProse) * 1.05
+					chipW := measureInlineLatexNodeWidth(tok, expr, pretty, parsedNode, use2D, mathSize)
 					repls = append(repls, editor.Replacement{
 						Start: lineStart + m[0],
 						End:   lineStart + m[1],
 						Width: chipW,
 						Label: pretty,
 						Content: func(e ui.Element, r editor.Replacement) {
+							e.Style(style.Height(style.Fill))
 							e.Children(func() {
 								ui.Row().Style(
+									style.Height(style.Fill),
 									style.Align(style.Center),
-									style.Padding(0, float32(tok.Spacing4)*0.75),
-									style.Radius(float32(tok.ControlRadius)*0.75),
-									style.Background(tok.AccentSoftBg.Alpha(0.55)),
 								).Children(func() {
 									if use2D {
-										RenderMathNode(tok, parsedNode, float32(tok.TextBody)-0.5, tok.Text)
+										RenderMathNode(tok, parsedNode, mathSize, tok.Text)
 									} else {
-										renderNativeScriptRow(tok, expr, float32(tok.TextBody)-0.5, tok.Text, true, false)
+										renderNativeScriptRow(tok, expr, mathSize, tok.Text, true, false)
 									}
 								})
 							})
 						},
+					})
+				}
+			}
+			// Inline academic HTML `<sup>`, `<sub>`, `<kbd>`, `<br>` (FS-2026-006 Item #18; zero attributes/scripts)
+			if strings.IndexByte(lineText, '<') >= 0 {
+				for _, hm := range scanInlineAcademicHTML(lineText, inOccupied) {
+					occupiedRanges = append(occupiedRanges, [2]int{hm.Start, hm.End})
+					if tokTouched(hm.Start, hm.End) {
+						continue
+					}
+					hmCap := hm
+					switch hmCap.Tag {
+					case "sup", "sub":
+						scriptSz := maxFloat32(10, float32(tok.TextProse)*0.72)
+						w := measureInlineTextSpanWidth(hmCap.Inner, scriptSz, false) + 2
+						offset := float32(tok.TextProse) * 0.28
+						repls = append(repls, editor.Replacement{
+							Start: lineStart + hmCap.Start,
+							End:   lineStart + hmCap.End,
+							Width: w,
+							Label: hmCap.Inner,
+							Content: func(e ui.Element, r editor.Replacement) {
+								e.Style(style.Height(style.Fill))
+								e.Children(func() {
+									ui.Row().Style(style.Height(style.Fill), style.Align(style.Center)).Children(func() {
+										padTop, padBot := float32(0), float32(0)
+										if hmCap.Tag == "sup" {
+											padBot = offset
+										} else {
+											padTop = offset
+										}
+										ui.Box().Style(style.Padding(padTop, 0, padBot, 0)).Children(func() {
+											ui.Text(hmCap.Inner).Style(style.FontSize(scriptSz), style.TextColor(tok.Text), style.SingleLine(true))
+										})
+									})
+								})
+							},
+						})
+					case "kbd":
+						kbdSz := float32(tok.TextMeta)
+						w := measureInlineTextSpanWidth(hmCap.Inner, kbdSz, false) + float32(tok.Spacing12)
+						repls = append(repls, editor.Replacement{
+							Start: lineStart + hmCap.Start,
+							End:   lineStart + hmCap.End,
+							Width: w,
+							Label: hmCap.Inner,
+							Content: func(e ui.Element, r editor.Replacement) {
+								e.Style(style.Height(style.Fill))
+								e.Children(func() {
+									ui.Row().Style(style.Height(style.Fill), style.Align(style.Center)).Children(func() {
+										ui.Row().Style(
+											style.Padding(0, float32(tok.Spacing4)),
+											style.Radius(float32(tok.ControlRadius)),
+											style.Background(tok.Elevated),
+											style.BorderWidth(1),
+											style.BorderColor(tok.BorderStrong),
+											style.Align(style.Center),
+										).Children(func() {
+											ui.Text(hmCap.Inner).Style(style.Font("monospace"), style.FontSize(kbdSz), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true))
+										})
+									})
+								})
+							},
+						})
+					case "br":
+						repls = append(repls, editor.Replacement{
+							Start: lineStart + hmCap.Start,
+							End:   lineStart + hmCap.End,
+							Text:  "↵ ",
+							Color: tok.TextMuted.Alpha(0.6),
+						})
+					}
+				}
+			}
+			// Inline tags `#水凝胶` / `#课题/水凝胶` (FS-2026-006 Item #17; isolated from headings, URLs, hex colors)
+			if strings.IndexByte(lineText, '#') >= 0 && !isPlainHeading {
+				for _, tg := range scanInlineTags(lineText, inOccupied) {
+					occupiedRanges = append(occupiedRanges, tg)
+					if tokTouched(tg[0], tg[1]) {
+						continue
+					}
+					tagTxt := lineText[tg[0]:tg[1]]
+					tagW := measureInlineTextSpanWidth(tagTxt, float32(tok.TextMeta), false) + float32(tok.Spacing12)
+					repls = append(repls, editor.Replacement{
+						Start: lineStart + tg[0],
+						End:   lineStart + tg[1],
+						Width: tagW,
+						Label: tagTxt,
+						Content: func(e ui.Element, r editor.Replacement) {
+							e.Style(style.Height(style.Fill))
+							e.Children(func() {
+								ui.Row().Style(style.Height(style.Fill), style.Align(style.Center)).Children(func() {
+									ui.Row().Style(
+										style.Padding(0, float32(tok.Spacing4)),
+										style.Radius(float32(tok.PillRadius)),
+										style.Background(tok.Elevated),
+										style.Align(style.Center),
+									).Children(func() {
+										ui.Text(tagTxt).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+									})
+								})
+							})
+						},
+					})
+				}
+			}
+			// Backslash escapes `\*`, `\#`, `\-`, `\$`, `\[`, `\\` (FS-2026-006 Item #5; never touches code/math)
+			if strings.IndexByte(lineText, '\\') >= 0 {
+				for _, escPos := range scanBackslashEscapes(lineText, inOccupied) {
+					if tokTouched(escPos, escPos+2) {
+						continue
+					}
+					repls = append(repls, editor.Replacement{
+						Start: lineStart + escPos,
+						End:   lineStart + escPos + 1,
+						Text:  "",
 					})
 				}
 			}
@@ -2555,24 +3444,22 @@ func computeLivePreviewDecorationsEx(
 					return false
 				}
 				for _, m := range rePlainSciPower.FindAllStringIndex(lineText, -1) {
-					if inCodeSpan(m[0]) || inMathSpan(m[0]) {
+					if inOccupied(m[0]) || inMathSpan(m[0]) || tokTouched(m[0], m[1]) {
 						continue
 					}
 					rawPow := lineText[m[0]:m[1]]
 					prettyPow := formatLatexInlinePretty(rawPow)
-					powW := measureInlineLatexWidth(tok, rawPow, prettyPow, false, float32(tok.TextBody)) - float32(tok.Spacing4)
-					if powW < float32(tok.Spacing20) {
-						powW = float32(tok.Spacing20)
-					}
+					powW := measureInlineLatexWidth(tok, rawPow, prettyPow, false, float32(tok.TextProse))
 					repls = append(repls, editor.Replacement{
 						Start: lineStart + m[0],
 						End:   lineStart + m[1],
 						Width: powW,
 						Label: prettyPow,
 						Content: func(e ui.Element, r editor.Replacement) {
+							e.Style(style.Height(style.Fill))
 							e.Children(func() {
-								ui.Row().Style(style.Align(style.Center)).Children(func() {
-									renderNativeScriptRow(tok, rawPow, float32(tok.TextBody), tok.Text, false, false)
+								ui.Row().Style(style.Height(style.Fill), style.Align(style.Center)).Children(func() {
+									renderNativeScriptRow(tok, rawPow, float32(tok.TextProse), tok.Text, false, false)
 								})
 							})
 						},
@@ -2581,7 +3468,7 @@ func computeLivePreviewDecorationsEx(
 			}
 		}
 
-		// 4. Inline `{@...}` scientific relation attributes (diagnostics always; chip replacement on non-active lines)
+		// 4. Inline `{@...}` scientific relation attributes (diagnostics always; chip replacement on non-touched tokens)
 		if strings.Contains(lineText, "{@") {
 			lineRels := ExtractInlineRelations(lineText, true)
 			for _, ir := range lineRels {
@@ -2602,7 +3489,7 @@ func computeLivePreviewDecorationsEx(
 						Source:   "科学关联校验",
 					})
 				}
-				if !isActive {
+				if !tokTouched(ir.AttrStart, ir.AttrEnd) {
 					chipLabel := formatRelationChipLabel(ir, rr, hasResolved)
 					chipW := estimateChipWidth(chipLabel, float32(tok.TextMeta))
 					bgCol := tok.AccentSoftBg
@@ -2758,6 +3645,33 @@ func computeLivePreviewDecorationsEx(
 	return styles, repls, diags, inlays, blocks, stepRails
 }
 
+func canUse2DMathNode(expr string) bool {
+	return !strings.Contains(expr, `\approx`) && !strings.Contains(expr, `\text`) &&
+		!strings.Contains(expr, `\%`) && !strings.Contains(expr, `\sim`) &&
+		!strings.Contains(expr, `\circ`) && !strings.Contains(expr, `\degree`) &&
+		!strings.Contains(expr, `\pm`) && !strings.Contains(expr, `\le`) &&
+		!strings.Contains(expr, `\ge`) && !strings.Contains(expr, `\ne`) &&
+		!strings.Contains(expr, `\infty`) && !strings.Contains(expr, `\to`) &&
+		!strings.Contains(expr, `\right`) && !strings.Contains(expr, `\left`) &&
+		!reLatexOpCmd.MatchString(expr)
+}
+
+func splitDisplayMathRows(expr string) []string {
+	norm := strings.ReplaceAll(expr, `\\`, "\n")
+	rawRows := strings.Split(norm, "\n")
+	var out []string
+	for _, r := range rawRows {
+		tr := strings.TrimSpace(r)
+		if tr != "" {
+			out = append(out, tr)
+		}
+	}
+	if len(out) == 0 && strings.TrimSpace(expr) != "" {
+		return []string{strings.TrimSpace(expr)}
+	}
+	return out
+}
+
 func listIndentLevel(ws string) int {
 	cols := 0
 	for _, r := range ws {
@@ -2776,12 +3690,30 @@ func listIndentLevel(ws string) int {
 
 func calloutToneFromKeyword(kw string) string {
 	switch strings.ToLower(strings.TrimSpace(kw)) {
-	case "warning", "caution":
-		return "warning"
-	case "danger":
-		return "danger"
-	case "tip", "check":
+	case "abstract", "summary", "tldr":
+		return "abstract"
+	case "info":
+		return "info"
+	case "todo":
+		return "todo"
+	case "tip", "hint", "important":
 		return "tip"
+	case "success", "check", "done":
+		return "success"
+	case "question", "help", "faq":
+		return "question"
+	case "warning", "caution", "attention":
+		return "warning"
+	case "failure", "fail", "missing":
+		return "failure"
+	case "danger", "error":
+		return "danger"
+	case "bug":
+		return "bug"
+	case "example":
+		return "example"
+	case "quote", "cite":
+		return "quote"
 	case "obs", "observation":
 		return "obs"
 	case "dev", "deviation":
@@ -2806,12 +3738,28 @@ func calloutToneFromEmoji(em string) string {
 
 func calloutVisualMeta(tok theme.Tokens, tone string) (col style.Color, icon *ui.SVG, label string) {
 	switch tone {
-	case "warning":
-		return tok.Warning, lucide.TriangleAlert(), "提醒"
-	case "danger":
-		return tok.Danger, lucide.CircleAlert(), "警告"
+	case "abstract":
+		return tok.Accent, lucide.FileText(), "摘要"
+	case "info":
+		return tok.InfoText, lucide.Info(), "信息"
+	case "todo":
+		return tok.Accent, lucide.ListChecks(), "待办"
 	case "tip":
 		return tok.Success, lucide.Lightbulb(), "提示"
+	case "success":
+		return tok.Success, lucide.Check(), "完成"
+	case "question":
+		return tok.Warning, lucide.Info(), "疑问"
+	case "warning":
+		return tok.Warning, lucide.TriangleAlert(), "提醒"
+	case "failure":
+		return tok.Danger, lucide.CircleAlert(), "失败"
+	case "danger":
+		return tok.Danger, lucide.CircleAlert(), "警告"
+	case "bug":
+		return tok.Danger, lucide.CircleAlert(), "缺陷"
+	case "example":
+		return tok.Accent, lucide.BookOpen(), "示例"
 	case "obs":
 		return tok.Accent, lucide.Eye(), "观察"
 	case "dev":
@@ -3033,8 +3981,10 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	}
 	entry := v.liveEditors[key]
 	norm := strings.ReplaceAll(text, "\r\n", "\n")
+	isUnifiedSingleBuf := key == "prose-flow:root:1" && !readOnly && !v.LabMode
 	hasInlineStepTag := containsStepTagCI(norm)
-	if !hasInlineStepTag &&
+	if !isUnifiedSingleBuf &&
+		!hasInlineStepTag &&
 		!strings.HasPrefix(key, "gfm-raw:") &&
 		!strings.HasPrefix(key, "gfm-prose:") &&
 		!strings.HasPrefix(key, "blk-raw:") &&
@@ -3049,7 +3999,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	if readOnly {
 		shouldSplitRichBlocks = hasRichBlockInProse(norm)
 	}
-	if !hasInlineStepTag &&
+	if !isUnifiedSingleBuf &&
+		!hasInlineStepTag &&
 		!strings.HasPrefix(key, "gfm-raw:") &&
 		!strings.HasPrefix(key, "blk-raw:") &&
 		!strings.HasPrefix(key, "blk-prose:") &&
@@ -3102,6 +4053,15 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	entry.onCommit = onCommit
 	st := entry.state
 	st.Label = a11yLabel
+	if isTail && !readOnly {
+		pad := float32(360)
+		if vpH := c.Size().Peek().Height; vpH > 0 && vpH*0.52 > pad {
+			pad = vpH * 0.52
+		}
+		st.BottomPadding = pad
+	} else {
+		st.BottomPadding = 0
+	}
 	if len(st.Bindings) == 0 {
 		st.Bindings = []editor.Binding{
 			{Mods: ui.Cmd, Key: ui.KeyE, Command: editor.NoCommand},
@@ -3213,6 +4173,13 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				return
 			}
 		}
+		if cue.Kind == inlineCueExternalURL {
+			if isSafeExternalURL(cue.PantryCode) {
+				st.ClosePopup()
+				_ = mygo.Shell.OpenExternal(cue.PantryCode)
+				return
+			}
+		}
 		cardKey := fmt.Sprintf("%s:%d:%d", key, cue.LineIdx, cue.Start)
 		pantryNow := v.pantrySnapshotsForInlineCalc()
 		st.ShowPopup(cue.Start, func(panel ui.Element) {
@@ -3291,11 +4258,48 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			}
 		})
 	}
+	if entry.dragSelSig == nil {
+		entry.dragSelSig = ui.NewSignal([3]int{0, 0, 0})
+	}
+	clearDragVisualFreeze := func() {
+		entry.dragSelectedVisualFreeze = false
+		if entry.dragSelSig != nil && entry.dragSelSig.Peek()[0] != 0 {
+			entry.dragSelSig.Set([3]int{0, 0, 0})
+		}
+	}
+	updateDragOverlayFromSelection := func() {
+		if entry.dragSelSig == nil {
+			return
+		}
+		sel := ui.Untrack(st.Selection)
+		lo, hi := sel.Start(), sel.End()
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		active := 0
+		if (entry.pointerDragging || entry.dragSelectedVisualFreeze) && hi > lo {
+			active = 1
+		}
+		next := [3]int{active, lo, hi}
+		if entry.dragSelSig.Peek() != next {
+			entry.dragSelSig.Set(next)
+		}
+	}
 	var ensureSemanticCuesFresh func()
 	// Mobile native edit-menu commands & strict ModeLab single-tap shield (zero focus/caret on single tap,
 	// while long-press Clicks>=2 still selects a word for native iOS Copy / Select All).
 	st.OnInput = func(ev editor.InputEvent) bool {
 		if ev.Kind == editor.InputPointerMove {
+			if entry.eofPadPressActive && (math.Abs(float64(ev.X-entry.eofPadPressPt.X)) > 3 || math.Abs(float64(ev.Y-entry.eofPadPressPt.Y)) > 3) {
+				entry.eofPadPressDragged = true
+			}
+			// FS-2026-005 §3.2: Detect active mouse drag selection and freeze visual block heights
+			// so dragging 1->2->3 across scientific blocks / tables / embeds / math NEVER flickers!
+			if entry.pointerDown && (math.Abs(float64(ev.X-entry.pointerDownPt.X)) > 2 || math.Abs(float64(ev.Y-entry.pointerDownPt.Y)) > 2) {
+				entry.pointerDragging = true
+				entry.dragSelectedVisualFreeze = true
+				updateDragOverlayFromSelection()
+			}
 			entry.lastPointerPt = ui.Point{X: ev.X, Y: ev.Y}
 			entry.pointerInside = true
 			ctrlNow := ev.Mods&(ui.Ctrl|ui.Cmd) != 0 || ui.Untrack(c.Modifiers)&(ui.Ctrl|ui.Cmd) != 0
@@ -3306,9 +4310,14 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			}
 			if !v.MobileCompact && ctrlNow && len(entry.semanticCues) > 0 {
 				nextS, nextE := -1, -1
+				var wikiHit *inlineSemanticCue
 				if off, ok := st.OffsetAt(entry.lastPointerPt); ok {
 					if cue, hit := hitTestInlineSemanticCue(entry.semanticCues, off); hit {
 						nextS, nextE = cue.Start, cue.End
+						if cue.Kind == inlineCueWikiLink {
+							cp := cue
+							wikiHit = &cp
+						}
 					}
 				}
 				if ctrlChanged || nextS != entry.lastHoverCueStart || nextE != entry.lastHoverCueEnd {
@@ -3318,14 +4327,123 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						entry.hoverCueSig.Set(entry.hoverCueSig.Peek() + 1)
 					}
 				}
+				if ctrlChanged && v.wikiPreviewCtrl != nil {
+					v.wikiPreviewCtrl.OnModifierChange(ctrlNow)
+				}
+				if wikiHit != nil {
+					target, heading, _ := ParseWikiLinkTarget(wikiHit.PantryCode)
+					if target == "" {
+						target = wikiHit.PantryCode
+					}
+					anchor := ui.Rect{X: entry.lastPointerPt.X, Y: float32(st.LineTop(wikiHit.LineIdx) - st.ScrollY()), W: 48, H: float32(tok.TextProse) * 1.4}
+					if rc, okR := st.Rect(wikiHit.VisualStart); okR {
+						anchor = rc
+					} else if rc, okR := st.Rect(wikiHit.Start); okR {
+						anchor = rc
+					}
+					v.ensureWikiPreviewCtrl(c).OnLinkHover(target, heading, anchor, ctrlNow)
+				} else if v.wikiPreviewCtrl != nil {
+					v.wikiPreviewCtrl.OnLinkLeave()
+				}
 			} else if ctrlChanged {
 				entry.lastHoverCueStart = -1
 				entry.lastHoverCueEnd = -1
 				if entry.hoverCueSig != nil {
 					entry.hoverCueSig.Set(entry.hoverCueSig.Peek() + 1)
 				}
+				if v.wikiPreviewCtrl != nil {
+					v.wikiPreviewCtrl.OnModifierChange(ctrlNow)
+					if !ctrlNow {
+						v.wikiPreviewCtrl.OnLinkLeave()
+					}
+				}
 			}
 			return false
+		}
+		if ev.Kind == editor.InputPointerUp {
+			wasPointerDrag := entry.pointerDragging
+			entry.pointerDown = false
+			entry.pointerDragging = false
+			if wasPointerDrag {
+				// Expand underlying selection to encompass complete [OpenLineStart, CloseRawEnd)
+				// byte spans of any crossed frozen visual blocks so Ctrl+C / Backspace stay atomic.
+				sel := ui.Untrack(st.Selection)
+				lo, hi := sel.Start(), sel.End()
+				reversed := sel.Anchor > sel.Head
+				if lo > hi {
+					lo, hi = hi, lo
+				}
+				if hi > lo && len(entry.frozenBlockSpans) > 0 {
+					expandedLo, expandedHi := lo, hi
+					for _, sp := range entry.frozenBlockSpans {
+						if expandedHi > sp[0] && expandedLo < sp[1] {
+							if sp[0] < expandedLo {
+								expandedLo = sp[0]
+							}
+							if sp[1] > expandedHi {
+								expandedHi = sp[1]
+							}
+						}
+					}
+					if expandedLo != lo || expandedHi != hi {
+						if reversed {
+							st.Select(expandedHi, expandedLo)
+						} else {
+							st.Select(expandedLo, expandedHi)
+						}
+					}
+					entry.dragSelectedVisualFreeze = true
+					updateDragOverlayFromSelection()
+				} else {
+					clearDragVisualFreeze()
+				}
+			}
+			if entry.eofPadPressActive {
+				wasDragged := entry.eofPadPressDragged
+				entry.eofPadPressActive = false
+				entry.eofPadPressDragged = false
+				// Pure click in lower blank canvas (NOT a drag 1->2 selection): if the document ends
+				// directly on a closing `</step>`, fenced block, or standalone embed with no trailing
+				// newline, append one clean `\n` so the caret sits outside ready for prose typing.
+				if !wasDragged && isTail && !readOnly && !ui.Untrack(st.Composing) {
+					sel := ui.Untrack(st.Selection)
+					if sel.Start() == sel.End() && sel.Start() == st.Buffer.Len() && st.Buffer.LineCount() > 0 {
+						lastLn := strings.TrimSpace(strings.TrimRight(st.Buffer.Line(st.Buffer.LineCount()-1), "\r\n"))
+						needsTrailNL := isStepCloseLineFast(lastLn) ||
+							isClosingBacktickFence(lastLn, 3) ||
+							(len(lastLn) >= 5 && lastLn[0] == '!' && lastLn[1] == '[')
+						if needsTrailNL {
+							end := st.Buffer.Len()
+							st.Buffer.Edit(editor.Edit{Start: end, End: end, Text: "\n"})
+							nextAll := st.Buffer.String()
+							entry.syncedText = nextAll
+							entry.lastVersion = ^uint64(0)
+							entry.lastActiveLn = -1
+							if onCommit != nil {
+								entry.lastOwnedSource = onCommit(nextAll)
+								entry.lastDocSrcForUndo = entry.lastOwnedSource
+							}
+							eof := st.Buffer.Len()
+							st.Select(eof, eof)
+						}
+					}
+				}
+			}
+			return false
+		}
+		if ev.Kind == editor.InputPointerDown && ev.Button == 0 {
+			entry.pointerDown = true
+			entry.pointerDragging = false
+			entry.pointerDownPt = ui.Point{X: ev.X, Y: ev.Y}
+			clearDragVisualFreeze()
+		}
+		if ev.Kind == editor.InputPointerDown && ev.Button == 0 && ev.Clicks == 1 && ev.Mods == 0 && isTail && !readOnly && st.BottomPadding > 0 {
+			textBottom := float32(st.LineTop(st.Buffer.LineCount()) - st.ScrollY())
+			if ev.Y >= textBottom-2 {
+				entry.eofPadPressActive = true
+				entry.eofPadPressDragged = false
+				entry.eofPadPressPt = ui.Point{X: ev.X, Y: ev.Y}
+			}
 		}
 		if ev.Kind == editor.InputPointerDown && ev.Button == 0 && !v.MobileCompact && (ev.Mods&(ui.Ctrl|ui.Cmd) != 0 || ui.Untrack(c.Modifiers)&(ui.Ctrl|ui.Cmd) != 0) {
 			if entry.semanticCuesStale && ensureSemanticCuesFresh != nil {
@@ -3362,6 +4480,18 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		if ui.Untrack(st.Composing) && (ev.Kind == editor.InputKeyDown || ev.Kind == editor.InputText || ev.Kind == editor.InputCommand) {
 			return false
 		}
+		// FS-2026-002: When an interactive GFM table cell holds editing focus, yield inner keys
+		// (Tab/Shift+Tab/Enter/Arrows/Esc/Undo when dirty) so the outer editor never steals them.
+		if ev.Kind == editor.InputKeyDown && entry.gfmHub != nil && entry.gfmHub.TakesInnerKey(ui.KeyEvent{Key: ev.Key, Mods: ev.Mods}, ui.Untrack(st.Composing)) {
+			return false
+		}
+		if ev.Kind == editor.InputKeyDown && entry.dragSelectedVisualFreeze {
+			// Preserve drag freeze on Ctrl+C / Cmd+C so copying keeps the visual selection clean;
+			// clear on navigation or editing keys.
+			if !(ev.Mods == ui.Cmd && ev.Key == ui.KeyC) {
+				clearDragVisualFreeze()
+			}
+		}
 		if ev.Kind == editor.InputKeyDown && ev.Mods == ui.Cmd && ev.Key == ui.KeyE && v.OnToggleMode != nil {
 			v.OnToggleMode()
 			return true
@@ -3376,29 +4506,187 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		if !readOnly && ev.Kind == editor.InputKeyDown && ((ev.Mods == (ui.Cmd|ui.Shift) && ev.Key == ui.KeyZ) || (ev.Mods == ui.Cmd && ev.Key == ui.KeyY)) && v.OnDocRedo != nil {
 			return runDocRedo(nil)
 		}
+		// Paste URL onto non-empty selection wraps `[selection](url)` (FS-2026-006 Item #9),
+		// and multi-row TSV pasted into plain prose auto-converts into a GFM pipe table (FS-2026-002).
 		if !readOnly && ev.Kind == editor.InputText && ev.Text != "" {
+			if v.wikiPreviewCtrl != nil {
+				v.wikiPreviewCtrl.OnEditorTyping()
+			}
 			if cleaned, stripped := stripInvisibleArtifacts(ev.Text); stripped {
 				if cleaned != "" {
 					st.Insert(cleaned)
 				}
 				return true
 			}
+			if rows, okTSV := ShouldAutoCreateTableFromTSV(ev.Text); okTSV {
+				full := st.Buffer.String()
+				sel := ui.Untrack(st.Selection)
+				lo, hi := sel.Start(), sel.End()
+				if lo > hi {
+					lo, hi = hi, lo
+				}
+				curLn := strings.Count(full[:min(lo, len(full))], "\n")
+				inCodeFenceNow := false
+				for _, fsp := range scanInlineFencedBlocks(full, nil) {
+					if curLn >= fsp.OpenLine && curLn <= fsp.CloseLine {
+						inCodeFenceNow = true
+						break
+					}
+				}
+				if !inCodeFenceNow {
+					mdTable := SerializeGFMTable(BuildGFMTableFromTSV(rows))
+					ins := mdTable + "\n"
+					if lo > 0 && full[lo-1] != '\n' {
+						ins = "\n" + ins
+					}
+					st.Buffer.Edit(editor.Edit{Start: lo, End: hi, Text: ins})
+					nextCur := lo + len(ins)
+					st.Select(nextCur, nextCur)
+					nextAll := st.Buffer.String()
+					entry.syncedText = nextAll
+					entry.lastVersion = ^uint64(0)
+					entry.lastActiveLn = -1
+					if onCommit != nil {
+						entry.lastOwnedSource = onCommit(nextAll)
+						entry.lastDocSrcForUndo = entry.lastOwnedSource
+					}
+					return true
+				}
+			}
+			trimmedURL := strings.TrimSpace(ev.Text)
+			if isSafeExternalURL(trimmedURL) && !strings.ContainsAny(trimmedURL, " \t\r\n") {
+				sel := ui.Untrack(st.Selection)
+				lo, hi := sel.Start(), sel.End()
+				if lo > hi {
+					lo, hi = hi, lo
+				}
+				if hi > lo {
+					selTxt := st.Buffer.Slice(lo, hi)
+					if selTxt != "" && !strings.ContainsAny(selTxt, "\r\n[]") {
+						wrapped := "[" + selTxt + "](" + trimmedURL + ")"
+						st.Buffer.Edit(editor.Edit{Start: lo, End: hi, Text: wrapped})
+						st.Select(lo+len(wrapped), lo+len(wrapped))
+						nextAll := st.Buffer.String()
+						entry.syncedText = nextAll
+						entry.lastVersion = ^uint64(0)
+						entry.lastActiveLn = -1
+						if onCommit != nil {
+							entry.lastOwnedSource = onCommit(nextAll)
+							entry.lastDocSrcForUndo = entry.lastOwnedSource
+						}
+						return true
+					}
+				}
+			}
 		}
-		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyTab && ev.Mods == 0 && !entry.slashPopupActive {
+		// Helper to commit an in-place Buffer.Edit from keyboard handlers cleanly.
+		commitKeyEdit := func() {
+			nextAll := st.Buffer.String()
+			entry.syncedText = nextAll
+			entry.lastVersion = ^uint64(0)
+			entry.lastActiveLn = -1
+			if onCommit != nil {
+				entry.lastOwnedSource = onCommit(nextAll)
+				entry.lastDocSrcForUndo = entry.lastOwnedSource
+			}
+		}
+		// Ctrl+Enter inside a fenced code block jumps cleanly outside the closing fence (FS-2026-006 Item #12).
+		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == ui.Cmd {
 			full := st.Buffer.String()
 			cur := min(max(0, ui.Untrack(st.Cursor)), len(full))
-			if nextAll, nextCur, _, matched := v.tryCommitInlineDilution(full, cur); matched {
-				st.Buffer.Reset(nextAll)
-				st.Select(nextCur, nextCur)
-				entry.syncedText = nextAll
-				entry.lastVersion = ^uint64(0)
-				entry.lastActiveLn = -1
-				if onCommit != nil {
-					entry.lastOwnedSource = onCommit(nextAll)
-					entry.lastDocSrcForUndo = entry.lastOwnedSource
+			curLn := strings.Count(full[:cur], "\n")
+			for _, fsp := range scanInlineFencedBlocks(full, nil) {
+				if curLn >= fsp.OpenLine && curLn <= fsp.CloseLine {
+					if fsp.CloseRawEnd == fsp.CloseLineEnd {
+						end := st.Buffer.Len()
+						st.Buffer.Edit(editor.Edit{Start: end, End: end, Text: "\n"})
+						commitKeyEdit()
+						eof := st.Buffer.Len()
+						st.Select(eof, eof)
+					} else {
+						st.Select(fsp.CloseRawEnd, fsp.CloseRawEnd)
+					}
+					return true
 				}
-				v.invalidate()
-				return true
+			}
+		}
+		// Tab & Shift+Tab: inline dilution commit, list indent/dedent (task/bullet/ordered), and code-fence indent.
+		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyTab && (ev.Mods == 0 || ev.Mods == ui.Shift) && !entry.slashPopupActive {
+			full := st.Buffer.String()
+			sel := ui.Untrack(st.Selection)
+			cur := min(max(0, sel.Start()), len(full))
+			if ev.Mods == 0 && sel.Start() == sel.End() {
+				if nextAll, nextCur, _, matched := v.tryCommitInlineDilution(full, cur); matched {
+					st.Buffer.Reset(nextAll)
+					st.Select(nextCur, nextCur)
+					entry.syncedText = nextAll
+					entry.lastVersion = ^uint64(0)
+					entry.lastActiveLn = -1
+					if onCommit != nil {
+						entry.lastOwnedSource = onCommit(nextAll)
+						entry.lastDocSrcForUndo = entry.lastOwnedSource
+					}
+					v.invalidate()
+					return true
+				}
+			}
+			if sel.Start() == sel.End() {
+				lnStart := strings.LastIndexByte(full[:cur], '\n') + 1
+				lnEnd := len(full)
+				if nl := strings.IndexByte(full[cur:], '\n'); nl >= 0 {
+					lnEnd = cur + nl
+				}
+				lineText := full[lnStart:lnEnd]
+				_, _, _, _, isTask := matchTaskLiveFast(lineText)
+				_, _, _, isBul := matchBulletFast(lineText)
+				_, _, _, _, isOrd := matchOrderedListFullFast(lineText)
+				if isTask || isBul || isOrd {
+					if ev.Mods == 0 {
+						// Indent 1 level (2 spaces), max 4 levels
+						indCols := 0
+						for i := 0; i < len(lineText) && (lineText[i] == ' ' || lineText[i] == '\t'); i++ {
+							if lineText[i] == '\t' {
+								indCols += 2
+							} else {
+								indCols++
+							}
+						}
+						if indCols < 8 {
+							st.Buffer.Edit(editor.Edit{Start: lnStart, End: lnStart, Text: "  "})
+							st.Select(cur+2, cur+2)
+							commitKeyEdit()
+						}
+						return true
+					}
+					// Shift+Tab: dedent 1 level (remove 1 tab or up to 2 leading spaces)
+					remove := 0
+					if len(lineText) > 0 && lineText[0] == '\t' {
+						remove = 1
+					} else {
+						for remove < 2 && remove < len(lineText) && lineText[remove] == ' ' {
+							remove++
+						}
+					}
+					if remove > 0 {
+						st.Buffer.Edit(editor.Edit{Start: lnStart, End: lnStart + remove, Text: ""})
+						nextCur := max(lnStart, cur-remove)
+						st.Select(nextCur, nextCur)
+						commitKeyEdit()
+					}
+					return true
+				}
+				// Inside a fenced code block: Tab inserts 2 spaces.
+				if ev.Mods == 0 {
+					curLn := strings.Count(full[:cur], "\n")
+					for _, fsp := range scanInlineFencedBlocks(full, nil) {
+						if curLn > fsp.OpenLine && curLn < fsp.CloseLine {
+							st.Buffer.Edit(editor.Edit{Start: cur, End: cur, Text: "  "})
+							st.Select(cur+2, cur+2)
+							commitKeyEdit()
+							return true
+						}
+					}
+				}
 			}
 		}
 		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyBackspace && ev.Mods == 0 {
@@ -3420,6 +4708,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}
 		}
+		// Native `<step>` exit via Down arrow (`↓`) on the last line inside `<step>...</step>`:
+		// steps cleanly onto the line outside `</step>` (appending `\n` only if `</step>` is at EOF).
 		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyDown && ev.Mods == 0 {
 			sel := ui.Untrack(st.Selection)
 			if sel.Start() == sel.End() {
@@ -3428,105 +4718,120 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					curOff := min(max(0, sel.Start()), len(full))
 					curLn := strings.Count(full[:curOff], "\n")
 					for _, sp := range scanPairedStepLines(full) {
-						if curLn == sp.CloseLine-1 && strings.TrimSpace(full[sp.CloseRawEnd:]) == "" {
-							if sp.CloseRawEnd == sp.CloseLineEnd {
-								end := st.Buffer.Len()
-								st.Buffer.Edit(editor.Edit{Start: end, End: end, Text: "\n"})
-								nextAll := st.Buffer.String()
-								entry.syncedText = nextAll
-								entry.lastVersion = ^uint64(0)
-								entry.lastActiveLn = -1
-								if onCommit != nil {
-									entry.lastOwnedSource = onCommit(nextAll)
-									entry.lastDocSrcForUndo = entry.lastOwnedSource
+						if curLn == sp.CloseLine-1 {
+							if strings.TrimSpace(full[sp.CloseRawEnd:]) == "" {
+								if sp.CloseRawEnd == sp.CloseLineEnd {
+									end := st.Buffer.Len()
+									st.Buffer.Edit(editor.Edit{Start: end, End: end, Text: "\n"})
+									commitKeyEdit()
 								}
+								eof := st.Buffer.Len()
+								st.Select(eof, eof)
+								return true
 							}
-							eof := st.Buffer.Len()
-							st.Select(eof, eof)
+							st.Select(sp.CloseRawEnd, sp.CloseRawEnd)
 							return true
 						}
 					}
 				}
 			}
 		}
-		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && (ev.Mods == 0 || ev.Mods == ui.Cmd) {
+		// Native Markdown Enter behavior (Enter inside `<step>` NEVER hijacks step exit):
+		// 1. Task list continuation / empty dedent or clear (`- [ ] `)
+		// 2. Unordered list continuation / empty dedent or clear (`- ` / `* ` / `+ `)
+		// 3. Ordered list auto-increment / empty dedent or clear (`1. ` -> `2. `)
+		// 4. Blockquote continuation / empty peel one `>` level (`> ` / `>> `)
+		// 5. Empty heading cleanup (`# ` .. `###### `)
+		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == 0 {
 			sel := ui.Untrack(st.Selection)
-			full := st.Buffer.String()
-			cur := min(max(0, ui.Untrack(st.Cursor)), len(full))
-			lnStart := strings.LastIndexByte(full[:cur], '\n') + 1
-			lnEnd := len(full)
-			if nl := strings.IndexByte(full[cur:], '\n'); nl >= 0 {
-				lnEnd = cur + nl
-			}
-			// Notion-style step exit: Enter on a trailing empty line right above `</step>`,
-			// or Cmd/Ctrl+Enter anywhere inside `<step>`, cleanly lands below `</step>`.
-			if sel.Start() == sel.End() && containsStepTagCI(full) {
-				curLn := strings.Count(full[:cur], "\n")
-				curBlank := strings.TrimSpace(full[lnStart:lnEnd]) == ""
-				for _, sp := range scanPairedStepLines(full) {
-					inStepBody := curLn > sp.OpenLine && curLn < sp.CloseLine
-					wantExit := (ev.Mods == ui.Cmd && inStepBody) || (ev.Mods == 0 && curBlank && curLn > sp.OpenLine && curLn == sp.CloseLine-1)
-					if !wantExit {
-						continue
-					}
-					delStart, delEnd := 0, 0
-					if ev.Mods == 0 && curBlank && curLn > sp.OpenLine+1 {
-						delStart = lnStart
-						delEnd = min(lnEnd+1, sp.CloseLineStart)
-					}
-					if delEnd > delStart {
-						st.Buffer.Edit(editor.Edit{Start: delStart, End: delEnd, Text: ""})
-					}
-					delta := delEnd - delStart
-					closeRawEnd := sp.CloseRawEnd - delta
-					closeLineEnd := sp.CloseLineEnd - delta
-					afterBuf := st.Buffer.String()
-					targetOff := closeRawEnd
-					if closeRawEnd == closeLineEnd {
-						// `</step>` had no trailing newline at EOF
-						st.Buffer.Edit(editor.Edit{Start: closeRawEnd, End: closeRawEnd, Text: "\n\n"})
-						targetOff = st.Buffer.Len()
-					} else if closeRawEnd >= len(afterBuf) {
-						st.Buffer.Edit(editor.Edit{Start: closeRawEnd, End: closeRawEnd, Text: "\n"})
-						targetOff = st.Buffer.Len()
+			if sel.Start() == sel.End() {
+				full := st.Buffer.String()
+				cur := min(max(0, sel.Start()), len(full))
+				lnStart := strings.LastIndexByte(full[:cur], '\n') + 1
+				lnEnd := len(full)
+				if nl := strings.IndexByte(full[cur:], '\n'); nl >= 0 {
+					lnEnd = cur + nl
+				}
+				lineText := full[lnStart:lnEnd]
+				dedentOrClearEmptyList := func(indent string) {
+					remove := 0
+					if len(indent) > 0 && indent[len(indent)-1] == '\t' {
+						remove = 1
 					} else {
-						// Check if line immediately following `</step>\n` is already blank
-						nextNL := strings.IndexByte(afterBuf[closeRawEnd:], '\n')
-						nextLine := afterBuf[closeRawEnd:]
-						if nextNL >= 0 {
-							nextLine = afterBuf[closeRawEnd : closeRawEnd+nextNL]
-						}
-						if strings.TrimSpace(nextLine) == "" {
-							targetOff = closeRawEnd
-						} else {
-							st.Buffer.Edit(editor.Edit{Start: closeRawEnd, End: closeRawEnd, Text: "\n"})
-							targetOff = closeRawEnd
+						for remove < 2 && remove < len(indent) && indent[len(indent)-1-remove] == ' ' {
+							remove++
 						}
 					}
-					st.Select(targetOff, targetOff)
-					nextAll := st.Buffer.String()
-					entry.syncedText = nextAll
-					entry.lastVersion = ^uint64(0)
-					entry.lastActiveLn = -1
-					if onCommit != nil {
-						entry.lastOwnedSource = onCommit(nextAll)
-						entry.lastDocSrcForUndo = entry.lastOwnedSource
+					if remove > 0 {
+						// Dedent 1 level keeping list prefix on current line
+						st.Buffer.Edit(editor.Edit{Start: lnStart, End: lnStart + remove, Text: ""})
+						nextCur := max(lnStart, lnEnd-remove)
+						st.Select(nextCur, nextCur)
+					} else {
+						st.Buffer.Edit(editor.Edit{Start: lnStart, End: lnEnd, Text: ""})
+						st.Select(lnStart, lnStart)
+					}
+					commitKeyEdit()
+				}
+				if indEnd, _, boxEnd, _, okTask := matchTaskLiveFast(lineText); okTask && cur >= lnStart+boxEnd {
+					if strings.TrimSpace(lineText[boxEnd:]) == "" {
+						dedentOrClearEmptyList(lineText[:indEnd])
+					} else {
+						bullet := lineText[indEnd]
+						ins := "\n" + lineText[:indEnd] + string(bullet) + " [ ] "
+						st.Buffer.Edit(editor.Edit{Start: cur, End: cur, Text: ins})
+						st.Select(cur+len(ins), cur+len(ins))
+						commitKeyEdit()
 					}
 					return true
 				}
-			}
-			if ev.Mods == 0 {
-				if _, emptyHdr := isEmptyHeadingLine(full[lnStart:lnEnd]); emptyHdr {
+				if indEnd, markerPos, bPrefixEnd, okBul := matchBulletFast(lineText); okBul && cur >= lnStart+bPrefixEnd {
+					if strings.TrimSpace(lineText[bPrefixEnd:]) == "" {
+						dedentOrClearEmptyList(lineText[:indEnd])
+					} else {
+						bullet := lineText[markerPos]
+						ins := "\n" + lineText[:indEnd] + string(bullet) + " "
+						st.Buffer.Edit(editor.Edit{Start: cur, End: cur, Text: ins})
+						st.Select(cur+len(ins), cur+len(ins))
+						commitKeyEdit()
+					}
+					return true
+				}
+				if indEnd, numS, numE, ordEnd, okOrd := matchOrderedListFullFast(lineText); okOrd && cur >= lnStart+ordEnd {
+					if strings.TrimSpace(lineText[ordEnd:]) == "" {
+						dedentOrClearEmptyList(lineText[:indEnd])
+					} else {
+						numVal, _ := strconv.Atoi(lineText[numS:numE])
+						ins := fmt.Sprintf("\n%s%d. ", lineText[:indEnd], numVal+1)
+						st.Buffer.Edit(editor.Edit{Start: cur, End: cur, Text: ins})
+						st.Select(cur+len(ins), cur+len(ins))
+						commitKeyEdit()
+					}
+					return true
+				}
+				if bqDepth, bqEnd, okBQ := matchNestedBlockquoteFast(lineText); okBQ && cur >= lnStart+bqEnd && !strings.Contains(lineText, "[!") {
+					if strings.TrimSpace(lineText[bqEnd:]) == "" {
+						if bqDepth > 1 {
+							newPrefix := strings.Repeat("> ", bqDepth-1)
+							st.Buffer.Edit(editor.Edit{Start: lnStart, End: lnEnd, Text: newPrefix})
+							st.Select(lnStart+len(newPrefix), lnStart+len(newPrefix))
+						} else {
+							st.Buffer.Edit(editor.Edit{Start: lnStart, End: lnEnd, Text: ""})
+							st.Select(lnStart, lnStart)
+						}
+						commitKeyEdit()
+					} else {
+						ins := "\n" + strings.Repeat("> ", bqDepth)
+						st.Buffer.Edit(editor.Edit{Start: cur, End: cur, Text: ins})
+						st.Select(cur+len(ins), cur+len(ins))
+						commitKeyEdit()
+					}
+					return true
+				}
+				if _, emptyHdr := isEmptyHeadingLine(lineText); emptyHdr {
 					st.Buffer.Edit(editor.Edit{Start: lnStart, End: lnEnd, Text: ""})
 					st.Select(lnStart, lnStart)
-					nextAll := st.Buffer.String()
-					entry.syncedText = nextAll
-					entry.lastVersion = ^uint64(0)
-					entry.lastActiveLn = -1
-					if onCommit != nil {
-						entry.lastOwnedSource = onCommit(nextAll)
-						entry.lastDocSrcForUndo = entry.lastOwnedSource
-					}
+					commitKeyEdit()
 					return true
 				}
 			}
@@ -4122,6 +5427,12 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			curLine := strings.TrimRight(st.Buffer.Line(actLn), "\r\n")
 			caretCol := ui.Untrack(st.CursorPos).Col
 			if sig, canSkip := activeLineDecorFingerprint(curLine, caretCol); canSkip && entry.cachedActiveCanSkip && sig == entry.cachedActiveLineSig {
+				newBufLen := st.Buffer.Len()
+				if delta := newBufLen - entry.cachedBufLen; delta != 0 {
+					oldLineEnd := st.Buffer.Offset(editor.Pos{Line: actLn, Col: 0}) + len(curLine) - delta
+					shiftReplsAfter(entry.baseRepls, oldLineEnd+1, delta)
+					entry.cachedBufLen = newBufLen
+				}
 				entry.lastVersion = bufVer
 				entry.lastSelStart = selStart
 				entry.lastSelEnd = selEnd
@@ -4162,6 +5473,120 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			entry.lastSelStart = selStart
 			entry.lastSelEnd = selEnd
 			return false
+		}
+		// O(1) incremental 1-line / 2-line rich-line patcher for large documents:
+		// Re-decorates ONLY the 1-2 touched lines (e.g. moving caret onto/across `**bold**` or
+		// typing inline Markdown on line 2,500 of a 5,000-line doc) in ~2 µs instead of re-scanning all lines.
+		if !force &&
+			curLineCount > 40 &&
+			entry.lastDecorApplied &&
+			curLineCount == entry.cachedLineCount &&
+			actLn >= 0 && actLn < curLineCount &&
+			entry.lastActiveLn >= 0 && entry.lastActiveLn < curLineCount &&
+			selStart == selEnd &&
+			entry.lastSelStart == entry.lastSelEnd &&
+			isFoc && entry.lastFocused &&
+			visBand == entry.lastVisBand &&
+			dark == entry.lastDark &&
+			curThemeSig == entry.lastThemeSig &&
+			readOnly == entry.lastReadOnly &&
+			v.frameEnvHash == entry.lastFrameEnvHash &&
+			v.frameStepMetaHash == entry.lastStepMetaHash &&
+			entry.docOffset == entry.lastDocOffset &&
+			v.calloutFoldGen == entry.lastCalloutFoldGen &&
+			v.stepCollapseGen == entry.lastStepCollapseGen &&
+			isLabLike == entry.lastLabMode &&
+			(bufVer != entry.lastVersion || actLn != entry.lastActiveLn || selStart != entry.lastSelStart) &&
+			!entry.structuralLines[actLn] &&
+			!entry.structuralLines[entry.lastActiveLn] &&
+			(bufVer == entry.lastVersion || actLn == entry.lastActiveLn) {
+			curLine := strings.TrimRight(st.Buffer.Line(actLn), "\r\n")
+			prevLineOK := actLn == entry.lastActiveLn
+			var prevLine string
+			if !prevLineOK {
+				prevLine = strings.TrimRight(st.Buffer.Line(entry.lastActiveLn), "\r\n")
+				prevLineOK = isLineIncrementalEligible(prevLine)
+			}
+			if prevLineOK && isLineIncrementalEligible(curLine) {
+				onToggleCheckInc := func(start, end int, checked bool) {
+					raw := st.Buffer.String()
+					if start < 0 || end > len(raw) || start >= end {
+						return
+					}
+					seg := raw[start:end]
+					nextSeg := seg
+					if checked {
+						nextSeg = strings.Replace(seg, "[ ]", "[x]", 1)
+					} else {
+						nextSeg = strings.Replace(strings.Replace(seg, "[x]", "[ ]", 1), "[X]", "[ ]", 1)
+					}
+					if nextSeg == seg {
+						return
+					}
+					nextAll := raw[:start] + nextSeg + raw[end:]
+					st.Buffer.Edit(editor.Edit{Start: start, End: end, Text: nextSeg})
+					entry.syncedText = nextAll
+					entry.lastVersion = ^uint64(0)
+					entry.lastActiveLn = -1
+					if onCommit != nil {
+						entry.lastOwnedSource = onCommit(nextAll)
+						entry.lastDocSrcForUndo = entry.lastOwnedSource
+					}
+					curSel := ui.Untrack(st.Selection)
+					refreshDecorations(nextAll, ui.Untrack(st.CursorPos).Line, curSel.Start(), curSel.End(), ui.Untrack(st.Focused) && !readOnly, true)
+				}
+				onClickTargetInc := func(objID, sub string) {
+					v.focusRelationTarget(objID, sub)
+				}
+				styles := entry.baseStyles
+				repls := entry.baseRepls
+				if actLn != entry.lastActiveLn {
+					pStart := st.Buffer.Offset(editor.Pos{Line: entry.lastActiveLn, Col: 0})
+					pEnd := pStart + len(prevLine)
+					pStyles, pRepls, _ := computeSingleLineDecor(
+						prevLine, pStart, false, -1, t, tok, v.Doc, entry.docOffset,
+						allowCheckToggle, pantryByKey, nil, nil,
+						onToggleCheckInc, onClickTargetInc, v.OnLocatePantryCode, v.OnOpenVaultLink, frameCtx,
+					)
+					styles = spliceLineStyles(styles, entry.lastActiveLn, pStyles)
+					repls = spliceLineRepls(repls, pStart, pEnd, 0, pRepls)
+				}
+				cStart := st.Buffer.Offset(editor.Pos{Line: actLn, Col: 0})
+				newBufLen := st.Buffer.Len()
+				delta := newBufLen - entry.cachedBufLen
+				oldCEnd := cStart + len(curLine) - delta
+				cStyles, cRepls, _ := computeSingleLineDecor(
+					curLine, cStart, true, selStart, t, tok, v.Doc, entry.docOffset,
+					allowCheckToggle, pantryByKey, nil, nil,
+					onToggleCheckInc, onClickTargetInc, v.OnLocatePantryCode, v.OnOpenVaultLink, frameCtx,
+				)
+				styles = spliceLineStyles(styles, actLn, cStyles)
+				repls = spliceLineRepls(repls, cStart, oldCEnd, delta, cRepls)
+				entry.baseStyles = styles
+				entry.baseRepls = repls
+				entry.cachedBufLen = newBufLen
+				stylesSig := hashLineStylesSig(styles)
+				if stylesSig != entry.lastStylesSig || bufVer != entry.lastVersion {
+					st.SetLineStyles(styles)
+					entry.lastStylesSig = stylesSig
+				}
+				replsSig := hashReplsLayoutSig(repls)
+				if replsSig != entry.lastReplsSig || bufVer != entry.lastVersion {
+					st.SetReplacements(repls)
+					entry.lastReplsSig = replsSig
+				}
+				if actLn < len(entry.plainCursorLines) {
+					entry.plainCursorLines[actLn] = isPlainCursorLineFast(curLine)
+				}
+				caretCol := ui.Untrack(st.CursorPos).Col
+				entry.cachedActiveLineSig, entry.cachedActiveCanSkip = activeLineDecorFingerprint(curLine, caretCol)
+				entry.lastVersion = bufVer
+				entry.lastActiveLn = actLn
+				entry.lastSelStart = selStart
+				entry.lastSelEnd = selEnd
+				entry.semanticCuesStale = true
+				return true
+			}
 		}
 		segHash := v.segmentDepHash(bufText, entry.docOffset)
 		if !force &&
@@ -4349,8 +5774,19 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			onOpenPluginURI: v.OnOpenPluginURI,
 		}
 		var stepHooks *liveStepBlockHooks
-		if !v.LabMode && containsStepTagCI(bufText) {
-			stepHooks = &liveStepBlockHooks{view: v, colW: v.currentColW}
+		if !v.LabMode && (isUnifiedSingleBuf || containsStepTagCI(bufText)) {
+			if isUnifiedSingleBuf && entry.gfmHub == nil {
+				entry.gfmHub = NewGFMTableSessionHub()
+			}
+			stepHooks = &liveStepBlockHooks{
+				view:           v,
+				colW:           v.currentColW,
+				inlineBlocks:   isUnifiedSingleBuf,
+				editableDesign: v.Mode == ModeDesign && !v.LabMode && !v.ReadOnly && v.Can(PermDocumentEdit),
+				dragFrozen:     entry.pointerDragging || entry.dragSelectedVisualFreeze,
+				dragSelSig:     entry.dragSelSig,
+				gfmHub:         entry.gfmHub,
+			}
 		}
 		styles, repls, diags, inlays, blocks, stepRails := computeLivePreviewDecorationsEx(
 			bufText,
@@ -4492,7 +5928,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		entry.semanticCuesStale = false
 
+		sortStylesAndRepls(styles, repls)
 		themeChanged := !entry.lastDecorApplied || force || dark != entry.lastDark || curThemeSig != entry.lastThemeSig || readOnly != entry.lastReadOnly || isLabLike != entry.lastLabMode
+		entry.baseStyles = styles
 		stylesSig := hashLineStylesSig(styles)
 		if themeChanged || stylesSig != entry.lastStylesSig || bufVer != entry.lastVersion {
 			st.SetLineStyles(styles)
@@ -4518,6 +5956,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		entry.baseBlocks = blocks
 		entry.hasStepBlocks = len(blocks) > 0
 		entry.stepRails = stepRails
+		entry.structuralLines = collectStructuralLines(st.Buffer, blocks, repls)
 		appliedBlocks := false
 		if themeChanged || blocksSig != entry.lastBlocksSig {
 			if themeChanged && entry.lastDecorApplied && len(blocks) > 0 {
@@ -4537,7 +5976,33 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			st.SetInlays(inlays)
 			entry.lastInlaysSig = inlaysSig
 		}
+		if frameCtx != nil {
+			entry.frozenBlockSpans = append(entry.frozenBlockSpans[:0], frameCtx.frozenBlockSpans...)
+			extraChanged := false
+			tbSig := hashTextBackgroundsSig(frameCtx.textBgs)
+			if themeChanged || tbSig != entry.lastTextBgsSig || bufVer != entry.lastVersion {
+				st.TextBackgrounds = append([]editor.TextBackground(nil), frameCtx.textBgs...)
+				entry.lastTextBgsSig = tbSig
+				extraChanged = true
+			}
+			lbSig := hashLineBackgroundsSig(frameCtx.lineBgs)
+			if themeChanged || lbSig != entry.lastLineBgsSig || bufVer != entry.lastVersion {
+				st.LineBackgrounds = append([]editor.LineBackground(nil), frameCtx.lineBgs...)
+				entry.lastLineBgsSig = lbSig
+				extraChanged = true
+			}
+			stSig := hashSemanticTokensSig(frameCtx.semToks)
+			if themeChanged || stSig != entry.lastSemToksSig || bufVer != entry.lastVersion {
+				st.SemanticTokens = append([]editor.SemanticToken(nil), frameCtx.semToks...)
+				entry.lastSemToksSig = stSig
+				extraChanged = true
+			}
+			if extraChanged && !appliedRepls && !appliedBlocks {
+				st.Refresh()
+			}
+		}
 		entry.cachedLineCount = curLineCount
+		entry.cachedBufLen = st.Buffer.Len()
 		entry.lastVisBand = visBand
 		if frameCtx != nil && len(frameCtx.plainLines) == curLineCount {
 			if cap(entry.plainCursorLines) >= curLineCount {
@@ -4612,51 +6077,54 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	ui.Column().Key("live-md:" + key).Style(style.Width(style.Fill)).Children(func() {
 		blurPark := ui.Box().Focusable().Style(style.Position(style.Absolute))
 		var edEl ui.Element
-		if v.MobileCompact && !readOnly && !focused {
-			ui.Box().Style(style.Width(style.Fill)).Children(func() {
+		if v.MobileCompact {
+			ui.Box().Key("live-md-mob-wrap:" + key).Style(style.Width(style.Fill)).Children(func() {
 				edEl = editor.View(st).Style(style.Width(style.Fill))
-				shield := ui.Box().Key("live-md-touch-shield:" + key).Style(
-					style.Position(style.Absolute),
-					style.Left(0),
-					style.Top(0),
-					style.Right(0),
-					style.Bottom(0),
-				)
-				shield.OnPointer(func(ev ui.PointerEvent) {
-					switch ev.Kind {
-					case ui.PointerPress:
-						entry.mobileTouchPending = true
-						entry.mobileTouchSwiped = false
-						entry.mobileTouchX = ev.X
-						entry.mobileTouchY = ev.Y
-					case ui.PointerMove:
-						if entry.mobileTouchPending && math.Abs(float64(ev.Y-entry.mobileTouchY)) > 6 {
-							entry.mobileTouchSwiped = true
-						}
-					case ui.PointerRelease:
-						wasPending := entry.mobileTouchPending
-						swiped := entry.mobileTouchSwiped
-						entry.mobileTouchPending = false
-						entry.mobileTouchSwiped = false
-						if wasPending && !swiped {
-							if off, ok := st.OffsetAt(ui.Point{X: ev.X, Y: ev.Y}); ok {
-								if cue, hit := hitTestInlineSemanticCue(entry.semanticCues, off); hit {
-									openCueCard(cue)
-									v.invalidate()
-									return
-								}
-								st.Select(off, off)
+				if !readOnly && !focused && !entry.hasStepBlocks {
+					shield := ui.Box().Key("live-md-touch-shield:" + key).Style(
+						style.Position(style.Absolute),
+						style.Left(0),
+						style.Top(0),
+						style.Right(0),
+						style.Bottom(0),
+					)
+					shield.OnPointer(func(ev ui.PointerEvent) {
+						switch ev.Kind {
+						case ui.PointerPress:
+							entry.mobileTouchPending = true
+							entry.mobileTouchSwiped = false
+							entry.mobileTouchX = ev.X
+							entry.mobileTouchY = ev.Y
+						case ui.PointerMove:
+							if entry.mobileTouchPending && math.Abs(float64(ev.Y-entry.mobileTouchY)) > 6 {
+								entry.mobileTouchSwiped = true
 							}
-							v.lastFocusedLiveKey = key
-							entry.wasFocused = true
-							edEl.Focus()
-							v.invalidate()
+						case ui.PointerRelease:
+							wasPending := entry.mobileTouchPending
+							swiped := entry.mobileTouchSwiped
+							entry.mobileTouchPending = false
+							entry.mobileTouchSwiped = false
+							if wasPending && !swiped {
+								if off, ok := st.OffsetAt(ui.Point{X: ev.X, Y: ev.Y}); ok {
+									if cue, hit := hitTestInlineSemanticCue(entry.semanticCues, off); hit {
+										openCueCard(cue)
+										v.invalidate()
+										return
+									}
+									st.Select(off, off)
+								}
+								v.lastFocusedLiveKey = key
+								v.pendingFocusLiveKey = key
+								entry.wasFocused = true
+								edEl.Focus()
+								v.invalidate()
+							}
+						case ui.PointerCancel:
+							entry.mobileTouchPending = false
+							entry.mobileTouchSwiped = false
 						}
-					case ui.PointerCancel:
-						entry.mobileTouchPending = false
-						entry.mobileTouchSwiped = false
-					}
-				})
+					})
+				}
 			})
 		} else {
 			edEl = editor.View(st).Style(style.Width(style.Fill))
@@ -4673,15 +6141,21 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}
 		}
-		if !readOnly && onBlur != nil {
+		if !readOnly {
+			thisEdEl := edEl
 			edEl.OnFocus(func(foc bool) {
-				if foc {
-					entry.wasFocused = true
+				if entry.edEl != thisEdEl {
 					return
 				}
-				if !entry.parkingFocus && entry.wasFocused {
+				if foc {
+					entry.wasFocused = true
+				} else if !entry.parkingFocus && entry.wasFocused && onBlur != nil {
 					entry.wasFocused = false
 					onBlur(st.Buffer.String())
+				}
+				if !entry.parkingFocus && !ui.Untrack(st.Composing) {
+					curSel := ui.Untrack(st.Selection)
+					refreshDecorations(entry.syncedText, ui.Untrack(st.CursorPos).Line, curSel.Start(), curSel.End(), foc, false)
 				}
 			})
 		}
@@ -4776,20 +6250,6 @@ func (v *View) renderLiveMarkdownSegmentFull(
 							nextBuf = cleaned
 							entry.lastVersion = ^uint64(0)
 						}
-						if guarded, didGuard := GuardStepHeadingPrefix(prevSynced, nextBuf); didGuard {
-							curOff := ui.Untrack(st.Cursor)
-							st.Buffer.Reset(guarded)
-							st.Select(min(curOff+len(guarded)-len(nextBuf), len(guarded)), min(curOff+len(guarded)-len(nextBuf), len(guarded)))
-							nextBuf = guarded
-							entry.lastVersion = ^uint64(0)
-						}
-						if guardedTag, didTagGuard := GuardStepTagLineBoundary(nextBuf); didTagGuard {
-							curOff := ui.Untrack(st.Cursor)
-							st.Buffer.Reset(guardedTag)
-							st.Select(min(curOff, len(guardedTag)), min(curOff, len(guardedTag)))
-							nextBuf = guardedTag
-							entry.lastVersion = ^uint64(0)
-						}
 						newlineChanged := curLineCount != prevLineCount
 						entry.syncedText = nextBuf
 						entry.docUndoPreferred = false
@@ -4814,7 +6274,15 @@ func (v *View) renderLiveMarkdownSegmentFull(
 								}
 							}
 						}
-						if newlineChanged && proseNeedsStructuralRebuild(prevSynced, nextBuf) {
+						needsRebuild := false
+						if newlineChanged {
+							if isUnifiedSingleBuf {
+								needsRebuild = strings.Count(prevSynced, "[^") != strings.Count(nextBuf, "[^")
+							} else {
+								needsRebuild = proseNeedsStructuralRebuild(prevSynced, nextBuf)
+							}
+						}
+						if needsRebuild {
 							parkFocusForRebuild()
 							v.invalidate()
 						}
@@ -4822,6 +6290,13 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					}
 				}
 				// Active line, selection, or focus moved within the same segment: update Obsidian Live Preview in-place without Shell rebuild.
+				if entry.pointerDragging || entry.dragSelectedVisualFreeze {
+					if cur.selStart == cur.selEnd && !entry.pointerDragging {
+						clearDragVisualFreeze()
+					} else {
+						updateDragOverlayFromSelection()
+					}
+				}
 				refreshDecorations(entry.syncedText, cur.activeLn, cur.selStart, cur.selEnd, cur.focused && !readOnly, false)
 			})
 		}
@@ -4863,18 +6338,23 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			entry.hoverCueSig = ui.NewSignal(0)
 		}
 		edEl.OnHover(func(in bool) {
-			if !in && (entry.pointerInside || entry.lastPointerCtrl || entry.lastHoverCueEnd > 0) {
-				entry.pointerInside = false
-				entry.lastPointerCtrl = false
-				entry.lastHoverCueStart = -1
-				entry.lastHoverCueEnd = -1
-				if entry.hoverCueSig != nil {
-					entry.hoverCueSig.Set(entry.hoverCueSig.Peek() + 1)
+			if !in {
+				if v.wikiPreviewCtrl != nil {
+					v.wikiPreviewCtrl.OnLinkLeave()
+				}
+				if entry.pointerInside || entry.lastPointerCtrl || entry.lastHoverCueEnd > 0 {
+					entry.pointerInside = false
+					entry.lastPointerCtrl = false
+					entry.lastHoverCueStart = -1
+					entry.lastHoverCueEnd = -1
+					if entry.hoverCueSig != nil {
+						entry.hoverCueSig.Set(entry.hoverCueSig.Peek() + 1)
+					}
 				}
 			}
 		})
 
-		// Frameless Notion-style 2px vertical thread for expanded `<step>...</step>` blocks inside the single buffer.
+		// Frameless Notion-style 2px vertical thread + 6px bottom closing foot tick for expanded `<step>...</step>` blocks (FS-2026-006 Item #20).
 		if !v.LabMode {
 			railLeft := float32(-10)
 			if v.MobileCompact {
@@ -4886,7 +6366,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					style.Position(style.Absolute),
 					style.Top(0),
 					style.Left(railLeft),
-					style.Width(6),
+					style.Width(8),
 					style.Bottom(0),
 				).
 				Draw(func(p *ui.Painter, r ui.Rect) {
@@ -4921,6 +6401,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						} else {
 							p.Fill(ui.Rect{X: r.X, Y: y0, W: 2, H: y1 - y0}, railCol, 1)
 						}
+						// 6px bottom closing horizontal foot tick marking the lower boundary of `<step>`
+						p.Fill(ui.Rect{X: r.X, Y: y1 - 1.5, W: 6, H: 1.5}, railCol, 0.75)
 					}
 				})
 		}
@@ -4943,13 +6425,16 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 
 		// Obsidian-style Ctrl/Cmd + Hover: ultra-thin single-line passthrough whisper bar strictly ABOVE current line.
-		// Never pops without Ctrl/Cmd, never hijacks mouse, never occludes rows below.
+		// Desktop `[[wikilink]]` previews are rendered via FE-2026-004's rich 360x320 card below instead.
 		ui.Dynamic(func() {
 			_ = entry.hoverCueSig.Get()
 			ctrlNow := c.Modifiers()&(ui.Ctrl|ui.Cmd) != 0 || entry.lastPointerCtrl
 			if !v.MobileCompact && ctrlNow && entry.pointerInside && len(entry.semanticCues) > 0 && !st.PopupShown() {
 				if off, ok := st.OffsetAt(entry.lastPointerPt); ok {
 					if cue, hit := hitTestInlineSemanticCue(entry.semanticCues, off); hit {
+						if cue.Kind == inlineCueWikiLink {
+							return
+						}
 						lineTop := float32(st.LineTop(cue.LineIdx) - st.ScrollY())
 						leftX := st.TextX()
 						if rc, okR := st.Rect(cue.VisualStart); okR {
@@ -4957,7 +6442,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						} else if rc, okR := st.Rect(cue.Start); okR {
 							leftX = rc.X
 						}
-						if cue.Kind == inlineCueWikiLink || cue.Kind == inlineCueCage || cue.Kind == inlineCuePluginURI {
+						if cue.Kind == inlineCueCage || cue.Kind == inlineCuePluginURI || cue.Kind == inlineCueExternalURL {
 							renderLinkOrCageCueWhisperBar(tok, fmt.Sprintf("%s:%d:%d", key, cue.LineIdx, cue.Start), cue, v.LookupVivariumCage, lineTop, leftX)
 						} else {
 							renderInlineCueWhisperBar(tok, fmt.Sprintf("%s:%d:%d", key, cue.LineIdx, cue.Start), cue, pantrySnaps, lineTop, leftX)
@@ -4966,6 +6451,79 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}
 		})
+
+		// FE-2026-004: Reactive 360x320 Obsidian-style [[wikilink]] Ctrl+Hover preview card (zero focus steal).
+		if !v.MobileCompact && isUnifiedSingleBuf {
+			vp := ui.Size{Width: 960, Height: 720}
+			if c != nil {
+				sz := c.Size().Peek()
+				if sz.Width > 0 && sz.Height > 0 {
+					vp = sz
+				}
+			}
+			RenderWikiPreviewCard(tok, v.ensureWikiPreviewCtrl(c), vp, v.wikiPreviewCallbacks())
+		}
+
+		// FE-2026-001: Anchored InlineCalcCard opened from Zone 1 "配液计算" without mutating prose until write-back.
+		if isUnifiedSingleBuf && !readOnly {
+			calcCard := v.ensureInlineCalcCard()
+			ui.Dynamic(func() {
+				if !calcCard.OpenSig.Get() {
+					return
+				}
+				dm := calcCard.MatchSig.Get()
+				if dm == nil {
+					return
+				}
+				anchor := calcCard.AnchorSig.Get()
+				vp := ui.Size{Width: 960, Height: 720}
+				if c != nil {
+					sz := c.Size().Peek()
+					if sz.Width > 0 && sz.Height > 0 {
+						vp = sz
+					}
+				}
+				RenderInlineCalcCard(tok, InlineCalcCardOptions{
+					CardKey:  key,
+					Match:    dm,
+					Anchor:   anchor,
+					Viewport: vp,
+					Pantry:   v.pantrySnapshotsForInlineCalc(),
+					OnWriteBack: func(repS, repE int, tokStr string) {
+						cur := st.Buffer.String()
+						if repS < 0 {
+							repS = 0
+						}
+						if repE > len(cur) {
+							repE = len(cur)
+						}
+						if repE < repS {
+							repE = repS
+						}
+						st.Buffer.Edit(editor.Edit{Start: repS, End: repE, Text: tokStr})
+						st.Select(repS+len(tokStr), repS+len(tokStr))
+						entry.syncedText = st.Buffer.String()
+						entry.lastVersion = ^uint64(0)
+						entry.lastActiveLn = -1
+						if onCommit != nil {
+							entry.lastOwnedSource = onCommit(entry.syncedText)
+							entry.lastDocSrcForUndo = entry.lastOwnedSource
+						}
+						calcCard.Close()
+						v.invalidate()
+					},
+					OnCopyRecipe: func(recipe string) {
+						if c != nil && recipe != "" {
+							c.WriteClipboard(recipe)
+							c.AddToast(ui.Toast{Title: "已复制配方", Type: "success"})
+						}
+					},
+					OnClose: func() {
+						calcCard.Close()
+					},
+				})
+			})
+		}
 
 		// Render colorful left-to-right luminous sweep on the exact hovered sentence + non-occluding popover BELOW it
 		if !readOnly && v.nlHover != nil && v.nlHover.editorKey == key && v.nlHover.sug != nil {
@@ -5010,6 +6568,17 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 				if ev.Key != ui.KeyEscape || ev.Mods != 0 {
 					return false
+				}
+				if v.inlineCalcCard != nil && v.inlineCalcCard.OpenSig.Peek() {
+					v.inlineCalcCard.Close()
+					return true
+				}
+				if v.wikiPreviewCtrl != nil {
+					snap := v.wikiPreviewCtrl.Snapshot()
+					if snap.State != WikiPreviewIdle {
+						v.wikiPreviewCtrl.OnEscape()
+						return true
+					}
 				}
 				if entry.toolbarSlashActive {
 					raw := st.Buffer.String()
@@ -5066,8 +6635,30 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				selB := min(max(selA, v.pendingFocusSelEnd), bufLen)
 				st.Select(selA, selB)
 			} else if v.pendingFocusCursorEnd && !v.pendingInjectSlash {
-				endOff := len(strings.TrimRight(st.Buffer.String(), "\r\n"))
-				st.Select(endOff, endOff)
+				// FS-2026-005 §2: Never TrimRight back onto a closing fence (` ``` `), `</step>`, or embed line!
+				bufStr := st.Buffer.String()
+				trimmedEnd := len(strings.TrimRight(bufStr, "\r\n"))
+				lnStart := strings.LastIndexByte(bufStr[:trimmedEnd], '\n') + 1
+				lastNonEmpty := strings.TrimSpace(bufStr[lnStart:trimmedEnd])
+				endsOnBlock := isClosingBacktickFence(lastNonEmpty, 3) ||
+					isStepCloseLineFast(lastNonEmpty) ||
+					(len(lastNonEmpty) >= 5 && lastNonEmpty[0] == '!' && lastNonEmpty[1] == '[')
+				if endsOnBlock {
+					if trimmedEnd == len(bufStr) {
+						st.Buffer.Edit(editor.Edit{Start: len(bufStr), End: len(bufStr), Text: "\n"})
+						bufStr = st.Buffer.String()
+						entry.syncedText = bufStr
+						entry.lastVersion = ^uint64(0)
+						if onCommit != nil {
+							entry.lastOwnedSource = onCommit(bufStr)
+							entry.lastDocSrcForUndo = entry.lastOwnedSource
+						}
+					}
+					endOff := len(bufStr)
+					st.Select(endOff, endOff)
+				} else {
+					st.Select(trimmedEnd, trimmedEnd)
+				}
 			}
 			if v.pendingInjectSlash && len(v.effectiveSlashItems()) > 0 {
 				if v.MobileCompact {
@@ -6329,7 +7920,8 @@ func (v *View) applyMobileSlashSelection(si SlashCommandItem) {
 	}
 	if v.Doc != nil && v.OnChange != nil && si.Kind != "" {
 		blk := DefaultStarterBlockWithPrefs(v.Doc, stepID, si.Kind, v.DefaultPlateFormat, v.DefaultExcessPct)
-		if nextSrc, _, err := InsertTopLevelModuleInSource(v.Doc.Source, insertAt, blk); err == nil {
+		if nextSrc, createdID, err := InsertTopLevelModuleInSource(v.Doc.Source, insertAt, blk); err == nil {
+			nextSrc = v.RequestFocusAfterInsertedBlock(nextSrc, createdID, insertAt)
 			v.OnChange(nextSrc)
 		}
 	}
@@ -6674,7 +8266,7 @@ func collectLinkAndCageSemanticCues(buf string, activeLine int, focused bool) []
 			}
 			continue
 		}
-		if !strings.Contains(lineText, "[[") && !strings.Contains(lineText, "[@") && !strings.Contains(lineText, "://") {
+		if !strings.Contains(lineText, "[[") && !strings.Contains(lineText, "[@") && !strings.Contains(lineText, "://") && !strings.Contains(lineText, "mailto:") {
 			continue
 		}
 		isActive := focused && lineIdx == activeLine
@@ -6763,25 +8355,22 @@ func collectLinkAndCageSemanticCues(buf string, activeLine int, focused bool) []
 				LegacyToken: rawLabel,
 			})
 		}
-		if strings.Contains(lineText, "](") && strings.Contains(lineText, "://") {
-			for _, m := range reMDPluginLink.FindAllStringSubmatchIndex(lineText, -1) {
-				if inCodeSpan(m[0]) {
+		if strings.Contains(lineText, "](") {
+			for _, lm := range scanStandardHTTPLinks(lineText, inCodeSpan) {
+				rawLabel := strings.TrimSpace(lineText[lm.LabelStart:lm.LabelEnd])
+				href := strings.TrimSpace(lineText[lm.URLStart:lm.URLEnd])
+				if rawLabel == "" || !isSafeExternalURL(href) {
 					continue
 				}
-				rawLabel := strings.TrimSpace(lineText[m[2]:m[3]])
-				href := strings.TrimSpace(lineText[m[4]:m[5]])
-				if rawLabel == "" || !isPluginLinkScheme(href) {
-					continue
-				}
-				vStart, vEnd := -1, -1
+				vStart, vEnd := lineStart+lm.LabelStart, lineStart+lm.LabelEnd
 				if isActive {
-					vStart, vEnd = lineStart+m[0], lineStart+m[1]
+					vStart, vEnd = lineStart+lm.Start, lineStart+lm.End
 				}
 				out = append(out, inlineSemanticCue{
-					Kind:        inlineCuePluginURI,
+					Kind:        inlineCueExternalURL,
 					LineIdx:     lineIdx,
-					Start:       lineStart + m[0],
-					End:         lineStart + m[1],
+					Start:       lineStart + lm.Start,
+					End:         lineStart + lm.End,
 					VisualStart: vStart,
 					VisualEnd:   vEnd,
 					Severity:    "ok",
@@ -6789,6 +8378,34 @@ func collectLinkAndCageSemanticCues(buf string, activeLine int, focused bool) []
 					PantryCode:  href,
 					LegacyToken: href,
 				})
+			}
+			if strings.Contains(lineText, "://") {
+				for _, m := range reMDPluginLink.FindAllStringSubmatchIndex(lineText, -1) {
+					if inCodeSpan(m[0]) {
+						continue
+					}
+					rawLabel := strings.TrimSpace(lineText[m[2]:m[3]])
+					href := strings.TrimSpace(lineText[m[4]:m[5]])
+					if rawLabel == "" || !isPluginLinkScheme(href) {
+						continue
+					}
+					vStart, vEnd := -1, -1
+					if isActive {
+						vStart, vEnd = lineStart+m[0], lineStart+m[1]
+					}
+					out = append(out, inlineSemanticCue{
+						Kind:        inlineCuePluginURI,
+						LineIdx:     lineIdx,
+						Start:       lineStart + m[0],
+						End:         lineStart + m[1],
+						VisualStart: vStart,
+						VisualEnd:   vEnd,
+						Severity:    "ok",
+						ReagentName: rawLabel,
+						PantryCode:  href,
+						LegacyToken: href,
+					})
+				}
 			}
 		}
 	}
@@ -6812,6 +8429,12 @@ func renderLinkOrCageCueWhisperBar(
 			return
 		}
 		text = fmt.Sprintf("双链笔记 · %s · %s+点击打开", label, mod)
+	case inlineCueExternalURL:
+		href := strings.TrimSpace(cue.PantryCode)
+		if href == "" {
+			return
+		}
+		text = fmt.Sprintf("外部链接 · %s · %s+点击打开", href, mod)
 	case inlineCuePluginURI:
 		label := firstNonEmpty(cue.ReagentName, cue.PantryCode)
 		if label == "" {

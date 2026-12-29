@@ -82,7 +82,7 @@ func TestContextMenus_StepHeaderAndProse(t *testing.T) {
 	}
 	tt.RightClickAt(clickPt)
 	tt.Frame()
-	for _, want := range []string{"设定天次 / 时间 / 时长", "切换 人工操作 / 等待孵育", "解散为普通正文"} {
+	for _, want := range []string{"时间与时长", "切换 人工 / 等待", "解散步骤"} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected step body editor context menu item %q, texts=%v", want, tt.Texts())
 		}
@@ -102,7 +102,7 @@ func TestContextMenus_StepHeaderAndProse(t *testing.T) {
 	}
 	tt.RightClickAt(stepRect.Center())
 	tt.Frame()
-	for _, want := range []string{"设定天次 / 时间 / 时长", "切换 人工操作 / 等待孵育", "解散为普通正文"} {
+	for _, want := range []string{"设定天次 / 时间 / 时长", "切换 人工操作 / 等待", "解散为普通正文"} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected step header context menu item %q, texts=%v", want, tt.Texts())
 		}
@@ -136,8 +136,8 @@ func TestContextMenus_StepHeaderAndProse(t *testing.T) {
 	}
 	tt.RightClickAt(stepRect.Center())
 	tt.Frame()
-	if err := tt.Click("切换 人工操作 / 等待孵育"); err != nil {
-		t.Fatalf("Click 切换 人工操作 / 等待孵育 failed: %v", err)
+	if err := tt.Click("切换 人工操作 / 等待"); err != nil {
+		t.Fatalf("Click 切换 人工操作 / 等待 failed: %v", err)
 	}
 	tt.Frame()
 	if !strings.Contains(latestSrc, `mode="wait"`) {
@@ -151,15 +151,15 @@ func TestContextMenus_StepHeaderAndProse(t *testing.T) {
 	}
 	tt.RightClickAt(stepRect.Center())
 	tt.Frame()
-	if err := tt.Click("切换 人工操作 / 等待孵育"); err != nil {
-		t.Fatalf("second Click 切换 人工操作 / 等待孵育 failed: %v", err)
+	if err := tt.Click("切换 人工操作 / 等待"); err != nil {
+		t.Fatalf("second Click 切换 人工操作 / 等待 failed: %v", err)
 	}
 	tt.Frame()
 	if !strings.Contains(latestSrc, `mode="hands_on"`) {
 		t.Fatalf("expected mode=\"hands_on\" after second toggle, got:\n%s", latestSrc)
 	}
 
-	// Right-click prose block -> lean 2-item menu (转为步骤 + 复制段落).
+	// Right-click prose block -> FE-2026-001 unified QuickStrip + Insert + Paste Plain Text menu.
 	proseEnt := v.liveEditors["prose-flow:root:1"]
 	if proseEnt == nil {
 		for k, ent := range v.liveEditors {
@@ -173,28 +173,64 @@ func TestContextMenus_StepHeaderAndProse(t *testing.T) {
 		t.Fatalf("expected live editor for prose block, keys=%v", len(v.liveEditors))
 	}
 	proseRect := proseEnt.edEl.Bounds()
-	tt.RightClickAt(proseRect.Center())
+	prosePt := proseRect.Center()
+	if proseEnt.state != nil && proseEnt.state.Buffer != nil {
+		if idx := strings.Index(proseEnt.state.Buffer.String(), "这是一段实验背景"); idx >= 0 {
+			if rc, okR := proseEnt.state.Rect(idx); okR {
+				prosePt = ui.Point{X: proseRect.X + rc.X + 4, Y: proseRect.Y + rc.Y + rc.H/2}
+				proseEnt.lastPointerPt = ui.Point{X: rc.X + 4, Y: rc.Y + rc.H/2}
+				proseEnt.pointerInside = true
+			}
+		}
+	}
+	tt.RightClickAt(prosePt)
 	tt.Frame()
-	for _, want := range []string{"转为步骤", "复制段落"} {
+	for _, want := range []string{"插入", "粘贴纯文本"} {
 		if !tt.HasText(want) {
-			t.Fatalf("expected prose context menu item %q, texts=%v", want, tt.Texts())
+			t.Fatalf("expected unified prose context menu item %q, texts=%v", want, tt.Texts())
+		}
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// Select prose text and right-click inside selection -> QuickStrip + 转为 -> 步骤 wraps into <step>...</step>.
+	if proseEnt.state != nil && proseEnt.state.Buffer != nil {
+		buf := proseEnt.state.Buffer.String()
+		if idx := strings.Index(buf, "这是一段实验背景说明用于右键菜单测试。"); idx >= 0 {
+			end := idx + len("这是一段实验背景说明用于右键菜单测试。")
+			proseEnt.state.Select(idx, end)
+			if rc, okR := proseEnt.state.Rect(idx); okR {
+				prosePt = ui.Point{X: proseRect.X + rc.X + 8, Y: proseRect.Y + rc.Y + rc.H/2}
+				proseEnt.lastPointerPt = ui.Point{X: rc.X + 8, Y: rc.Y + rc.H/2}
+				proseEnt.pointerInside = true
+			}
+		}
+	}
+	tt.Frame()
+	tt.RightClickAt(prosePt)
+	tt.Frame()
+	for _, want := range []string{"转为", "复制为", "问 AsterNous"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected selection context menu item %q, texts=%v", want, tt.Texts())
 		}
 	}
 	tt.SetClipboard("")
-	if err := tt.Click("复制段落"); err != nil {
-		t.Fatalf("Click 复制段落 failed: %v", err)
+	if err := tt.Click("复制"); err != nil {
+		t.Fatalf("Click 复制 failed: %v", err)
 	}
 	tt.Frame()
 	if got := tt.Clipboard(); !strings.Contains(got, "这是一段实验背景说明用于右键菜单测试。") {
 		t.Fatalf("expected paragraph text copied to clipboard, got %q", got)
 	}
 
-	// Right-click prose block again -> 转为步骤 wraps paragraph into <step>...</step>.
-	proseRect = proseEnt.edEl.Bounds()
-	tt.RightClickAt(proseRect.Center())
+	tt.RightClickAt(prosePt)
 	tt.Frame()
-	if err := tt.Click("转为步骤"); err != nil {
-		t.Fatalf("Click 转为步骤 failed: %v", err)
+	if err := tt.Click("转为"); err != nil {
+		t.Fatalf("Click 转为 failed: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("步骤"); err != nil {
+		t.Fatalf("Click 步骤 submenu item failed: %v", err)
 	}
 	tt.Frame()
 	if strings.Count(latestSrc, "</step>") != 2 {
@@ -261,16 +297,16 @@ func TestContextMenus_GFMTableCopyTSVAndMarkdown(t *testing.T) {
 		t.Fatalf("expected rendered GFM table cell ExoGel-DM, texts=%v", tt.Texts())
 	}
 
-	// 1. Right-click directly on a table cell -> lean 2-item table menu.
+	// 1. Right-click directly on a table cell -> FS-2026-002 crisp table menu.
 	tt.RightClickAt(cellRect.Center())
 	tt.Frame()
-	if !tt.HasText("复制为 TSV（贴 Excel / Prism）") || !tt.HasText("复制 Markdown") {
+	if !tt.HasText("复制 TSV") || !tt.HasText("复制 Markdown") {
 		t.Fatalf("expected GFM table context menu items, texts=%v", tt.Texts())
 	}
 
 	tt.SetClipboard("")
-	if err := tt.Click("复制为 TSV（贴 Excel / Prism）"); err != nil {
-		t.Fatalf("Click 复制为 TSV failed: %v", err)
+	if err := tt.Click("复制 TSV"); err != nil {
+		t.Fatalf("Click 复制 TSV failed: %v", err)
 	}
 	tt.Frame()
 	if got := tt.Clipboard(); got != wantTSV {

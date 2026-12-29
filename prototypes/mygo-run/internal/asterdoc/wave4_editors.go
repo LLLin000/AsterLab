@@ -78,7 +78,7 @@ func (v *View) renderGelLanes(p *Plate) {
 		raw := corePlateToLocalMap(built)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|k=%s|u=%s|n=%d|%v", st.Model.Title, st.Model.GelKind, st.Model.AxisUnit, len(st.Model.Lanes), patch["layers"])
-		v.emitAnyModuleEdit(p.ID, patch)
+		v.emitModuleSelfEdit(p.ID, patch)
 	}
 	mobile := isMobileAsterdocViewport(v)
 	if v.StepID != "" {
@@ -115,7 +115,7 @@ func (v *View) renderWBMembrane(tok theme.Tokens, data map[string]any, editableD
 		raw := coreasterdoc.SerializeWBMembraneToAttachment(moduleID, st.Model.Title, st.Model)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|cuts=%d|strips=%d|%v", st.Model.Title, len(st.Model.CutLines), len(st.Model.Strips), patch["files"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	mobile := isMobileAsterdocViewport(v)
 	if v.StepID != "" {
@@ -151,7 +151,7 @@ func (v *View) renderThermocycler(tok theme.Tokens, data map[string]any, editabl
 		raw := coreasterdoc.SerializeThermocyclerToTimer(moduleID, st.Model.Title, st.Model)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|p=%s|lid=%.1f|n=%d|%v", st.Model.Title, st.Model.Preset, st.Model.LidTempC, len(st.Model.Stages), patch["phases"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	mobile := isMobileAsterdocViewport(v)
 	if v.StepID != "" {
@@ -189,7 +189,7 @@ func (v *View) renderWave4MasterMix(tok theme.Tokens, moduleID string, data map[
 		raw := coreasterdoc.SerializeMasterMixToCalculator(moduleID, st.Model.Title, st.Model)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|n=%d|v=%.2f|ov=%.1f|%v", st.Model.Title, st.Model.ReactionCount, st.Model.ReactionVolUL, st.Model.OveragePct, patch["components"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	vizui.RenderMasterMixContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 }

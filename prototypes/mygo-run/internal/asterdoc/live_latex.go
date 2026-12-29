@@ -507,25 +507,28 @@ func measureInlineLatexWidth(tok theme.Tokens, expr, pretty string, use2D bool, 
 	return measureInlineLatexNodeWidth(tok, expr, pretty, parsed, use2D, baseSize)
 }
 
+const mathSerifFont = "serif"
+
 func measureInlineLatexNodeWidth(tok theme.Tokens, expr, pretty string, parsedNode MathNode, use2D bool, baseSize float32) float32 {
-	padX := float32(tok.Spacing8) + 2
 	if use2D {
+		padX := float32(4)
 		var w float32
 		if parsedNode != nil {
 			w = measureMathNodeWidth(parsedNode, baseSize) + padX
 		} else {
 			w = measureInlineTextSpanWidth(pretty, baseSize, true) + padX
 		}
-		if w < float32(tok.Spacing20) {
-			w = float32(tok.Spacing20)
+		if minW := baseSize * 0.72; w < minW {
+			w = minW
 		}
 		return w
 	}
+	padX := float32(2)
 	runs := parseRichScriptRuns(expr)
 	if len(runs) == 0 {
 		w := measureInlineTextSpanWidth(pretty, baseSize, true) + padX
-		if w < float32(tok.Spacing20) {
-			w = float32(tok.Spacing20)
+		if minW := baseSize * 0.72; w < minW {
+			w = minW
 		}
 		return w
 	}
@@ -536,20 +539,20 @@ func measureInlineLatexNodeWidth(tok theme.Tokens, expr, pretty string, parsedNo
 	var total float32
 	for _, r := range runs {
 		if r.Kind == scriptSup || r.Kind == scriptSub {
-			total += measureInlineTextSpanWidth(r.Text, scriptSize, false) + 1
+			total += measureInlineTextSpanWidth(r.Text, scriptSize, false) + 0.5
 		} else {
 			total += measureInlineTextSpanWidth(r.Text, baseSize, true)
 		}
 	}
 	w := total + padX
-	if w < float32(tok.Spacing20) {
-		w = float32(tok.Spacing20)
+	if minW := baseSize * 0.72; w < minW {
+		w = minW
 	}
 	return w
 }
 
 // renderNativeScriptRow renders scientific expressions with native raised superscript
-// and lowered subscript ui.Text spans (UI-01).
+// and lowered subscript ui.Text spans, vertically centered with Height(Fill) and Math Serif typography.
 func renderNativeScriptRow(tok theme.Tokens, expr string, baseSize float32, col style.Color, italic bool, bold bool) {
 	runs := parseRichScriptRuns(expr)
 	if len(runs) == 0 {
@@ -559,28 +562,28 @@ func renderNativeScriptRow(tok theme.Tokens, expr string, baseSize float32, col 
 	if scriptSize < 10 {
 		scriptSize = 10
 	}
-	offset := baseSize * 0.30
-	ui.Row().Style(style.Align(style.Center), style.Gap(0)).Children(func() {
+	offset := baseSize * 0.28
+	ui.Row().Style(style.Height(style.Fill), style.Align(style.Center), style.Gap(0)).Children(func() {
 		for _, r := range runs {
 			switch r.Kind {
 			case scriptSup:
-				ui.Box().Style(style.Padding(0, 0, offset, 0), style.AlignSelf(style.Start), style.NoShrink(true)).Children(func() {
-					attrs := []style.Attr{style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)}
+				ui.Box().Style(style.Padding(0, 0, offset, 0), style.AlignSelf(style.Center), style.NoShrink(true)).Children(func() {
+					attrs := []style.Attr{style.Font(mathSerifFont), style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)}
 					if bold {
 						attrs = append(attrs, style.FontWeight(style.Bold))
 					}
 					ui.Text(r.Text).Style(attrs...)
 				})
 			case scriptSub:
-				ui.Box().Style(style.Padding(offset, 0, 0, 0), style.AlignSelf(style.End), style.NoShrink(true)).Children(func() {
-					attrs := []style.Attr{style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)}
+				ui.Box().Style(style.Padding(offset, 0, 0, 0), style.AlignSelf(style.Center), style.NoShrink(true)).Children(func() {
+					attrs := []style.Attr{style.Font(mathSerifFont), style.FontSize(scriptSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)}
 					if bold {
 						attrs = append(attrs, style.FontWeight(style.Bold))
 					}
 					ui.Text(r.Text).Style(attrs...)
 				})
 			default:
-				attrs := []style.Attr{style.FontSize(baseSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)}
+				attrs := []style.Attr{style.Font(mathSerifFont), style.FontSize(baseSize), style.TextColor(col), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true)}
 				if italic {
 					attrs = append(attrs, style.Italic(true))
 				}

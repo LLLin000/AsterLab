@@ -122,7 +122,7 @@ func (v *View) renderCryoBox(p *Plate) {
 		raw := corePlateToLocalMap(built)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|b=%s|r=%d|c=%d|s=%d", st.Model.Title, st.Model.BoxID, st.Model.Rows, st.Model.Cols, len(st.Model.Slots))
-		v.emitAnyModuleEdit(p.ID, patch)
+		v.emitModuleSelfEdit(p.ID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderCryoBoxContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -160,7 +160,7 @@ func (v *View) renderCultureDish(p *Plate) {
 		raw := corePlateToLocalMap(built)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|r=%d|c=%d|s=%d", st.Model.Title, st.Model.Rows, st.Model.Cols, len(st.Model.Slots))
-		v.emitAnyModuleEdit(p.ID, patch)
+		v.emitModuleSelfEdit(p.ID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderCultureDishContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -198,7 +198,7 @@ func (v *View) renderAnimalCage(p *Plate) {
 		raw := corePlateToLocalMap(built)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|m=%d|r=%d|c=%d|a=%d", st.Model.Title, st.Model.MaxPerCage, st.Model.Rows, st.Model.Cols, len(st.Model.Animals))
-		v.emitAnyModuleEdit(p.ID, patch)
+		v.emitModuleSelfEdit(p.ID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderAnimalCageContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -231,7 +231,7 @@ func (v *View) renderRandomization(tok theme.Tokens, data map[string]any, editab
 		raw := st.Model.ToBlockMap(moduleID)
 		patch := stripModuleMetaKeys(raw)
 		cached.sig = fmt.Sprintf("t=%s|s=%d|r=%d|%v", st.Model.Title, st.Model.Seed, len(st.Model.Assignments), patch["rows"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderRandomizationContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -263,7 +263,7 @@ func (v *View) renderCentrifuge(tok theme.Tokens, data map[string]any, editableD
 	st.OnChange = func() {
 		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
 		cached.sig = fmt.Sprintf("t=%s|v=%v", st.Model.Title, patch["inputs"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderCentrifugeContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -295,7 +295,7 @@ func (v *View) renderMolarity(tok theme.Tokens, data map[string]any, editableDes
 	st.OnChange = func() {
 		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
 		cached.sig = fmt.Sprintf("t=%s|v=%v", st.Model.Title, patch["inputs"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderMolarityContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -327,7 +327,7 @@ func (v *View) renderReagentBudget(tok theme.Tokens, data map[string]any, editab
 	st.OnChange = func() {
 		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
 		cached.sig = fmt.Sprintf("t=%s|r=%d|%v", st.Model.Title, len(st.Model.Items), patch["rows"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderReagentBudgetContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -359,7 +359,7 @@ func (v *View) renderMultilayerStack(tok theme.Tokens, data map[string]any, edit
 	st.OnChange = func() {
 		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
 		cached.sig = fmt.Sprintf("t=%s|l=%d|%v", st.Model.Title, len(st.Model.Layers), patch["rows"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderMultilayerStackContent(tok.Tokens, st, isMobileAsterdocViewport(v))
@@ -391,7 +391,7 @@ func (v *View) renderQuantCanvas(tok theme.Tokens, data map[string]any, editable
 	st.OnChange = func() {
 		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
 		cached.sig = fmt.Sprintf("t=%s|m=%d|%v", st.Model.Title, len(st.Model.Shapes), patch["measurements"])
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
 		vizui.RenderQuantCanvasContent(tok.Tokens, st, isMobileAsterdocViewport(v))

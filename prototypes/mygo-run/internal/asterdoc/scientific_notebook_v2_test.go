@@ -72,7 +72,7 @@ func TestScientificNotebookV2_StepTagMicroCapsulesHideRawTagsAndNoDoubleNumberin
 	if strings.Contains(allText, "<step") || strings.Contains(allText, "</step>") {
 		t.Fatalf("raw <step>/</step> tags leaked into rendered UI:\n%s", allText)
 	}
-	for _, want := range []string{"D0 · 09:00", "30m", "D3", "2h 孵育"} {
+	for _, want := range []string{"D0 · 09:00", "30m", "D3", "2h 等待"} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected quiet micro-capsule %q rendered, texts=%v", want, tt.Texts())
 		}
@@ -109,8 +109,8 @@ func TestScientificNotebookV2_StepTagMicroCapsulesHideRawTagsAndNoDoubleNumberin
 		t.Fatalf("failed re-opening duration micro-capsule '时长 2h': %v (texts=%v)", err, tt.Texts())
 	}
 	tt.Frame()
-	if err := tt.Click("等待孵育"); err != nil {
-		t.Fatalf("failed clicking 等待孵育 mode toggle: %v", err)
+	if err := tt.Click("等待"); err != nil {
+		t.Fatalf("failed clicking 等待 mode toggle: %v", err)
 	}
 	tt.Frame()
 	if !strings.Contains(latestSrc, `mode="wait"`) {

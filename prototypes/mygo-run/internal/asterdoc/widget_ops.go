@@ -2114,7 +2114,7 @@ func (v *View) renderWave2SerialDilutionCalculator(tok theme.Tokens, moduleID, t
 		nextInputs["dead_volume_ul"] = st.DeadVolumeUL
 		nextInputs["include_zero"] = st.IncludeZero
 		v.vizSerialSigs[moduleID] = wave2SerialSig(nextInputs)
-		v.emitAnyModuleEdit(moduleID, map[string]any{"inputs": nextInputs})
+		v.emitModuleSelfEdit(moduleID, map[string]any{"inputs": nextInputs})
 	}
 	vizui.RenderSerialDilutionBlock(tok.Tokens, st, isMobileAsterdocViewport(v))
 }
@@ -4791,7 +4791,7 @@ func (v *View) renderWave1SeedingCalculator(tok theme.Tokens, moduleID, title st
 			delete(synth, "plate_ref")
 		}
 		cached.sig = wave1SeedingDataSig(synth, nextInputs)
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	vizui.RenderCellSeedingContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 }
@@ -4947,7 +4947,7 @@ func (v *View) renderWave1RatioCalculator(tok theme.Tokens, moduleID, title stri
 			delete(synth, "plate_ref")
 		}
 		cached.sig = wave1RatioDataSig(synth, nextInputs)
-		v.emitAnyModuleEdit(moduleID, patch)
+		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	vizui.RenderRatioPrepContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 }
