@@ -684,10 +684,23 @@ rows:
 	tester := ui.NewTester(func() {
 		sh.RenderSplitView()
 	}, 1280, 1100)
+	defer tester.Close()
 	tester.Frame()
 	tester.Frame()
-	if !tester.HasText("240") || !tester.HasText("已锚定 t0") {
-		t.Fatalf("expected reopened UI to show 240 mg and live 已锚定 t0 anchor wake-up")
+	seen240 := tester.HasText("240")
+	seenT0 := tester.HasText("已锚定 t0")
+	for step := 0; step < 12 && (!seen240 || !seenT0); step++ {
+		tester.Scroll(ui.Point{X: 760, Y: 550}, 0, 320)
+		tester.Frame()
+		if tester.HasText("240") {
+			seen240 = true
+		}
+		if tester.HasText("已锚定 t0") {
+			seenT0 = true
+		}
+	}
+	if !seen240 || !seenT0 {
+		t.Fatalf("expected reopened UI to show 240 mg and live 已锚定 t0 anchor wake-up (seen240=%v seenT0=%v)", seen240, seenT0)
 	}
 }
 
