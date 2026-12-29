@@ -9,9 +9,10 @@
 | 产品原则、视图架构、多天日程/执行语义、桌面与移动端 UX | [`docs/PRODUCT_AND_UX.md`](docs/PRODUCT_AND_UX.md) |
 | 颜色 Token、4px 栅格、圆角、字号、几何化组件、动效与 UI Hygiene | [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) |
 | 四仓架构、纯 `.md` 单真源、SciGraph / docengine / scimath / 科学原语与 CLI | [`docs/ARCHITECTURE_AND_SPEC.md`](docs/ARCHITECTURE_AND_SPEC.md) |
-| 构建、测试、`mygo-automation` 实机验收、内测反馈（`FB-*`）与发版 | [`docs/WORKFLOW_AND_RELEASE.md`](docs/WORKFLOW_AND_RELEASE.md) |
+| 构建、测试、三层闭环 RFC 模板、`mygo-automation` 实机验收、内测反馈（`FB-*`）与发版 | [`docs/WORKFLOW_AND_RELEASE.md`](docs/WORKFLOW_AND_RELEASE.md) |
+| 单项功能的活需求文档与外/中/内环及 PDCA 演进台账（先审后写、含前端必附 Prototype） | [`docs/rfcs/`](docs/rfcs/README.md) |
 
-> 面向终端科研用户的公开帮助中心位于 [`docs/guide/`](docs/guide/index.md)（部署至 `docs.asterlab.party`），不属于开发规范。
+> 面向终端科研用户的公开帮助中心位于 [`docs/guide/`](docs/guide/index.md)（部署至 `docs.asterlab.party`），不属于开发规范；严禁在 `docs/rfcs/` 之外另起平行规划或临时 TODO 文档。
 
 ## 2. 九条不可违背的核心铁律
 
