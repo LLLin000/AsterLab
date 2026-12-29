@@ -426,6 +426,8 @@ type View struct {
 	frameUsedAnchors       map[string]bool
 	framePairedCloseStarts map[int]bool
 	prunedFootnoteDefs     map[string]string
+	inlineBlocksRevSig     *ui.Signal[int]
+	inlineBlocksSrcHash    uint64
 }
 
 // Dispose releases cached editor states, images, SVGs, and per-document maps when
@@ -1223,6 +1225,19 @@ func (v *View) renderUnifiedLiveDocument() {
 		v.docZoomTab = 2
 		v.docZoomInit = true
 	}
+	if v.inlineBlocksRevSig == nil {
+		v.inlineBlocksRevSig = ui.NewSignal(0)
+	}
+	if srcHash := FastSourceHash(src, ""); srcHash != v.inlineBlocksSrcHash {
+		prevHash := v.inlineBlocksSrcHash
+		v.inlineBlocksSrcHash = srcHash
+		if prevHash != 0 && c != nil {
+			sig := v.inlineBlocksRevSig
+			c.Post(func() {
+				sig.Set(sig.Peek() + 1)
+			})
+		}
+	}
 	modByID := make(map[string]*Module, len(v.Doc.Modules))
 	for i := range v.Doc.Modules {
 		modByID[v.Doc.Modules[i].ID] = &v.Doc.Modules[i]
@@ -1231,10 +1246,39 @@ func (v *View) renderUnifiedLiveDocument() {
 		expandStepPath(v, stepTree, v.ScrollToStepID)
 	}
 
+	// Obsidian-style unified single-buffer Design Mode: keep prose, <step> blocks,
+	// fenced ```asterlab scientific modules, and ![[image]] embeds inside ONE continuous
+	// editor.Buffer (rendered via interactive native editor.Block stand-ins; clicking interacts
+	// directly, while Up/Down arrow or drag-selecting unfolds raw YAML/Markdown source in-place).
+	hasLegacyHeadingStep := false
+	if stepTree != nil {
+		for _, sn := range stepTree.Flat {
+			if sn != nil && sn.SourceKind == "heading" {
+				hasLegacyHeadingStep = true
+				break
+			}
+		}
+	}
+	unifiedSingleBuf := editableDesign && !hasLegacyHeadingStep && len(segs) > 0
+	if unifiedSingleBuf {
+		bodyStart := segs[0].Start
+		bodyEnd := segs[len(segs)-1].End
+		segs = []DocSegment{{
+			Kind:  SegmentProse,
+			Index: 0,
+			Start: bodyStart,
+			End:   bodyEnd,
+			Text:  src[bodyStart:bodyEnd],
+		}}
+	}
+
 	// Partition Prose segments at step-header / step-exit boundaries ONLY when the document
 	// uses heading steps, so each STEP and Sub-step renders inside a TRUE continuous nested
 	// layout container with unbroken guide rails and strictly aligned indented components!
 	visualSegs := expandSegmentsForStepContainersEx(src, segs, stepTree, stepExcludeOff, !v.LabMode)
+	if unifiedSingleBuf && len(visualSegs) == 1 && visualSegs[0].seg.Kind == SegmentProse {
+		visualSegs[0].stableKey = "prose-flow:root:1"
+	}
 	fnDoc := v.parsedFootnotes()
 	v.prepareLiveFrameCache(src, stepTree, resolvedBySpan, fnDoc)
 	if v.footnoteAnchorY == nil {

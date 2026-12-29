@@ -3703,7 +3703,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 												Allowed:     map[string]bool{},
 												AsyncDecode: a.windowReady,
 												OnAsyncInvalidate: func() {
-													if a.shell != nil {
+													if a.shell != nil && !a.hasActiveComposingEditor() {
 														a.shell.Invalidate()
 													}
 												},
@@ -3840,20 +3840,8 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 							})
 						}
 
-						// Full-remaining-height blank canvas click target below document body:
-						// clicking anywhere in the lower half focuses the live Markdown editor at EOF.
-						if tab.Mode == shell.ModeEdit && !isSealed && !isTemplateReadOnly {
-							ui.Box().Key("doc-bottom-eof-pad:" + pane.ID + ":" + tab.ID).
-								Style(
-									style.Width(style.Fill),
-									style.Grow(1),
-									style.MinHeight(float32(tok.Spacing48)*4),
-									style.Cursor(style.CursorText),
-								).
-								OnClick(func() {
-									v.FocusTailEnd()
-								})
-						}
+						// Bottom blank canvas is now owned natively inside editor.View via State.BottomPadding
+						// so clicking or dragging upward from the lower blank area anchors cleanly at EOF.
 
 					})
 				})

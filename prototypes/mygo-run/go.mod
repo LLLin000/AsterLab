@@ -66,3 +66,5 @@ replace (
 )
 
 replace github.com/LLLin000/AsterLab/pluginsdk => ../../pluginsdk
+
+replace github.com/egoist/mygo => github.com/LLLin000/mygo v1.0.0-beta.17-asterlab.2

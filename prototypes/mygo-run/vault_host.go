@@ -1504,6 +1504,22 @@ func (a *app) flushPendingProseSync(invalidate bool) {
 	if a == nil {
 		return
 	}
+	if !invalidate && a.hasActiveComposingEditor() {
+		// Never run heavy reparse/index/companion sync while IME composition is active;
+		// reschedule cleanly until composition commits or cancels.
+		st := a.f1State()
+		st.mu.Lock()
+		hasPending := len(st.pendingProsePaths) > 0
+		if hasPending && st.pendingProseCancel == nil {
+			if c := tryCurrentUI(); c != nil {
+				st.pendingProseCancel = c.After(liveProseSyncDebounce, func() {
+					a.flushPendingProseSync(false)
+				})
+			}
+		}
+		st.mu.Unlock()
+		return
+	}
 	st := a.f1State()
 	st.mu.Lock()
 	if st.pendingProseCancel != nil {

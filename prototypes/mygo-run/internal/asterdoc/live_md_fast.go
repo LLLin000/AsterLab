@@ -100,7 +100,8 @@ func matchHeadingFast(line string) (level, prefixEnd int, ok bool) {
 	return i, j, true
 }
 
-// matchTaskLiveFast matches `^([ \t]*)([-*+][ \t]+)\[([ xX])\][ \t]` with zero regex overhead.
+// matchTaskLiveFast matches `^([ \t]*)([-*+][ \t]+)\[([ xX])\]([ \t]?)` with zero regex overhead.
+// Tolerates empty `- [ ]` at EOL and tight CJK `- [ ]细胞...` so task items never degrade into `• [ ]`.
 func matchTaskLiveFast(line string) (indentEnd, boxStart, boxEnd int, checked byte, ok bool) {
 	n := len(line)
 	i := 0
@@ -108,7 +109,7 @@ func matchTaskLiveFast(line string) (indentEnd, boxStart, boxEnd int, checked by
 		i++
 	}
 	indentEnd = i
-	if i+5 >= n {
+	if i+4 >= n {
 		return 0, 0, 0, 0, false
 	}
 	b := line[i]
@@ -122,17 +123,18 @@ func matchTaskLiveFast(line string) (indentEnd, boxStart, boxEnd int, checked by
 	for i < n && (line[i] == ' ' || line[i] == '\t') {
 		i++
 	}
-	if i+3 >= n || line[i] != '[' || line[i+2] != ']' {
+	if i+2 >= n || line[i] != '[' || line[i+2] != ']' {
 		return 0, 0, 0, 0, false
 	}
 	ch := line[i+1]
 	if ch != ' ' && ch != 'x' && ch != 'X' {
 		return 0, 0, 0, 0, false
 	}
-	if line[i+3] != ' ' && line[i+3] != '\t' {
-		return 0, 0, 0, 0, false
+	end := i + 3
+	if end < n && (line[end] == ' ' || line[end] == '\t') {
+		end++
 	}
-	return indentEnd, 0, i + 4, ch, true
+	return indentEnd, 0, end, ch, true
 }
 
 // matchBulletFast matches `^([ \t]*)([-*+])([ \t]+)` with zero regex overhead.
@@ -295,22 +297,38 @@ func lineHasBlockStateTrigger(line string) bool {
 	return false
 }
 
+// hasInlineTokenDelimFast reports whether s contains any character that can start or end
+// an inline Markdown / scientific Live Preview token (`**`, `*`, `~~`, `` ` ``, `[[`, `[@`,
+// `[^`, `$`, `^`, `{{@`, `{@`, `[label](uri)`). Zero allocations.
+func hasInlineTokenDelimFast(s string) bool {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '*', '~', '`', '[', ']', '$', '@', '^', '{', '}':
+			return true
+		}
+	}
+	return false
+}
+
 // activeLineDecorFingerprint encodes every decoration attribute that can change on an
 // active (caret-focused, non-selected) line: heading level, task checkbox prefix + caret-in-box,
 // and block-trigger presence. If two consecutive edits on the same active line produce the
-// exact same fingerprint (and neither line has block-state triggers), zero decorations changed
-// on the active line and MyGo's Buffer.Edit already shifted every other line's decorations.
+// exact same fingerprint (and neither line has block-state triggers or inline syntax tokens),
+// zero decorations changed on the active line and MyGo's Buffer.Edit already shifted every
+// other line's decorations.
 func activeLineDecorFingerprint(line string, caretCol int) (sig uint64, canSkip bool) {
 	if lineHasBlockStateTrigger(line) {
 		return 0, false
 	}
 	var h uint64 = 1
+	bodyStart := 0
 	// 1. Heading level (`# ` .. `#### `)
-	if lvl, _, ok := matchHeadingFast(line); ok {
+	if lvl, prefixEnd, ok := matchHeadingFast(line); ok {
 		if strings.Contains(line, "<!--") {
 			return 0, false
 		}
 		h = h*31 + uint64(lvl)
+		bodyStart = prefixEnd
 	}
 	// 2. Task checkbox `- [ ] ` / `- [x] ` (depends on checked byte, indent, AND whether caret entered [boxStart, boxEnd))
 	if indEnd, _, boxEnd, ch, ok := matchTaskLiveFast(line); ok {
@@ -319,14 +337,15 @@ func activeLineDecorFingerprint(line string, caretCol int) (sig uint64, canSkip 
 		if inBox {
 			h = h*31 + 1
 		}
+		bodyStart = boxEnd
 	}
-	// 3. Inline footnote pill on active line? Active line always unfolds raw `[^1]`,
-	//    so check only if `[^` appeared/disappeared (in case footnote anchor Y needs update).
-	if strings.Contains(line, "[^") {
+	// 3. Under 3A token-level Live Preview, if the active line body contains inline token
+	//    delimiters (`**bold**`, `` `code` ``, `[[link]]`, `$math$`, `[^1]`, etc.), horizontal
+	//    caret movement or typing can fold/unfold an individual token on this line.
+	if hasInlineTokenDelimFast(line[bodyStart:]) {
 		return 0, false
 	}
-	// 4. Slash / mention / wiki triggers do not change decorations themselves (handled separately),
-	//    so plain prose, headings, and task text after `- [ ] ` ALL qualify for O(1) skip!
+	// 4. Plain prose, plain headings, and task text after `- [ ] ` ALL qualify for O(1) skip!
 	return h, true
 }
 
