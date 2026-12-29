@@ -1229,8 +1229,14 @@ func (v *View) renderUnifiedLiveDocument() {
 		v.inlineBlocksRevSig = ui.NewSignal(0)
 	}
 	if srcHash := FastSourceHash(src, ""); srcHash != v.inlineBlocksSrcHash {
+		prevHash := v.inlineBlocksSrcHash
 		v.inlineBlocksSrcHash = srcHash
-		v.inlineBlocksRevSig.Set(v.inlineBlocksRevSig.Peek() + 1)
+		if prevHash != 0 && c != nil {
+			sig := v.inlineBlocksRevSig
+			c.Post(func() {
+				sig.Set(sig.Peek() + 1)
+			})
+		}
 	}
 	modByID := make(map[string]*Module, len(v.Doc.Modules))
 	for i := range v.Doc.Modules {
