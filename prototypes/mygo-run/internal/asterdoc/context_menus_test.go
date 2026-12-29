@@ -61,12 +61,26 @@ func TestContextMenus_StepHeaderAndProse(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 
-	// 1. Right-click directly on the continuous <step> body live editor opens lean step menu (zero English code-editor bloat).
+	// 1. Right-click directly on a line inside `<step>` in the continuous single-buffer live editor opens lean step menu.
 	bodyEnt := v.liveEditors["prose-flow:"+stepID+":1"]
-	if bodyEnt == nil || !bodyEnt.edEl.Valid() {
-		t.Fatalf("expected continuous live editor for step body prose-flow:%s:1", stepID)
+	if bodyEnt == nil {
+		bodyEnt = v.liveEditors["prose-flow:root:1"]
 	}
-	tt.RightClickAt(bodyEnt.edEl.Bounds().Center())
+	if bodyEnt == nil || !bodyEnt.edEl.Valid() {
+		t.Fatalf("expected continuous live editor for step body (editors=%d)", len(v.liveEditors))
+	}
+	clickPt := bodyEnt.edEl.Bounds().Center()
+	if bodyEnt.state != nil && bodyEnt.state.Buffer != nil {
+		if idx := strings.Index(bodyEnt.state.Buffer.String(), "称量 0.5 g"); idx >= 0 {
+			if rc, ok := bodyEnt.state.Rect(idx); ok {
+				b := bodyEnt.edEl.Bounds()
+				clickPt = ui.Point{X: b.X + rc.X + 4, Y: b.Y + rc.Y + rc.H/2}
+				bodyEnt.lastPointerPt = ui.Point{X: rc.X + 4, Y: rc.Y + rc.H/2}
+				bodyEnt.pointerInside = true
+			}
+		}
+	}
+	tt.RightClickAt(clickPt)
 	tt.Frame()
 	for _, want := range []string{"设定天次 / 时间 / 时长", "切换 人工操作 / 等待孵育", "解散为普通正文"} {
 		if !tt.HasText(want) {

@@ -1591,6 +1591,7 @@ func (s *Shell) ensureNousStoreRef() *nousui.ChatStore {
 	s.nousStore.HideSessionHeader = true
 	s.nousStore.OnRequestCloseHostSettings = s.CloseSettings
 	s.nousStore.OnOpenSettings = s.openNousSettings
+	s.nousStore.OnSettingsMutated = s.nousSaveSettingsForStore(s.nousStore)
 	s.nousStore.VaultRoot = strings.TrimSpace(s.VaultPathInput)
 	draftPath := s.nousDraftStoragePath()
 	s.nousStore.DraftStoragePath = draftPath
@@ -2300,11 +2301,13 @@ func (s *Shell) renderDockedAsterNousBody() {
 							store = ms.Store
 							store.HideSessionHeader = true
 							store.OnOpenSettings = s.openNousSettings
+							store.OnSettingsMutated = s.nousSaveSettingsForStore(store)
 							store.ScrollOffset = ms.ScrollOffset
 						} else {
 							store = s.ensureNousStore()
 							if store != nil {
 								store.OnOpenSettings = s.openNousSettings
+								store.OnSettingsMutated = s.nousSaveSettingsForStore(store)
 							}
 						}
 						nousui.RenderChat(store, s.nousChatCallbacksForSession(ms, allowExpand))
@@ -2315,6 +2318,7 @@ func (s *Shell) renderDockedAsterNousBody() {
 			store := s.ensureNousStore()
 			if store != nil {
 				store.OnOpenSettings = s.openNousSettings
+				store.OnSettingsMutated = s.nousSaveSettingsForStore(store)
 			}
 			nousui.RenderChat(store, s.nousChatCallbacksForSession(nil, allowExpand))
 		})

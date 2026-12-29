@@ -2284,9 +2284,14 @@ func (a *app) pollVaultExternalChanges() {
 		return
 	}
 	var root, prevVaultSig, prevPantrySig string
+	var deferPoll bool
 	doneSnap := make(chan struct{})
 	mygo.RunOnMain(func() {
 		defer close(doneSnap)
+		if a.hasActiveComposingEditor() || a.hasPendingProseSync() {
+			deferPoll = true
+			return
+		}
 		if a.vault != nil {
 			root = a.vault.Root
 			prevVaultSig = a.lastVaultSig
@@ -2294,7 +2299,7 @@ func (a *app) pollVaultExternalChanges() {
 		}
 	})
 	<-doneSnap
-	if strings.TrimSpace(root) == "" {
+	if deferPoll || strings.TrimSpace(root) == "" {
 		return
 	}
 	nextVaultSig, nextPantrySig := computeVaultDiskSignatures(root)
@@ -2303,6 +2308,9 @@ func (a *app) pollVaultExternalChanges() {
 	}
 	mygo.RunOnMain(func() {
 		if a.vault == nil || !strings.EqualFold(filepath.Clean(a.vault.Root), filepath.Clean(root)) {
+			return
+		}
+		if a.hasActiveComposingEditor() || a.hasPendingProseSync() {
 			return
 		}
 		if a.applyVaultDiskSignatures(nextVaultSig, nextPantrySig) && a.shell != nil {

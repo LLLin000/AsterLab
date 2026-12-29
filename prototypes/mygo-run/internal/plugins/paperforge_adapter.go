@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -229,19 +231,55 @@ func mapPaperForgeCtrlOTab(tab string) string {
 	}
 }
 
+// coreBinaryPath probes for `paperforge-core` without spawning any child process
+// or allocating a CoreClient while dormant.
+func (p *PaperForgePlugin) coreBinaryPath() string {
+	if p == nil || p.store == nil || p.store.Runtime == nil {
+		return ""
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PAPERFORGE_CORE_BIN")), "none") {
+		return ""
+	}
+	if cl := p.store.Runtime.Client(); cl != nil && cl.Available() {
+		return cl.BinaryPath()
+	}
+	return pfplugin.DiscoverCoreBinary()
+}
+
+// CoreAvailable reports whether PaperForge's backend core is ready (true for
+// in-memory DemoStore or whenever `paperforge-core` is present on disk).
+func (p *PaperForgePlugin) CoreAvailable() bool {
+	if p == nil || p.store == nil {
+		return false
+	}
+	if p.store.Runtime == nil {
+		return true
+	}
+	return p.coreBinaryPath() != ""
+}
+
 // Enabled reports whether PaperForge is currently installed and active.
 func (p *PaperForgePlugin) Enabled() bool {
 	return p != nil && p.store != nil && p.store.Installed.Peek()
 }
 
 // SetEnabled installs/enables or disables PaperForge cleanly, stopping any running
-// `paperforge-core` child process on disable.
+// `paperforge-core` child process on disable. Enabling is honestly refused when
+// `paperforge-core` is not installed on the system.
 func (p *PaperForgePlugin) SetEnabled(enabled bool) error {
 	if p == nil || p.store == nil {
 		return nil
 	}
 	if enabled {
+		if !p.CoreAvailable() {
+			return fmt.Errorf("未检测到 paperforge-core 核心组件，请先安装后再启用")
+		}
 		p.store.InstallAndEnable(nil)
+		if p.store.Runtime != nil {
+			if cl := p.store.Runtime.Client(); cl != nil && !cl.Available() {
+				_ = p.store.Runtime.RestartCore()
+			}
+		}
 		p.triggerInitialRefreshAsync()
 	} else {
 		p.store.DisablePlugin(nil)
@@ -257,38 +295,56 @@ func (p *PaperForgePlugin) SetEnabled(enabled bool) error {
 
 // Health returns an honest, zero-fake-green operational status for Settings -> 插件.
 func (p *PaperForgePlugin) Health(_ context.Context) pluginsdk.HealthStatus {
-	if !p.Enabled() {
+	if p == nil || p.store == nil {
 		return pluginsdk.HealthStatus{
 			State:   pluginsdk.HealthDormant,
-			Summary: "未启用",
-			Detail:  "默认休眠，零后台进程；数据独立存于 ~/.paperforge。",
+			Summary: "未初始化",
 		}
 	}
 	if p.store.Runtime == nil {
+		if !p.Enabled() {
+			return pluginsdk.HealthStatus{
+				State:   pluginsdk.HealthDormant,
+				Summary: "未启用",
+				Detail:  "默认休眠，零后台进程；数据独立存于 ~/.paperforge。",
+			}
+		}
 		return pluginsdk.HealthStatus{
 			State:   pluginsdk.HealthReady,
 			Summary: "已启用（内置演示库）",
 		}
 	}
-	cl := p.store.Runtime.Client()
-	if cl == nil || !cl.Available() {
+	binPath := p.coreBinaryPath()
+	if binPath == "" {
+		binName := "paperforge-core"
+		if runtime.GOOS == "windows" {
+			binName = "paperforge-core.exe"
+		}
 		return pluginsdk.HealthStatus{
 			State:   pluginsdk.HealthMissingBinary,
-			Summary: "未找到 paperforge-core",
-			Detail:  "可将 paperforge-core 放入 ~/.paperforge/bin 或设置 PAPERFORGE_CORE_BIN 以启用完整 Rust 检索与 Zotero 同步。",
+			Summary: "未安装核心组件 paperforge-core",
+			Detail:  "请先将 " + binName + " 放入 ~/.paperforge/bin 目录或设置环境变量 PAPERFORGE_CORE_BIN，检测通过后即可启用。",
 		}
 	}
-	if cl.Running() {
+	if !p.Enabled() {
+		return pluginsdk.HealthStatus{
+			State:      pluginsdk.HealthDormant,
+			Summary:    "未启用（核心已就绪）",
+			Detail:     "默认休眠，零后台进程；数据独立存于 ~/.paperforge。",
+			BinaryPath: binPath,
+		}
+	}
+	if cl := p.store.Runtime.Client(); cl != nil && cl.Running() {
 		return pluginsdk.HealthStatus{
 			State:      pluginsdk.HealthReady,
 			Summary:    "核心已连接",
-			BinaryPath: cl.BinaryPath(),
+			BinaryPath: binPath,
 		}
 	}
 	return pluginsdk.HealthStatus{
 		State:      pluginsdk.HealthReady,
 		Summary:    "已就绪（按需启动）",
-		BinaryPath: cl.BinaryPath(),
+		BinaryPath: binPath,
 	}
 }
 

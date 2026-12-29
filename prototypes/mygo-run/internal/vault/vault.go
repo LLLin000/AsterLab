@@ -280,7 +280,83 @@ func Open(rootDir string) (*Vault, error) {
 		},
 	}
 	_ = v.LoadConfig()
+	_, _ = v.MigrateLegacyAsterML()
 	return v, nil
+}
+
+// RewriteLegacyAsterMLRel converts a retired `.asterml` vault-relative path to its
+// canonical `.md` sibling (preserving slash separators). Non-asterml paths pass through unchanged.
+func RewriteLegacyAsterMLRel(rel string) (string, bool) {
+	norm := strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/")
+	if len(norm) > 8 && strings.EqualFold(norm[len(norm)-8:], ".asterml") {
+		return norm[:len(norm)-8] + ".md", true
+	}
+	return rel, false
+}
+
+// MigrateLegacyAsterML silently upgrades retired `*.asterml` files inside the vault
+// (including `templates/*.asterml`) to pure `.md` without data loss:
+//   - If sibling `.md` does not exist, renames `.asterml` -> `.md`.
+//   - If sibling `.md` already exists and has identical bytes (or lives in `templates/`),
+//     removes the obsolete `.asterml` duplicate.
+//   - Otherwise preserves distinct user content as `<base>-migrated.md` before removing `.asterml`.
+func (v *Vault) MigrateLegacyAsterML() (int, error) {
+	if v == nil || strings.TrimSpace(v.Root) == "" {
+		return 0, nil
+	}
+	tplDir := v.TemplateFolder()
+	migrated := 0
+	err := filepath.WalkDir(v.Root, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if path != v.Root && (name == SystemDirName || name == ".git" || name == "node_modules" || strings.HasPrefix(name, ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if len(name) <= 8 || !strings.EqualFold(name[len(name)-8:], ".asterml") {
+			return nil
+		}
+		mdPath := path[:len(path)-8] + ".md"
+		if _, statErr := os.Stat(mdPath); os.IsNotExist(statErr) {
+			if err := os.Rename(path, mdPath); err == nil {
+				migrated++
+			}
+			return nil
+		}
+		// Sibling .md already exists. Check if identical or obsolete template duplicate.
+		relSlash := ""
+		if rel, rErr := filepath.Rel(v.Root, path); rErr == nil {
+			relSlash = filepath.ToSlash(rel)
+		}
+		inTemplates := strings.HasPrefix(strings.ToLower(relSlash), strings.ToLower(tplDir)+"/")
+		oldBytes, errOld := os.ReadFile(path)
+		newBytes, errNew := os.ReadFile(mdPath)
+		if errOld == nil && errNew == nil && (bytes.Equal(bytes.TrimSpace(oldBytes), bytes.TrimSpace(newBytes)) || inTemplates) {
+			if os.Remove(path) == nil {
+				migrated++
+			}
+			return nil
+		}
+		// Distinct user file outside templates/: preserve safely under `<base>-migrated.md`.
+		base := path[:len(path)-8]
+		alt := base + "-migrated.md"
+		for n := 2; n < 100; n++ {
+			if _, sErr := os.Stat(alt); os.IsNotExist(sErr) {
+				break
+			}
+			alt = fmt.Sprintf("%s-migrated-%d.md", base, n)
+		}
+		if os.Rename(path, alt) == nil {
+			migrated++
+		}
+		return nil
+	})
+	return migrated, err
 }
 
 func (v *Vault) systemPath(parts ...string) string {

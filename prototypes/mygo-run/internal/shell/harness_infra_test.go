@@ -620,7 +620,7 @@ func TestHarnessInfra_TabChatRootOverlayAndEscapeCoherence(t *testing.T) {
 	if s.AnyModalOpen() {
 		t.Fatal("expected AnyModalOpen()=false initially")
 	}
-	if tt.HasText("选择模型") || tt.HasText("会话") {
+	if tt.HasText("模型与角色") || tt.HasText("会话") {
 		t.Fatalf("expected no overlay rendered initially, texts=%v", tt.Texts())
 	}
 
@@ -631,7 +631,7 @@ func TestHarnessInfra_TabChatRootOverlayAndEscapeCoherence(t *testing.T) {
 	if !s.AnyModalOpen() {
 		t.Fatal("expected AnyModalOpen()=true while Session A OverlayModel is open")
 	}
-	if !tt.HasText("选择模型") {
+	if !tt.HasText("模型与角色") || !tt.HasText("角色配置") {
 		t.Fatalf("expected Session A OverlayModel rendered via renderNousRootOverlays, texts=%v", tt.Texts())
 	}
 
@@ -645,7 +645,7 @@ func TestHarnessInfra_TabChatRootOverlayAndEscapeCoherence(t *testing.T) {
 	if s.AnyModalOpen() {
 		t.Fatal("expected AnyModalOpen()=false after closing Session A OverlayModel")
 	}
-	if tt.HasText("选择模型") {
+	if tt.HasText("模型与角色") {
 		t.Fatalf("expected OverlayModel unmounted after Escape, texts=%v", tt.Texts())
 	}
 
@@ -675,7 +675,7 @@ func TestHarnessInfra_TabChatRootOverlayAndEscapeCoherence(t *testing.T) {
 	if !s.AnyModalOpen() {
 		t.Fatal("expected AnyModalOpen()=true while Session B OverlayModel remains open")
 	}
-	if !tt.HasText("选择模型") {
+	if !tt.HasText("模型与角色") {
 		t.Fatalf("expected Session B OverlayModel revealed after Session A closed, texts=%v", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)

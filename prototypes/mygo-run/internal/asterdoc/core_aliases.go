@@ -215,6 +215,7 @@ var (
 	GeometryFor = coreasterdoc.GeometryFor
 	GeometryForPlate = coreasterdoc.GeometryForPlate
 	HasFootnotes = coreasterdoc.HasFootnotes
+	HasReferencedFootnotes = coreasterdoc.HasReferencedFootnotes
 	InsertFootnoteAtOffset = coreasterdoc.InsertFootnoteAtOffset
 	InsertStepBlockInSource = coreasterdoc.InsertStepBlockInSource
 	InsertTopLevelModuleInSource = coreasterdoc.InsertTopLevelModuleInSource
@@ -272,6 +273,7 @@ var (
 	PreservePinnedAndAssignSampleIDs = coreasterdoc.PreservePinnedAndAssignSampleIDs
 	PreviewReschedule = coreasterdoc.PreviewReschedule
 	ProjectSchedule = coreasterdoc.ProjectSchedule
+	PruneOrphanedFootnoteDefs = coreasterdoc.PruneOrphanedFootnoteDefs
 	QuantityParts = coreasterdoc.QuantityParts
 	QuantitySeconds = coreasterdoc.QuantitySeconds
 	RelatedObjects = coreasterdoc.RelatedObjects

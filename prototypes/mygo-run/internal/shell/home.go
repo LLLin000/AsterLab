@@ -971,10 +971,12 @@ func (s *Shell) homeView() {
 			}
 			if !isMobile {
 				homeMaxW := float32(980)
-				if contentW >= 1320 {
-					homeMaxW = 1240
+				if contentW >= 1680 {
+					homeMaxW = min(contentW-float32(tok.Spacing48), float32(1560))
+				} else if contentW >= 1320 {
+					homeMaxW = 1320
 				} else if contentW >= 1080 {
-					homeMaxW = 1120
+					homeMaxW = 1140
 				}
 				rootAttrs = append(rootAttrs, style.MaxWidth(homeMaxW))
 			}
@@ -986,12 +988,16 @@ func (s *Shell) homeView() {
 
 				if wideTwoCol {
 					ui.Row().Key("home-two-col").Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(float32(tok.Spacing24))).Children(func() {
-						ui.Column().Key("home-left-col").Style(style.Grow(3), style.MinWidth(0), style.Gap(float32(tok.Spacing16))).Children(func() {
+						ui.Column().Key("home-left-col").Style(style.Grow(3), style.MinWidth(0), style.Gap(float32(tok.Spacing20))).Children(func() {
 							s.renderHomeAgendaColumn(tok, today, todayYMD, selDate, selYMD, nowAtToday, selectedAg, todayAg, false)
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+							s.renderHomeProjectsAndTemplatesSection(tok, todayYMD, false)
 						})
 						ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.HairlineDivider))
-						ui.Column().Key("home-right-col").Style(style.Grow(2), style.MinWidth(0), style.Gap(float32(tok.Spacing16))).Children(func() {
+						ui.Column().Key("home-right-col").Style(style.Grow(2), style.MinWidth(0), style.Gap(float32(tok.Spacing20))).Children(func() {
 							s.renderHomeUtilityColumn(tok, false)
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+							s.renderHomeLabPulseSection(tok, false)
 						})
 					})
 					return
@@ -1001,6 +1007,10 @@ func (s *Shell) homeView() {
 					s.renderHomeAgendaColumn(tok, today, todayYMD, selDate, selYMD, nowAtToday, selectedAg, todayAg, isMobile)
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 					s.renderHomeUtilityColumn(tok, isMobile)
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+					s.renderHomeProjectsAndTemplatesSection(tok, todayYMD, isMobile)
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+					s.renderHomeLabPulseSection(tok, isMobile)
 				})
 			})
 		})
@@ -2280,3 +2290,335 @@ func (s *Shell) renderHomeRecentSection(tok theme.Tokens, isMobile bool) {
 		})
 	})
 }
+
+type homeProjectSummary struct {
+	Folder      string
+	NoteCount   int
+	LatestTitle string
+	LatestRel   string
+	LatestDate  string
+}
+
+func (s *Shell) collectHomeProjectSummaries() []homeProjectSummary {
+	if len(s.VaultFiles) == 0 {
+		return nil
+	}
+	byFolder := map[string]*homeProjectSummary{}
+	for _, f := range s.VaultFiles {
+		if f.IsTemplate || f.IsAsset || !vault.IsNoteFileName(f.RelPath) {
+			continue
+		}
+		dir := strings.Trim(strings.ReplaceAll(strings.TrimSpace(f.Folder), "\\", "/"), "/")
+		if dir == "" {
+			dir = parentVaultFolder(f.RelPath)
+		}
+		if dir == "" {
+			continue
+		}
+		top := dir
+		if slash := strings.IndexByte(top, '/'); slash >= 0 {
+			top = top[:slash]
+		}
+		if top == "" {
+			continue
+		}
+		sum, ok := byFolder[top]
+		if !ok {
+			sum = &homeProjectSummary{Folder: top}
+			byFolder[top] = sum
+		}
+		sum.NoteCount++
+		title := firstNonEmptyStr(strings.TrimSpace(f.Title), trimNoteBaseTitle(f.RelPath))
+		if sum.LatestRel == "" || f.Date > sum.LatestDate || (f.Date == sum.LatestDate && f.ModTime.After(time.Time{})) {
+			sum.LatestRel = f.RelPath
+			sum.LatestTitle = title
+			sum.LatestDate = f.Date
+		}
+	}
+	out := make([]homeProjectSummary, 0, len(byFolder))
+	for _, v := range byFolder {
+		out = append(out, *v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].NoteCount != out[j].NoteCount {
+			return out[i].NoteCount > out[j].NoteCount
+		}
+		return out[i].Folder < out[j].Folder
+	})
+	if len(out) > 6 {
+		out = out[:6]
+	}
+	return out
+}
+
+func (s *Shell) collectHomeTemplateFiles() []vault.FileEntry {
+	if len(s.VaultFiles) == 0 {
+		return nil
+	}
+	var out []vault.FileEntry
+	for _, f := range s.VaultFiles {
+		if !f.IsTemplate || !vault.IsNoteFileName(f.RelPath) {
+			continue
+		}
+		out = append(out, f)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return strings.ToLower(out[i].RelPath) < strings.ToLower(out[j].RelPath)
+	})
+	if len(out) > 6 {
+		out = out[:6]
+	}
+	return out
+}
+
+func trimNoteBaseTitle(rel string) string {
+	norm := strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/")
+	if slash := strings.LastIndexByte(norm, '/'); slash >= 0 {
+		norm = norm[slash+1:]
+	}
+	if len(norm) > 3 && strings.EqualFold(norm[len(norm)-3:], ".md") {
+		norm = norm[:len(norm)-3]
+	}
+	return norm
+}
+
+func (s *Shell) renderHomeProjectsAndTemplatesSection(tok theme.Tokens, todayYMD string, isMobile bool) {
+	projects := s.collectHomeProjectSummaries()
+	templates := s.collectHomeTemplateFiles()
+
+	ui.Column().Key("home-projects-templates-sec").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing16))).Children(func() {
+		// 1. Active Research Projects (or calm starter cards when vault has no folders yet)
+		ui.Column().Key("home-projects-sec").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+				ui.Text("研究课题").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.SingleLine(true))
+				ui.Spacer()
+				if len(projects) > 0 {
+					ui.Text(fmt.Sprintf("%d 个课题目录", len(projects))).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted))
+				}
+			})
+			if len(projects) == 0 {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(isMobile), style.Gap(float32(tok.Spacing8))).Children(func() {
+					renderStarterCard := func(key, title, hint string, icon *ui.SVG, onClick func()) {
+						btn := ui.ButtonBase().Key(key).Label(title).Style(
+							style.Grow(1), style.MinWidth(0),
+							style.Padding(float32(tok.Spacing12), float32(tok.Spacing16)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(tok.Surface),
+							style.BorderWidth(1),
+							style.BorderColor(tok.BorderSubtle),
+							style.Hover(style.Background(tok.Elevated)),
+							style.Align(style.Center),
+							style.Justify(style.Start),
+							style.Gap(float32(tok.Spacing12)),
+						).OnClick(onClick)
+						theme.ApplyTactilePress(btn)
+						btn.Children(func() {
+							ui.Icon(icon).Style(style.Width(float32(tok.IconMd)), style.Height(float32(tok.IconMd)), style.TextColor(tok.Accent), style.NoShrink(true))
+							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(tok.Spacing4)*0.5)).Children(func() {
+								ui.Text(title).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true))
+								ui.Text(hint).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+							})
+						})
+					}
+					renderStarterCard("home-starter-note", "新建实验记录", "纯白纸 Markdown，支持 /step 计时与孔板", lucide.FilePlus(), func() {
+						s.triggerCreateBlankExperiment()
+						s.Invalidate()
+					})
+					renderStarterCard("home-starter-tpl", "从实验模板起步", "CCK-8、WB、细胞传代等标准实验流程", lucide.LayoutTemplate(), func() {
+						if s.OnOpenTemplatePicker != nil {
+							s.OnOpenTemplatePicker(todayYMD)
+						} else {
+							s.triggerCreateBlankExperiment()
+						}
+						s.Invalidate()
+					})
+				})
+			} else {
+				cols := 2
+				if isMobile {
+					cols = 1
+				}
+				for i := 0; i < len(projects); i += cols {
+					rowEnd := min(i+cols, len(projects))
+					ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+						for j := i; j < rowEnd; j++ {
+							proj := projects[j]
+							card := ui.ButtonBase().Key("home-proj-"+proj.Folder).Label(proj.Folder).Style(
+								style.Grow(1), style.MinWidth(0),
+								style.Padding(float32(tok.Spacing12)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.Surface),
+								style.BorderWidth(1),
+								style.BorderColor(tok.BorderSubtle),
+								style.Hover(style.Background(tok.Elevated)),
+								style.Align(style.Start),
+								style.Justify(style.Start),
+							).OnClick(func() {
+								if proj.LatestRel != "" {
+									s.dispatchOpenIntent(OpenExperimentIntent{
+										FilePath: proj.LatestRel,
+										Title:    proj.LatestTitle,
+										Mode:     OpenModeDefault,
+									})
+									s.Invalidate()
+								}
+							})
+							theme.ApplyTactilePress(card)
+							card.Children(func() {
+								ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+									ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+										ui.Icon(lucide.Folder()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.Accent), style.NoShrink(true))
+										ui.Text(proj.Folder).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+										ui.Text(fmt.Sprintf("%d 篇", proj.NoteCount)).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(tok.TextMuted), style.NoShrink(true))
+									})
+									if proj.LatestTitle != "" {
+										ui.Text("最近 · "+proj.LatestTitle).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
+									}
+								})
+							})
+						}
+						if cols == 2 && rowEnd-i == 1 {
+							ui.Box().Style(style.Grow(1), style.MinWidth(0))
+						}
+					})
+				}
+			}
+		})
+
+		// 2. Quick-Launch Experiment Templates from `templates/*.md`
+		if len(templates) > 0 {
+			ui.Column().Key("home-templates-sec").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+					ui.Text("常用实验模板").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.SingleLine(true))
+					ui.Spacer()
+					if s.OnOpenTemplatePicker != nil {
+						allTplBtn := ui.ButtonBase().Key("home-templates-all").Label("全部模板").Style(
+							style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+							style.Radius(float32(tok.ControlRadius)),
+							style.Background(style.Transparent),
+							style.Hover(style.Background(tok.GhostHover)),
+						).OnClick(func() {
+							s.OnOpenTemplatePicker(todayYMD)
+							s.Invalidate()
+						})
+						allTplBtn.Children(func() {
+							ui.Text("全部模板 →").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+						})
+					}
+				})
+				cols := 2
+				if isMobile {
+					cols = 1
+				}
+				for i := 0; i < len(templates); i += cols {
+					rowEnd := min(i+cols, len(templates))
+					ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+						for j := i; j < rowEnd; j++ {
+							tf := templates[j]
+							tTitle := firstNonEmptyStr(strings.TrimSpace(tf.Title), trimNoteBaseTitle(tf.RelPath))
+							tBtn := ui.ButtonBase().Key("home-tpl-"+tf.RelPath).Label("使用模板 "+tTitle).Style(
+								style.Grow(1), style.MinWidth(0),
+								style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+								style.Radius(float32(tok.ControlRadius)),
+								style.Background(tok.Surface),
+								style.BorderWidth(1),
+								style.BorderColor(tok.BorderSubtle),
+								style.Hover(style.Background(tok.Elevated)),
+								style.Align(style.Center),
+								style.Justify(style.SpaceBetween),
+								style.Gap(float32(tok.Spacing8)),
+							).OnClick(func() {
+								if s.OnVaultDuplicate != nil {
+									s.OnVaultDuplicate(tf.RelPath, todayYMD)
+								} else {
+									s.dispatchOpenIntent(OpenExperimentIntent{
+										FilePath: tf.RelPath,
+										Title:    tTitle,
+										Mode:     OpenModeDefault,
+									})
+								}
+								s.Invalidate()
+							})
+							theme.ApplyTactilePress(tBtn)
+							tBtn.Children(func() {
+								ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+									ui.Icon(lucide.FileText()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
+									ui.Text(tTitle).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"))
+								})
+								ui.Text("新建").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Accent), style.NoShrink(true))
+							})
+						}
+						if cols == 2 && rowEnd-i == 1 {
+							ui.Box().Style(style.Grow(1), style.MinWidth(0))
+						}
+					})
+				}
+			})
+		}
+	})
+}
+
+func (s *Shell) renderHomeLabPulseSection(tok theme.Tokens, isMobile bool) {
+	noteCnt, tplCnt := 0, 0
+	for _, f := range s.VaultFiles {
+		if f.IsAsset || !vault.IsNoteFileName(f.RelPath) {
+			continue
+		}
+		if f.IsTemplate {
+			tplCnt++
+		} else {
+			noteCnt++
+		}
+	}
+	activeExpCnt := 0
+	for _, e := range s.Experiments {
+		if !e.IsDerivedStep && e.Stage == StageInProgress {
+			activeExpCnt++
+		}
+	}
+	reagentCnt := len(s.PantryItems)
+	expiryItems := s.homeExpiryAlertItems()
+	expiryLabel := "效期正常"
+	expiryCol := tok.TextMuted
+	if len(expiryItems) > 0 {
+		expiryLabel = fmt.Sprintf("%d 项需关注", len(expiryItems))
+		expiryCol = tok.Warning
+	}
+
+	ui.Column().Key("home-lab-pulse-sec").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+		ui.Text("实验室实况").Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(tok.TextMuted), style.SingleLine(true))
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(isMobile), style.Gap(float32(tok.Spacing8))).Children(func() {
+			renderMetricTile := func(key, label, value, sub string, subCol style.Color, onClick func()) {
+				tile := ui.ButtonBase().Key(key).Label(label).Style(
+					style.Grow(1), style.MinWidth(0),
+					style.Padding(float32(tok.Spacing12)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(tok.Surface),
+					style.BorderWidth(1),
+					style.BorderColor(tok.BorderSubtle),
+					style.Hover(style.Background(tok.Elevated)),
+					style.Align(style.Start),
+					style.Justify(style.Start),
+				).OnClick(onClick)
+				theme.ApplyTactilePress(tile)
+				tile.Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+						ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+						ui.Text(value).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.FontFeatures("tnum"), style.TextColor(tok.Text), style.SingleLine(true))
+						ui.Text(sub).Style(style.FontSize(float32(tok.TextMeta)), style.FontFeatures("tnum"), style.TextColor(subCol), style.SingleLine(true), style.Ellipsis("…"))
+					})
+				})
+			}
+			noteSub := fmt.Sprintf("%d 份模板 · %d 项进行中", tplCnt, activeExpCnt)
+			renderMetricTile("home-pulse-notes", "科研笔记", fmt.Sprintf("%d 篇", noteCnt), noteSub, tok.TextMuted, func() {
+				s.OpenPaletteWith("", "")
+				s.Invalidate()
+			})
+			renderMetricTile("home-pulse-pantry", "实验试剂", fmt.Sprintf("%d 项", reagentCnt), expiryLabel, expiryCol, func() {
+				s.OpenWorkbench("pantry", "shelf")
+				s.Invalidate()
+			})
+		})
+	})
+}
+

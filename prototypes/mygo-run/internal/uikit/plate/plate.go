@@ -9,16 +9,16 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/LLLin000/AsterUI/components"
+	"github.com/LLLin000/AsterUI/craft"
+	"github.com/LLLin000/AsterUI/icons/lucide"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
-	"github.com/LLLin000/AsterUI/components"
-	"github.com/LLLin000/AsterUI/craft"
-	"github.com/LLLin000/AsterUI/icons/lucide"
 
-	"github.com/LLLin000/AsterCore/vizui"
 	"asterlab-mygo-prototype/internal/theme"
+	"github.com/LLLin000/AsterCore/vizui"
 )
 
 type WellState struct {
@@ -1332,250 +1332,302 @@ func View(props Props) {
 
 			buildInteractiveGrid := func() {
 				gridBox := ui.Column().Style(style.Align(style.Center), style.Padding(dishPadV, dishPadH, dishPadV+float32(t.Spacing12), dishPadH)).Children(func() {
-				// TODO(mygo 1.0): .Gap(gap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Column().Style(style.Gap(gap), style.Align(style.Center)).Children(func() {
 					// TODO(mygo 1.0): .Gap(gap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Row().Style(style.Gap(gap), style.Align(style.Center)).Children(func() {
-						ui.Box().Style(style.Width(leftLabel), style.Height(topLabel))
-						for col := 0; col < cols; col++ {
-							cIdx := col
-							hdrBtn := ui.ButtonBase().Style(style.Width(cellW), style.Height(topLabel)).
-								Label(fmt.Sprintf("选择第 %d 列", cIdx+1))
-							hdrBtn.Children(func() {
-								ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-									ui.Textf("%d", cIdx+1).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.SingleLine(true))
-								})
-							})
-							hdrBtn.OnPointer(func(ev ui.PointerEvent) {
-								if touchActive && activeMode != TouchModeBrush {
-									handleZoomPanPointer(st, ev)
-								}
-							})
-							hdrBtn.OnClick(func() {
-								if st.dragging || st.suppressClick {
-									st.suppressClick = false
-									return
-								}
-								ids := colWellIDs(cIdx)
-								if touchActive {
-									toggleBatchSelection(ids)
-									mygo.Haptics.Selection()
-								} else {
-									mergeSelect(ids, ui.Current().Modifiers()&(ui.Shift|ui.Cmd) != 0)
-								}
-							})
-						}
-					})
-					for row := 0; row < rows; row++ {
-						rIdx := row
+					ui.Column().Style(style.Gap(gap), style.Align(style.Center)).Children(func() {
+						// TODO(mygo 1.0): .Gap(gap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Row().Style(style.Gap(gap), style.Align(style.Center)).Children(func() {
-							rBtn := ui.ButtonBase().Style(style.Width(leftLabel), style.Height(cellH)).
-								Label("选择第 " + rowLabel(rIdx) + " 行")
-							rBtn.Children(func() {
-								ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-									ui.Text(rowLabel(rIdx)).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.SingleLine(true))
-								})
-							})
-							rBtn.OnPointer(func(ev ui.PointerEvent) {
-								if touchActive && activeMode != TouchModeBrush {
-									handleZoomPanPointer(st, ev)
-								}
-							})
-							rBtn.OnClick(func() {
-								if st.dragging || st.suppressClick {
-									st.suppressClick = false
-									return
-								}
-								ids := rowWellIDs(rIdx)
-								if touchActive {
-									toggleBatchSelection(ids)
-									mygo.Haptics.Selection()
-								} else {
-									mergeSelect(ids, ui.Current().Modifiers()&(ui.Shift|ui.Cmd) != 0)
-								}
-							})
+							ui.Box().Style(style.Width(leftLabel), style.Height(topLabel))
 							for col := 0; col < cols; col++ {
 								cIdx := col
-								id := wellID(rIdx, cIdx)
-								well, assigned := props.Wells[id]
-								role := effectiveRole(well, id, props.Roles)
-								isPBS := (props.OuterRingPBS || st.OuterRingPBS) && IsOuterRingWell(id, rows, cols) || IsPBSBarrierWell(well, role)
-								isExcluded := props.ExcludedIDs[id]
-								fill := WellFillColor(props, well, assigned, role, dark, t)
-								strokeCol := t.Border
-								var strokeW float32 = 1
-								if isPBS && !isExcluded {
-									fill = t.Canvas
-									strokeCol = t.BorderSubtle
-								} else if assigned && (len(well.Factors) > 0 || well.SampleID != "") && !props.Blind {
-									strokeCol = fill.Mix(t.Text, 0.28)
-								}
-								if isExcluded {
-									fill = t.Danger.Alpha(0.06)
-									strokeCol, strokeW = t.Danger, 1.5
-								}
-								if selected[id] {
-									strokeCol, strokeW = t.Accent, 2
-									if dark {
-										strokeCol = t.Accent.Mix(t.Text, 0.35)
-										strokeW = 2.5
-									}
-								}
-								ink := contrastInkForFill(fill, assigned && !isPBS && !isExcluded, t)
-								badge := ""
-								if !isExcluded && !isPBS {
-									if well.Ambiguous {
-										badge = "!"
-									} else if !props.Blind && assigned {
-										badge = wellGlyphAdaptive(props, well, role, cellW)
-									} else if rb := roleShort(role); rb != "" {
-										badge = rb
-									}
-								}
-								hoverAttrs := style.Hover(style.Of())
-								if selected[id] {
-									hoverAttrs = style.Hover(style.Scale(1.04))
-								}
-								btn := ui.ButtonBase().Key(id).Style(
-									style.Width(cellW),
-									style.Height(cellH),
-									style.Radius(wellRadius()),
-									style.Background(fill),
-									style.BorderWidth(strokeW),
-									style.BorderColor(strokeCol),
-									style.Pressed(style.Scale(0.93)),
-									hoverAttrs,
-									ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Pose: true, Colors: true}),
-								).Label("孔 " + id)
-								if !assigned && !isPBS && !isExcluded {
-									theme.ApplyRecessedWell(btn, t)
-								}
-								if isPBS && !isExcluded {
-									btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
-										drawPBSBarrierOverlay(p, r, t)
+								hdrBtn := ui.ButtonBase().Style(style.Width(cellW), style.Height(topLabel)).
+									Label(fmt.Sprintf("选择第 %d 列", cIdx+1))
+								hdrBtn.Children(func() {
+									ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+										ui.Textf("%d", cIdx+1).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.SingleLine(true))
 									})
-								}
-								if isDishMatrix && cellW >= 24 {
-									innerRimCol := strokeCol.Alpha(0.45)
-									btn.Draw(func(p *ui.Painter, r ui.Rect) {
-										inset := float32(3.5)
-										if r.W > inset*2+8 {
-											ir := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - inset*2, H: r.H - inset*2}
-											p.Border(ir, innerRimCol, 1, ir.W/2)
-										}
-									})
-								}
-								showBadge := badge != "" && (len([]rune(badge)) == 1 || wellGlyphFitsCircle(badge, func() float32 {
-									fp := float32(t.TextMeta) * 0.72
-									if cellW >= 40 {
-										fp = float32(t.TextMeta) * 0.86
-									}
-									return fp
-								}(), cellW))
-								badgeFontPx := float32(t.TextMeta) * 0.72
-								if cellW >= 40 {
-									badgeFontPx = float32(t.TextMeta) * 0.86
-								} else if len([]rune(badge)) == 1 {
-									badgeFontPx = float32(t.TextMeta) * 0.84
-								}
-								if !showBadge && badge != "" && cellW >= 36 && isNumericTokenOnly(badge) {
-									if fp, ok := fitNumericBadgeFont(badge, cellW, badgeFontPx, 9); ok {
-										badgeFontPx = fp
-										showBadge = true
-									}
-								}
-								if showBadge || (selected[id] && cellW >= 32) {
-									fontPx := badgeFontPx
-									btn.Children(func() {
-										ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(1)).Children(func() {
-											if showBadge {
-												ui.Text(badge).Style(style.FontSize(fontPx), style.FontWeight(style.Bold), style.TextColor(ink), style.SingleLine(true))
-											}
-											if !props.Blind && assigned && well.Replicate > 0 && cellW >= 38 && props.ColorBy != "replicate" {
-												ui.Textf("#%d", well.Replicate).Style(style.FontSize(float32(t.TextMeta)*0.64), style.TextColor(ink.Alpha(.82)), style.SingleLine(true))
-											}
-										})
-									})
-								}
-								if props.ExcludedIDs[id] {
-									btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
-										drawExcludedWellOverlay(p, r, t)
-									})
-								} else if props.PinnedIDs[id] {
-									btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
-										p.Border(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, t.Text.Alpha(0.75), 1.5, r.W*0.5)
-										dotR := float32(2.5)
-										p.Fill(ui.Rect{X: r.X + r.W - dotR*2 - 1, Y: r.Y + 1, W: dotR * 2, H: dotR * 2}, t.Text, dotR)
-									})
-								}
-								btn.OnHover(func(in bool) {
-									if in {
-										st.hoverWell = id
-									} else if st.hoverWell == id {
-										st.hoverWell = ""
+								})
+								hdrBtn.OnPointer(func(ev ui.PointerEvent) {
+									if touchActive && activeMode != TouchModeBrush {
+										handleZoomPanPointer(st, ev)
 									}
 								})
-								cellPt := func(x, y float32) ui.Point {
-									return ui.Point{
-										X: float32(cIdx)*(cellW+gap) + x,
-										Y: float32(rIdx)*(cellH+gap) + y,
-									}
-								}
-								handleBrushPointer := func(event ui.PointerEvent) {
-									if event.Kind == ui.PointerPress {
+								hdrBtn.OnClick(func() {
+									if st.dragging || st.suppressClick {
 										st.suppressClick = false
-										st.dragging = false
-										st.pointerDown = false
-										st.panDragging = false
-										st.panDown = false
-									}
-									mode := activeMode
-									if props.TouchMode != nil {
-										mode = *props.TouchMode
-									}
-									touch := touchActive || event.Pointer == ui.PointerTouch
-									if touch && mode != TouchModeBrush {
-										// Single-finger pan when zoomed in Tap/RowCol mode (wells never swallow drags).
-										handleZoomPanPointer(st, event)
 										return
 									}
-									brushExclusive := touch && mode == TouchModeBrush
-									if (event.Kind == ui.PointerPress || event.Kind == ui.PointerRelease) && event.Button != 0 {
+									ids := colWellIDs(cIdx)
+									if touchActive {
+										toggleBatchSelection(ids)
+										mygo.Haptics.Selection()
+									} else {
+										mergeSelect(ids, ui.Current().Modifiers()&(ui.Shift|ui.Cmd) != 0)
+									}
+								})
+							}
+						})
+						for row := 0; row < rows; row++ {
+							rIdx := row
+							ui.Row().Style(style.Gap(gap), style.Align(style.Center)).Children(func() {
+								rBtn := ui.ButtonBase().Style(style.Width(leftLabel), style.Height(cellH)).
+									Label("选择第 " + rowLabel(rIdx) + " 行")
+								rBtn.Children(func() {
+									ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+										ui.Text(rowLabel(rIdx)).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.SingleLine(true))
+									})
+								})
+								rBtn.OnPointer(func(ev ui.PointerEvent) {
+									if touchActive && activeMode != TouchModeBrush {
+										handleZoomPanPointer(st, ev)
+									}
+								})
+								rBtn.OnClick(func() {
+									if st.dragging || st.suppressClick {
+										st.suppressClick = false
 										return
 									}
-									switch event.Kind {
-									case ui.PointerPress:
-										pt := cellPt(event.X, event.Y)
-										st.suppressClick = false
-										st.pointerDown = true
-										st.pointerStart = ui.Point{X: event.X, Y: event.Y}
-										st.dragStart, st.dragLast = pt, pt
-										st.dragging = false
-										st.additive = touch || event.Mods&(ui.Shift|ui.Cmd) != 0
-										st.baseSelected = append(st.baseSelected[:0], props.SelectedIDs...)
-									case ui.PointerMove:
-										if !st.pointerDown {
+									ids := rowWellIDs(rIdx)
+									if touchActive {
+										toggleBatchSelection(ids)
+										mygo.Haptics.Selection()
+									} else {
+										mergeSelect(ids, ui.Current().Modifiers()&(ui.Shift|ui.Cmd) != 0)
+									}
+								})
+								for col := 0; col < cols; col++ {
+									cIdx := col
+									id := wellID(rIdx, cIdx)
+									well, assigned := props.Wells[id]
+									role := effectiveRole(well, id, props.Roles)
+									isPBS := (props.OuterRingPBS || st.OuterRingPBS) && IsOuterRingWell(id, rows, cols) || IsPBSBarrierWell(well, role)
+									isExcluded := props.ExcludedIDs[id]
+									fill := WellFillColor(props, well, assigned, role, dark, t)
+									strokeCol := t.Border
+									var strokeW float32 = 1
+									if isPBS && !isExcluded {
+										fill = t.Canvas
+										strokeCol = t.BorderSubtle
+									} else if assigned && (len(well.Factors) > 0 || well.SampleID != "") && !props.Blind {
+										strokeCol = fill.Mix(t.Text, 0.28)
+									}
+									if isExcluded {
+										fill = t.Danger.Alpha(0.06)
+										strokeCol, strokeW = t.Danger, 1.5
+									}
+									if selected[id] {
+										strokeCol, strokeW = t.Accent, 2
+										if dark {
+											strokeCol = t.Accent.Mix(t.Text, 0.35)
+											strokeW = 2.5
+										}
+									}
+									ink := contrastInkForFill(fill, assigned && !isPBS && !isExcluded, t)
+									badge := ""
+									if !isExcluded && !isPBS {
+										if well.Ambiguous {
+											badge = "!"
+										} else if !props.Blind && assigned {
+											badge = wellGlyphAdaptive(props, well, role, cellW)
+										} else if rb := roleShort(role); rb != "" {
+											badge = rb
+										}
+									}
+									hoverAttrs := style.Hover(style.Of())
+									if selected[id] {
+										hoverAttrs = style.Hover(style.Scale(1.04))
+									}
+									btn := ui.ButtonBase().Key(id).Style(
+										style.Width(cellW),
+										style.Height(cellH),
+										style.Radius(wellRadius()),
+										style.Background(fill),
+										style.BorderWidth(strokeW),
+										style.BorderColor(strokeCol),
+										style.Pressed(style.Scale(0.93)),
+										hoverAttrs,
+										ui.Animate(&ui.Transition{Animation: theme.MotionSnappy, Pose: true, Colors: true}),
+									).Label("孔 " + id)
+									if !assigned && !isPBS && !isExcluded {
+										theme.ApplyRecessedWell(btn, t)
+									}
+									if isPBS && !isExcluded {
+										btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
+											drawPBSBarrierOverlay(p, r, t)
+										})
+									}
+									if isDishMatrix && cellW >= 24 {
+										innerRimCol := strokeCol.Alpha(0.45)
+										btn.Draw(func(p *ui.Painter, r ui.Rect) {
+											inset := float32(3.5)
+											if r.W > inset*2+8 {
+												ir := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - inset*2, H: r.H - inset*2}
+												p.Border(ir, innerRimCol, 1, ir.W/2)
+											}
+										})
+									}
+									showBadge := badge != "" && (len([]rune(badge)) == 1 || wellGlyphFitsCircle(badge, func() float32 {
+										fp := float32(t.TextMeta) * 0.72
+										if cellW >= 40 {
+											fp = float32(t.TextMeta) * 0.86
+										}
+										return fp
+									}(), cellW))
+									badgeFontPx := float32(t.TextMeta) * 0.72
+									if cellW >= 40 {
+										badgeFontPx = float32(t.TextMeta) * 0.86
+									} else if len([]rune(badge)) == 1 {
+										badgeFontPx = float32(t.TextMeta) * 0.84
+									}
+									if !showBadge && badge != "" && cellW >= 36 && isNumericTokenOnly(badge) {
+										if fp, ok := fitNumericBadgeFont(badge, cellW, badgeFontPx, 9); ok {
+											badgeFontPx = fp
+											showBadge = true
+										}
+									}
+									if showBadge || (selected[id] && cellW >= 32) {
+										fontPx := badgeFontPx
+										btn.Children(func() {
+											ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(1)).Children(func() {
+												if showBadge {
+													ui.Text(badge).Style(style.FontSize(fontPx), style.FontWeight(style.Bold), style.TextColor(ink), style.SingleLine(true))
+												}
+												if !props.Blind && assigned && well.Replicate > 0 && cellW >= 38 && props.ColorBy != "replicate" {
+													ui.Textf("#%d", well.Replicate).Style(style.FontSize(float32(t.TextMeta)*0.64), style.TextColor(ink.Alpha(.82)), style.SingleLine(true))
+												}
+											})
+										})
+									}
+									if props.ExcludedIDs[id] {
+										btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
+											drawExcludedWellOverlay(p, r, t)
+										})
+									} else if props.PinnedIDs[id] {
+										btn.DrawOver(func(p *ui.Painter, r ui.Rect) {
+											p.Border(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, t.Text.Alpha(0.75), 1.5, r.W*0.5)
+											dotR := float32(2.5)
+											p.Fill(ui.Rect{X: r.X + r.W - dotR*2 - 1, Y: r.Y + 1, W: dotR * 2, H: dotR * 2}, t.Text, dotR)
+										})
+									}
+									btn.OnHover(func(in bool) {
+										if in {
+											st.hoverWell = id
+										} else if st.hoverWell == id {
+											st.hoverWell = ""
+										}
+									})
+									cellPt := func(x, y float32) ui.Point {
+										return ui.Point{
+											X: float32(cIdx)*(cellW+gap) + x,
+											Y: float32(rIdx)*(cellH+gap) + y,
+										}
+									}
+									handleBrushPointer := func(event ui.PointerEvent) {
+										if event.Kind == ui.PointerPress {
+											st.suppressClick = false
+											st.dragging = false
+											st.pointerDown = false
+											st.panDragging = false
+											st.panDown = false
+										}
+										mode := activeMode
+										if props.TouchMode != nil {
+											mode = *props.TouchMode
+										}
+										touch := touchActive || event.Pointer == ui.PointerTouch
+										if touch && mode != TouchModeBrush {
+											// Single-finger pan when zoomed in Tap/RowCol mode (wells never swallow drags).
+											handleZoomPanPointer(st, event)
 											return
 										}
-										dx, dy := event.X-st.pointerStart.X, event.Y-st.pointerStart.Y
-										if !st.dragging {
-											if dx > -3 && dx < 3 && dy > -3 && dy < 3 {
+										brushExclusive := touch && mode == TouchModeBrush
+										if (event.Kind == ui.PointerPress || event.Kind == ui.PointerRelease) && event.Button != 0 {
+											return
+										}
+										switch event.Kind {
+										case ui.PointerPress:
+											pt := cellPt(event.X, event.Y)
+											st.suppressClick = false
+											st.pointerDown = true
+											st.pointerStart = ui.Point{X: event.X, Y: event.Y}
+											st.dragStart, st.dragLast = pt, pt
+											st.dragging = false
+											st.additive = touch || event.Mods&(ui.Shift|ui.Cmd) != 0
+											st.baseSelected = append(st.baseSelected[:0], props.SelectedIDs...)
+										case ui.PointerMove:
+											if !st.pointerDown {
 												return
 											}
-											st.dragging = true
+											dx, dy := event.X-st.pointerStart.X, event.Y-st.pointerStart.Y
+											if !st.dragging {
+												if dx > -3 && dx < 3 && dy > -3 && dy < 3 {
+													return
+												}
+												st.dragging = true
+											}
+											st.dragLast = cellPt(event.X, event.Y)
+											applyMarquee()
+										case ui.PointerRelease, ui.PointerCancel:
+											if !st.pointerDown {
+												return
+											}
+											st.pointerDown = false
+											canceled := event.Kind == ui.PointerCancel
+											if !st.dragging {
+												st.baseSelected = nil
+												if brushExclusive && !canceled {
+													mygo.Haptics.Selection()
+													next := nextSelection(selected, id, true)
+													out := make([]string, 0, len(next))
+													for k := range next {
+														out = append(out, k)
+													}
+													notify(out)
+												}
+												return
+											}
+											if canceled {
+												notify(append([]string(nil), st.baseSelected...))
+											} else {
+												st.dragLast = cellPt(event.X, event.Y)
+												applyMarquee()
+												if touch {
+													mygo.Haptics.Selection()
+												}
+											}
+											st.dragging = false
+											st.suppressClick = true
+											st.baseSelected = nil
 										}
-										st.dragLast = cellPt(event.X, event.Y)
-										applyMarquee()
-									case ui.PointerRelease, ui.PointerCancel:
+									}
+									btn.OnPointer(handleBrushPointer)
+									if props.ContextMenu != nil {
+										craft.ContextMenu(t.Tokens, btn, props.ContextMenu)
+									}
+									btn.OnPointerMove(func(x, y float32) {
 										if !st.pointerDown {
 											return
 										}
-										st.pointerDown = false
-										canceled := event.Kind == ui.PointerCancel
-										if !st.dragging {
-											st.baseSelected = nil
-											if brushExclusive && !canceled {
-												mygo.Haptics.Selection()
+										handleBrushPointer(ui.PointerEvent{Kind: ui.PointerMove, X: x, Y: y})
+									})
+									btn.OnClick(func() {
+										if st.dragging || st.suppressClick {
+											st.suppressClick = false
+											return
+										}
+										mode := activeMode
+										if props.TouchMode != nil {
+											mode = *props.TouchMode
+										}
+										if touchActive {
+											mygo.Haptics.Selection()
+											switch mode {
+											case TouchModeRowCol:
+												if st.RowColAxis == "col" {
+													toggleBatchSelection(colWellIDs(cIdx))
+												} else {
+													toggleBatchSelection(rowWellIDs(rIdx))
+												}
+											default:
 												next := nextSelection(selected, id, true)
 												out := make([]string, 0, len(next))
 												for k := range next {
@@ -1583,103 +1635,51 @@ func View(props Props) {
 												}
 												notify(out)
 											}
-											return
-										}
-										if canceled {
-											notify(append([]string(nil), st.baseSelected...))
 										} else {
-											st.dragLast = cellPt(event.X, event.Y)
-											applyMarquee()
-											if touch {
-												mygo.Haptics.Selection()
-											}
-										}
-										st.dragging = false
-										st.suppressClick = true
-										st.baseSelected = nil
-									}
-								}
-								btn.OnPointer(handleBrushPointer)
-								if props.ContextMenu != nil {
-									craft.ContextMenu(t.Tokens, btn, props.ContextMenu)
-								}
-								btn.OnPointerMove(func(x, y float32) {
-									if !st.pointerDown {
-										return
-									}
-									handleBrushPointer(ui.PointerEvent{Kind: ui.PointerMove, X: x, Y: y})
-								})
-								btn.OnClick(func() {
-									if st.dragging || st.suppressClick {
-										st.suppressClick = false
-										return
-									}
-									mode := activeMode
-									if props.TouchMode != nil {
-										mode = *props.TouchMode
-									}
-									if touchActive {
-										mygo.Haptics.Selection()
-										switch mode {
-										case TouchModeRowCol:
-											if st.RowColAxis == "col" {
-												toggleBatchSelection(colWellIDs(cIdx))
-											} else {
-												toggleBatchSelection(rowWellIDs(rIdx))
-											}
-										default:
-											next := nextSelection(selected, id, true)
+											next := nextSelection(selected, id, ui.Current().Modifiers()&(ui.Shift|ui.Cmd) != 0)
 											out := make([]string, 0, len(next))
 											for k := range next {
 												out = append(out, k)
 											}
 											notify(out)
 										}
-									} else {
-										next := nextSelection(selected, id, ui.Current().Modifiers()&(ui.Shift|ui.Cmd) != 0)
-										out := make([]string, 0, len(next))
-										for k := range next {
-											out = append(out, k)
-										}
-										notify(out)
-									}
-								})
-							}
-						})
+									})
+								}
+							})
+						}
+					})
+				})
+				if isSingleDish {
+					gridBox.Draw(func(p *ui.Painter, r ui.Rect) {
+						drawDishRim(p, r.X+dishPadH+leftLabel+gap, r.Y+dishPadV+topLabel+gap)
+					})
+				}
+				gridBox.DrawOver(func(p *ui.Painter, r ui.Rect) {
+					if !st.dragging {
+						return
+					}
+					ox := r.X + dishPadH + leftLabel + gap
+					oy := r.Y + dishPadV + topLabel + gap
+					x0, y0 := ox+st.dragStart.X, oy+st.dragStart.Y
+					x1, y1 := ox+st.dragLast.X, oy+st.dragLast.Y
+					if x0 > x1 {
+						x0, x1 = x1, x0
+					}
+					if y0 > y1 {
+						y0, y1 = y1, y0
+					}
+					mr := ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+					p.Fill(mr, t.Accent.Alpha(.14), 2)
+					p.Border(mr, t.Accent, 1, 2)
+				})
+
+				gridBox.OnHover(func(in bool) {
+					if in && st.hoverWell != "" {
+						st.stickyHoverWell = st.hoverWell
+					} else if !in {
+						st.stickyHoverWell = ""
 					}
 				})
-			})
-			if isSingleDish {
-				gridBox.Draw(func(p *ui.Painter, r ui.Rect) {
-					drawDishRim(p, r.X+dishPadH+leftLabel+gap, r.Y+dishPadV+topLabel+gap)
-				})
-			}
-			gridBox.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				if !st.dragging {
-					return
-				}
-				ox := r.X + dishPadH + leftLabel + gap
-				oy := r.Y + dishPadV + topLabel + gap
-				x0, y0 := ox+st.dragStart.X, oy+st.dragStart.Y
-				x1, y1 := ox+st.dragLast.X, oy+st.dragLast.Y
-				if x0 > x1 {
-					x0, x1 = x1, x0
-				}
-				if y0 > y1 {
-					y0, y1 = y1, y0
-				}
-				mr := ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
-				p.Fill(mr, t.Accent.Alpha(.14), 2)
-				p.Border(mr, t.Accent, 1, 2)
-			})
-
-			gridBox.OnHover(func(in bool) {
-				if in && st.hoverWell != "" {
-					st.stickyHoverWell = st.hoverWell
-				} else if !in {
-					st.stickyHoverWell = ""
-				}
-			})
 			}
 			if props.FullscreenSheet {
 				buildInteractiveGrid()
@@ -1744,221 +1744,221 @@ func View(props Props) {
 		}
 		buildReadOnlyCanvas := func() {
 			canvas := ui.Box().Style(style.Width(width), style.Height(height)).Draw(func(p *ui.Painter, r ui.Rect) {
-			gx0 := r.X + leftLabel + dishPad
-			gy0 := r.Y + dilHeaderH + topLabel + dishPad
-			drawDishRim(p, gx0, gy0)
-			if dilHeaderH > 0 && props.DilutionFlow != nil && len(props.DilutionFlow.Columns) > 0 {
-				minCol, maxCol := cols, -1
-				for colIdx := range dilByCol {
-					if colIdx >= 0 && colIdx < cols {
-						if colIdx < minCol {
-							minCol = colIdx
-						}
-						if colIdx > maxCol {
-							maxCol = colIdx
-						}
-					}
-				}
-				if props.DilutionFlow.TransferLabel != "" && minCol <= maxCol {
-					spanX0 := gx0 + float32(minCol)*(cellW+gap)
-					spanX1 := gx0 + float32(maxCol)*(cellW+gap) + cellW
-					banner := fmt.Sprintf("排枪逐列混匀移液 %s →", props.DilutionFlow.TransferLabel)
-					bfSize := labelSize - 1
-					if bfSize < 9.5 {
-						bfSize = 9.5
-					}
-					bw := estimatedBadgeWidth(banner, bfSize)
-					bx := spanX0 + (spanX1-spanX0-bw)/2
-					if bx < gx0 {
-						bx = gx0
-					}
-					drawPlateText(p, bx, r.Y+dishPad+1, banner, bfSize, t.Accent)
-				}
-				hdrY := r.Y + dishPad + float32(t.Spacing16) + 2
-				for col := 0; col < cols; col++ {
-					dc, ok := dilByCol[col]
-					if !ok || dc.Header == "" {
-						continue
-					}
-					hf := labelSize - 1.5
-					if hf < 8.5 {
-						hf = 8.5
-					}
-					hw := estimatedBadgeWidth(dc.Header, hf)
-					maxAllow := cellW + gap - 1
-					if hw > maxAllow && hw > 0 {
-						hf *= maxAllow / hw
-						if hf < 7.5 {
-							hf = 7.5
-						}
-						hw = estimatedBadgeWidth(dc.Header, hf)
-					}
-					cx := gx0 + float32(col)*(cellW+gap) + (cellW-hw)/2
-					colInk := t.Text
-					if col == minCol {
-						colInk = t.Accent
-					}
-					drawPlateText(p, cx, hdrY, dc.Header, hf, colInk)
-					if _, hasNext := dilByCol[col+1]; hasNext && col+1 < cols {
-						ax0 := gx0 + float32(col)*(cellW+gap) + cellW + 0.5
-						ax1 := gx0 + float32(col+1)*(cellW+gap) - 0.5
-						ay := gy0 + float32(dilActiveRows)*(cellH+gap)/2 - gap/2
-						if ax1 > ax0+1 {
-							arrow := &ui.Path{}
-							arrow.MoveTo(ax0, ay)
-							arrow.LineTo(ax1, ay)
-							arrow.MoveTo(ax1-2.2, ay-2.0)
-							arrow.LineTo(ax1, ay)
-							arrow.LineTo(ax1-2.2, ay+2.0)
-							p.StrokePath(arrow, 1.3, t.Accent.Alpha(0.85))
-						}
-					}
-				}
-			}
-			for col := 0; col < cols; col++ {
-				cx := gx0 + float32(col)*(cellW+gap) + cellW/2 - float32(t.Spacing4)*0.8
-				drawPlateText(p, cx, r.Y+dilHeaderH+dishPad+float32(t.Spacing4)*0.4, fmt.Sprintf("%d", col+1), labelSize, t.TextMuted)
-			}
-			for row := 0; row < rows; row++ {
-				ry := gy0 + float32(row)*(cellH+gap) + (cellH-labelSize)*0.42
-				drawPlateText(p, r.X+dishPad+float32(t.Spacing4), ry, rowLabel(row), labelSize, t.TextMuted)
-				for col := 0; col < cols; col++ {
-					id := wellID(row, col)
-					x := gx0 + float32(col)*(cellW+gap)
-					y := gy0 + float32(row)*(cellH+gap)
-					wr := ui.Rect{X: x, Y: y, W: cellW, H: cellH}
-					well, assigned := props.Wells[id]
-					role := effectiveRole(well, id, props.Roles)
-					isPBS := props.OuterRingPBS && IsOuterRingWell(id, rows, cols) || IsPBSBarrierWell(well, role)
-					isExcluded := props.ExcludedIDs[id]
-					fill := WellFillColor(props, well, assigned, role, dark, t)
-					if isPBS && !isExcluded {
-						fill = t.Canvas
-					} else if isExcluded {
-						fill = t.Danger.Alpha(0.06)
-					} else if assigned {
-						if dc, ok := dilByCol[col]; ok && row < dilActiveRows && dc.Alpha > 0 {
-							targetHue := fill
-							if targetHue == t.Canvas || targetHue == t.Elevated {
-								targetHue = t.Accent
+				gx0 := r.X + leftLabel + dishPad
+				gy0 := r.Y + dilHeaderH + topLabel + dishPad
+				drawDishRim(p, gx0, gy0)
+				if dilHeaderH > 0 && props.DilutionFlow != nil && len(props.DilutionFlow.Columns) > 0 {
+					minCol, maxCol := cols, -1
+					for colIdx := range dilByCol {
+						if colIdx >= 0 && colIdx < cols {
+							if colIdx < minCol {
+								minCol = colIdx
 							}
-							fill = t.Elevated.Mix(targetHue, dc.Alpha)
+							if colIdx > maxCol {
+								maxCol = colIdx
+							}
 						}
 					}
-					radius := wellRadius()
-					p.Fill(wr, fill, radius)
-					strokeCol := t.Border
-					strokeWidth := float32(1)
-					if isDishMatrix {
-						strokeCol = t.BorderStrong
-						strokeWidth = 1.5
-					}
-					if isPBS && !isExcluded {
-						strokeCol = t.BorderSubtle
-					} else if isExcluded {
-						strokeCol = t.Danger
-						strokeWidth = 1.5
-					} else if assigned && (len(well.Factors) > 0 || well.SampleID != "") && !props.Blind {
-						strokeCol = fill.Mix(t.Text, 0.28)
-					}
-					p.Border(wr, strokeCol, strokeWidth, radius)
-					if isPBS && !isExcluded {
-						drawPBSBarrierOverlay(p, wr, t)
-					}
-					if isDishMatrix && cellW >= 24 {
-						inset := float32(3.5)
-						innerRect := ui.Rect{X: x + inset, Y: y + inset, W: cellW - inset*2, H: cellH - inset*2}
-						p.Border(innerRect, strokeCol.Alpha(0.42), 1, innerRect.W/2)
-					}
-					ink := contrastInkForFill(fill, assigned && !isPBS && !isExcluded, t)
-					if !props.Blind && assigned && !isPBS && !isExcluded && well.SampleID != "" && len(well.Factors) > 0 && well.Replicate > 0 && cellW >= 20 {
-						inner := ui.Rect{X: x + 2.5, Y: y + 2.5, W: cellW - 5, H: cellH - 5}
-						innerR := radius - 2.5
-						if innerR < 2 {
-							innerR = 2
+					if props.DilutionFlow.TransferLabel != "" && minCol <= maxCol {
+						spanX0 := gx0 + float32(minCol)*(cellW+gap)
+						spanX1 := gx0 + float32(maxCol)*(cellW+gap) + cellW
+						banner := fmt.Sprintf("排枪逐列混匀移液 %s →", props.DilutionFlow.TransferLabel)
+						bfSize := labelSize - 1
+						if bfSize < 9.5 {
+							bfSize = 9.5
 						}
-						p.Border(inner, ink.Alpha(.38), 1, innerR)
-					}
-					if isExcluded {
-						drawExcludedWellOverlay(p, wr, t)
-					} else if isPBS {
-						// Clean monochrome dashed ring + center dot drawn above
-					} else if well.Ambiguous {
-						fontPx := labelSize * 0.9
-						drawPlateText(p, x+(cellW-fontPx*0.4)/2, y+(cellH-fontPx)*0.44, "!", fontPx, ink)
-					} else if !props.Blind && assigned {
-						badge := wellGlyphAdaptive(props, well, role, cellW)
-						fontPx := labelSize * 0.72
-						if cellW >= 40 {
-							fontPx = labelSize * 0.88
-						} else if len([]rune(badge)) == 1 {
-							fontPx = labelSize * 0.84
+						bw := estimatedBadgeWidth(banner, bfSize)
+						bx := spanX0 + (spanX1-spanX0-bw)/2
+						if bx < gx0 {
+							bx = gx0
 						}
-						if badge != "" && (len([]rune(badge)) == 1 || wellGlyphFitsCircle(badge, fontPx, cellW)) {
-							glyphW := estimatedBadgeWidth(badge, fontPx)
-							if maxW := cellW - 6; glyphW > maxW && maxW > 4 {
-								fontPx *= maxW / glyphW
-								if fontPx < 7.5 {
-									fontPx = 7.5
+						drawPlateText(p, bx, r.Y+dishPad+1, banner, bfSize, t.Accent)
+					}
+					hdrY := r.Y + dishPad + float32(t.Spacing16) + 2
+					for col := 0; col < cols; col++ {
+						dc, ok := dilByCol[col]
+						if !ok || dc.Header == "" {
+							continue
+						}
+						hf := labelSize - 1.5
+						if hf < 8.5 {
+							hf = 8.5
+						}
+						hw := estimatedBadgeWidth(dc.Header, hf)
+						maxAllow := cellW + gap - 1
+						if hw > maxAllow && hw > 0 {
+							hf *= maxAllow / hw
+							if hf < 7.5 {
+								hf = 7.5
+							}
+							hw = estimatedBadgeWidth(dc.Header, hf)
+						}
+						cx := gx0 + float32(col)*(cellW+gap) + (cellW-hw)/2
+						colInk := t.Text
+						if col == minCol {
+							colInk = t.Accent
+						}
+						drawPlateText(p, cx, hdrY, dc.Header, hf, colInk)
+						if _, hasNext := dilByCol[col+1]; hasNext && col+1 < cols {
+							ax0 := gx0 + float32(col)*(cellW+gap) + cellW + 0.5
+							ax1 := gx0 + float32(col+1)*(cellW+gap) - 0.5
+							ay := gy0 + float32(dilActiveRows)*(cellH+gap)/2 - gap/2
+							if ax1 > ax0+1 {
+								arrow := &ui.Path{}
+								arrow.MoveTo(ax0, ay)
+								arrow.LineTo(ax1, ay)
+								arrow.MoveTo(ax1-2.2, ay-2.0)
+								arrow.LineTo(ax1, ay)
+								arrow.LineTo(ax1-2.2, ay+2.0)
+								p.StrokePath(arrow, 1.3, t.Accent.Alpha(0.85))
+							}
+						}
+					}
+				}
+				for col := 0; col < cols; col++ {
+					cx := gx0 + float32(col)*(cellW+gap) + cellW/2 - float32(t.Spacing4)*0.8
+					drawPlateText(p, cx, r.Y+dilHeaderH+dishPad+float32(t.Spacing4)*0.4, fmt.Sprintf("%d", col+1), labelSize, t.TextMuted)
+				}
+				for row := 0; row < rows; row++ {
+					ry := gy0 + float32(row)*(cellH+gap) + (cellH-labelSize)*0.42
+					drawPlateText(p, r.X+dishPad+float32(t.Spacing4), ry, rowLabel(row), labelSize, t.TextMuted)
+					for col := 0; col < cols; col++ {
+						id := wellID(row, col)
+						x := gx0 + float32(col)*(cellW+gap)
+						y := gy0 + float32(row)*(cellH+gap)
+						wr := ui.Rect{X: x, Y: y, W: cellW, H: cellH}
+						well, assigned := props.Wells[id]
+						role := effectiveRole(well, id, props.Roles)
+						isPBS := props.OuterRingPBS && IsOuterRingWell(id, rows, cols) || IsPBSBarrierWell(well, role)
+						isExcluded := props.ExcludedIDs[id]
+						fill := WellFillColor(props, well, assigned, role, dark, t)
+						if isPBS && !isExcluded {
+							fill = t.Canvas
+						} else if isExcluded {
+							fill = t.Danger.Alpha(0.06)
+						} else if assigned {
+							if dc, ok := dilByCol[col]; ok && row < dilActiveRows && dc.Alpha > 0 {
+								targetHue := fill
+								if targetHue == t.Canvas || targetHue == t.Elevated {
+									targetHue = t.Accent
 								}
-								glyphW = estimatedBadgeWidth(badge, fontPx)
+								fill = t.Elevated.Mix(targetHue, dc.Alpha)
 							}
-							tx := x + (cellW-glyphW)/2
-							ty := y + (cellH-fontPx)*0.42
-							if tx < x+2 {
-								tx = x + 2
-							}
-							drawPlateText(p, tx, ty, badge, fontPx, ink)
 						}
-					} else if roleBadge := roleShort(role); roleBadge != "" {
-						fontPx := labelSize * 0.78
-						if len([]rune(roleBadge)) == 1 || wellGlyphFitsCircle(roleBadge, fontPx, cellW) {
-							gw := estimatedBadgeWidth(roleBadge, fontPx)
-							drawPlateText(p, x+(cellW-gw)/2, y+(cellH-fontPx)*0.44, roleBadge, fontPx, t.Text)
+						radius := wellRadius()
+						p.Fill(wr, fill, radius)
+						strokeCol := t.Border
+						strokeWidth := float32(1)
+						if isDishMatrix {
+							strokeCol = t.BorderStrong
+							strokeWidth = 1.5
+						}
+						if isPBS && !isExcluded {
+							strokeCol = t.BorderSubtle
+						} else if isExcluded {
+							strokeCol = t.Danger
+							strokeWidth = 1.5
+						} else if assigned && (len(well.Factors) > 0 || well.SampleID != "") && !props.Blind {
+							strokeCol = fill.Mix(t.Text, 0.28)
+						}
+						p.Border(wr, strokeCol, strokeWidth, radius)
+						if isPBS && !isExcluded {
+							drawPBSBarrierOverlay(p, wr, t)
+						}
+						if isDishMatrix && cellW >= 24 {
+							inset := float32(3.5)
+							innerRect := ui.Rect{X: x + inset, Y: y + inset, W: cellW - inset*2, H: cellH - inset*2}
+							p.Border(innerRect, strokeCol.Alpha(0.42), 1, innerRect.W/2)
+						}
+						ink := contrastInkForFill(fill, assigned && !isPBS && !isExcluded, t)
+						if !props.Blind && assigned && !isPBS && !isExcluded && well.SampleID != "" && len(well.Factors) > 0 && well.Replicate > 0 && cellW >= 20 {
+							inner := ui.Rect{X: x + 2.5, Y: y + 2.5, W: cellW - 5, H: cellH - 5}
+							innerR := radius - 2.5
+							if innerR < 2 {
+								innerR = 2
+							}
+							p.Border(inner, ink.Alpha(.38), 1, innerR)
+						}
+						if isExcluded {
+							drawExcludedWellOverlay(p, wr, t)
+						} else if isPBS {
+							// Clean monochrome dashed ring + center dot drawn above
+						} else if well.Ambiguous {
+							fontPx := labelSize * 0.9
+							drawPlateText(p, x+(cellW-fontPx*0.4)/2, y+(cellH-fontPx)*0.44, "!", fontPx, ink)
+						} else if !props.Blind && assigned {
+							badge := wellGlyphAdaptive(props, well, role, cellW)
+							fontPx := labelSize * 0.72
+							if cellW >= 40 {
+								fontPx = labelSize * 0.88
+							} else if len([]rune(badge)) == 1 {
+								fontPx = labelSize * 0.84
+							}
+							if badge != "" && (len([]rune(badge)) == 1 || wellGlyphFitsCircle(badge, fontPx, cellW)) {
+								glyphW := estimatedBadgeWidth(badge, fontPx)
+								if maxW := cellW - 6; glyphW > maxW && maxW > 4 {
+									fontPx *= maxW / glyphW
+									if fontPx < 7.5 {
+										fontPx = 7.5
+									}
+									glyphW = estimatedBadgeWidth(badge, fontPx)
+								}
+								tx := x + (cellW-glyphW)/2
+								ty := y + (cellH-fontPx)*0.42
+								if tx < x+2 {
+									tx = x + 2
+								}
+								drawPlateText(p, tx, ty, badge, fontPx, ink)
+							}
+						} else if roleBadge := roleShort(role); roleBadge != "" {
+							fontPx := labelSize * 0.78
+							if len([]rune(roleBadge)) == 1 || wellGlyphFitsCircle(roleBadge, fontPx, cellW) {
+								gw := estimatedBadgeWidth(roleBadge, fontPx)
+								drawPlateText(p, x+(cellW-gw)/2, y+(cellH-fontPx)*0.44, roleBadge, fontPx, t.Text)
+							}
+						}
+						if selected[id] {
+							selCol := t.Accent
+							selW := float32(2)
+							if dark {
+								selCol = t.Accent.Mix(t.Text, 0.35)
+								selW = 2.5
+							}
+							p.Border(wr, selCol, selW, radius)
 						}
 					}
-					if selected[id] {
-						selCol := t.Accent
-						selW := float32(2)
-						if dark {
-							selCol = t.Accent.Mix(t.Text, 0.35)
-							selW = 2.5
-						}
-						p.Border(wr, selCol, selW, radius)
+				}
+				if !mini {
+					hudY := gy0 + gridH + dishPad + float32(t.Spacing8)
+					if lastHoverWell != "" {
+						drawPlateText(p, r.X+leftLabel, hudY+float32(t.Spacing12), wellHoverSummary(props, lastHoverWell), labelSize, t.Text)
+					} else if len(props.Wells) == 0 {
+						drawPlateText(p, r.X+leftLabel, hudY+float32(t.Spacing12), "尚无计划孔位分配", labelSize, t.TextMuted)
 					}
 				}
-			}
-			if !mini {
-				hudY := gy0 + gridH + dishPad + float32(t.Spacing8)
-				if lastHoverWell != "" {
-					drawPlateText(p, r.X+leftLabel, hudY+float32(t.Spacing12), wellHoverSummary(props, lastHoverWell), labelSize, t.Text)
-				} else if len(props.Wells) == 0 {
-					drawPlateText(p, r.X+leftLabel, hudY+float32(t.Spacing12), "尚无计划孔位分配", labelSize, t.TextMuted)
-				}
-			}
-		})
-		if !mini {
-			canvas.HitTest(func(x, y float32, r ui.Rect) bool {
-				lastHoverWell = ""
-				gx := x - (r.X + leftLabel + dishPad)
-				gy := y - (r.Y + dilHeaderH + topLabel + dishPad)
-				if gx < 0 || gy < 0 {
-					return false
-				}
-				col := int(gx / (cellW + gap))
-				row := int(gy / (cellH + gap))
-				if col < 0 || col >= cols || row < 0 || row >= rows {
-					return false
-				}
-				cx := gx - float32(col)*(cellW+gap)
-				cy := gy - float32(row)*(cellH+gap)
-				if cx > cellW || cy > cellH {
-					return false
-				}
-				lastHoverWell = wellID(row, col)
-				return true
 			})
-		}
+			if !mini {
+				canvas.HitTest(func(x, y float32, r ui.Rect) bool {
+					lastHoverWell = ""
+					gx := x - (r.X + leftLabel + dishPad)
+					gy := y - (r.Y + dilHeaderH + topLabel + dishPad)
+					if gx < 0 || gy < 0 {
+						return false
+					}
+					col := int(gx / (cellW + gap))
+					row := int(gy / (cellH + gap))
+					if col < 0 || col >= cols || row < 0 || row >= rows {
+						return false
+					}
+					cx := gx - float32(col)*(cellW+gap)
+					cy := gy - float32(row)*(cellH+gap)
+					if cx > cellW || cy > cellH {
+						return false
+					}
+					lastHoverWell = wellID(row, col)
+					return true
+				})
+			}
 		}
 		if mini {
 			buildReadOnlyCanvas()
@@ -3574,366 +3574,391 @@ func renderMobilePlateSheet(
 		return
 	}
 	zoomSig := st.EnsureZoom()
-	mobile.Sheet(st.EnsureSheetOpen(), mobile.SheetOptions{
-		Detents: []float32{0.94},
-		Label:   "全屏孔板排板",
-	}, func() {
-		prevInside := insideMobilePlateSheet
-		insideMobilePlateSheet = true
-		defer func() { insideMobilePlateSheet = prevInside }()
+	openSig := st.EnsureSheetOpen()
+	dismiss := func() {
+		st.MobileSheetOpen = false
+		openSig.Set(false)
+	}
+	ui.Show(openSig.Get, func() {
+		ui.Overlay(func() {
+			scrim := ui.Box().Key("plate-mobile-sheet-scrim").Style(
+				style.Position(style.Absolute),
+				style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+				style.Background(t.Scrim),
+			).Modal().OverlayShortcut(0, ui.KeyEscape, dismiss).OnClick(dismiss)
+			scrim.Children(func() {
+				panel := ui.Column().Key("plate-mobile-sheet-panel").Style(
+					style.Position(style.Absolute),
+					style.Left(0), style.Right(0), style.Bottom(0),
+					style.Height(style.Percent(94)),
+					style.Background(t.Canvas),
+					style.Radius(float32(t.PanelRadius)),
+					style.Shadow(style.BoxShadow{X: 0, Y: -2, Blur: float32(t.Spacing16), Color: t.ShadowAmbient}),
+				).Role(ui.RoleDialog).Label("全屏孔板排板").OnClick(func() {})
+				panel.Children(func() {
+					prevInside := insideMobilePlateSheet
+					insideMobilePlateSheet = true
+					defer func() { insideMobilePlateSheet = prevInside }()
 
-		sz := c.Size().Peek()
-		vw, winH := sz.Width, sz.Height
-		ins := c.SafeArea().Peek()
-		bottomSafe := ins.Bottom
-		sheetBodyH := winH*0.94 - float32(t.Spacing24) - bottomSafe
-		if sheetBodyH < float32(t.Spacing48)*6 {
-			sheetBodyH = float32(t.Spacing48) * 6
-		}
-		fitZoom := ComputeFullscreenFitZoom(vw, rows, cols, props.Topology, t)
-		maxZoom := float32(4)
-		if rows*cols > 96 {
-			maxZoom = 6
-		}
-		if zoomSig.Peek().Scale == 0 {
-			z := zoomSig.Peek()
-			z.Scale = 1
-			zoomSig.Set(z)
-		}
-
-		ui.Column().Style(style.Width(style.Fill), style.Height(sheetBodyH), style.Padding(float32(t.Spacing12)), style.Gap(float32(t.Spacing8))).Children(func() {
-			// Header Row 1: Geometry title + well count + Done CTA (never clipped on narrow phones)
-			ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(t.Spacing4)*0.5)).Children(func() {
-					ui.Text(plateGeometryLabel(rows, cols, props.Topology)).
-						Style(style.FontSize(float32(t.TextSection)), style.FontWeight(style.Bold), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"))
-					sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", func() int {
-						n, _ := CountAssignedWellsIncludingPBS(props.Wells, props.Roles, rows, cols, props.OuterRingPBS || st.OuterRingPBS)
-						return n
-					}(), rows*cols, len(props.SelectedIDs))
-					ui.Text(sub).Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted), style.SingleLine(true), style.Ellipsis("…")).ContentTransition(theme.NumericRoll(false))
-				})
-				components.Button("完成", components.ButtonPrimary).
-					Style(style.MinHeight(float32(t.Spacing32)+float32(t.Spacing8))).
-					OnClick(func() {
-						mygo.Haptics.Light()
-						st.MobileSheetOpen = false
-						st.EnsureSheetOpen().Set(false)
-					})
-			})
-			// Header Row 2: Dedicated thumb-friendly Zoom & Pan/Brush Bar [- | 100% | + | 重置 | 平移/框选 | 逐孔防呆打卡]
-			zoomTrack := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(t.Spacing4)), style.Padding(float32(t.Spacing4), float32(t.Spacing4)), style.Radius(float32(t.ControlRadius)), style.Background(t.Elevated), style.BorderWidth(1), style.BorderColor(t.BorderSubtle))
-			theme.ApplyRecessedWell(zoomTrack, t)
-			zoomTrack.Children(func() {
-				zoomBtnH := float32(t.Spacing32) + float32(t.Spacing4)
-				zoomOutBtn := ui.ButtonBase().Key("plate-zoom-out").Style(style.Width(zoomBtnH), style.Height(zoomBtnH), style.Radius(float32(t.ControlRadius)), style.Align(style.Center), style.Justify(style.Center)).Label("缩小孔板")
-				zoomOutBtn.Children(func() {
-					ui.Icon(lucide.ZoomOut()).Style(style.Width(float32(t.IconMd)), style.Height(float32(t.IconMd)), style.TextColor(t.Text))
-				})
-				zoomOutBtn.OnClick(func() {
-					z := zoomSig.Peek()
-					z.Scale = max(1, z.Scale-0.5)
-					zoomSig.Set(st.panClamp(z))
-				})
-				ui.DynamicOn(func() float32 { return zoomSig.Get().Scale }, func(sc float32) {
-					if sc <= 0 {
-						sc = 1
+					sz := c.Size().Peek()
+					vw, winH := sz.Width, sz.Height
+					ins := c.SafeArea().Peek()
+					bottomSafe := ins.Bottom
+					sheetBodyH := winH*0.94 - float32(t.Spacing24) - bottomSafe
+					if sheetBodyH < float32(t.Spacing48)*6 {
+						sheetBodyH = float32(t.Spacing48) * 6
 					}
-					ui.Textf("%.0f%%", sc*100).
-						Style(style.FontSize(float32(t.TextData)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(t.Text), style.MinWidth(float32(t.Spacing48)), style.Align(style.Center), style.Justify(style.Center))
-				})
-
-				zoomInBtn := ui.ButtonBase().Key("plate-zoom-in").Style(style.Width(zoomBtnH), style.Height(zoomBtnH), style.Radius(float32(t.ControlRadius)), style.Align(style.Center), style.Justify(style.Center)).Label("放大孔板")
-				zoomInBtn.Children(func() {
-					ui.Icon(lucide.ZoomIn()).Style(style.Width(float32(t.IconMd)), style.Height(float32(t.IconMd)), style.TextColor(t.Text))
-				})
-				zoomInBtn.OnClick(func() {
-					z := zoomSig.Peek()
-					z.Scale = min(maxZoom, z.Scale+0.5)
-					zoomSig.Set(st.panClamp(z))
-				})
-				components.Button("重置", components.ButtonGhost).
-					Style(style.MinHeight(zoomBtnH)).
-					OnClick(func() {
-						st.ResetZoom()
-					})
-
-				RenderPanBrushToggle(st, t)
-
-				dosingModeSig := st.ensureDosingMode(props.DosingMode)
-				dosingBtn := ui.ButtonBase().Key("plate-dosing-toggle").Label("逐孔防呆打卡").
-					Style(
-						style.MinHeight(zoomBtnH),
-						style.Padding(0, float32(t.Spacing8)),
-						style.Radius(float32(t.ControlRadius)),
-						style.BorderWidth(1),
-						style.Align(style.Center),
-						style.Justify(style.Center),
-						style.Background(func() style.Color {
-							if dosingModeSig.Get() {
-								return t.Text
-							}
-							return style.Transparent
-						}),
-						style.BorderColor(func() style.Color {
-							if dosingModeSig.Get() {
-								return t.Text
-							}
-							return t.Border
-						}),
-					).OnClick(func() {
-					next := !dosingModeSig.Peek()
-					st.DosingChecklist.Active = next
-					dosingModeSig.Set(next)
-					if next {
-						active := st.DosingChecklist.ActiveWells(rows, cols, props.Wells, props.Roles, props.OuterRingPBS || st.OuterRingPBS)
-						st.DosingChecklist.EnsureCurrent(active)
-					}
-					st.ensureDosingRev().Update(func(n int) int { return n + 1 })
-					mygo.Haptics.Selection()
-				})
-				dosingBtn.Children(func() {
-					ui.Text("逐孔防呆打卡").Style(
-						style.FontSize(float32(t.TextMeta)),
-						style.FontWeight(style.Medium),
-						style.SingleLine(true),
-						style.TextColor(func() style.Color {
-							if dosingModeSig.Get() {
-								return t.Canvas
-							}
-							return t.Text
-						}),
+					ui.Box().Style(
+						style.Width(float32(t.Spacing32)+float32(t.Spacing4)),
+						style.Height(float32(t.Spacing4)),
+						style.Radius(float32(t.PillRadius)),
+						style.Background(t.TextMuted.Alpha(0.35)),
+						style.AlignSelf(style.Center),
+						style.NoShrink(true),
+						style.Margin(float32(t.Spacing8), 0, float32(t.Spacing4), 0),
 					)
-				})
-			})
-
-			// Sticky-header, sticky-gutter, real-vector pinch-zoomable & single-finger pannable plate canvas
-			estVpW := max(1, vw-float32(t.Spacing12)*2)
-			estVpH := max(float32(t.Spacing48)*4, sheetBodyH-float32(t.Spacing48)*4)
-			renderZoomableStickyPlate(props, rows, cols, st, t, dark, zoomSig, fitZoom, maxZoom, estVpW, estVpH)
-
-			// Screen M2 Cell-Room Dosing Checklist Bar vs 3-mode touch selector
-			dosingModeSig := st.ensureDosingMode(props.DosingMode)
-			dosingRevSig := st.ensureDosingRev()
-			ui.Dynamic(func() {
-				_ = dosingRevSig.Get()
-				if dosingModeSig.Get() {
-					if props.DosedWells != nil {
-						st.DosingChecklist.Dosed = props.DosedWells
-					}
-					activeWells := st.DosingChecklist.ActiveWells(rows, cols, props.Wells, props.Roles, props.OuterRingPBS || st.OuterRingPBS)
-					cur := st.DosingChecklist.EnsureCurrent(activeWells)
-					prevW := st.DosingChecklist.PrevTarget(activeWells)
-					nextW := st.DosingChecklist.NextTarget(activeWells, props.ExcludedIDs)
-					dosedCnt := st.DosingChecklist.DosedCount(activeWells)
-					fac := st.effectiveDilutionFactor(props.DilutionFactor)
-					focusMeta := cur
-					if w, ok := props.Wells[cur]; ok {
-						if s := strings.TrimSpace(w.SampleID); s != "" {
-							focusMeta += " · " + s
-						} else if g := strings.TrimSpace(props.GroupLabels[w.Group]); g != "" {
-							focusMeta += " · " + g
-						}
+					fitZoom := ComputeFullscreenFitZoom(vw, rows, cols, props.Topology, t)
+					maxZoom := float32(4)
+					if rows*cols > 96 {
+						maxZoom = 6
 					}
 
-					ui.Column().Key("plate-dosing-strip").Style(
-						style.Width(style.Fill),
-						style.NoShrink(true),
-						style.Gap(float32(t.Spacing8)),
-					).Children(func() {
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
-							ui.Textf("当前聚焦：%s", focusMeta).
-								Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Medium), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-							ui.Textf("已加 %d / %d 孔 · %s", dosedCnt, len(activeWells), FormatDilutionFactor(fac)).
-								Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted), style.SingleLine(true), style.NoShrink(true))
-							if cur != "" {
-								exclBtn := ui.ButtonBase().Key("dosing-excl-btn").Label("标异常").
-									Style(
-										style.Padding(float32(t.Spacing4), float32(t.Spacing8)),
-										style.Radius(float32(t.ControlRadius)),
-										style.BorderWidth(1),
-										style.BorderColor(t.Danger),
-										style.Background(t.Danger.Alpha(0.06)),
-										style.NoShrink(true),
-									).OnClick(func() {
-									if props.OnExcludeWell != nil {
-										props.OnExcludeWell(cur)
-									} else if props.OnToggleExclude != nil {
-										props.OnToggleExclude([]string{cur})
-									}
-									exclCopy := map[string]bool{}
-									for k, v := range props.ExcludedIDs {
-										exclCopy[k] = v
-									}
-									exclCopy[cur] = true
-									if nx := st.DosingChecklist.NextTarget(activeWells, exclCopy); nx != "" {
-										st.DosingChecklist.CurrentWell = nx
-									}
-									dosingRevSig.Update(func(n int) int { return n + 1 })
-									mygo.Haptics.Light()
-								})
-								exclBtn.Children(func() {
-									ui.Text("⊘ 标异常").Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Medium), style.TextColor(t.Danger), style.SingleLine(true))
-								})
-							}
-						})
-
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
-							prevLbl := "← 上一孔"
-							if prevW != "" {
-								prevLbl = "← " + prevW
-							}
-							prevBtn := ui.ButtonBase().Key("dosing-prev-btn").Label("上一孔").
-								Style(
-									style.MinHeight(float32(t.Spacing48)),
-									style.Padding(0, float32(t.Spacing12)),
-									style.Radius(float32(t.ControlRadius)),
-									style.BorderWidth(1),
-									style.BorderColor(t.Border),
-									style.Background(t.Surface),
-									style.Align(style.Center),
-									style.Justify(style.Center),
-									style.NoShrink(true),
-								).OnClick(func() {
-								st.DosingChecklist.Step(activeWells, -1)
-								dosingRevSig.Update(func(n int) int { return n + 1 })
-								mygo.Haptics.Selection()
+					ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.Padding(float32(t.Spacing12), float32(t.Spacing12), float32(t.Spacing12)+bottomSafe, float32(t.Spacing12)), style.Gap(float32(t.Spacing8))).Children(func() {
+						// Header Row 1: Geometry title + well count + Done CTA (never clipped on narrow phones)
+						ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
+							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(float32(t.Spacing4)*0.5)).Children(func() {
+								ui.Text(plateGeometryLabel(rows, cols, props.Topology)).
+									Style(style.FontSize(float32(t.TextSection)), style.FontWeight(style.Bold), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"))
+								sub := fmt.Sprintf("已排 %d / %d 孔 · 已选 %d 孔", func() int {
+									n, _ := CountAssignedWellsIncludingPBS(props.Wells, props.Roles, rows, cols, props.OuterRingPBS || st.OuterRingPBS)
+									return n
+								}(), rows*cols, len(props.SelectedIDs))
+								ui.Text(sub).Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted), style.SingleLine(true), style.Ellipsis("…")).ContentTransition(theme.NumericRoll(false))
 							})
-							prevBtn.Children(func() {
-								ui.Text(prevLbl).Style(style.FontSize(float32(t.TextData)), style.FontWeight(style.Medium), style.TextColor(t.Text), style.FontFeatures("tnum"), style.SingleLine(true))
-							})
-
-							ctaLbl := "全部已加药"
-							if cur != "" && nextW != "" {
-								ctaLbl = fmt.Sprintf("确认 %s 已加药 → %s", cur, nextW)
-							} else if cur != "" {
-								ctaLbl = fmt.Sprintf("确认 %s 已加药", cur)
-							}
-							confirmBtn := ui.ButtonBase().Key("dosing-confirm-btn").Label("确认已加药").
-								Style(
-									style.Grow(1),
-									style.Basis(0),
-									style.MinWidth(0),
-									style.MinHeight(float32(t.Spacing48)),
-									style.Padding(0, float32(t.Spacing12)),
-									style.Radius(float32(t.ControlRadius)),
-									style.Background(t.Text),
-									style.Align(style.Center),
-									style.Justify(style.Center),
-								).OnClick(func() {
-								st.DosingChecklist.ConfirmCurrent(activeWells, props.ExcludedIDs)
-								if props.OnDosedChange != nil {
-									cp := make(map[string]bool, len(st.DosingChecklist.Dosed))
-									for k, v := range st.DosingChecklist.Dosed {
-										cp[k] = v
-									}
-									props.OnDosedChange(cp)
-								}
-								dosingRevSig.Update(func(n int) int { return n + 1 })
-								mygo.Haptics.Success()
-							})
-							confirmBtn.Children(func() {
-								ui.Text(ctaLbl).Style(style.FontSize(float32(t.TextData)), style.FontWeight(style.Semibold), style.TextColor(t.Canvas), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
-							})
-						})
-					})
-					return
-				}
-
-				// 3-mode touch selector
-				RenderTouchModeSelector(st, func() {
-					if props.OnSelect != nil {
-						props.OnSelect(nil)
-					}
-				})
-			})
-
-			// Thumb-friendly wrapping group assignment bar (strictly bounded within viewport width; zero right-edge overflow)
-			if props.Interactive {
-				seenGrp := map[string]bool{}
-				var groupIDs []string
-				for gid := range props.GroupLabels {
-					if gid != "" && !seenGrp[gid] {
-						seenGrp[gid] = true
-						groupIDs = append(groupIDs, gid)
-					}
-				}
-				for _, w := range props.Wells {
-					if w.Group != "" && !seenGrp[w.Group] {
-						seenGrp[w.Group] = true
-						groupIDs = append(groupIDs, w.Group)
-					}
-				}
-				sort.Strings(groupIDs)
-
-				renderGroupBar := func() {
-					ui.Row().Key("pl-sheet-grp-bar").Style(
-						style.Width(style.Fill),
-						style.Wrap(true),
-						style.NoShrink(true),
-						style.Align(style.Center),
-						style.Gap(float32(t.Spacing8)),
-					).Children(func() {
-						for _, gid := range groupIDs {
-							gid := gid
-							lbl := gid
-							if gl := strings.TrimSpace(props.GroupLabels[gid]); gl != "" {
-								lbl = gl
-							}
-							col := GroupColorIndexed(gid, props.GroupIndex, dark)
-							chip := ui.ButtonBase().Key("sheet-grp-"+gid).Label("归入分组 "+lbl).
-								Style(
-									style.MinHeight(float32(t.Spacing32)+float32(t.Spacing8)),
-									style.MaxWidth(style.Fill),
-									style.Padding(float32(t.Spacing4), float32(t.Spacing8)),
-									style.Radius(float32(t.ControlRadius)),
-									style.Background(t.Surface),
-									style.BorderWidth(1),
-									style.BorderColor(t.Border),
-								).
-								OnClick(func() {
-									if len(props.SelectedIDs) > 0 && props.OnAssignGroup != nil {
-										mygo.Haptics.Success()
-										props.OnAssignGroup(gid, append([]string(nil), props.SelectedIDs...))
-									}
-								})
-							chip.Children(func() {
-								ui.Row().Style(style.Align(style.Center), style.Gap(float32(t.Spacing4)), style.MaxWidth(style.Fill)).Children(func() {
-									ui.Box().Style(style.Width(float32(t.Spacing12)), style.Height(float32(t.Spacing12)), style.NoShrink(true), style.Radius(float32(t.ControlRadius)), style.Background(col))
-									ui.Text(lbl).Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Bold), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"))
-								})
-							})
-						}
-						if len(props.SelectedIDs) > 0 {
-							if props.OnClearWells != nil {
-								components.Button("清空所选", components.ButtonSecondary).
-									Style(style.MinHeight(float32(t.Spacing32) + float32(t.Spacing8))).
-									OnClick(func() {
-										mygo.Haptics.Light()
-										props.OnClearWells(append([]string(nil), props.SelectedIDs...))
-									})
-							}
-							components.Button("取消选区", components.ButtonGhost).
+							components.Button("完成", components.ButtonPrimary).
 								Style(style.MinHeight(float32(t.Spacing32) + float32(t.Spacing8))).
 								OnClick(func() {
-									if props.OnSelect != nil {
-										props.OnSelect(nil)
+									mygo.Haptics.Light()
+									st.MobileSheetOpen = false
+									st.EnsureSheetOpen().Set(false)
+								})
+						})
+						// Header Row 2: Dedicated thumb-friendly Zoom & Pan/Brush Bar [- | 100% | + | 重置 | 平移/框选 | 逐孔防呆打卡]
+						zoomTrack := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), style.Gap(float32(t.Spacing4)), style.Padding(float32(t.Spacing4), float32(t.Spacing4)), style.Radius(float32(t.ControlRadius)), style.Background(t.Elevated), style.BorderWidth(1), style.BorderColor(t.BorderSubtle))
+						theme.ApplyRecessedWell(zoomTrack, t)
+						zoomTrack.Children(func() {
+							zoomBtnH := float32(t.Spacing32) + float32(t.Spacing4)
+							zoomOutBtn := ui.ButtonBase().Key("plate-zoom-out").Style(style.Width(zoomBtnH), style.Height(zoomBtnH), style.Radius(float32(t.ControlRadius)), style.Align(style.Center), style.Justify(style.Center)).Label("缩小孔板")
+							zoomOutBtn.Children(func() {
+								ui.Icon(lucide.ZoomOut()).Style(style.Width(float32(t.IconMd)), style.Height(float32(t.IconMd)), style.TextColor(t.Text))
+							})
+							zoomOutBtn.OnClick(func() {
+								z := zoomSig.Peek()
+								z.Scale = max(1, z.Scale-0.5)
+								zoomSig.Set(st.panClamp(z))
+							})
+							ui.DynamicOn(func() float32 { return zoomSig.Get().Scale }, func(sc float32) {
+								if sc <= 0 {
+									sc = 1
+								}
+								ui.Textf("%.0f%%", sc*100).
+									Style(style.FontSize(float32(t.TextData)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(t.Text), style.MinWidth(float32(t.Spacing48)), style.Align(style.Center), style.Justify(style.Center))
+							})
+
+							zoomInBtn := ui.ButtonBase().Key("plate-zoom-in").Style(style.Width(zoomBtnH), style.Height(zoomBtnH), style.Radius(float32(t.ControlRadius)), style.Align(style.Center), style.Justify(style.Center)).Label("放大孔板")
+							zoomInBtn.Children(func() {
+								ui.Icon(lucide.ZoomIn()).Style(style.Width(float32(t.IconMd)), style.Height(float32(t.IconMd)), style.TextColor(t.Text))
+							})
+							zoomInBtn.OnClick(func() {
+								z := zoomSig.Peek()
+								z.Scale = min(maxZoom, z.Scale+0.5)
+								zoomSig.Set(st.panClamp(z))
+							})
+							components.Button("重置", components.ButtonGhost).
+								Style(style.MinHeight(zoomBtnH)).
+								OnClick(func() {
+									st.ResetZoom()
+								})
+
+							RenderPanBrushToggle(st, t)
+
+							dosingModeSig := st.ensureDosingMode(props.DosingMode)
+							dosingBtn := ui.ButtonBase().Key("plate-dosing-toggle").Label("逐孔防呆打卡").
+								Style(
+									style.MinHeight(zoomBtnH),
+									style.Padding(0, float32(t.Spacing8)),
+									style.Radius(float32(t.ControlRadius)),
+									style.BorderWidth(1),
+									style.Align(style.Center),
+									style.Justify(style.Center),
+									style.Background(func() style.Color {
+										if dosingModeSig.Get() {
+											return t.Text
+										}
+										return style.Transparent
+									}),
+									style.BorderColor(func() style.Color {
+										if dosingModeSig.Get() {
+											return t.Text
+										}
+										return t.Border
+									}),
+								).OnClick(func() {
+								next := !dosingModeSig.Peek()
+								st.DosingChecklist.Active = next
+								dosingModeSig.Set(next)
+								if next {
+									active := st.DosingChecklist.ActiveWells(rows, cols, props.Wells, props.Roles, props.OuterRingPBS || st.OuterRingPBS)
+									st.DosingChecklist.EnsureCurrent(active)
+								}
+								st.ensureDosingRev().Update(func(n int) int { return n + 1 })
+								mygo.Haptics.Selection()
+							})
+							dosingBtn.Children(func() {
+								ui.Text("逐孔防呆打卡").Style(
+									style.FontSize(float32(t.TextMeta)),
+									style.FontWeight(style.Medium),
+									style.SingleLine(true),
+									style.TextColor(func() style.Color {
+										if dosingModeSig.Get() {
+											return t.Canvas
+										}
+										return t.Text
+									}),
+								)
+							})
+						})
+
+						// Sticky-header, sticky-gutter, real-vector pinch-zoomable & single-finger pannable plate canvas
+						estVpW := max(1, vw-float32(t.Spacing12)*2)
+						estVpH := max(float32(t.Spacing48)*4, sheetBodyH-float32(t.Spacing48)*4)
+						renderZoomableStickyPlate(props, rows, cols, st, t, dark, zoomSig, fitZoom, maxZoom, estVpW, estVpH)
+
+						// Screen M2 Cell-Room Dosing Checklist Bar vs 3-mode touch selector
+						dosingModeSig := st.ensureDosingMode(props.DosingMode)
+						dosingRevSig := st.ensureDosingRev()
+						ui.Dynamic(func() {
+							_ = dosingRevSig.Get()
+							if dosingModeSig.Get() {
+								if props.DosedWells != nil {
+									st.DosingChecklist.Dosed = props.DosedWells
+								}
+								activeWells := st.DosingChecklist.ActiveWells(rows, cols, props.Wells, props.Roles, props.OuterRingPBS || st.OuterRingPBS)
+								cur := st.DosingChecklist.EnsureCurrent(activeWells)
+								prevW := st.DosingChecklist.PrevTarget(activeWells)
+								nextW := st.DosingChecklist.NextTarget(activeWells, props.ExcludedIDs)
+								dosedCnt := st.DosingChecklist.DosedCount(activeWells)
+								fac := st.effectiveDilutionFactor(props.DilutionFactor)
+								focusMeta := cur
+								if w, ok := props.Wells[cur]; ok {
+									if s := strings.TrimSpace(w.SampleID); s != "" {
+										focusMeta += " · " + s
+									} else if g := strings.TrimSpace(props.GroupLabels[w.Group]); g != "" {
+										focusMeta += " · " + g
+									}
+								}
+
+								ui.Column().Key("plate-dosing-strip").Style(
+									style.Width(style.Fill),
+									style.NoShrink(true),
+									style.Gap(float32(t.Spacing8)),
+								).Children(func() {
+									ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
+										ui.Textf("当前聚焦：%s", focusMeta).
+											Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Medium), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+										ui.Textf("已加 %d / %d 孔 · %s", dosedCnt, len(activeWells), FormatDilutionFactor(fac)).
+											Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted), style.SingleLine(true), style.NoShrink(true))
+										if cur != "" {
+											exclBtn := ui.ButtonBase().Key("dosing-excl-btn").Label("标异常").
+												Style(
+													style.Padding(float32(t.Spacing4), float32(t.Spacing8)),
+													style.Radius(float32(t.ControlRadius)),
+													style.BorderWidth(1),
+													style.BorderColor(t.Danger),
+													style.Background(t.Danger.Alpha(0.06)),
+													style.NoShrink(true),
+												).OnClick(func() {
+												if props.OnExcludeWell != nil {
+													props.OnExcludeWell(cur)
+												} else if props.OnToggleExclude != nil {
+													props.OnToggleExclude([]string{cur})
+												}
+												exclCopy := map[string]bool{}
+												for k, v := range props.ExcludedIDs {
+													exclCopy[k] = v
+												}
+												exclCopy[cur] = true
+												if nx := st.DosingChecklist.NextTarget(activeWells, exclCopy); nx != "" {
+													st.DosingChecklist.CurrentWell = nx
+												}
+												dosingRevSig.Update(func(n int) int { return n + 1 })
+												mygo.Haptics.Light()
+											})
+											exclBtn.Children(func() {
+												ui.Text("⊘ 标异常").Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Medium), style.TextColor(t.Danger), style.SingleLine(true))
+											})
+										}
+									})
+
+									ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
+										prevLbl := "← 上一孔"
+										if prevW != "" {
+											prevLbl = "← " + prevW
+										}
+										prevBtn := ui.ButtonBase().Key("dosing-prev-btn").Label("上一孔").
+											Style(
+												style.MinHeight(float32(t.Spacing48)),
+												style.Padding(0, float32(t.Spacing12)),
+												style.Radius(float32(t.ControlRadius)),
+												style.BorderWidth(1),
+												style.BorderColor(t.Border),
+												style.Background(t.Surface),
+												style.Align(style.Center),
+												style.Justify(style.Center),
+												style.NoShrink(true),
+											).OnClick(func() {
+											st.DosingChecklist.Step(activeWells, -1)
+											dosingRevSig.Update(func(n int) int { return n + 1 })
+											mygo.Haptics.Selection()
+										})
+										prevBtn.Children(func() {
+											ui.Text(prevLbl).Style(style.FontSize(float32(t.TextData)), style.FontWeight(style.Medium), style.TextColor(t.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+										})
+
+										ctaLbl := "全部已加药"
+										if cur != "" && nextW != "" {
+											ctaLbl = fmt.Sprintf("确认 %s 已加药 → %s", cur, nextW)
+										} else if cur != "" {
+											ctaLbl = fmt.Sprintf("确认 %s 已加药", cur)
+										}
+										confirmBtn := ui.ButtonBase().Key("dosing-confirm-btn").Label("确认已加药").
+											Style(
+												style.Grow(1),
+												style.Basis(0),
+												style.MinWidth(0),
+												style.MinHeight(float32(t.Spacing48)),
+												style.Padding(0, float32(t.Spacing12)),
+												style.Radius(float32(t.ControlRadius)),
+												style.Background(t.Text),
+												style.Align(style.Center),
+												style.Justify(style.Center),
+											).OnClick(func() {
+											st.DosingChecklist.ConfirmCurrent(activeWells, props.ExcludedIDs)
+											if props.OnDosedChange != nil {
+												cp := make(map[string]bool, len(st.DosingChecklist.Dosed))
+												for k, v := range st.DosingChecklist.Dosed {
+													cp[k] = v
+												}
+												props.OnDosedChange(cp)
+											}
+											dosingRevSig.Update(func(n int) int { return n + 1 })
+											mygo.Haptics.Success()
+										})
+										confirmBtn.Children(func() {
+											ui.Text(ctaLbl).Style(style.FontSize(float32(t.TextData)), style.FontWeight(style.Semibold), style.TextColor(t.Canvas), style.FontFeatures("tnum"), style.SingleLine(true), style.Ellipsis("…"))
+										})
+									})
+								})
+								return
+							}
+
+							// 3-mode touch selector
+							RenderTouchModeSelector(st, func() {
+								if props.OnSelect != nil {
+									props.OnSelect(nil)
+								}
+							})
+						})
+
+						// Thumb-friendly wrapping group assignment bar (strictly bounded within viewport width; zero right-edge overflow)
+						if props.Interactive {
+							seenGrp := map[string]bool{}
+							var groupIDs []string
+							for gid := range props.GroupLabels {
+								if gid != "" && !seenGrp[gid] {
+									seenGrp[gid] = true
+									groupIDs = append(groupIDs, gid)
+								}
+							}
+							for _, w := range props.Wells {
+								if w.Group != "" && !seenGrp[w.Group] {
+									seenGrp[w.Group] = true
+									groupIDs = append(groupIDs, w.Group)
+								}
+							}
+							sort.Strings(groupIDs)
+
+							renderGroupBar := func() {
+								ui.Row().Key("pl-sheet-grp-bar").Style(
+									style.Width(style.Fill),
+									style.Wrap(true),
+									style.NoShrink(true),
+									style.Align(style.Center),
+									style.Gap(float32(t.Spacing8)),
+								).Children(func() {
+									for _, gid := range groupIDs {
+										gid := gid
+										lbl := gid
+										if gl := strings.TrimSpace(props.GroupLabels[gid]); gl != "" {
+											lbl = gl
+										}
+										col := GroupColorIndexed(gid, props.GroupIndex, dark)
+										chip := ui.ButtonBase().Key("sheet-grp-"+gid).Label("归入分组 "+lbl).
+											Style(
+												style.MinHeight(float32(t.Spacing32)+float32(t.Spacing8)),
+												style.MaxWidth(style.Fill),
+												style.Padding(float32(t.Spacing4), float32(t.Spacing8)),
+												style.Radius(float32(t.ControlRadius)),
+												style.Background(t.Surface),
+												style.BorderWidth(1),
+												style.BorderColor(t.Border),
+											).
+											OnClick(func() {
+												if len(props.SelectedIDs) > 0 && props.OnAssignGroup != nil {
+													mygo.Haptics.Success()
+													props.OnAssignGroup(gid, append([]string(nil), props.SelectedIDs...))
+												}
+											})
+										chip.Children(func() {
+											ui.Row().Style(style.Align(style.Center), style.Gap(float32(t.Spacing4)), style.MaxWidth(style.Fill)).Children(func() {
+												ui.Box().Style(style.Width(float32(t.Spacing12)), style.Height(float32(t.Spacing12)), style.NoShrink(true), style.Radius(float32(t.ControlRadius)), style.Background(col))
+												ui.Text(lbl).Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Bold), style.TextColor(t.Text), style.SingleLine(true), style.Ellipsis("…"))
+											})
+										})
+									}
+									if len(props.SelectedIDs) > 0 {
+										if props.OnClearWells != nil {
+											components.Button("清空所选", components.ButtonSecondary).
+												Style(style.MinHeight(float32(t.Spacing32) + float32(t.Spacing8))).
+												OnClick(func() {
+													mygo.Haptics.Light()
+													props.OnClearWells(append([]string(nil), props.SelectedIDs...))
+												})
+										}
+										components.Button("取消选区", components.ButtonGhost).
+											Style(style.MinHeight(float32(t.Spacing32) + float32(t.Spacing8))).
+											OnClick(func() {
+												if props.OnSelect != nil {
+													props.OnSelect(nil)
+												}
+											})
 									}
 								})
+							}
+							if len(groupIDs) > 6 {
+								ui.ScrollView().Key("pl-sheet-grp-vscroll").Style(
+									style.Direction(style.Vertical),
+									style.Overflow(style.Scroll),
+									style.Width(style.Fill),
+									style.MaxHeight(float32(t.Spacing48)*2),
+								).Children(renderGroupBar)
+							} else {
+								renderGroupBar()
+							}
 						}
 					})
-				}
-				if len(groupIDs) > 6 {
-					ui.ScrollView().Key("pl-sheet-grp-vscroll").Style(
-						style.Direction(style.Vertical),
-						style.Overflow(style.Scroll),
-						style.Width(style.Fill),
-						style.MaxHeight(float32(t.Spacing48)*2),
-					).Children(renderGroupBar)
-				} else {
-					renderGroupBar()
-				}
-			}
+				})
+			})
 		})
 	})
 }

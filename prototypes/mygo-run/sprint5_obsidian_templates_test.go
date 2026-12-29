@@ -435,6 +435,7 @@ func TestSprint5CommandPaletteTemplatesAndCages(t *testing.T) {
 		PaletteMode:    "templates",
 		PaletteQuery:   "Western",
 	}
+	filterSh.OpenCalendarTab()
 	ttTplFilter := ui.NewTester(func() {
 		ui.Current().SetTheme(theme.LightTheme())
 		filterSh.RenderSplitView()

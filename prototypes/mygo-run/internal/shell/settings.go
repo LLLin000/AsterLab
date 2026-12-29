@@ -28,6 +28,7 @@ func (s *Shell) CloseSettings() {
 		return
 	}
 	s.VaultSettingsOpen = false
+	s.setSelectedSettingsPluginID("")
 	if s.pool != nil {
 		s.pool.Bool("vault-settings-open", &s.VaultSettingsOpen).Set(false)
 	}
@@ -234,29 +235,34 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 									style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
 									style.Radius(float32(tok.ControlRadius)),
 									style.Dynamic(func() style.Attr {
-										active := catSig.Get() == cat.ID
-										if active {
-											return style.Background(tok.SelectedRow)
+										if catSig.Get() == cat.ID {
+											return style.Of(
+												style.Background(tok.SelectedRow),
+												style.Hover(style.Background(tok.SelectedRow)),
+											)
 										}
 										return style.Of(
 											style.Background(style.Transparent),
 											style.Hover(style.Background(tok.GhostHover)),
 										)
 									}),
-									ui.Animate(&ui.Transition{Animation: theme.MotionMicro, Colors: true}),
 									style.Align(style.Center),
 									style.Justify(style.Start),
 									style.Gap(float32(tok.Spacing8)),
 								).
 								OnClick(func() {
 									state.Category = cat.ID
-									state.Query = ""
-									if qSig.Peek() != "" {
+									if cat.ID == "plugins" {
+										s.setSelectedSettingsPluginID("")
+									}
+									// Update category signal BEFORE clearing search query so the content
+									// panel never flashes the previously selected category for one frame.
+									catSig.Set(cat.ID)
+									if state.Query != "" || qSig.Peek() != "" {
+										state.Query = ""
 										qSig.Set("")
 									}
-									catSig.Set(cat.ID)
 								})
-							theme.ApplyTactilePress(row)
 							row.Children(func() {
 								if cat.Icon != nil {
 									ui.Icon(cat.Icon).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted), style.NoShrink(true))
@@ -303,9 +309,18 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 				})
 			}
 
-			ui.Dynamic(func() {
-				q := qSig.Get()
-				curCat := catSig.Get()
+			type settingsBodyKey struct {
+				cat string
+				q   string
+			}
+			ui.DynamicOn(func() settingsBodyKey {
+				return settingsBodyKey{
+					cat: catSig.Get(),
+					q:   qSig.Get(),
+				}
+			}, func(bk settingsBodyKey) {
+				q := bk.q
+				curCat := bk.cat
 				state.Query = q
 				state.Category = curCat
 				searching := strings.TrimSpace(q) != ""
@@ -344,13 +359,13 @@ func (s *Shell) renderSettingsPanel(tok theme.Tokens, state *SettingsState, cate
 
 				if !searching && selIdx >= 0 && selIdx < len(categories) && categories[selIdx].ID == "asternous" {
 					ui.Box().Key("settings-body-asternous").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
-						nousui.RenderSettings(s.ensureNousStore(), false, s.saveNousSettings)
+						nousui.RenderSettings(s.ensureNousStore(), opts.Narrow, s.saveNousSettings)
 					})
 					return
 				}
 				if !searching && selIdx >= 0 && selIdx < len(categories) && categories[selIdx].ID == "plugins" {
 					ui.Box().Key("settings-body-plugins").Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
-						s.renderPluginsSettingsBody(tok, false)
+						s.renderPluginsSettingsBody(tok, opts.Narrow)
 					})
 					return
 				}

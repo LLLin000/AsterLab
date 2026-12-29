@@ -365,6 +365,56 @@ func (ld *LiveDocument) ApplyEdit(nextSource string) error {
 	return nil
 }
 
+// ApplyLiveProseFast updates Source in memory on the UI keystroke path with ZERO
+// disk syscalls and ZERO full-document ParseResilient overhead (safe when callers
+// already verified no frontmatter/fence/module/footnote structural changes occurred).
+// Callers pair this with an asynchronous coalesced FlushDisk + debounced ReparseFromSource.
+func (ld *LiveDocument) ApplyLiveProseFast(nextSource string) error {
+	ld.mu.Lock()
+	defer ld.mu.Unlock()
+	if ld.evicted {
+		return os.ErrNotExist
+	}
+	if nextSource == ld.Source {
+		return nil
+	}
+	now := time.Now()
+	if ld.lastSourceEdit.IsZero() || now.Sub(ld.lastSourceEdit) > sourceUndoCoalesceDelay {
+		ld.pushUndoLocked(ld.Source)
+	}
+	ld.lastSourceEdit = now
+	ld.Source = nextSource
+	if ld.Parsed != nil {
+		ld.Parsed.Source = nextSource
+	}
+	ld.Generation++
+	ld.Dirty = true
+	return nil
+}
+
+// FlushDisk atomically persists the current in-memory Source to disk if Dirty.
+// Safe to call from a background disk-flusher goroutine or synchronously on Ctrl+S/shutdown.
+func (ld *LiveDocument) FlushDisk() error {
+	ld.mu.Lock()
+	defer ld.mu.Unlock()
+	if ld.evicted || !ld.Dirty {
+		return nil
+	}
+	return ld.writeLocked()
+}
+
+// ReparseFromSource refreshes Parsed and BlockErrors from the current Source without
+// touching undo history or disk. Called during debounced prose sync after typing pauses.
+func (ld *LiveDocument) ReparseFromSource() {
+	ld.mu.Lock()
+	defer ld.mu.Unlock()
+	if ld.evicted {
+		return
+	}
+	ld.Parsed, ld.BlockErrors = asterdoc.ParseResilient(ld.Source)
+	ld.ParseErr = firstBlockParseErr(ld.BlockErrors)
+}
+
 // ApplySourceDraft updates Source from raw text editor without failing if intermediate
 // syntax is temporarily incomplete; debounces disk writes via a 300ms trailing timer
 // so typing keystrokes never synchronously fsync disk.

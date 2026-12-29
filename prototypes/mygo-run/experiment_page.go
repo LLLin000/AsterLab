@@ -973,7 +973,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 		})
 	}
 	findOpen := a.pool().Bool("doc-find-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-find-open:"+pane.ID+":"+tab.ID, false))
-	ftbOpen := a.pool().Bool("doc-ftb-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-ftb-open:"+pane.ID+":"+tab.ID, false))
+	ftbOpen := a.pool().Bool("doc-ftb-open:"+pane.ID+":"+tab.ID, a.ensureDocFlag("doc-ftb-open:"+pane.ID+":"+tab.ID, true))
 	findQuery := a.pool().String("doc-find-q:"+pane.ID+":"+tab.ID, a.ensureDocQuery("doc-find-q:"+pane.ID+":"+tab.ID))
 	if tab.Mode == shell.ModeSource && findOpen.Peek() {
 		findOpen.Set(false)
@@ -2930,7 +2930,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				}
 				sidenoteW := float32(tok.Spacing48)*4 + float32(tok.Spacing32)
 				sidenoteGap := float32(tok.Spacing24)
-				showSidenotes := !mobileLayout && asterdoc.HasFootnotes(ld.Source) && paneW >= 920
+				showSidenotes := !mobileLayout && asterdoc.HasReferencedFootnotes(ld.Source) && paneW >= 920
 				v.ShowRightSidenotes = showSidenotes
 				v.SidenoteWidth = sidenoteW
 				contentMaxW := maxColW
@@ -2952,8 +2952,20 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 					innerAvailW = 240
 				}
 				v.ContainerWidth = innerAvailW
-				ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center)).Children(func() {
+				paneH := paneSize.Peek().Height
+				minDocH := float32(0)
+				if !mobileLayout && paneH > 120 {
+					minDocH = paneH - 4
+				}
+				rowAttrs := []style.Attr{style.Width(style.Fill), style.Justify(style.Center)}
+				if minDocH > 0 {
+					rowAttrs = append(rowAttrs, style.MinHeight(minDocH))
+				}
+				ui.Row().Style(rowAttrs...).Children(func() {
 					colStyle := []style.Attr{style.Width(style.Fill), style.Padding(padTop, padH, padBot, padH), style.Gap(docGap)}
+					if minDocH > 0 {
+						colStyle = append(colStyle, style.MinHeight(minDocH))
+					}
 					if !mobileLayout {
 						colStyle = append(colStyle, style.MaxWidth(outerMaxW))
 					}
@@ -3826,6 +3838,21 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 									}
 								})
 							})
+						}
+
+						// Full-remaining-height blank canvas click target below document body:
+						// clicking anywhere in the lower half focuses the live Markdown editor at EOF.
+						if tab.Mode == shell.ModeEdit && !isSealed && !isTemplateReadOnly {
+							ui.Box().Key("doc-bottom-eof-pad:" + pane.ID + ":" + tab.ID).
+								Style(
+									style.Width(style.Fill),
+									style.Grow(1),
+									style.MinHeight(float32(tok.Spacing48)*4),
+									style.Cursor(style.CursorText),
+								).
+								OnClick(func() {
+									v.FocusTailEnd()
+								})
 						}
 
 					})

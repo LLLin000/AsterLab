@@ -11,7 +11,7 @@ require (
 	github.com/LLLin000/AsterNous/ui v0.0.0
 	github.com/LLLin000/AsterUI v0.0.0
 	github.com/LLLin000/PaperForge-Desktop/plugin v0.1.1
-	github.com/egoist/mygo v1.0.0-beta.14
+	github.com/egoist/mygo v1.0.0-beta.17
 	github.com/jung-kurt/gofpdf v1.16.2
 	golang.org/x/image v0.47.0
 	golang.org/x/text v0.43.0

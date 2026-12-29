@@ -120,25 +120,31 @@ func TestUXPolish_StepAndMarkdownChaosElementTree(t *testing.T) {
 		}
 	}
 
-	// 4. Select-All + Backspace inside the step body: step must remain mounted & writable, never vanish or break </step>
+	// 4. Native single-buffer Select-All + Backspace: clears the full unified Markdown document
+	//    (including <step> tags) cleanly with zero panic, and retyping freeform Markdown or a fresh
+	//    <step> block works seamlessly without imposing fixed ### headings.
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
 
-	srcEmptyStep := curSrc()
-	if strings.Count(srcEmptyStep, "<step>") != 1 || strings.Count(srcEmptyStep, "</step>") != 1 {
-		t.Fatalf("Select-All+Backspace broke <step> tags:\n%s", srcEmptyStep)
+	srcCleared := curSrc()
+	if strings.Contains(srcCleared, "胰酶消化 3 分钟") {
+		t.Fatalf("Select-All+Backspace failed to clear unified buffer:\n%s", srcCleared)
 	}
 
-	// Retype completely different Markdown (no ### heading at all, plain prose + bold + list)
+	// Retype a fresh <step> block with completely different Markdown (no ### heading at all, plain prose + bold + list)
+	tt.Type("<step>")
+	tt.Key(0, ui.KeyEnter)
 	tt.Type("## 自由改写为二级标题")
 	tt.Key(0, ui.KeyEnter)
 	tt.Type("普通段落 **加粗重点** 与 `0.25% Trypsin`，不强制任何标题格式。")
+	tt.Key(0, ui.KeyEnter)
+	tt.Type("</step>")
 	tt.Frame()
 
 	srcRetyped := curSrc()
 	if !strings.Contains(srcRetyped, "## 自由改写为二级标题") || !strings.Contains(srcRetyped, "普通段落 **加粗重点**") {
-		t.Fatalf("retyping inside emptied step failed:\n%s", srcRetyped)
+		t.Fatalf("retyping inside cleared single buffer failed:\n%s", srcRetyped)
 	}
 	if strings.Count(srcRetyped, "<step>") != 1 || strings.Count(srcRetyped, "</step>") != 1 {
 		t.Fatalf("step tag balance corrupted after retype:\n%s", srcRetyped)
@@ -277,13 +283,7 @@ func TestUXPolish_ToolbarPlusPopoverAndStepMicroPopovers(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	// Toggle bottom floating formatting toolbar on, then click `+` directly
-	if err := tt.Click("排版工具栏"); err != nil {
-		t.Fatalf("click format toolbar toggle failed: %v (texts=%v)", err, tt.Texts())
-	}
-	tt.Frame()
-	tt.Advance(260 * time.Millisecond)
-	tt.Frame()
+	// Bottom floating formatting toolbar defaults to visible — click `+` directly
 	if err := tt.Click("插入科学组件 / 步骤 / 图片 (/)"); err != nil {
 		t.Fatalf("click floating toolbar + button failed: %v (texts=%v)", err, tt.Texts())
 	}
