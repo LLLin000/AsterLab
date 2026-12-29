@@ -844,9 +844,11 @@ func (v *View) renderPlateFloatingBar(
 				}
 			}
 			if mobileLayout {
-				grpScrollSt := ui.NewScrollState()
+				grpScrollSt := v.ensureGFMTableScroll("pl-cls-grp:" + plate.ID)
 				grpScroll := ui.ScrollView().Scrollbars(false).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Key("pl-cls-grp-scroll:" + plate.ID).TrackScroll(grpScrollSt)
-				theme.ApplyEdgeFadeX(grpScroll, tok, grpScrollSt.X() > 2, grpScrollSt.MaxX() > 2 && grpScrollSt.X() < grpScrollSt.MaxX()-2)
+				ui.Effect(func() {
+					theme.ApplyEdgeFadeX(grpScroll, tok, grpScrollSt.X() > 2, grpScrollSt.MaxX() > 2 && grpScrollSt.X() < grpScrollSt.MaxX()-2)
+				})
 				grpScroll.Children(func() {
 					ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(renderGroupChips)
 				})
@@ -2836,9 +2838,11 @@ func (v *View) RenderMobilePlateStudio(plate *Plate, ownerStepID string, open *b
 									groups = append(groups, gid)
 								}
 							}
-							grpScrollSt := ui.NewScrollState()
+							grpScrollSt := v.ensureGFMTableScroll("pl-mob-grp:" + plate.ID)
 							grpScroll := ui.ScrollView().Scrollbars(false).Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Key("pl-mob-grp-scroll:" + plate.ID).TrackScroll(grpScrollSt)
-							theme.ApplyEdgeFadeX(grpScroll, tok, grpScrollSt.X() > 2, grpScrollSt.MaxX() > 2 && grpScrollSt.X() < grpScrollSt.MaxX()-2)
+							ui.Effect(func() {
+								theme.ApplyEdgeFadeX(grpScroll, tok, grpScrollSt.X() > 2, grpScrollSt.MaxX() > 2 && grpScrollSt.X() < grpScrollSt.MaxX()-2)
+							})
 							grpScroll.Children(func() {
 								ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 									for _, gid := range groups {

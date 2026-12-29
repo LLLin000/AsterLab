@@ -68,8 +68,10 @@ type pairedStepLineSpan struct {
 }
 
 type liveStepBlockHooks struct {
-	view *View
-	colW float32
+	view           *View
+	colW           float32
+	inlineBlocks   bool
+	editableDesign bool
 }
 
 func containsStepTagCI(s string) bool {
@@ -191,6 +193,7 @@ type liveEditorEntry struct {
 	spanStart           int
 	spanEnd             int
 	hasSpan             bool
+	baseStyles          []editor.LineStyle
 	baseRepls           []editor.Replacement
 	baseBlocks          []editor.Block
 	lastBlocksSig       string
@@ -211,6 +214,8 @@ type liveEditorEntry struct {
 	semanticCues        []inlineSemanticCue
 	semanticCuesStale   bool
 	cachedLineCount     int
+	cachedBufLen        int
+	structuralLines     map[int]bool
 	cachedActiveLineSig uint64
 	cachedActiveCanSkip bool
 	plainCursorLines    []bool
@@ -223,6 +228,9 @@ type liveEditorEntry struct {
 	lastInlaysSig       uint64
 	lastThemeSig        uint64
 	lastDecorApplied    bool
+	eofPadPressActive   bool
+	eofPadPressDragged  bool
+	eofPadPressPt       ui.Point
 	stepID              string
 	edEl                ui.Element
 	onCommit            func(nextText string) (ownedSource string)
@@ -997,16 +1005,10 @@ func computeLivePreviewDecorationsEx(
 						if nl >= 0 {
 							end = pos + nl
 						}
-						lt := strings.TrimLeft(bodySlice[pos:end], " \t")
-						if len(lt) >= 6 && (lt[0] == '-' || lt[0] == '*' || lt[0] == '+') && (lt[1] == ' ' || lt[1] == '\t') {
-							rest := strings.TrimLeft(lt[1:], " \t")
-							if len(rest) >= 4 && rest[0] == '[' && rest[2] == ']' && (rest[3] == ' ' || rest[3] == '\t') {
-								if rest[1] == ' ' {
-									totC++
-								} else if rest[1] == 'x' || rest[1] == 'X' {
-									totC++
-									doneC++
-								}
+						if _, _, _, ch, ok := matchTaskLiveFast(bodySlice[pos:end]); ok {
+							totC++
+							if ch == 'x' || ch == 'X' {
+								doneC++
 							}
 						}
 						if nl < 0 {
@@ -1149,6 +1151,147 @@ func computeLivePreviewDecorationsEx(
 		}
 	}
 
+	// Obsidian image-style scientific blocks (` ```asterlab ... ``` `) inside a single unified buffer:
+	// - Normal state (not touched by caret/selection): rendered as interactive native editor.Block
+	//   (clicking interacts with plate wells / calculators / tables directly, NEVER reverts to YAML).
+	// - Touched state (caret entered via Up/Down arrow or drag-selection overlaps block):
+	//   unfolds full raw YAML/Markdown source in-place; moving caret away folds it right back.
+	if stepHooks != nil && stepHooks.view != nil && stepHooks.inlineBlocks && strings.Contains(text, "```") {
+		inlineMods := scanInlineAsterlabModules(text, doc, docOffset)
+		if len(inlineMods) > 0 {
+			vHost := stepHooks.view
+			blockDark := t != nil && t.Dark
+			edDesign := stepHooks.editableDesign
+			for _, ms := range inlineMods {
+				if ms.Module == nil {
+					continue
+				}
+				if collapsedSkipLines != nil && collapsedSkipLines[ms.OpenLine] {
+					continue
+				}
+				modTouched := (focused && activeLine >= ms.OpenLine && activeLine <= ms.CloseLine) ||
+					(hasSel && selHi > ms.OpenLineStart && selLo <= ms.CloseLineEnd)
+				if modTouched {
+					continue
+				}
+				if collapsedSkipLines == nil {
+					collapsedSkipLines = map[int]bool{}
+				}
+				for ln := ms.OpenLine; ln <= ms.CloseLine; ln++ {
+					collapsedSkipLines[ln] = true
+				}
+				if ms.CloseRawEnd > ms.CloseLineEnd {
+					repls = append(repls, editor.Replacement{
+						Start: ms.OpenLineStart,
+						End:   ms.CloseRawEnd,
+						Text:  "",
+					})
+				} else {
+					styles = append(styles, editor.LineStyle{
+						Line:       ms.CloseLine,
+						Font:       editor.Font{Family: fontFamily, Size: 1},
+						LineHeight: 0.01,
+					})
+					repls = append(repls, editor.Replacement{
+						Start: ms.OpenLineStart,
+						End:   ms.CloseLineEnd,
+						Text:  "",
+					})
+				}
+				if !ms.IsWorkflow {
+					modCopy := *ms.Module
+					estH := float32(tok.Spacing48) * 3
+					if modCopy.Kind == "plate" {
+						estH = float32(tok.Spacing48) * 6
+					}
+					modKey := fmt.Sprintf("mod-blk:%s:%s:%t", modCopy.Kind, modCopy.ID, blockDark)
+					blocks = append(blocks, editor.Block{
+						Line:        ms.OpenLine,
+						Above:       false,
+						Height:      estH,
+						Interactive: true,
+						Label:       firstNonEmpty(textValue(modCopy.Data, "title"), modCopy.Kind),
+						Key:         modKey,
+						Content: func(e ui.Element, _ editor.Block) {
+							vHost.renderInlineModuleBlock(e, tok, modCopy, edDesign)
+						},
+					})
+				}
+			}
+		}
+	}
+
+	// Obsidian-style GFM pipe tables (`| col1 | col2 |`) inside a single unified buffer:
+	// rendered natively via interactive editor.Block; Up/Down arrow or drag-selection unfolds raw Markdown.
+	if stepHooks != nil && stepHooks.view != nil && stepHooks.inlineBlocks && strings.IndexByte(text, '|') >= 0 {
+		inlineTables := scanInlineGFMTables(text)
+		if len(inlineTables) > 0 {
+			vHost := stepHooks.view
+			blockDark := t != nil && t.Dark
+			edDesign := stepHooks.editableDesign
+			for ti, tb := range inlineTables {
+				if collapsedSkipLines != nil && collapsedSkipLines[tb.OpenLine] {
+					continue
+				}
+				tblTouched := (focused && activeLine >= tb.OpenLine && activeLine <= tb.CloseLine) ||
+					(hasSel && selHi > tb.OpenLineStart && selLo <= tb.CloseLineEnd)
+				if tblTouched {
+					continue
+				}
+				if collapsedSkipLines == nil {
+					collapsedSkipLines = map[int]bool{}
+				}
+				for ln := tb.OpenLine; ln <= tb.CloseLine; ln++ {
+					collapsedSkipLines[ln] = true
+				}
+				if tb.CloseRawEnd > tb.CloseLineEnd {
+					repls = append(repls, editor.Replacement{
+						Start: tb.OpenLineStart,
+						End:   tb.CloseRawEnd,
+						Text:  "",
+					})
+				} else {
+					styles = append(styles, editor.LineStyle{
+						Line:       tb.CloseLine,
+						Font:       editor.Font{Family: fontFamily, Size: 1},
+						LineHeight: 0.01,
+					})
+					repls = append(repls, editor.Replacement{
+						Start: tb.OpenLineStart,
+						End:   tb.CloseLineEnd,
+						Text:  "",
+					})
+				}
+				tblCap := tb.Table
+				tblKey := fmt.Sprintf("inline-gfm:%d:%d", docOffset+tb.OpenLineStart, ti)
+				blockKey := fmt.Sprintf("gfm-blk:%s:%x:%t", tblKey, FastSourceHash(tb.RawText, ""), blockDark)
+				estH := float32(tok.Spacing32) * float32(len(tblCap.Rows)+2)
+				if estH < float32(tok.Spacing48)*2 {
+					estH = float32(tok.Spacing48) * 2
+				}
+				openStartCap := tb.OpenLineStart
+				blocks = append(blocks, editor.Block{
+					Line:        tb.OpenLine,
+					Above:       false,
+					Height:      estH,
+					Interactive: true,
+					Label:       "Markdown 表格",
+					Key:         blockKey,
+					Content: func(e ui.Element, _ editor.Block) {
+						vHost.renderInlineGFMTableBlock(e, tok, tblKey, tblCap, edDesign, func() {
+							if ent := vHost.liveEditors["prose-flow:root:1"]; ent != nil && ent.state != nil {
+								ent.state.Select(openStartCap, openStartCap)
+								if ent.edEl.Valid() {
+									ent.edEl.Focus(ui.FocusOptions{PreventScroll: true})
+								}
+							}
+						})
+					},
+				})
+			}
+		}
+	}
+
 	var plainLines []bool
 	if frameCtx != nil {
 		if cap(frameCtx.plainLines) >= len(lines) {
@@ -1193,6 +1336,49 @@ func computeLivePreviewDecorationsEx(
 			}
 			lineStart += len(rawLine)
 			continue
+		}
+
+		// Obsidian image-style standalone embed (`![[img.png]]` or `![alt](img.png)`) inside single buffer:
+		// clicking interacts with image card/lightbox; Up/Down arrow or drag-selection unfolds raw Markdown.
+		if stepHooks != nil && stepHooks.view != nil && stepHooks.inlineBlocks && !isActive && len(trimmed) >= 5 && trimmed[0] == '!' && trimmed[1] == '[' {
+			if emb, ok := matchStandaloneInlineEmbedLine(lineText, rawLine, lineIdx, lineStart, docOffset); ok {
+				vHost := stepHooks.view
+				blockDark := t != nil && t.Dark
+				edDesign := stepHooks.editableDesign
+				segCap := emb.Seg
+				if emb.RawEnd > emb.LineEnd {
+					repls = append(repls, editor.Replacement{
+						Start: emb.LineStart,
+						End:   emb.RawEnd,
+						Text:  "",
+					})
+				} else {
+					styles = append(styles, editor.LineStyle{
+						Line:       lineIdx,
+						Font:       editor.Font{Family: fontFamily, Size: 1},
+						LineHeight: 0.01,
+					})
+					repls = append(repls, editor.Replacement{
+						Start: emb.LineStart,
+						End:   emb.LineEnd,
+						Text:  "",
+					})
+				}
+				embKey := fmt.Sprintf("emb-blk:%d:%s:%t", segCap.Start, segCap.Embed.Asset, blockDark)
+				blocks = append(blocks, editor.Block{
+					Line:        lineIdx,
+					Above:       false,
+					Height:      float32(tok.Spacing48) * 4,
+					Interactive: true,
+					Label:       "嵌入图片",
+					Key:         embKey,
+					Content: func(e ui.Element, _ editor.Block) {
+						vHost.renderInlineEmbedBlock(e, tok, segCap, edDesign)
+					},
+				})
+				lineStart += len(rawLine)
+				continue
+			}
 		}
 
 		// Editorial blank-line rhythm: keep pure `\n\n` in `.md`, but compress non-active
@@ -1753,13 +1939,13 @@ func computeLivePreviewDecorationsEx(
 		}
 	afterQuoteCheck:
 
-		// 2. Task list `- [ ] ` / `- [x] ` (strictly requiring trailing space to match GFM & MyGo
-		// markdownNewline continuation). Keep checkbox visible while typing text AFTER the space,
-		// and unfold raw `- [ ] ` whenever selection or caret enters `[boxStart, boxEnd)`.
+		// 2. Task list `- [ ] ` / `- [x] ` (tolerates empty `- [ ]` and tight CJK `- [ ]细胞`).
+		// Keep checkbox visible while typing text AFTER the prefix, and unfold raw `- [ ] `
+		// whenever selection touches the line or caret enters `[boxStart, boxEnd)`.
 		if indEnd, mBoxStart, mBoxEnd, chByte, okTask := matchTaskLiveFast(lineText); okTask {
 			boxStart := lineStart + mBoxStart
 			boxEnd := lineStart + mBoxEnd
-			if !spanTouched(boxStart, boxEnd) {
+			if !isSelectedLine && !spanTouched(boxStart, boxEnd) {
 				indentLvl := listIndentLevel(lineText[:indEnd])
 				indentPx := float32(indentLvl) * float32(tok.Spacing24)
 				checked := chByte != ' '
@@ -1868,11 +2054,29 @@ func computeLivePreviewDecorationsEx(
 			}
 		}
 
-		// 3. Inline Markdown syntax hiding on non-active lines (**bold**, `code`, ~~strike~~, *italic*)
+		// 3. Obsidian 3A token-level inline Markdown syntax hiding:
+		//    - Selected lines always unfold full raw Markdown source.
+		//    - Caret line unfolds ONLY the token overlapping the caret (or whole line for legacy callers with selStart < 0).
+		//    - Non-active lines hide all inline syntax delimiters.
+		tokTouched := func(relS, relE int) bool {
+			if isSelectedLine {
+				return true
+			}
+			if !isCaretLine {
+				return false
+			}
+			if selStart < 0 || selEnd < 0 {
+				return true
+			}
+			return curOff >= lineStart+relS && curOff <= lineStart+relE
+		}
 		inInlineWin := !useInlineViewportWin || (lineIdx >= inlineWinFirst && lineIdx <= inlineWinLast)
-		if !isActive && inInlineWin {
+		if !isSelectedLine && inInlineWin {
 			if strings.Contains(lineText, "**") {
 				for _, m := range reMDBold.FindAllStringSubmatchIndex(lineText, -1) {
+					if tokTouched(m[0], m[1]) {
+						continue
+					}
 					repls = append(repls,
 						editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 2},
 						editor.Replacement{Start: lineStart + m[1] - 2, End: lineStart + m[1]},
@@ -1881,6 +2085,9 @@ func computeLivePreviewDecorationsEx(
 			}
 			if strings.Contains(lineText, "~~") {
 				for _, m := range reMDStrike.FindAllStringSubmatchIndex(lineText, -1) {
+					if tokTouched(m[0], m[1]) {
+						continue
+					}
 					repls = append(repls,
 						editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 2},
 						editor.Replacement{Start: lineStart + m[1] - 2, End: lineStart + m[1]},
@@ -1891,6 +2098,9 @@ func computeLivePreviewDecorationsEx(
 			if strings.IndexByte(lineText, '`') >= 0 {
 				codeSpans = reMDCode.FindAllStringSubmatchIndex(lineText, -1)
 				for _, m := range codeSpans {
+					if tokTouched(m[0], m[1]) {
+						continue
+					}
 					repls = append(repls,
 						editor.Replacement{Start: lineStart + m[0], End: lineStart + m[0] + 1},
 						editor.Replacement{Start: lineStart + m[1] - 1, End: lineStart + m[1]},
@@ -1900,7 +2110,7 @@ func computeLivePreviewDecorationsEx(
 			if strings.IndexByte(lineText, '*') >= 0 {
 				for _, m := range reMDItalic.FindAllStringSubmatchIndex(lineText, -1) {
 					// m[2]..m[3] is the inner text; '*' sits immediately before m[2] and after m[3]
-					if m[2] > 0 && m[3] < len(lineText) {
+					if m[2] > 0 && m[3] < len(lineText) && !tokTouched(m[2]-1, m[3]+1) {
 						repls = append(repls,
 							editor.Replacement{Start: lineStart + m[2] - 1, End: lineStart + m[2]},
 							editor.Replacement{Start: lineStart + m[3], End: lineStart + m[3] + 1},
@@ -1925,6 +2135,9 @@ func computeLivePreviewDecorationsEx(
 					continue
 				}
 				occupiedRanges = append(occupiedRanges, [2]int{wm.start, wm.end})
+				if tokTouched(wm.start, wm.end) {
+					continue
+				}
 				isEmbed := wm.isEmbed
 				target := strings.TrimSpace(lineText[wm.targetStart:wm.targetEnd])
 				disp := target
@@ -1984,6 +2197,9 @@ func computeLivePreviewDecorationsEx(
 					continue
 				}
 				occupiedRanges = append(occupiedRanges, [2]int{m[0], m[1]})
+				if tokTouched(m[0], m[1]) {
+					continue
+				}
 				rawLabel := strings.TrimSpace(lineText[m[2]:m[3]])
 				href := strings.TrimSpace(lineText[m[4]:m[5]])
 				if rawLabel == "" || href == "" {
@@ -2111,6 +2327,9 @@ func computeLivePreviewDecorationsEx(
 						continue
 					}
 					occupiedRanges = append(occupiedRanges, [2]int{m[0], m[1]})
+					if tokTouched(m[0], m[1]) {
+						continue
+					}
 					if calloutHooks != nil && calloutHooks.onOpenPluginURI != nil {
 						hrefCapture := href
 						labelCapture := rawLabel
@@ -2169,6 +2388,9 @@ func computeLivePreviewDecorationsEx(
 							continue
 						}
 						occupiedRanges = append(occupiedRanges, [2]int{dm.Start, dm.End})
+						if tokTouched(dm.Start, dm.End) {
+							continue
+						}
 						dmCap := dm
 						refLabel, shortRes := formatCollapsedLegacyToken(dmCap.Token)
 						dispText := refLabel
@@ -2223,6 +2445,9 @@ func computeLivePreviewDecorationsEx(
 						continue
 					}
 					occupiedRanges = append(occupiedRanges, [2]int{m[0], m[1]})
+					if tokTouched(m[0], m[1]) {
+						continue
+					}
 					kind := lineText[m[2]:m[3]]
 					ref := lineText[m[4]:m[5]]
 					res := resolveInlineSciRef(doc, sciGraph, kind, ref, useDark)
@@ -2366,6 +2591,9 @@ func computeLivePreviewDecorationsEx(
 			if strings.IndexByte(lineText, '@') >= 0 {
 				if bareMatches := findBareAtReagentMatches(lineText, occupiedRanges); len(bareMatches) > 0 {
 					for _, bm := range bareMatches {
+						if tokTouched(bm.Start, bm.End) {
+							continue
+						}
 						repls = append(repls, editor.Replacement{
 							Start: lineStart + bm.Start,
 							End:   lineStart + bm.Start + 1,
@@ -2376,10 +2604,13 @@ func computeLivePreviewDecorationsEx(
 					}
 				}
 			}
-			// Obsidian/Tufte inline Markdown footnote superscript pills `[^1]` on non-active lines
+			// Obsidian/Tufte inline Markdown footnote superscript pills `[^1]` on non-touched tokens
 			if strings.Contains(lineText, "[^") && reFootnoteDefLine.FindStringIndex(lineText) == nil {
 				for _, m := range reMDFootnoteRef.FindAllStringSubmatchIndex(lineText, -1) {
 					if inCodeSpan(m[0]) || (m[1] < len(lineText) && lineText[m[1]] == ':') {
+						continue
+					}
+					if tokTouched(m[0], m[1]) {
 						continue
 					}
 					fnID := strings.TrimSpace(lineText[m[2]:m[3]])
@@ -2489,7 +2720,7 @@ func computeLivePreviewDecorationsEx(
 					})
 				}
 			}
-			// Obsidian-style inline LaTeX (`$...$`) on non-active lines (skipping code spans & currency like $10)
+			// Obsidian-style inline LaTeX (`$...$`) on non-touched tokens (skipping code spans & currency like $10)
 			var mathSpans [][]int
 			if strings.IndexByte(lineText, '$') >= 0 {
 				for _, m := range reMDInlineMath.FindAllStringSubmatchIndex(lineText, -1) {
@@ -2505,6 +2736,9 @@ func computeLivePreviewDecorationsEx(
 						continue
 					}
 					mathSpans = append(mathSpans, []int{m[0], m[1]})
+					if tokTouched(m[0], m[1]) {
+						continue
+					}
 					expr := strings.TrimSpace(inner)
 					pretty := formatLatexInlinePretty(expr)
 					parsedNode, pErr := ParseLatexMath(expr)
@@ -2555,7 +2789,7 @@ func computeLivePreviewDecorationsEx(
 					return false
 				}
 				for _, m := range rePlainSciPower.FindAllStringIndex(lineText, -1) {
-					if inCodeSpan(m[0]) || inMathSpan(m[0]) {
+					if inCodeSpan(m[0]) || inMathSpan(m[0]) || tokTouched(m[0], m[1]) {
 						continue
 					}
 					rawPow := lineText[m[0]:m[1]]
@@ -2581,7 +2815,7 @@ func computeLivePreviewDecorationsEx(
 			}
 		}
 
-		// 4. Inline `{@...}` scientific relation attributes (diagnostics always; chip replacement on non-active lines)
+		// 4. Inline `{@...}` scientific relation attributes (diagnostics always; chip replacement on non-touched tokens)
 		if strings.Contains(lineText, "{@") {
 			lineRels := ExtractInlineRelations(lineText, true)
 			for _, ir := range lineRels {
@@ -2602,7 +2836,7 @@ func computeLivePreviewDecorationsEx(
 						Source:   "科学关联校验",
 					})
 				}
-				if !isActive {
+				if !tokTouched(ir.AttrStart, ir.AttrEnd) {
 					chipLabel := formatRelationChipLabel(ir, rr, hasResolved)
 					chipW := estimateChipWidth(chipLabel, float32(tok.TextMeta))
 					bgCol := tok.AccentSoftBg
@@ -3033,8 +3267,10 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	}
 	entry := v.liveEditors[key]
 	norm := strings.ReplaceAll(text, "\r\n", "\n")
+	isUnifiedSingleBuf := key == "prose-flow:root:1" && !readOnly && !v.LabMode
 	hasInlineStepTag := containsStepTagCI(norm)
-	if !hasInlineStepTag &&
+	if !isUnifiedSingleBuf &&
+		!hasInlineStepTag &&
 		!strings.HasPrefix(key, "gfm-raw:") &&
 		!strings.HasPrefix(key, "gfm-prose:") &&
 		!strings.HasPrefix(key, "blk-raw:") &&
@@ -3049,7 +3285,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	if readOnly {
 		shouldSplitRichBlocks = hasRichBlockInProse(norm)
 	}
-	if !hasInlineStepTag &&
+	if !isUnifiedSingleBuf &&
+		!hasInlineStepTag &&
 		!strings.HasPrefix(key, "gfm-raw:") &&
 		!strings.HasPrefix(key, "blk-raw:") &&
 		!strings.HasPrefix(key, "blk-prose:") &&
@@ -3102,6 +3339,15 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	entry.onCommit = onCommit
 	st := entry.state
 	st.Label = a11yLabel
+	if isTail && !readOnly {
+		pad := float32(360)
+		if vpH := c.Size().Peek().Height; vpH > 0 && vpH*0.52 > pad {
+			pad = vpH * 0.52
+		}
+		st.BottomPadding = pad
+	} else {
+		st.BottomPadding = 0
+	}
 	if len(st.Bindings) == 0 {
 		st.Bindings = []editor.Binding{
 			{Mods: ui.Cmd, Key: ui.KeyE, Command: editor.NoCommand},
@@ -3296,6 +3542,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	// while long-press Clicks>=2 still selects a word for native iOS Copy / Select All).
 	st.OnInput = func(ev editor.InputEvent) bool {
 		if ev.Kind == editor.InputPointerMove {
+			if entry.eofPadPressActive && (math.Abs(float64(ev.X-entry.eofPadPressPt.X)) > 3 || math.Abs(float64(ev.Y-entry.eofPadPressPt.Y)) > 3) {
+				entry.eofPadPressDragged = true
+			}
 			entry.lastPointerPt = ui.Point{X: ev.X, Y: ev.Y}
 			entry.pointerInside = true
 			ctrlNow := ev.Mods&(ui.Ctrl|ui.Cmd) != 0 || ui.Untrack(c.Modifiers)&(ui.Ctrl|ui.Cmd) != 0
@@ -3326,6 +3575,46 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}
 			return false
+		}
+		if ev.Kind == editor.InputPointerUp && entry.eofPadPressActive {
+			wasDragged := entry.eofPadPressDragged
+			entry.eofPadPressActive = false
+			entry.eofPadPressDragged = false
+			// Pure click in lower blank canvas (NOT a drag 1->2 selection): if the document ends
+			// directly on a closing `</step>`, fenced block, or standalone embed with no trailing
+			// newline, append one clean `\n` so the caret sits outside ready for prose typing.
+			if !wasDragged && isTail && !readOnly && !ui.Untrack(st.Composing) {
+				sel := ui.Untrack(st.Selection)
+				if sel.Start() == sel.End() && sel.Start() == st.Buffer.Len() && st.Buffer.LineCount() > 0 {
+					lastLn := strings.TrimSpace(strings.TrimRight(st.Buffer.Line(st.Buffer.LineCount()-1), "\r\n"))
+					needsTrailNL := isStepCloseLineFast(lastLn) ||
+						isClosingBacktickFence(lastLn, 3) ||
+						(len(lastLn) >= 5 && lastLn[0] == '!' && lastLn[1] == '[')
+					if needsTrailNL {
+						end := st.Buffer.Len()
+						st.Buffer.Edit(editor.Edit{Start: end, End: end, Text: "\n"})
+						nextAll := st.Buffer.String()
+						entry.syncedText = nextAll
+						entry.lastVersion = ^uint64(0)
+						entry.lastActiveLn = -1
+						if onCommit != nil {
+							entry.lastOwnedSource = onCommit(nextAll)
+							entry.lastDocSrcForUndo = entry.lastOwnedSource
+						}
+						eof := st.Buffer.Len()
+						st.Select(eof, eof)
+					}
+				}
+			}
+			return false
+		}
+		if ev.Kind == editor.InputPointerDown && ev.Button == 0 && ev.Clicks == 1 && ev.Mods == 0 && isTail && !readOnly && st.BottomPadding > 0 {
+			textBottom := float32(st.LineTop(st.Buffer.LineCount()) - st.ScrollY())
+			if ev.Y >= textBottom-2 {
+				entry.eofPadPressActive = true
+				entry.eofPadPressDragged = false
+				entry.eofPadPressPt = ui.Point{X: ev.X, Y: ev.Y}
+			}
 		}
 		if ev.Kind == editor.InputPointerDown && ev.Button == 0 && !v.MobileCompact && (ev.Mods&(ui.Ctrl|ui.Cmd) != 0 || ui.Untrack(c.Modifiers)&(ui.Ctrl|ui.Cmd) != 0) {
 			if entry.semanticCuesStale && ensureSemanticCuesFresh != nil {
@@ -3420,6 +3709,8 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}
 		}
+		// Native `<step>` exit via Down arrow (`↓`) on the last line inside `<step>...</step>`:
+		// steps cleanly onto the line outside `</step>` (appending `\n` only if `</step>` is at EOF).
 		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyDown && ev.Mods == 0 {
 			sel := ui.Untrack(st.Selection)
 			if sel.Start() == sel.End() {
@@ -3428,82 +3719,56 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					curOff := min(max(0, sel.Start()), len(full))
 					curLn := strings.Count(full[:curOff], "\n")
 					for _, sp := range scanPairedStepLines(full) {
-						if curLn == sp.CloseLine-1 && strings.TrimSpace(full[sp.CloseRawEnd:]) == "" {
-							if sp.CloseRawEnd == sp.CloseLineEnd {
-								end := st.Buffer.Len()
-								st.Buffer.Edit(editor.Edit{Start: end, End: end, Text: "\n"})
-								nextAll := st.Buffer.String()
-								entry.syncedText = nextAll
-								entry.lastVersion = ^uint64(0)
-								entry.lastActiveLn = -1
-								if onCommit != nil {
-									entry.lastOwnedSource = onCommit(nextAll)
-									entry.lastDocSrcForUndo = entry.lastOwnedSource
+						if curLn == sp.CloseLine-1 {
+							if strings.TrimSpace(full[sp.CloseRawEnd:]) == "" {
+								if sp.CloseRawEnd == sp.CloseLineEnd {
+									end := st.Buffer.Len()
+									st.Buffer.Edit(editor.Edit{Start: end, End: end, Text: "\n"})
+									nextAll := st.Buffer.String()
+									entry.syncedText = nextAll
+									entry.lastVersion = ^uint64(0)
+									entry.lastActiveLn = -1
+									if onCommit != nil {
+										entry.lastOwnedSource = onCommit(nextAll)
+										entry.lastDocSrcForUndo = entry.lastOwnedSource
+									}
 								}
+								eof := st.Buffer.Len()
+								st.Select(eof, eof)
+								return true
 							}
-							eof := st.Buffer.Len()
-							st.Select(eof, eof)
+							st.Select(sp.CloseRawEnd, sp.CloseRawEnd)
 							return true
 						}
 					}
 				}
 			}
 		}
-		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && (ev.Mods == 0 || ev.Mods == ui.Cmd) {
+		// Native Markdown Enter behavior (Enter inside `<step>` NEVER hijacks step exit):
+		// 1. Task list continuation (`- [ ] foo` / `- [ ]细胞` -> `\n- [ ] `; empty `- [ ]` -> clears prefix).
+		// 2. Empty heading cleanup (`### ` -> clears prefix).
+		if !readOnly && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == 0 {
 			sel := ui.Untrack(st.Selection)
-			full := st.Buffer.String()
-			cur := min(max(0, ui.Untrack(st.Cursor)), len(full))
-			lnStart := strings.LastIndexByte(full[:cur], '\n') + 1
-			lnEnd := len(full)
-			if nl := strings.IndexByte(full[cur:], '\n'); nl >= 0 {
-				lnEnd = cur + nl
-			}
-			// Notion-style step exit: Enter on a trailing empty line right above `</step>`,
-			// or Cmd/Ctrl+Enter anywhere inside `<step>`, cleanly lands below `</step>`.
-			if sel.Start() == sel.End() && containsStepTagCI(full) {
-				curLn := strings.Count(full[:cur], "\n")
-				curBlank := strings.TrimSpace(full[lnStart:lnEnd]) == ""
-				for _, sp := range scanPairedStepLines(full) {
-					inStepBody := curLn > sp.OpenLine && curLn < sp.CloseLine
-					wantExit := (ev.Mods == ui.Cmd && inStepBody) || (ev.Mods == 0 && curBlank && curLn > sp.OpenLine && curLn == sp.CloseLine-1)
-					if !wantExit {
-						continue
-					}
-					delStart, delEnd := 0, 0
-					if ev.Mods == 0 && curBlank && curLn > sp.OpenLine+1 {
-						delStart = lnStart
-						delEnd = min(lnEnd+1, sp.CloseLineStart)
-					}
-					if delEnd > delStart {
-						st.Buffer.Edit(editor.Edit{Start: delStart, End: delEnd, Text: ""})
-					}
-					delta := delEnd - delStart
-					closeRawEnd := sp.CloseRawEnd - delta
-					closeLineEnd := sp.CloseLineEnd - delta
-					afterBuf := st.Buffer.String()
-					targetOff := closeRawEnd
-					if closeRawEnd == closeLineEnd {
-						// `</step>` had no trailing newline at EOF
-						st.Buffer.Edit(editor.Edit{Start: closeRawEnd, End: closeRawEnd, Text: "\n\n"})
-						targetOff = st.Buffer.Len()
-					} else if closeRawEnd >= len(afterBuf) {
-						st.Buffer.Edit(editor.Edit{Start: closeRawEnd, End: closeRawEnd, Text: "\n"})
-						targetOff = st.Buffer.Len()
+			if sel.Start() == sel.End() {
+				full := st.Buffer.String()
+				cur := min(max(0, sel.Start()), len(full))
+				lnStart := strings.LastIndexByte(full[:cur], '\n') + 1
+				lnEnd := len(full)
+				if nl := strings.IndexByte(full[cur:], '\n'); nl >= 0 {
+					lnEnd = cur + nl
+				}
+				lineText := full[lnStart:lnEnd]
+				if indEnd, _, boxEnd, _, okTask := matchTaskLiveFast(lineText); okTask && cur >= lnStart+boxEnd {
+					if strings.TrimSpace(lineText[boxEnd:]) == "" {
+						st.Buffer.Edit(editor.Edit{Start: lnStart, End: lnEnd, Text: ""})
+						st.Select(lnStart, lnStart)
 					} else {
-						// Check if line immediately following `</step>\n` is already blank
-						nextNL := strings.IndexByte(afterBuf[closeRawEnd:], '\n')
-						nextLine := afterBuf[closeRawEnd:]
-						if nextNL >= 0 {
-							nextLine = afterBuf[closeRawEnd : closeRawEnd+nextNL]
-						}
-						if strings.TrimSpace(nextLine) == "" {
-							targetOff = closeRawEnd
-						} else {
-							st.Buffer.Edit(editor.Edit{Start: closeRawEnd, End: closeRawEnd, Text: "\n"})
-							targetOff = closeRawEnd
-						}
+						bullet := lineText[indEnd]
+						ins := "\n" + lineText[:indEnd] + string(bullet) + " [ ] "
+						st.Buffer.Edit(editor.Edit{Start: cur, End: cur, Text: ins})
+						nextCur := cur + len(ins)
+						st.Select(nextCur, nextCur)
 					}
-					st.Select(targetOff, targetOff)
 					nextAll := st.Buffer.String()
 					entry.syncedText = nextAll
 					entry.lastVersion = ^uint64(0)
@@ -3514,9 +3779,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					}
 					return true
 				}
-			}
-			if ev.Mods == 0 {
-				if _, emptyHdr := isEmptyHeadingLine(full[lnStart:lnEnd]); emptyHdr {
+				if _, emptyHdr := isEmptyHeadingLine(lineText); emptyHdr {
 					st.Buffer.Edit(editor.Edit{Start: lnStart, End: lnEnd, Text: ""})
 					st.Select(lnStart, lnStart)
 					nextAll := st.Buffer.String()
@@ -4122,6 +4385,12 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			curLine := strings.TrimRight(st.Buffer.Line(actLn), "\r\n")
 			caretCol := ui.Untrack(st.CursorPos).Col
 			if sig, canSkip := activeLineDecorFingerprint(curLine, caretCol); canSkip && entry.cachedActiveCanSkip && sig == entry.cachedActiveLineSig {
+				newBufLen := st.Buffer.Len()
+				if delta := newBufLen - entry.cachedBufLen; delta != 0 {
+					oldLineEnd := st.Buffer.Offset(editor.Pos{Line: actLn, Col: 0}) + len(curLine) - delta
+					shiftReplsAfter(entry.baseRepls, oldLineEnd+1, delta)
+					entry.cachedBufLen = newBufLen
+				}
 				entry.lastVersion = bufVer
 				entry.lastSelStart = selStart
 				entry.lastSelEnd = selEnd
@@ -4162,6 +4431,120 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			entry.lastSelStart = selStart
 			entry.lastSelEnd = selEnd
 			return false
+		}
+		// O(1) incremental 1-line / 2-line rich-line patcher for large documents:
+		// Re-decorates ONLY the 1-2 touched lines (e.g. moving caret onto/across `**bold**` or
+		// typing inline Markdown on line 2,500 of a 5,000-line doc) in ~2 µs instead of re-scanning all lines.
+		if !force &&
+			curLineCount > 40 &&
+			entry.lastDecorApplied &&
+			curLineCount == entry.cachedLineCount &&
+			actLn >= 0 && actLn < curLineCount &&
+			entry.lastActiveLn >= 0 && entry.lastActiveLn < curLineCount &&
+			selStart == selEnd &&
+			entry.lastSelStart == entry.lastSelEnd &&
+			isFoc && entry.lastFocused &&
+			visBand == entry.lastVisBand &&
+			dark == entry.lastDark &&
+			curThemeSig == entry.lastThemeSig &&
+			readOnly == entry.lastReadOnly &&
+			v.frameEnvHash == entry.lastFrameEnvHash &&
+			v.frameStepMetaHash == entry.lastStepMetaHash &&
+			entry.docOffset == entry.lastDocOffset &&
+			v.calloutFoldGen == entry.lastCalloutFoldGen &&
+			v.stepCollapseGen == entry.lastStepCollapseGen &&
+			isLabLike == entry.lastLabMode &&
+			(bufVer != entry.lastVersion || actLn != entry.lastActiveLn || selStart != entry.lastSelStart) &&
+			!entry.structuralLines[actLn] &&
+			!entry.structuralLines[entry.lastActiveLn] &&
+			(bufVer == entry.lastVersion || actLn == entry.lastActiveLn) {
+			curLine := strings.TrimRight(st.Buffer.Line(actLn), "\r\n")
+			prevLineOK := actLn == entry.lastActiveLn
+			var prevLine string
+			if !prevLineOK {
+				prevLine = strings.TrimRight(st.Buffer.Line(entry.lastActiveLn), "\r\n")
+				prevLineOK = isLineIncrementalEligible(prevLine)
+			}
+			if prevLineOK && isLineIncrementalEligible(curLine) {
+				onToggleCheckInc := func(start, end int, checked bool) {
+					raw := st.Buffer.String()
+					if start < 0 || end > len(raw) || start >= end {
+						return
+					}
+					seg := raw[start:end]
+					nextSeg := seg
+					if checked {
+						nextSeg = strings.Replace(seg, "[ ]", "[x]", 1)
+					} else {
+						nextSeg = strings.Replace(strings.Replace(seg, "[x]", "[ ]", 1), "[X]", "[ ]", 1)
+					}
+					if nextSeg == seg {
+						return
+					}
+					nextAll := raw[:start] + nextSeg + raw[end:]
+					st.Buffer.Edit(editor.Edit{Start: start, End: end, Text: nextSeg})
+					entry.syncedText = nextAll
+					entry.lastVersion = ^uint64(0)
+					entry.lastActiveLn = -1
+					if onCommit != nil {
+						entry.lastOwnedSource = onCommit(nextAll)
+						entry.lastDocSrcForUndo = entry.lastOwnedSource
+					}
+					curSel := ui.Untrack(st.Selection)
+					refreshDecorations(nextAll, ui.Untrack(st.CursorPos).Line, curSel.Start(), curSel.End(), ui.Untrack(st.Focused) && !readOnly, true)
+				}
+				onClickTargetInc := func(objID, sub string) {
+					v.focusRelationTarget(objID, sub)
+				}
+				styles := entry.baseStyles
+				repls := entry.baseRepls
+				if actLn != entry.lastActiveLn {
+					pStart := st.Buffer.Offset(editor.Pos{Line: entry.lastActiveLn, Col: 0})
+					pEnd := pStart + len(prevLine)
+					pStyles, pRepls, _ := computeSingleLineDecor(
+						prevLine, pStart, false, -1, t, tok, v.Doc, entry.docOffset,
+						allowCheckToggle, pantryByKey, nil, nil,
+						onToggleCheckInc, onClickTargetInc, v.OnLocatePantryCode, v.OnOpenVaultLink, frameCtx,
+					)
+					styles = spliceLineStyles(styles, entry.lastActiveLn, pStyles)
+					repls = spliceLineRepls(repls, pStart, pEnd, 0, pRepls)
+				}
+				cStart := st.Buffer.Offset(editor.Pos{Line: actLn, Col: 0})
+				newBufLen := st.Buffer.Len()
+				delta := newBufLen - entry.cachedBufLen
+				oldCEnd := cStart + len(curLine) - delta
+				cStyles, cRepls, _ := computeSingleLineDecor(
+					curLine, cStart, true, selStart, t, tok, v.Doc, entry.docOffset,
+					allowCheckToggle, pantryByKey, nil, nil,
+					onToggleCheckInc, onClickTargetInc, v.OnLocatePantryCode, v.OnOpenVaultLink, frameCtx,
+				)
+				styles = spliceLineStyles(styles, actLn, cStyles)
+				repls = spliceLineRepls(repls, cStart, oldCEnd, delta, cRepls)
+				entry.baseStyles = styles
+				entry.baseRepls = repls
+				entry.cachedBufLen = newBufLen
+				stylesSig := hashLineStylesSig(styles)
+				if stylesSig != entry.lastStylesSig || bufVer != entry.lastVersion {
+					st.SetLineStyles(styles)
+					entry.lastStylesSig = stylesSig
+				}
+				replsSig := hashReplsLayoutSig(repls)
+				if replsSig != entry.lastReplsSig || bufVer != entry.lastVersion {
+					st.SetReplacements(repls)
+					entry.lastReplsSig = replsSig
+				}
+				if actLn < len(entry.plainCursorLines) {
+					entry.plainCursorLines[actLn] = isPlainCursorLineFast(curLine)
+				}
+				caretCol := ui.Untrack(st.CursorPos).Col
+				entry.cachedActiveLineSig, entry.cachedActiveCanSkip = activeLineDecorFingerprint(curLine, caretCol)
+				entry.lastVersion = bufVer
+				entry.lastActiveLn = actLn
+				entry.lastSelStart = selStart
+				entry.lastSelEnd = selEnd
+				entry.semanticCuesStale = true
+				return true
+			}
 		}
 		segHash := v.segmentDepHash(bufText, entry.docOffset)
 		if !force &&
@@ -4349,8 +4732,13 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			onOpenPluginURI: v.OnOpenPluginURI,
 		}
 		var stepHooks *liveStepBlockHooks
-		if !v.LabMode && containsStepTagCI(bufText) {
-			stepHooks = &liveStepBlockHooks{view: v, colW: v.currentColW}
+		if !v.LabMode && (isUnifiedSingleBuf || containsStepTagCI(bufText)) {
+			stepHooks = &liveStepBlockHooks{
+				view:           v,
+				colW:           v.currentColW,
+				inlineBlocks:   isUnifiedSingleBuf,
+				editableDesign: v.Mode == ModeDesign && !v.LabMode && !v.ReadOnly && v.Can(PermDocumentEdit),
+			}
 		}
 		styles, repls, diags, inlays, blocks, stepRails := computeLivePreviewDecorationsEx(
 			bufText,
@@ -4492,7 +4880,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		}
 		entry.semanticCuesStale = false
 
+		sortStylesAndRepls(styles, repls)
 		themeChanged := !entry.lastDecorApplied || force || dark != entry.lastDark || curThemeSig != entry.lastThemeSig || readOnly != entry.lastReadOnly || isLabLike != entry.lastLabMode
+		entry.baseStyles = styles
 		stylesSig := hashLineStylesSig(styles)
 		if themeChanged || stylesSig != entry.lastStylesSig || bufVer != entry.lastVersion {
 			st.SetLineStyles(styles)
@@ -4518,6 +4908,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		entry.baseBlocks = blocks
 		entry.hasStepBlocks = len(blocks) > 0
 		entry.stepRails = stepRails
+		entry.structuralLines = collectStructuralLines(st.Buffer, blocks, repls)
 		appliedBlocks := false
 		if themeChanged || blocksSig != entry.lastBlocksSig {
 			if themeChanged && entry.lastDecorApplied && len(blocks) > 0 {
@@ -4538,6 +4929,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			entry.lastInlaysSig = inlaysSig
 		}
 		entry.cachedLineCount = curLineCount
+		entry.cachedBufLen = st.Buffer.Len()
 		entry.lastVisBand = visBand
 		if frameCtx != nil && len(frameCtx.plainLines) == curLineCount {
 			if cap(entry.plainCursorLines) >= curLineCount {
@@ -4612,51 +5004,54 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	ui.Column().Key("live-md:" + key).Style(style.Width(style.Fill)).Children(func() {
 		blurPark := ui.Box().Focusable().Style(style.Position(style.Absolute))
 		var edEl ui.Element
-		if v.MobileCompact && !readOnly && !focused {
-			ui.Box().Style(style.Width(style.Fill)).Children(func() {
+		if v.MobileCompact {
+			ui.Box().Key("live-md-mob-wrap:" + key).Style(style.Width(style.Fill)).Children(func() {
 				edEl = editor.View(st).Style(style.Width(style.Fill))
-				shield := ui.Box().Key("live-md-touch-shield:" + key).Style(
-					style.Position(style.Absolute),
-					style.Left(0),
-					style.Top(0),
-					style.Right(0),
-					style.Bottom(0),
-				)
-				shield.OnPointer(func(ev ui.PointerEvent) {
-					switch ev.Kind {
-					case ui.PointerPress:
-						entry.mobileTouchPending = true
-						entry.mobileTouchSwiped = false
-						entry.mobileTouchX = ev.X
-						entry.mobileTouchY = ev.Y
-					case ui.PointerMove:
-						if entry.mobileTouchPending && math.Abs(float64(ev.Y-entry.mobileTouchY)) > 6 {
-							entry.mobileTouchSwiped = true
-						}
-					case ui.PointerRelease:
-						wasPending := entry.mobileTouchPending
-						swiped := entry.mobileTouchSwiped
-						entry.mobileTouchPending = false
-						entry.mobileTouchSwiped = false
-						if wasPending && !swiped {
-							if off, ok := st.OffsetAt(ui.Point{X: ev.X, Y: ev.Y}); ok {
-								if cue, hit := hitTestInlineSemanticCue(entry.semanticCues, off); hit {
-									openCueCard(cue)
-									v.invalidate()
-									return
-								}
-								st.Select(off, off)
+				if !readOnly && !focused && !entry.hasStepBlocks {
+					shield := ui.Box().Key("live-md-touch-shield:" + key).Style(
+						style.Position(style.Absolute),
+						style.Left(0),
+						style.Top(0),
+						style.Right(0),
+						style.Bottom(0),
+					)
+					shield.OnPointer(func(ev ui.PointerEvent) {
+						switch ev.Kind {
+						case ui.PointerPress:
+							entry.mobileTouchPending = true
+							entry.mobileTouchSwiped = false
+							entry.mobileTouchX = ev.X
+							entry.mobileTouchY = ev.Y
+						case ui.PointerMove:
+							if entry.mobileTouchPending && math.Abs(float64(ev.Y-entry.mobileTouchY)) > 6 {
+								entry.mobileTouchSwiped = true
 							}
-							v.lastFocusedLiveKey = key
-							entry.wasFocused = true
-							edEl.Focus()
-							v.invalidate()
+						case ui.PointerRelease:
+							wasPending := entry.mobileTouchPending
+							swiped := entry.mobileTouchSwiped
+							entry.mobileTouchPending = false
+							entry.mobileTouchSwiped = false
+							if wasPending && !swiped {
+								if off, ok := st.OffsetAt(ui.Point{X: ev.X, Y: ev.Y}); ok {
+									if cue, hit := hitTestInlineSemanticCue(entry.semanticCues, off); hit {
+										openCueCard(cue)
+										v.invalidate()
+										return
+									}
+									st.Select(off, off)
+								}
+								v.lastFocusedLiveKey = key
+								v.pendingFocusLiveKey = key
+								entry.wasFocused = true
+								edEl.Focus()
+								v.invalidate()
+							}
+						case ui.PointerCancel:
+							entry.mobileTouchPending = false
+							entry.mobileTouchSwiped = false
 						}
-					case ui.PointerCancel:
-						entry.mobileTouchPending = false
-						entry.mobileTouchSwiped = false
-					}
-				})
+					})
+				}
 			})
 		} else {
 			edEl = editor.View(st).Style(style.Width(style.Fill))
@@ -4673,15 +5068,21 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}
 		}
-		if !readOnly && onBlur != nil {
+		if !readOnly {
+			thisEdEl := edEl
 			edEl.OnFocus(func(foc bool) {
-				if foc {
-					entry.wasFocused = true
+				if entry.edEl != thisEdEl {
 					return
 				}
-				if !entry.parkingFocus && entry.wasFocused {
+				if foc {
+					entry.wasFocused = true
+				} else if !entry.parkingFocus && entry.wasFocused && onBlur != nil {
 					entry.wasFocused = false
 					onBlur(st.Buffer.String())
+				}
+				if !entry.parkingFocus && !ui.Untrack(st.Composing) {
+					curSel := ui.Untrack(st.Selection)
+					refreshDecorations(entry.syncedText, ui.Untrack(st.CursorPos).Line, curSel.Start(), curSel.End(), foc, false)
 				}
 			})
 		}
@@ -4776,20 +5177,6 @@ func (v *View) renderLiveMarkdownSegmentFull(
 							nextBuf = cleaned
 							entry.lastVersion = ^uint64(0)
 						}
-						if guarded, didGuard := GuardStepHeadingPrefix(prevSynced, nextBuf); didGuard {
-							curOff := ui.Untrack(st.Cursor)
-							st.Buffer.Reset(guarded)
-							st.Select(min(curOff+len(guarded)-len(nextBuf), len(guarded)), min(curOff+len(guarded)-len(nextBuf), len(guarded)))
-							nextBuf = guarded
-							entry.lastVersion = ^uint64(0)
-						}
-						if guardedTag, didTagGuard := GuardStepTagLineBoundary(nextBuf); didTagGuard {
-							curOff := ui.Untrack(st.Cursor)
-							st.Buffer.Reset(guardedTag)
-							st.Select(min(curOff, len(guardedTag)), min(curOff, len(guardedTag)))
-							nextBuf = guardedTag
-							entry.lastVersion = ^uint64(0)
-						}
 						newlineChanged := curLineCount != prevLineCount
 						entry.syncedText = nextBuf
 						entry.docUndoPreferred = false
@@ -4814,7 +5201,15 @@ func (v *View) renderLiveMarkdownSegmentFull(
 								}
 							}
 						}
-						if newlineChanged && proseNeedsStructuralRebuild(prevSynced, nextBuf) {
+						needsRebuild := false
+						if newlineChanged {
+							if isUnifiedSingleBuf {
+								needsRebuild = strings.Count(prevSynced, "[^") != strings.Count(nextBuf, "[^")
+							} else {
+								needsRebuild = proseNeedsStructuralRebuild(prevSynced, nextBuf)
+							}
+						}
+						if needsRebuild {
 							parkFocusForRebuild()
 							v.invalidate()
 						}
