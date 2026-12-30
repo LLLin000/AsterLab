@@ -13,6 +13,32 @@
   - **关联横切 RFC（单一权威归属）**：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（最小字节补丁与统一 Undo） · [`XC-2026-002`](XC-2026-002-global-timer-bus-and-dock.md)（全局多路计时总线 — `thermocycler`/`proportional_timeline` Run 态计时对接归此） · [`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md)（内嵌科学块指针手势仲裁） · [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md)（`schedule_calendar` 内嵌块与主日历单真源绑定协议归此） · [`XC-2026-007`](XC-2026-007-structured-diagram-vs-mermaid-boundary.md)（结构化科学图块 vs Mermaid 功能边界、互转与非定量隔离安全红线归此）
 - **对标标杆**：Bio-Rad CFX Maestro / Thermo QuantStudio（热循环阶梯曲线、光学采光点与升降温总时长预估）、Benchling Workflows / Protocols.io（分支拓扑与门控止损审计）、Linear Roadmap / Fantastical（跨天基准日顺延与真实比例时间条）、BioRender（清晰非定量概念示意隔离，拒绝伪定量误导）
 
+```yaml rfc-status
+module: "嵌入式科学组件"
+ceo_summary: "热循环边界守卫、DAG 环路检测与 QC 闸门 P0 已过 L1；待 M2 落地 2D 矢量拓扑与净化 SVG 示意图。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 4
+ceo_decisions:
+  - id: "D-005E-3"
+    question: "workflow_dag 在设计态的图形渲染形态？"
+    options:
+      - "推荐：复用 Mermaid 布局内核绘制 2D 矢量拓扑 + 可编辑节点行"
+      - "仅保留纯文本节点列表"
+  - id: "D-005E-6"
+    question: "conceptual_schematic 渲染与编辑如何收敛？"
+    options:
+      - "推荐：纯 Go 白名单净化 SVG 管线 + 不可移除非定量印记"
+      - "继续使用占位草图"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

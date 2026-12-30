@@ -11,6 +11,27 @@
   - `AsterCore/asterdoc/workflow_dag.go` + `AsterLab/prototypes/mygo-run/protocol_page.go`
 - **关联横切与业务 RFC**：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（模板实例化与行内配液写回 `.md`） · [`XC-2026-002`](XC-2026-002-global-timer-bus-and-dock.md)（步骤定时联动） · [`XC-2026-004`](XC-2026-004-inline-entity-refs-traceability.md)（试剂属性与安全危害提示联动 `@试剂`） · [`XC-2026-007`](XC-2026-007-structured-diagram-vs-mermaid-boundary.md)（`workflow_dag` 结构化流程与 Mermaid 边界） · [`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md)（版本切换/指引横幅/Esc 退栈） · [`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md)（冻结版本状态语义） · [`FS-2026-005A`](FS-2026-005A-sciblocks-calc-prep.md) · [`FS-2026-005E`](FS-2026-005E-sciblocks-workflow-instruments.md) · [`FS-2026-009`](FS-2026-009-run-mode-and-review.md) · [`FS-2026-018`](FS-2026-018-search-and-command-palette.md) · [`FS-2026-022`](FS-2026-022-shell-responsive-feedback.md) · [`FS-2026-023`](FS-2026-023-asternous-agent-surface.md) · [`FS-2026-024`](FS-2026-024-export-manuscript-archive.md)
 
+```yaml rfc-status
+module: "工作区与资产归档"
+ceo_summary: "模板页主题令牌与文案清理已过 L1；待拍板三套工作流模型真源收敛及跨平台离线语义路由。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 4
+ceo_decisions:
+  - id: "D-025-1"
+    question: "三套工作流模型（workflow / workflowtree / workflow_dag）的单一真源？"
+    options:
+      - "推荐：以 workflow_dag + <step> 为持久化唯一真源，workflowtree 仅作冻结投影"
+      - "维持现有三套并行模型"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

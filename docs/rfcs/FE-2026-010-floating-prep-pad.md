@@ -11,6 +11,27 @@
 - **对标标杆**：Kokuyo Steno 立式线圈速记本（物理直觉） + Raycast Floating Notes（跨视图常驻呼出、`Esc` 丝滑退栈、绝不抢丢原焦点） + Obsidian 极简纸面克制
 - **关联横切 RFC**：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（便签一键转存 `> [!obs]` 回写 `.md` 仲裁） · [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md)（库存扣减与余量跨表面真源） · [`XC-2026-004`](XC-2026-004-inline-entity-refs-traceability.md)（`@试剂` 引用与就地领用） · [`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md)（全局 `LayerStack` `Esc` 退栈与跨端焦点归位协议） · [`FS-2026-015`](FS-2026-015-pantry-reagents.md)（试剂库盒位聚光灯与库存扣减联动）
 
+```yaml rfc-status
+module: "日程与台面执行"
+ceo_summary: "悬浮备料本已提升至 Shell 顶层并接通 Alt+M 与 Esc 退栈；待 M2 补齐本地勾选持久化与倍率快扣。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 2
+ceo_decisions:
+  - id: "010:D3"
+    question: "备料勾选状态与临时草稿持久化边界？"
+    options:
+      - "推荐：按文档 RelPath 存入非同步 local_state.json，绝不弄脏 .md"
+      - "写入文档 frontmatter"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

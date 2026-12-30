@@ -10,6 +10,27 @@
 - **对标标杆**：Notion Calendar 伴随侧栏 + Obsidian 双向大纲联动 + Fantastical 窄栏即时排期（在 `320px–360px` 窄侧栏内做到零拥挤、边写边显、反向直操不抢光标不崩撤销栈）
 - **关联横切 RFC**：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（唯一权威定义 Surgical Range Patch、IME 队列与光标/Undo 仲裁，本 RFC 直接引用不重复定义） · [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md)（内嵌日程块与实时投影联动） · [`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md)（全局 `LayerStack` `Esc` 取消拖拽与焦点归位） · [`FS-2026-007`](FS-2026-007-calendar-three-views.md)（三级主日历）
 
+```yaml rfc-status
+module: "日程与台面执行"
+ceo_summary: "右侧日程已接通 XC-001 最小字节补丁与自适应 24h；待 M2 补齐空白拖选插步与平滑跳回步骤。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 3
+ceo_decisions:
+  - id: "008:D1"
+    question: "右侧实时日程空白时间轴是否支持拖拽框选直接插步？"
+    options:
+      - "推荐：支持 15min 磁吸拖选，通过 XC-001 原子插入 <step>"
+      - "仅展示与拖拽已有步骤"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

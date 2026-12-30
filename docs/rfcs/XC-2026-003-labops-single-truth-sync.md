@@ -10,6 +10,27 @@
 - **归属代码**：`AsterLab/prototypes/mygo-run/{pantry_store.go, main.go, vault_host.go}` + `internal/reagent/engine.go` + `internal/vivarium/engine.go` + `internal/syncengine/pantry_merge.go` + `internal/tools/{pantry_shelf.go, pantry_boxes.go, vivarium.go}` + `internal/shell/{right_drawer.go, home.go, tabs.go}` + `internal/nousadapter/{adapter_pantry.go, adapter_vivarium.go}`
 - **对标标杆**：Benchling Unified Registry（单源实体投影 + 不可变流水账本）、SQLite WAL / CRDT Append-Only Log（双端离线扣减零丢失合并）、Linear（所有变更统一 5s Undo Toast）
 
+```yaml rfc-status
+module: "跨模块基础协议"
+ceo_summary: "统一健康评估与 pantry.jsonl v2 交换律合并已过 L1；待 M2 收敛全局投影总线与 5s 撤销。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 3
+ceo_decisions:
+  - id: "D-XC03-3"
+    question: "LabOps 全局单步 Undo 统一窗口与语义？"
+    options:
+      - "推荐：全部写入统一 5 秒右上角撤销 Toast（扣减追加冲销流水）"
+      - "仅扣减支持撤销，其余操作需手动恢复"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

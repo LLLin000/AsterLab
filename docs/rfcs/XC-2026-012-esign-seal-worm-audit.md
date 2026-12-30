@@ -12,6 +12,32 @@
   - `AsterCore/asterdoc/envelope.go`（YAML `seal` / `plan_snapshot` 控制面与 `ExecutionLedger` 摘要）
 - **关联横切与业务 RFC**：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（写回补丁前 Seal 阻断） · [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md)（LabOps 实体溯源与审计事件） · [`XC-2026-008`](XC-2026-008-asset-path-and-media-archive.md)（自定义 `data/` 资产路径纳入封存范围） · [`XC-2026-011`](XC-2026-011-offline-sync-and-conflict-resolution.md)（同步期防篡改/防回滚与 `TamperAlert` 仲裁） · [`FS-2026-005F`](FS-2026-005F-plate-designer-96well.md)（`ModeSealedReadOnly` 孔板只读锁） · [`FS-2026-007`](FS-2026-007-calendar-three-views.md) · [`FS-2026-009`](FS-2026-009-run-mode-and-review.md) · [`FS-2026-012`](FS-2026-012-filetree-tabs-splitpane.md) · [`FE-2026-013`](FE-2026-013-gallery-and-lightbox.md) · [`FE-2026-021`](FE-2026-021-settings-and-model-hub.md) · [`FS-2026-022`](FS-2026-022-shell-responsive-feedback.md) · [`FS-2026-023`](FS-2026-023-asternous-agent-surface.md) · [`FS-2026-024`](FS-2026-024-export-manuscript-archive.md) · [`FS-2026-026`](FS-2026-026-scicamera-updater-recovery.md)
 
+```yaml rfc-status
+module: "跨模块基础协议"
+ceo_summary: "封存硬守卫、Fail-Closed 审计链与 JCS v2 验签已过 L1；待拍板 OS 钥匙串私钥托管与多签链。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 3
+ceo_decisions:
+  - id: "D-XC12-1"
+    question: "Ed25519 签署私钥如何跨平台离线安全托管？"
+    options:
+      - "推荐：OS 钥匙串优先 + Argon2id 加密信封兜底，绝对禁止同步"
+      - "明文权限 0600 存本地磁盘"
+  - id: "D-XC12-4"
+    question: "是否支持「作者 + PI 复核」追加式多签章链？"
+    options:
+      - "推荐：升 SealSchemaVersion=2 追加 signatures[]，向后兼容 v1"
+      - "保持单签模式"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

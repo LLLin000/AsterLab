@@ -17,6 +17,22 @@
   - [`FS-2026-012`](FS-2026-012-filetree-tabs-splitpane.md)（左右分屏同文件双向同步） · [`FS-2026-023`](FS-2026-023-asternous-agent-surface.md)（AsterNous Agent `edit()` 写回）
   - 其余消费方（均经本协议仲裁写回 `.md`）：[`FS-2026-005A`](FS-2026-005A-sciblocks-calc-prep.md) / [`005B`](FS-2026-005B-sciblocks-spatial-grid.md) / [`005C`](FS-2026-005C-sciblocks-design-matrix.md) / [`005D`](FS-2026-005D-sciblocks-curves-data.md) / [`005E`](FS-2026-005E-sciblocks-workflow-instruments.md) / [`005F`](FS-2026-005F-plate-designer-96well.md) · [`FS-2026-011`](FS-2026-011-home-dashboard.md) · [`FS-2026-018`](FS-2026-018-search-and-command-palette.md) · [`FS-2026-019`](FS-2026-019-tags-outline-backlinks.md) · [`FS-2026-020`](FS-2026-020-plugin-host-protocol.md) · [`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md) · [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md)
 
+```yaml rfc-status
+module: "跨模块基础协议"
+ceo_summary: "最小字节补丁通道、统一 Undo 事务与 IME 仲裁已在 Wave 0 落地并通过 L1，待真机签收。"
+rings:
+  outer: done
+  middle: done
+  l1: done
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

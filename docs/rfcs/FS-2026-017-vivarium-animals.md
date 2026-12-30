@@ -6,6 +6,32 @@
 - **关联交叉 RFC（单一权威，双向互链）**：[XC-2026-003 LabOps 单真源与跨表面投影合并](XC-2026-003-labops-single-truth-sync.md) · [XC-2026-004 跨实体引用 `@cage` 与双向溯源](XC-2026-004-inline-entity-refs-traceability.md) · 兄弟资产：[FS-2026-015 试剂库](FS-2026-015-pantry-reagents.md) · [FS-2026-016 冻存盒](FS-2026-016-cryobox-grid.md)
 - **对标标杆**：Benchling In Vivo（分组/批次/谱系/个体称重趋势与 ARRIVE 2.0 减员留痕）、Linear（笼架/台账双视图零闪烁切换 + 组合筛选胶囊 + Undo Toast）、Apple iOS 原生计算器/表单（戴手套 `≥52px` 实体感连续称重小键盘 + `mL/10g` 实时灌胃换算）
 
+```yaml rfc-status
+module: "实验室资产 LabOps"
+ceo_summary: "动物房 v2 持久化与时间戳归一化已过 L1；待 M2 落地称重防丢确认、个体 UID 与按组聚合视图。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 4
+ceo_decisions:
+  - id: "D-017-1"
+    question: "终末取材提交入 -80°C 后源笼存栏如何联动？"
+    options:
+      - "推荐：默认勾选同步减员（ARRIVE 2.0），全笼取材后自动归档"
+      - "仅建冻存管，手动改笼位存栏"
+  - id: "D-017-4"
+    question: "混养笼个体身份模型升级策略？"
+    options:
+      - "推荐：引入稳定 AnimalUID + 独立性别与状态"
+      - "维持按序号数组记录"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

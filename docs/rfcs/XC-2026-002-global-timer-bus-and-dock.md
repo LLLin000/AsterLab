@@ -15,6 +15,27 @@
   - [`FS-2026-007`](FS-2026-007-calendar-three-views.md)（日历日视图显示运行中步骤脉冲）
   - [`FS-2026-005E`](FS-2026-005E-sciblocks-workflow-instruments.md)（`timer@1` 科学组件） · [`FS-2026-011`](FS-2026-011-home-dashboard.md)（主页今日进行中） · [`FS-2026-022`](FS-2026-022-shell-responsive-feedback.md)（全端壳层 24px 底部状态栏与手机底栏 28px 迷你计时舱） · [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md)（内嵌块与全局真源绑定）
 
+```yaml rfc-status
+module: "跨模块基础协议"
+ceo_summary: "桌面/移动底栏多路计时显示与术语残留已修复并通过 L1；待 M2 落地统一 GlobalTimerBus。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 2
+ceo_decisions:
+  - id: "XC-002:D1"
+    question: "底栏多路计时坞同时运行 ≥3 路计时器时如何收纳？"
+    options:
+      - "推荐：主位显最紧急 1 路 + 右侧 +N 磨砂浮层列表"
+      - "在底栏并排铺开全部计时器"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

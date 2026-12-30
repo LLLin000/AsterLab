@@ -12,6 +12,22 @@
   - 壳层交互界面：`AsterLab/prototypes/mygo-run/internal/shell/{sync_modals.go, shell.go, commands_registry.go, settings.go}`
 - **对标标杆**：Syncthing / Obsidian Sync / iCloud Drive（局域网零云直连、Ed25519 防篡改验签、清晰并排冲突解决面板、零文件树红标污染）
 
+```yaml rfc-status
+module: "跨模块基础协议"
+ceo_summary: "离线同步冲突备份、状态栏克制入口与 pantry 合并已全闭环并通过 L1，待真机签收。"
+rings:
+  outer: done
+  middle: done
+  l1: done
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

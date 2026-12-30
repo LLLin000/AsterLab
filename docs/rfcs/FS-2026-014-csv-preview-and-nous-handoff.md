@@ -12,6 +12,32 @@
   - **关联表面**：[FS-2026-012 文件树与标签预览路由](FS-2026-012-filetree-tabs-splitpane.md)、[FS-2026-005D 文档内嵌 `data_table`（仅存原始数据边界）](FS-2026-005D-sciblocks-curves-data.md)、[FS-2026-023 AsterNous 智能体界面](FS-2026-023-asternous-agent-surface.md)
 - **对标标杆**：macOS QuickLook / VS Code Rainbow CSV（零膨胀极速只读、千行万行零卡顿、清晰数值右对齐 + `tnum`）+ Obsidian（多格式原位无缝预览、不越界膨胀为电子表格编辑器、AI 动作安静收敛右键菜单）
 
+```yaml rfc-status
+module: "工作区与资产归档"
+ceo_summary: "256 KiB 流式 CSV 预览、UTF-16 解码与诚实 TSV 复制已过 L1；待 M2 补齐 GB18030 与 .xlsx 预览。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 2
+ceo_decisions:
+  - id: "D-014-2"
+    question: "CSV 编码与分隔符自动探测范围？"
+    options:
+      - "推荐：支持 UTF-8/UTF-16/GB18030，且无逗号有分号时自动切分号"
+      - "仅支持 UTF-8 与逗号"
+  - id: "D-014-4"
+    question: ".xlsx 工作簿只读预览深度？"
+    options:
+      - "推荐：极轻只读前 50 行 + Sheet 切换胶囊"
+      - "暂不预览 .xlsx，仅跳转外部打开"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

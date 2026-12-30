@@ -10,6 +10,32 @@
   - 横切协议：[`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md)（`Esc` 退栈仲裁、子视图回退、快捷键绑定与弹窗关闭焦点归位）
   - 上游/下游消费：[`FS-2026-019`](FS-2026-019-tags-outline-backlinks.md)（`#tag` 结构化标签筛选）、[`FS-2026-020`](FS-2026-020-plugin-host-protocol.md)（插件 `SearchProvider` 与 `AllModeLimit` 槽位）、[`FS-2026-012`](FS-2026-012-filetree-tabs-splitpane.md)（`Ctrl+Enter` 分屏打开）、[`FS-2026-015`](FS-2026-015-pantry-reagents.md) / [`FS-2026-017`](FS-2026-017-vivarium-animals.md)（试剂与动物房定位跳转）
 
+```yaml rfc-status
+module: "检索、插件与 AI 壳层"
+ceo_summary: "已完成零语法检索与异步化源码深审（7 处缺口）；待拍板分区配额后进入实现与 L1 测试。"
+rings:
+  outer: partial
+  middle: done
+  l1: todo
+  l2: todo
+rigor:
+  six_dim: done
+  domain: na
+open_gaps: 7
+ceo_decisions:
+  - id: "D-018-1"
+    question: "Ctrl+O 全部模式各分区防淹没默认配额？"
+    options:
+      - "推荐：文件≤6、附件≤4、试剂≤4、动物≤3、插件≤3、片段≤3"
+      - "按相关性混排不设分区配额"
+  - id: "D-018-2"
+    question: "Ctrl+O 与 Ctrl+Shift+F 合并还是拆分？"
+    options:
+      - "推荐：维持双入口（Ctrl+O 瞬时跳转，Ctrl+Shift+F 多行全文）"
+      - "合并为单一检索浮窗"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

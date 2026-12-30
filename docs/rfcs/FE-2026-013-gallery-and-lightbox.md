@@ -13,6 +13,32 @@
   - **关联表面**：[FS-2026-012 文件树与自定义 `data/`](FS-2026-012-filetree-tabs-splitpane.md)、[FS-2026-005D 图像对比组件 `image_compare`](FS-2026-005D-sciblocks-curves-data.md)
 - **对标标杆**：Apple Photos / Eagle（原生主题纸面画廊、多维瞬时筛选、极速异步缩略图）+ macOS Preview / Capture One Lightbox（1x 精准居中、指针中心滚轮平滑缩放与惯性、>1x 丝滑二维平移、1x 向下拖拽阻尼关闭与左右切图零手势打架）
 
+```yaml rfc-status
+module: "工作区与资产归档"
+ceo_summary: "灯箱 8× 指针中心缩放、防抖与发给 Nous 已过 L1；待 M2 补齐图库筛选条与异步缩略图缓存。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 2
+ceo_decisions:
+  - id: "D-013-1"
+    question: "图库顶栏视图分组是否增加「全部」默认入口？"
+    options:
+      - "推荐：升格为「全部 | 暗房（科研原片）| 随手拍」"
+      - "保持「暗房 | 随手拍」两分"
+  - id: "D-013-4"
+    question: "全屏灯箱背景幕布策略？"
+    options:
+      - "推荐：默认无彩色暗室幕布，支持一键切暗底/亮底"
+      - "始终跟随全局纸面主题"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

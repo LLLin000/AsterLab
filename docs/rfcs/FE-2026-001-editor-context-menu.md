@@ -6,6 +6,22 @@
 - **对标标杆**：Apple Notes / Bear（顶部迷你图标条）、Linear / Raycast（2–4 字短动词 + 右对齐原生快捷键）、Obsidian / Microsoft Fluent 2（三层分层上下文菜单）
 - **关联横切协议**：[`XC-2026-004`](XC-2026-004-inline-entity-refs-traceability.md)（`@试剂/@cage` 引用右键就地领用）、[`XC-2026-009`](XC-2026-009-send-to-nous-asset-handoff.md)（右键「发给 AsterNous 分析」）、[`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md)（`Esc` 退栈与焦点归还编辑器）、[`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md)（封存只读态隐藏写入项）
 
+```yaml rfc-status
+module: "编辑器内核"
+ceo_summary: "右键 QuickStrip 图标条与配液计算/转表格主菜单已合入主干并通过 L1，待 3.2K 真机签收。"
+rings:
+  outer: done
+  middle: done
+  l1: done
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

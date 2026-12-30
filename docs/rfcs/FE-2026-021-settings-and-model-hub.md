@@ -10,6 +10,32 @@
   - 横切协议：[`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md)（设置弹窗 `Esc` 退栈、快捷键录制冲突与焦点归位）、[`XC-2026-011`](XC-2026-011-offline-sync-and-conflict-resolution.md)（设置 → 同步分类内的局域网配对与云同步 Beta）
   - 消费表面：[`FS-2026-020`](FS-2026-020-plugin-host-protocol.md)（设置 → 插件 + 角色复用）、[`FS-2026-022`](FS-2026-022-shell-responsive-feedback.md)（密度/缩放即时生效与 3.2K/移动端响应）、[`FS-2026-023`](FS-2026-023-asternous-agent-surface.md)（AsterNous 模型与安全确认模式实时生效）
 
+```yaml rfc-status
+module: "检索、插件与 AI 壳层"
+ceo_summary: "已完成设置中心与 Tern 模型角色深审（6 处缺口）；待拍板偏好分层存储与二级模态栈后落地。"
+rings:
+  outer: partial
+  middle: done
+  l1: todo
+  l2: todo
+rigor:
+  six_dim: done
+  domain: na
+open_gaps: 6
+ceo_decisions:
+  - id: "D-021-1"
+    question: "设置内点 /login 或 /model 时是否保留设置弹窗在底层？"
+    options:
+      - "推荐：接入 XC-010 分层模态栈，Esc 仅退顶层平滑回到设置页"
+      - "先关闭设置页再打开二级弹窗"
+  - id: "D-021-2"
+    question: "个人偏好（主题/缩放/快捷键/模型密钥）的持久化层级？"
+    options:
+      - "推荐：App 级全局默认 + Vault 级覆写双层合并"
+      - "全部跟随单个 Vault 存储"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

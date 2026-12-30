@@ -14,6 +14,32 @@
   - 关联横切协议：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（外部写回纯 `.md` 最小字节补丁与 Undo）、[`XC-2026-002`](XC-2026-002-global-timer-bus-and-dock.md)（全局计时总线）、[`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md)（LabOps 单一真源与订阅总线）、[`XC-2026-004`](XC-2026-004-inline-entity-refs-traceability.md)（`@` 跨实体溯源）、[`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md)（Seal 触发快照永久冻结）
 - **对标标杆**：Benchling Entity Linking（实验记录内联实体卡实时映射全局库存/冻存盒/动物队列，并支持实验封存时冻结历史快照）+ Obsidian Dataview / Live Embed（纯 `.md` 内保留可读降级内容，离库依然可读不丢上下文）
 
+```yaml rfc-status
+module: "跨模块基础协议"
+ceo_summary: "reagent_budget 实时绑定与冻结快照已过 L1；待拍板全实体主权规则并扩展至冻存盒与笼位。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 3
+ceo_decisions:
+  - id: "D-XC006-1"
+    question: "文档内嵌 LabOps 块与 Vault 实体的权威主权？"
+    options:
+      - "推荐：Vault 为实时真源，.md 存绑定引用 + 只读降级快照"
+      - "双向任意互写"
+  - id: "D-XC006-2"
+    question: "实验完成或封存后绑定块如何对待后续库存变化？"
+    options:
+      - "推荐：自动固化为历史冻结快照，支持一键对比当前态"
+      - "始终显示最新实时库存"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

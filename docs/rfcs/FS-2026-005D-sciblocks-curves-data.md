@@ -13,6 +13,32 @@
   - 横切协议 RFC：[XC-2026-005 内嵌科学块指针手势与外层拖选仲裁](XC-2026-005-inline-block-gesture-arbitration.md)（画布/标尺/热图/曲线节点手势仲裁单一权威） · [XC-2026-001 外部表面写回纯 `.md` 最小字节补丁与 Undo](XC-2026-001-surgical-md-patch-and-undo.md)
 - **对标标杆**：GraphPad Prism（4PL 诚实拟合/歧义标注/残差审计/多臂误差棒/无缝 `.pzfx` 原始数据交付）、Benchling（结构化读数表与孔板映射/Run 态锁样本身份与更正审计）、ImageJ / Fiji（显微图像物理像素比例尺校准与非破坏性 ROI）、Obsidian（纯 `.md` 单真源与本地文件零锁定）
 
+```yaml rfc-status
+module: "嵌入式科学组件"
+ceo_summary: "标准曲线残差对齐/禁拖改、多臂量效与配对 ΔΔCt 已过 L1；待 M2 补齐数据联动与标尺画布。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 4
+ceo_decisions:
+  - id: "D-005D-1"
+    question: "超出定量区间（<LLOQ / >ULOQ）的未知样本反算值如何呈现？"
+    options:
+      - "推荐：主列显示 <LLOQ/>ULOQ，悬停灰显删除线参考值"
+      - "直接显示外推数值加星号"
+  - id: "D-005D-6"
+    question: "定量曲线与统计组件的数据录入联动策略？"
+    options:
+      - "推荐：优先绑定上游数据表/Run 读数 + 折叠就地编辑表"
+      - "仅手录本地数据"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

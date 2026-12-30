@@ -10,6 +10,27 @@
 - **对标标杆**：Notion Calendar（时间轴丝滑直操、拖选时段、磁吸鬼影、零垃圾文件） + Fantastical（跨天跨度带与清晰层级） + Benchling（多天实验周期 `D0/D3/D7` 与人工操作 vs 被动等待并行排班）
 - **关联横切 RFC**：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（外部写回纯 `.md` 最小字节补丁与统一 Undo 仲裁） · [`XC-2026-002`](XC-2026-002-global-timer-bus-and-dock.md)（全局多路计时总线） · [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md)（试剂/动物房日程投影单一真源） · [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md)（内嵌 `schedule_calendar` 块与主日历双向绑定） · [`FS-2026-008`](FS-2026-008-live-schedule-sidebar.md)（右侧边栏实时日程）
 
+```yaml rfc-status
+module: "日程与台面执行"
+ceo_summary: "月视图 3 轨、自适应 24h 折叠带与空白拖选 3 出口浮卡已过 L1；待 M2 补齐月跨度带拖拽与级联步。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 2
+ceo_decisions:
+  - id: "007:D3"
+    question: "日视图拖拽某步时间时，同天后续步骤如何联动？"
+    options:
+      - "推荐：默认仅改目标步 + 链式自然顺推，按住 Alt 级联显式步"
+      - "始终级联平移同天全部后续步骤"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

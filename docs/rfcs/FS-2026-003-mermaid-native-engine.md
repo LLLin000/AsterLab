@@ -9,6 +9,22 @@
 - **关联横切协议**：[`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md)（裸滚轮归还文档、`Ctrl/Cmd+Wheel` 缩放与拖拽冻结）、[`XC-2026-007`](XC-2026-007-structured-diagram-vs-mermaid-boundary.md)（可执行科学图块 vs 矢量 Mermaid 边界与显式升格协议）、[`XC-2026-008`](XC-2026-008-asset-path-and-media-archive.md)（`转为图片附件` / PNG 降级落盘哈希路径规范）
 - **对标标杆**：全面吸收 **Obsidian 1.15 Pele** 全部核心优势（25 图类、窄屏 `AutoDirection` 自适应、脏语法容错、严格 URL/Hex 安全与大小上限），性能超越 Pele（零 JS/DOM/SVG 解析开销，比旧 `mermaid.js` 快 **1000×+**）；美学对标 **Craft `beautiful-mermaid`** + AsterLab 90/10 瓷面科研美学
 
+```yaml rfc-status
+module: "编辑器内核"
+ceo_summary: "25 类纯 Go GPU 矢量 Mermaid 引擎与 AsterNous 窄抽屉直绘已合入主干，L1/L2 均已通过。"
+rings:
+  outer: done
+  middle: done
+  l1: done
+  l2: done
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

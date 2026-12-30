@@ -6,6 +6,22 @@
 - **对标标杆**：Obsidian Live Preview（全量 GFM + Obsidian 语法一致行为、等高行距、极简斜体变色 LaTeX 编辑态）+ Notion（清晰无框容器边界）
 - **关联横切协议**：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（纯 `.md` 外科补丁写回与 IME 安全）、[`XC-2026-008`](XC-2026-008-asset-path-and-media-archive.md)（`![[img.png]]` / `![alt](img)` 嵌入路径与哈希归档）、[`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md)（封存后正文与 `<step>` 只读锁）
 
+```yaml rfc-status
+module: "编辑器内核"
+ceo_summary: "22 项 Markdown 语法、极简 LaTeX、等高行与「等待」术语统一已合入主干并通过 L1，待真机签收。"
+rings:
+  outer: done
+  middle: done
+  l1: done
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

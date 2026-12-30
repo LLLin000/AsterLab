@@ -14,6 +14,32 @@
     - [`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md) — AsterNous 根层 Overlay（`/login` `/model` `/sessions` `/skills` `/mcp`）与 `Esc` 退栈仲裁
   - 关联文档：[`FE-2026-021`](FE-2026-021-settings-and-model-hub.md)（模型/6 角色/安全模式设置）、[`FS-2026-014`](FS-2026-014-csv-preview-and-nous-handoff.md)（CSV 只读预览与防写进 CSV 边界）、[`FS-2026-020`](FS-2026-020-plugin-host-protocol.md)（插件 `ResourceReader` 与 `ReferenceProvider`）
 
+```yaml rfc-status
+module: "检索、插件与 AI 壳层"
+ceo_summary: "已完成 AsterNous 协作面深审（7 处缺口）；待拍板只读页回写路由与未保存草稿冲突策略。"
+rings:
+  outer: partial
+  middle: done
+  l1: todo
+  l2: todo
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 7
+ceo_decisions:
+  - id: "D-023-1"
+    question: "在只读 CSV/PDF 页与 AI 对话后，请求回写结论如何路由？"
+    options:
+      - "推荐：硬禁写原文件，提供 1 键选择器写入同课题 .md 笔记"
+      - "自动在同目录新建独立结论文件"
+  - id: "D-023-2"
+    question: "审批应用 AI 修改时本地编辑器有未保存草稿如何处理？"
+    options:
+      - "推荐：先静默落盘为独立 Undo 检查点，再基于最新哈希应用补丁"
+      - "阻断审批要求用户先手动保存"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

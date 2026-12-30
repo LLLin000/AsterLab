@@ -10,6 +10,32 @@
   - `AsterLab/prototypes/mygo-run/internal/devfeedback/{bundle.go, upload.go}` + `feedback_host.go`
 - **关联横切与业务 RFC**：[`XC-2026-008`](XC-2026-008-asset-path-and-media-archive.md)（拍摄资产路径与哈希归档规范） · [`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md)（相机全屏/恢复弹窗/更新弹窗退栈） · [`XC-2026-011`](XC-2026-011-offline-sync-and-conflict-resolution.md)（`.asterlab/gallery-meta.json` 与备份协同） · [`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md)（回收站/栈删废片/备份的 Seal 与 WORM 硬守卫） · [`FE-2026-013`](FE-2026-013-gallery-and-lightbox.md) · [`FE-2026-021`](FE-2026-021-settings-and-model-hub.md) · [`FS-2026-022`](FS-2026-022-shell-responsive-feedback.md) · [`FS-2026-024`](FS-2026-024-export-manuscript-archive.md)
 
+```yaml rfc-status
+module: "工作区与资产归档"
+ceo_summary: "更新器 Ed25519 验签、崩溃防护与 HTTPS 反馈已过 L1；待 M2 收口备份私钥策略与回收站封存守卫。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 3
+ceo_decisions:
+  - id: "D-026-3"
+    question: "全库备份 BackupVaultZip 的默认私钥策略？"
+    options:
+      - "推荐：默认排除所有私钥，仅允许显式勾选含加密私钥（本机灾备）"
+      - "默认随库打包私钥"
+  - id: "D-026-4"
+    question: "科学相机 scicamera 在桌面端的定位？"
+    options:
+      - "推荐：桌面端定位为 SD 卡/目录导入与连拍叠栈整理，不强调 WebCam"
+      - "桌面端也接入 WebCam 拍摄"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

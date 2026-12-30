@@ -6,6 +6,32 @@
 - **关联交叉 RFC（单一权威，双向互链）**：[XC-2026-003 LabOps 单真源与跨表面投影合并](XC-2026-003-labops-single-truth-sync.md) · [XC-2026-004 跨实体引用与 `-80°C` 双向溯源](XC-2026-004-inline-entity-refs-traceability.md) · 兄弟资产：[FS-2026-015 试剂库](FS-2026-015-pantry-reagents.md) · [FS-2026-017 动物房](FS-2026-017-vivarium-animals.md)
 - **对标标杆**：Benchling Box Management（标准 9×9 / 10×10 / 96 孔空间矩阵 + 批量连放 + 孔位交换/转移 + 批次与生物样本溯源）、Obsidian / Linear（单步右键直达 + `Esc` 逐层退栈 + 零闪烁局部刷新）、Apple Photos（30 秒寻管聚光灯视觉聚焦）
 
+```yaml rfc-status
+module: "实验室资产 LabOps"
+ceo_summary: "冻存盒 v2 版本与墓碑合并已过 L1；待 M2 补齐网格搬运/互换、缩容冲突拦截与移动端抽屉。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 4
+ceo_decisions:
+  - id: "D-016-1"
+    question: "冻存盒孔位「移动」与「交换」的交互形态？"
+    options:
+      - "推荐：点选搬运 + 目标占位一键互换（拖拽后续增强）"
+      - "必须鼠标拖拽完成"
+  - id: "D-016-2"
+    question: "缩小盒子行列尺寸时越界孔位仍有管如何处理？"
+    options:
+      - "推荐：硬拦截禁用保存并列明冲突坐标"
+      - "自动移出到暂存区"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

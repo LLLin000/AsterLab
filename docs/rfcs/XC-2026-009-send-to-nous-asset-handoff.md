@@ -7,6 +7,32 @@
   - `AsterLab/prototypes/mygo-run/{sci_camera_view.go, vault_host.go}`
   - `AsterLab/prototypes/mygo-run/internal/nousadapter/asset_handoff.go`（Wave 3 统一 `vault://` 移交与重命名同步模块）
 
+```yaml rfc-status
+module: "跨模块基础协议"
+ceo_summary: "文件树/灯箱统一发给 AsterNous 移交协议已过 L1；待 M2 补齐目录摘要配额与只读页写回选单。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 2
+ceo_decisions:
+  - id: "D-XC09-2"
+    question: "右键课题文件夹或 data/ 发给 AsterNous 时如何序列化？"
+    options:
+      - "推荐：目录级 vault:// 芯片 + 自动附带目录结构摘要配额"
+      - "递归塞入全部文件内容"
+  - id: "D-XC09-3"
+    question: "分析只读 CSV/图片后点击 AI「写入笔记」的目标选择？"
+    options:
+      - "推荐：绝不改写原文件，弹出 1 步轻量目标笔记选单"
+      - "固定写入当前最后打开的笔记"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

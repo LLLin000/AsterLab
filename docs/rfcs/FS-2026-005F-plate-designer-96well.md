@@ -14,6 +14,32 @@
 - **交互原型**：[`prototypes/proto-plate-384-and-brush.html`](prototypes/proto-plate-384-and-brush.html)（96/384 孔切换、内嵌微缩热图 vs 放大模态小地图、含样本/空白对照/外圈 PBS 严格分离、单框智能标注条、梯度笔刷越界释放与 `Esc` 取消、`excluded_wells` 保留原角色）
 - **对标标杆**：Benchling Plate Designer（多图层着色 + 96/384 孔连续梯度填充 + 样本独立单位溯源）+ GraphPad Prism / FlowJo Plate Editor（点击行列头快选 + `Ctrl/Shift` 框选 + 8/12 道移液器方向契合）+ Figma Direct Manipulation（60fps `DragSession` 预览 + 单步原子 Undo）
 
+```yaml rfc-status
+module: "嵌入式科学组件"
+ceo_summary: "edge_pbs 隔离、缩容防呆与越界拖拽修复已过 L1；待拍板孔板 UI 栈收敛与 384 孔默认密度。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 2
+ceo_decisions:
+  - id: "D-005F-1"
+    question: "三套孔板 UI 栈如何收敛？"
+    options:
+      - "推荐：收敛至 AsterCore/vizui/plate 单一权威组件双端复用"
+      - "继续分端维护"
+  - id: "D-005F-3"
+    question: "384 孔板在内嵌文档流中的默认视觉密度？"
+    options:
+      - "推荐：微缩热色点阵卡 + 统计胶囊 + 一键放大精编"
+      - "直接展开完整 16×24 交互网格"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

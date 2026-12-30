@@ -10,6 +10,32 @@
   - 关联文档：[`FE-2026-004`](FE-2026-004-wikilink-hover-preview.md)（`[[双链]]` `Ctrl+Hover` 悬浮预览）、[`FS-2026-012`](FS-2026-012-filetree-tabs-splitpane.md)（文件树快筛与重命名双链重写）、[`FS-2026-018`](FS-2026-018-search-and-command-palette.md)（`Ctrl+O` `#tag` 过滤）
   - 横切协议：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（跨文件全局重命名标签的原子写回与 Undo 契约）、[`XC-2026-004`](XC-2026-004-inline-entity-refs-traceability.md)（`@试剂`/`@cage` 实体引用与反向追溯，避免与普通 `#tag` 混淆）
 
+```yaml rfc-status
+module: "检索、插件与 AI 壳层"
+ceo_summary: "已完成标签/大纲/反链源码深审（6 处缺口）；待拍板标签入口与封存重命名策略后进入实现。"
+rings:
+  outer: partial
+  middle: done
+  l1: todo
+  l2: todo
+rigor:
+  six_dim: done
+  domain: na
+open_gaps: 6
+ceo_decisions:
+  - id: "D-019-1"
+    question: "渐进式标签聚合入口放置位置？"
+    options:
+      - "推荐：左栏快筛旁原地折叠胶囊，绝不新增第四栏挤压正文"
+      - "固定右侧抽屉独立标签 Tab"
+  - id: "D-019-2"
+    question: "全局重命名 #tag 遇到已签章封存文档时如何处理？"
+    options:
+      - "推荐：自动跳过已封存文档并在确认框明示跳过数量"
+      - "禁止全局重命名"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

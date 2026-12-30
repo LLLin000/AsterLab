@@ -14,6 +14,32 @@
   - 联动文件树与置顶目录同步：[FS-2026-012 文件树、自定义 data/、多标签与分屏](FS-2026-012-filetree-tabs-splitpane.md)
 - **对标标杆**：Things 3「Today」（克制单焦点、绝不假逾期、一键顺延）+ Obsidian Vault Launcher（零迷惑本地目录冷启动）+ Craft / Linear（信息密度随宽屏呼吸、空态极静且有单一明确行动）
 
+```yaml rfc-status
+module: "工作区与资产归档"
+ceo_summary: "首页库存与效期告警已接入统一 HealthFlags 并过 L1；待 M2 补齐快捷延期与空库冷启动引导。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 3
+ceo_decisions:
+  - id: "D-011-1"
+    question: "主页逾期任务快捷延期的基准日期？"
+    options:
+      - "推荐：一律以「今天」为基准（悬停微按钮 + 右键子菜单）"
+      - "以原逾期日期顺延"
+  - id: "D-011-2"
+    question: "空库冷启动首屏形态？"
+    options:
+      - "推荐：纯净聚焦欢迎态，仅保留单一主 CTA"
+      - "展示多张示例模板卡片墙"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

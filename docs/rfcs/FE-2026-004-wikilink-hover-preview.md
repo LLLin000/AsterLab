@@ -6,6 +6,22 @@
 - **对标标杆**：Obsidian Core **Page Preview**（`Ctrl/Cmd+Hover` 悬浮卡片、锚点章节精准滚入、移入卡片内部可滚动、不打断当前光标与写作流）
 - **关联横切协议**：[`XC-2026-004`](XC-2026-004-inline-entity-refs-traceability.md)（统一 `@试剂/@cage` 与 `[[双链]]` 220ms 驻留/260ms 移入宽限悬浮卡契约）、[`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md)（`Esc` 退栈关闭预览卡且零抢焦）
 
+```yaml rfc-status
+module: "编辑器内核"
+ceo_summary: "[[双链]] 悬浮页卡、锚点高亮、断链一键创建与 LRU 缓存已合入主干并通过 L1，待真机签收。"
+rings:
+  outer: done
+  middle: done
+  l1: done
+  l2: pending
+rigor:
+  six_dim: done
+  domain: na
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

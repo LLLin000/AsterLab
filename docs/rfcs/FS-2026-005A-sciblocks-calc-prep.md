@@ -15,6 +15,27 @@
   - 横切协议：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（外部写回纯 `.md` 最小字节补丁与统一 Undo 栈）、[`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md)（内嵌块内部 `ScrubTrack` 滑轨手势 vs 外层编辑器拖选仲裁）、[`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md)（`reagent_budget` 与 Vault `pantry.jsonl` 的静态快照 vs 实时绑定双向协议 — 库存同步细节全权指向 `XC-2026-006`）
 - **对标标杆**：Benchling Bioprocess / Molecular Biology Calculator（关联容器孔数自动重算、模板单孔剥离与无损加样顺序）、Thermo Fisher / NEB Master Mix & Molarity Calculator（精确纯度/盐型/密度摩尔守恒 + 微体积移液预警）、GraphPad QuickCalcs & Eppendorf Rotor Calculator（双向 RPM↔×g 换算与转子机械安全上限阻断）
 
+```yaml rfc-status
+module: "嵌入式科学组件"
+ceo_summary: "8 类配液内核、5 类几何表单与全族 HTML 原型分层已完成并通过 L1；待同步至 vizui 并统一微体积阈值。"
+rings:
+  outer: partial
+  middle: done
+  l1: done
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 3
+ceo_decisions:
+  - id: "D-005A-1"
+    question: "微体积移液警报阈值是否在 8 类配液组件间统一口径？"
+    options:
+      - "推荐：全族默认 1.0 µL 且允许卡片覆写"
+      - "保持各组件独立默认阈值"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

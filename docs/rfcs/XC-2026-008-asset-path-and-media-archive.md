@@ -9,6 +9,27 @@
   - `AsterLab/prototypes/mygo-run/internal/asterdoc/{attachment_store.go, wave3_run_lifecycle.go}`
   - `AsterLab/prototypes/mygo-run/{vault_host.go, experiment_page.go}`
 
+```yaml rfc-status
+module: "跨模块基础协议"
+ceo_summary: "路径归一化、安全拦截与内容寻址存储已过 L1；待 M2 完成全库资产写入统一收敛与孤儿墓碑。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 2
+ceo_decisions:
+  - id: "D-XC08-2"
+    question: "三类科研资产落盘策略分工（零重复复制）？"
+    options:
+      - "推荐：data/ 原位引用 + 外部拖入走内容哈希归档 + 相机存 captures/"
+      - "所有图片统一拷贝进 assets/"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

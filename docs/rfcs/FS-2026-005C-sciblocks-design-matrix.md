@@ -14,6 +14,32 @@
   - 横切协议：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（外部写回纯 `.md` 最小字节补丁与统一 Undo 栈）、[`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md)（矩阵拖拽勾画手势 vs 外层编辑器拖选仲裁）、[`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md)（嵌入式块与 Vault 真源绑定协议）
 - **对标标杆**：NC3Rs Experimental Design Assistant / ARRIVE 2.0（严格隔离独立生物学样本 `n` 与技术复孔 `Repeats`，内置防伪重复守卫与分层区组随机盲法审计）、Benchling Study Design（样本–检测矩阵自动驱动下游玻片/孔板排布）、GraphPad Prism Grouping（零摩擦组别建表与清晰角色色标）
 
+```yaml rfc-status
+module: "嵌入式科学组件"
+ceo_summary: "随机化尾块洗牌与分离密封盲底已过 L1；待 M2 收敛 group_table 双 UI 与删组防呆。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 3
+ceo_decisions:
+  - id: "D-005C-3"
+    question: "group_table 两套 UI 如何收敛？"
+    options:
+      - "推荐：收敛至 AsterCore/vizui/groups_editor.go 单一权威组件"
+      - "保留宿主独立表格视图"
+  - id: "D-005C-4"
+    question: "删除已被孔板引用的分组行时如何防呆？"
+    options:
+      - "推荐：软拦截三选一模态（同步清空/迁移/取消）"
+      - "禁止删除已引用分组"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

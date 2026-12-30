@@ -6,6 +6,22 @@
 - **对标标杆**：Obsidian / Notion / CodeMirror 6（块级组件插入即渲染、跨块拖选零布局震荡、组件内表单零丢焦）
 - **关联横切协议**：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（外科补丁写回纯 `.md` 与自回声屏蔽）、[`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md)（块内手势 vs 外层拖选与高度冻结仲裁）、[`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md)（内嵌块与 Vault 实体实时绑定/快照固化）、[`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md)（封存后内嵌块只读锁定）
 
+```yaml rfc-status
+module: "编辑器内核"
+ceo_summary: "科学块插入即渲染、逐模块防回声丢焦与拖选零闪烁已合入主干并通过 L1，待 3.2K 真机签收。"
+rings:
+  outer: done
+  middle: done
+  l1: done
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

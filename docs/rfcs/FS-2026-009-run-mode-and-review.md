@@ -11,6 +11,27 @@
 - **对标标杆**：Benchling（多轮独立 Run 隔离、冻结基线快照、偏差与更正审计链、电子签章只读保护） + Obsidian（无冗余顶栏模式、单文件可移植性）
 - **关联横切 RFC**：[`XC-2026-002`](XC-2026-002-global-timer-bus-and-dock.md)（唯一权威定义全局多路计时总线与底栏计时坞，本 RFC 直接接入） · [`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（Run 同步 frontmatter 与采纳临时步骤写回 `.md` 仲裁） · [`XC-2026-004`](XC-2026-004-inline-entity-refs-traceability.md)（实体引用溯源） · [`XC-2026-007`](XC-2026-007-structured-diagram-vs-mermaid-boundary.md)（结构化图块 Run 态边界） · [`XC-2026-011`](XC-2026-011-offline-sync-and-conflict-resolution.md)（Run 冲突与 Seal 防篡改）
 
+```yaml rfc-status
+module: "日程与台面执行"
+ceo_summary: "Run 生命周期状态机、突发临时加步与 Δt 复盘已过 L1；待拍板顶栏两态收口并接入统一计时总线。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 3
+ceo_decisions:
+  - id: "009:D1"
+    question: "文档顶栏模式是否严格收敛为「设计 ↔ 执行」两态？"
+    options:
+      - "推荐：收敛为设计 ↔ 执行两态（复盘内嵌于执行态子切换）"
+      - "保留编辑 / 实验 / 回顾三态"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

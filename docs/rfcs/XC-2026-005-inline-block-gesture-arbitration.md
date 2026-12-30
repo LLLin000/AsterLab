@@ -14,6 +14,27 @@
   - 兄弟内嵌块：[`FS-2026-002`](FS-2026-002-gfm-table-editor.md)（GFM 表格选区/列宽拖拽）、[`FS-2026-003`](FS-2026-003-mermaid-native-engine.md)（Mermaid 节点悬停/缩放灯箱）、[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（外部写回焦点保护）、[`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md)（全局 `LayerStack` `TierTransientDrag` `Esc` 退栈接入）
 - **对标标杆**：Figma Canvas Pointer Capture（严格单主权拖拽租约 + `Esc`/`PointerCancel` 原子回滚）+ Notion / CodeMirror 6（块外起拖整块覆盖不误触块内、块内起拖锁死外层选区）+ Apple iOS UIGestureRecognizer（`Pan` vs `Brush` vs `Pinch` 明确状态竞争）
 
+```yaml rfc-status
+module: "跨模块基础协议"
+ceo_summary: "桌面端 Origin-Wins 手势仲裁器已过 L1；待拍板移动端单指滚屏/全屏 Sheet 策略并完成全链路接线。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: na
+open_gaps: 2
+ceo_decisions:
+  - id: "D-XC005-1"
+    question: "移动端（402×874）内嵌画布/网格的默认单指手势主权？"
+    options:
+      - "推荐：内嵌卡默认只读预览（单指恒滚文档），点开全屏 Sheet 精编"
+      - "内嵌态直接允许单指涂抹"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

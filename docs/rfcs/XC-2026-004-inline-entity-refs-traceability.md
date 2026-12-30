@@ -9,6 +9,32 @@
 - **归属代码**：`AsterLab/prototypes/mygo-run/internal/asterdoc/{live_markdown.go, inline_dilution_ui.go, inline_live.go, materials_drawer.go, view.go}` + `internal/vault/index.go` + `internal/tools/{tools.go, pantry_shelf.go, pantry_boxes.go, vivarium.go, vivarium_sprint2.go}` + `AsterLab/prototypes/mygo-run/krt_modal.go`
 - **对标标杆**：Obsidian（纯文本非侵入引用 + `Ctrl+Hover` 悬浮预览 + 反向链接）、Benchling Entity Mentions（`@` 实体提及双向关联实验记录、库存领用与 KRT 关键资源表自动汇总）
 
+```yaml rfc-status
+module: "跨模块基础协议"
+ceo_summary: "已完成 @试剂/@cage 跨实体引用深审（5 处缺口）；待拍板快捷领用与重命名联动后进入实现。"
+rings:
+  outer: partial
+  middle: done
+  l1: todo
+  l2: todo
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 5
+ceo_decisions:
+  - id: "D-XC04-1"
+    question: "正文 @试剂 悬浮卡是否开放「快捷领用」按钮？"
+    options:
+      - "推荐：开放 1 键快捷领用（优先带入同行稀释量）+ 5 秒撤销"
+      - "悬浮卡仅只读定位，领用须进试剂库"
+  - id: "D-XC04-2"
+    question: "试剂或笼位重命名时是否自动重写引用它的 .md？"
+    options:
+      - "推荐：按不可变 ID 绑定 + 弹窗询问可选批量更新文本"
+      - "全自动静默重写全部笔记"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

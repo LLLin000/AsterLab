@@ -6,6 +6,32 @@
 - **关联交叉 RFC（单一权威，双向互链）**：[XC-2026-003 LabOps 单真源与跨表面投影合并](XC-2026-003-labops-single-truth-sync.md) · [XC-2026-004 跨实体引用 `@试剂`/`@cage` 与双向反查](XC-2026-004-inline-entity-refs-traceability.md) · 兄弟资产：[FS-2026-016 冻存盒](FS-2026-016-cryobox-grid.md) · [FS-2026-017 动物房](FS-2026-017-vivarium-animals.md)
 - **对标标杆**：Benchling Inventory（结构化批次/效期/扣减流水与实验记录双向溯源）、Linear（极速双视图切换 + 无噪音智能筛选胶囊 + 单步 Undo Toast）、Raycast（粘贴货号/URL/COA 瞬时解析回填）、Obsidian（本地纯文本单真源与零打扰双链预览）
 
+```yaml rfc-status
+module: "实验室资产 LabOps"
+ceo_summary: "统一健康评估与 pantry.jsonl v2 并发合并已过 L1；待 M2 补齐右键快扣撤销与删前引用防呆。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 3
+ceo_decisions:
+  - id: "D-015-3"
+    question: "试剂库右键扣减的交互形态？"
+    options:
+      - "推荐：一级直出默认快扣（+ 撤销 Toast），次级展开常用量"
+      - "点击后总是弹出扣减表单"
+  - id: "D-015-5"
+    question: "删除已被笔记 @试剂 引用的试剂记录时如何防呆？"
+    options:
+      - "推荐：软拦截确认提示受影响笔记数 + 5 秒撤销"
+      - "允许直接删除"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

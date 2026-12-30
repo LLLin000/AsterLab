@@ -11,6 +11,32 @@
   - `AsterCore/mermaid/svg.go` + `AsterCore/vizui/mermaidview/mermaidview.go`（矢量 SVG/PNG 导出）
 - **关联横切与业务 RFC**：[`XC-2026-007`](XC-2026-007-structured-diagram-vs-mermaid-boundary.md)（结构化科学图 vs Mermaid 矢量导出边界） · [`XC-2026-008`](XC-2026-008-asset-path-and-media-archive.md)（自定义 `data/` 目录与资产引用解析） · [`XC-2026-009`](XC-2026-009-send-to-nous-asset-handoff.md)（`vault://` 资产移交） · [`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md)（归档封存证明与签章证书携带） · [`FS-2026-003`](FS-2026-003-mermaid-native-engine.md) · [`FS-2026-005D`](FS-2026-005D-sciblocks-curves-data.md) · [`FS-2026-005F`](FS-2026-005F-plate-designer-96well.md) · [`FS-2026-009`](FS-2026-009-run-mode-and-review.md) · [`FS-2026-014`](FS-2026-014-csv-preview-and-nous-handoff.md) · [`FS-2026-025`](FS-2026-025-protocol-templates-guide-nl.md) · [`FS-2026-026`](FS-2026-026-scicamera-updater-recovery.md)
 
+```yaml rfc-status
+module: "工作区与资产归档"
+ceo_summary: "RO-Crate 封存打包与自定义 data/ 归档已过 L1；待 M2 收敛双清单流式 ZIP、OOXML 与孔板导出。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 4
+ceo_decisions:
+  - id: "D-024-3"
+    question: ".asterbundle 与 RO-Crate 1.1 是否统一为双清单流式 ZIP？"
+    options:
+      - "推荐：统一为流式双清单 ZIP（manifest + ro-crate + 可选 .seal.json）"
+      - "保持两套独立导出格式"
+  - id: "D-024-2"
+    question: "PDF 导出中 CJK 字体缺失时的跨平台兜底策略？"
+    options:
+      - "推荐：随包内置精简 NotoSansSC 或按需 SHA-256 拉取缓存"
+      - "依赖系统已安装字体"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

@@ -13,6 +13,32 @@
   - **关联表面**：[FS-2026-011 主页仪表盘](FS-2026-011-home-dashboard.md)、[FE-2026-013 全局图库与灯箱](FE-2026-013-gallery-and-lightbox.md)、[FS-2026-014 CSV/数据预览](FS-2026-014-csv-preview-and-nous-handoff.md)
 - **对标标杆**：Obsidian Workspace（单栏极简文件树 + 多格式混排 + 递归任意分屏 + 同文档双分屏实时同步 + 无损重命名改链）+ ArcMD / VS Code（树内拼音/后缀/标签瞬筛、拖拽分屏落点遮罩、标签溢出下拉）
 
+```yaml rfc-status
+module: "工作区与资产归档"
+ceo_summary: "文件树封存锁标与右键发给 AsterNous 已过 L1；待 M2 补齐双分屏实时同步与 fsnotify 监听。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 3
+ceo_decisions:
+  - id: "D-012-2"
+    question: "文件树 VaultWatcher 监听升级方案？"
+    options:
+      - "推荐：桌面原生 fsnotify + 轮询兜底 + 移动前后台扫描"
+      - "维持纯定时轮询"
+  - id: "D-012-3"
+    question: "同文档左右双分屏同时打开的编辑同步策略？"
+    options:
+      - "推荐：共享文档模型 + 零丢焦 Surgical Patch 实时同步"
+      - "右分屏锁定只读"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

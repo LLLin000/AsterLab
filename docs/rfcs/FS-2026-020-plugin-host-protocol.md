@@ -11,6 +11,32 @@
   - 消费扩展槽：[`FS-2026-018`](FS-2026-018-search-and-command-palette.md)（`Ctrl+O` 插件分区与 `AllModeLimit` 异步检索 / `Ctrl+P` 插件命令）、[`FE-2026-021`](FE-2026-021-settings-and-model-hub.md)（设置 → 插件 + 复用模型角色 `ResolveModelRole`）、[`FS-2026-023`](FS-2026-023-asternous-agent-surface.md)（`ResourceReader` 只读 AI 数据面与 `ReferenceProvider` `@` 引用槽位）
   - 横切协议：[`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md)（外部插件弹窗/设置详情返回栈与 `Esc` 仲裁）、[`XC-2026-008`](XC-2026-008-asset-path-and-media-archive.md)（`CopyToWorkspaceData` 写入 `<课题>/data/` 规则）
 
+```yaml rfc-status
+module: "检索、插件与 AI 壳层"
+ceo_summary: "已完成插件宿主协议深审（去硬编码与非阻塞健康检查）；待拍板进程外 UI 边界与权限确认。"
+rings:
+  outer: partial
+  middle: done
+  l1: todo
+  l2: todo
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 7
+ceo_decisions:
+  - id: "D-020-1"
+    question: "第三方进程外插件（stdio_rpc）的 UI 渲染边界？"
+    options:
+      - "推荐：优先无 UI 耦合槽位（检索/命令/URI/AI 只读），不暴露原生渲染树"
+      - "开放自定义原生 UI 面板"
+  - id: "D-020-2"
+    question: "第三方外部插件首次启用时的权限确认交互？"
+    options:
+      - "推荐：内置插件一键开关，外部插件首次启用弹克制权限确认框"
+      - "所有插件均无需确认"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

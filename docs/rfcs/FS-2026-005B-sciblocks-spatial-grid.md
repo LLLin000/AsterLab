@@ -13,6 +13,32 @@
   - 上下游组件族：[`FS-2026-005A`](FS-2026-005A-sciblocks-calc-prep.md)（细胞接种/配液关联器皿面积与孔数）、[`FS-2026-005C`](FS-2026-005C-sciblocks-design-matrix.md)（`allocation_matrix` ↔ `slide_rack` 同步）、[`FS-2026-005D`](FS-2026-005D-sciblocks-curves-data.md)（`plate_heatmap` / `image_compare`）、[`FS-2026-016`](FS-2026-016-cryobox-grid.md)（独立冷库 9×9 冻存盒）
 - **对标标杆**：Benchling Plate / Box / Histology Rack + SnapGene Gel Simulation（真实对数迁移标尺 + 物理约束可视化）+ LabArchives / BioRender 几何克制版
 
+```yaml rfc-status
+module: "嵌入式科学组件"
+ceo_summary: "7 类空间网格 P0/P1 修复已过 L1；待 M2 补齐冻存盒/笼位实时绑定与交互细节。"
+rings:
+  outer: partial
+  middle: done
+  l1: partial
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 4
+ceo_decisions:
+  - id: "D-005B-1"
+    question: "WB 裁膜线距离目的蛋白 < 5 kDa 时的校验级别？"
+    options:
+      - "推荐：滑杆柔性硬墙 + 表单确认后放行（未确认阻断 Run）"
+      - "始终硬阻断不可放行"
+  - id: "D-005B-2"
+    question: "文档内嵌 cryo_box 的网格交互粒度？"
+    options:
+      - "推荐：9×9 精简交互点阵 + 一键跳冻存盒全屏"
+      - "纯只读缩略预览"
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

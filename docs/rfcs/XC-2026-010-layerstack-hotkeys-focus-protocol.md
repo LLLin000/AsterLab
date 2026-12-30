@@ -14,6 +14,22 @@
   - `AsterUI/components/overlays.go`（`SyncTooltipSuppression`）
 - **对标标杆**：Ariakit / React-Aria `DismissableLayer` 栈 × VS Code `KeybindingService` (`when` Context Keys) × Obsidian 零鼠标全键盘退栈流
 
+```yaml rfc-status
+module: "跨模块基础协议"
+ceo_summary: "10 级 LayerStack Esc 退栈仲裁与焦点归位栈已在 Wave 0 落地并通过 L1，待真机签收。"
+rings:
+  outer: done
+  middle: done
+  l1: done
+  l2: pending
+rigor:
+  six_dim: done
+  domain: na
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板

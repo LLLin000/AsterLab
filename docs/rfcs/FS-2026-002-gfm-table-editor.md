@@ -6,6 +6,22 @@
 - **对标标杆**：Typora（原地直编 + 网格建表）、Notion / Craft（边缘 `+` 行列条 + 悬停手柄）、Obsidian Advanced Tables（`Tab`/`Enter` 键盘流 + 底层管道符自动对齐）+ 科研数据流（Excel/Prism TSV 双向互通 + 数值感知排序）
 - **关联横切协议**：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（原子表格补丁写回纯 `.md` 与撤销栈）、[`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md)（格内直编/横向滚动 vs 外层拖选与 `DragSelSig` 遮罩仲裁）、[`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md)（封存只读态禁用表格写入）
 
+```yaml rfc-status
+module: "编辑器内核"
+ceo_summary: "GFM 表格就地编辑、科学排序与 Excel/Prism TSV 双向互通已合入主干并通过 L1，待真机签收。"
+rings:
+  outer: done
+  middle: done
+  l1: done
+  l2: pending
+rigor:
+  six_dim: done
+  domain: done
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "b144983"
+```
+
 ---
 
 ## 0. 外中内环实时进度看板
