@@ -12,12 +12,12 @@
   - 父底座：[`FS-2026-005`](FS-2026-005-scientific-blocks-lifecycle.md)（单缓冲内嵌科学组件全生命周期、防丢焦/防自回声、原子 `Label+Input` 与防闪烁拖拽）
   - 兄弟科学组件族：[`FS-2026-005B`](FS-2026-005B-sciblocks-spatial-grid.md)（空间网格与容器族：`slide_rack`/`gel_lanes`/`culture_dish`）、[`FS-2026-005C`](FS-2026-005C-sciblocks-design-matrix.md)（实验设计与分组矩阵族）、[`FS-2026-005F`](FS-2026-005F-plate-designer-96well.md)（`plate` 96/384/24/6 孔板设计器 — 为 `seeding`/`ratio_dilution`/`group_mastermix` 提供上游孔位真源）
   - 关联业务域：[`FS-2026-015`](FS-2026-015-pantry-reagents.md)（试剂库 Pantry — 为 `reagent_budget` 提供库存余量真源）、[`FS-2026-009`](FS-2026-009-run-mode-and-review.md)（台面执行 Run 态与偏差记录）、[`FE-2026-010`](FE-2026-010-floating-prep-pad.md)（悬浮备料速记本）
-  - 横切协议：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（外部写回纯 `.md` 最小字节补丁与统一 Undo 栈）、[`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md)（内嵌块内部 `ScrubTrack` 滑轨手势 vs 外层编辑器拖选仲裁）、[`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md)（`reagent_budget` 与 Vault `pantry.jsonl` 的静态快照 vs 实时绑定双向协议 — 库存同步细节全权指向 `XC-2026-006`）
+  - 横切协议：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（外部写回纯 `.md` 最小字节补丁与统一 Undo 栈）、[`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md)（内嵌块内部 `ScrubTrack` 滑轨手势 vs 外层编辑器拖选仲裁）、[`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md)（`reagent_budget` 与 Vault `pantry.jsonl` 的静态快照 vs 实时绑定双向协议 — 库存同步细节全权指向 `XC-2026-006`）、[`XC-2026-013`](XC-2026-013-minimal-agent-schema-and-backend-inference.md)（最小完备 Agent Schema 与后端自动接管统一协议，遵循 `AGT-001`–`AGT-005`）
 - **对标标杆**：Benchling Bioprocess / Molecular Biology Calculator（关联容器孔数自动重算、模板单孔剥离与无损加样顺序）、Thermo Fisher / NEB Master Mix & Molarity Calculator（精确纯度/盐型/密度摩尔守恒 + 微体积移液预警）、GraphPad QuickCalcs & Eppendorf Rotor Calculator（双向 RPM↔×g 换算与转子机械安全上限阻断）
 
 ```yaml rfc-status
 module: "嵌入式科学组件"
-ceo_summary: "8 类配液内核、5 类几何表单与全族 HTML 原型分层已完成并通过 L1；待同步至 vizui 并统一微体积阈值。"
+ceo_summary: "8 类配液卡片已同步至 AsterCore/vizui@01cc7c6 并通过 Windows 实机 8/8 像素与交互验收；后端极简 Agent 契约已立项 XC-2026-013。"
 rings:
   outer: partial
   middle: done
@@ -33,7 +33,7 @@ ceo_decisions:
     options:
       - "推荐：全族默认 1.0 µL 且允许卡片覆写"
       - "保持各组件独立默认阈值"
-verified_commit: "b144983"
+verified_commit: "57328eb"
 ```
 
 ---

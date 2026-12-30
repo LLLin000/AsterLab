@@ -12,6 +12,7 @@
     - [`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md) — Agent `edit` 回写纯 `.md` 最小字节补丁与人工 100 步 Undo/Redo 同源环
     - [`XC-2026-009`](XC-2026-009-send-to-nous-asset-handoff.md) — 全表面右键「发给 AsterNous 分析」移交与幂等附件芯片
     - [`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md) — AsterNous 根层 Overlay（`/login` `/model` `/sessions` `/skills` `/mcp`）与 `Esc` 退栈仲裁
+    - [`XC-2026-013`](XC-2026-013-minimal-agent-schema-and-backend-inference.md) — 最小完备 Agent Schema 与后端自动接管（`compute` 极简 action 与 `help_cards` 对齐）
   - 关联文档：[`FE-2026-021`](FE-2026-021-settings-and-model-hub.md)（模型/6 角色/安全模式设置）、[`FS-2026-014`](FS-2026-014-csv-preview-and-nous-handoff.md)（CSV 只读预览与防写进 CSV 边界）、[`FS-2026-020`](FS-2026-020-plugin-host-protocol.md)（插件 `ResourceReader` 与 `ReferenceProvider`）
 
 ```yaml rfc-status

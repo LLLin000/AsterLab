@@ -6430,6 +6430,20 @@ func (v *View) GenericModuleEditor(moduleID string, data map[string]any) {
 			if input.Name == "kind" || input.Name == "id" || input.Name == "schema" {
 				continue
 			}
+			// Hide XC-2026-013 mode-specific calculator ports that are irrelevant
+			// and absent from this block's data so GenericModuleEditor stays focused.
+			if kind == "calculator" {
+				if _, present := data[input.Name]; !present {
+					switch input.Name {
+					case "reaction_count", "reaction_vol_ul", "overage_pct",
+						"rotor", "rotor_name", "conv_mode", "r_mm", "rpm", "rcf",
+						"max_rotor_rpm", "max_rotor_rcf", "duration_min", "temp_c",
+						"solute", "solute_name", "mw", "vol_ml", "conc_mm", "mass_mg",
+						"percent_wv", "conc_mg_ml", "purity_pct", "salt_factor", "density_g_ml":
+						continue
+					}
+				}
+			}
 			// Composite ports are never edited through the scalar draft. Giving
 			// them an empty string draft made a plain save write "" over the
 			// stored value (a plate's groups, a step's tasks).

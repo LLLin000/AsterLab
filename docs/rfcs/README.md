@@ -133,7 +133,7 @@
 
 ---
 
-## 8. 横切交叉协议（`XC-2026-001`–`XC-2026-012`）
+## 8. 横切交叉协议（`XC-2026-001`–`XC-2026-013`）
 
 跨 ≥2 个产品域/表面的共享机制与控制权仲裁唯一权威来源（关联域 RFC 仅引用，不重复定义）：
 
@@ -151,3 +151,4 @@
 | `XC-2026-010` | 全局 `LayerStack` `Esc` 退栈仲裁、跨端快捷键路由与焦点归位协议 | XC | `Implemented · L1 Verified (Pending L2)` | `001` / `004` / `008` / `010` / `013` / `018` / `020`–`023` / `025`–`026` / `XC-005` / `XC-011` | `0`（+2 已落地） | [XC-2026-010-layerstack-hotkeys-focus-protocol.md](XC-2026-010-layerstack-hotkeys-focus-protocol.md) |
 | `XC-2026-011` | 跨设备离线同步（局域网 TLS/QR + 云端 Beta）、防篡改拦截与同步冲突解决协议 | XC | `Implemented · L1 Verified (Pending L2)` | `009` / `012` / `015` / `017` / `021`–`022` / `026` / `XC-001` / `XC-003` / `XC-008` / `XC-010` / `XC-012` | `0`（+3 已落地） | [XC-2026-011-offline-sync-and-conflict-resolution.md](XC-2026-011-offline-sync-and-conflict-resolution.md) |
 | `XC-2026-012` | 21 CFR Part 11 电子签章、实验封存（Seal）、Ed25519 签名、WORM 审计哈希链与冻结计划快照统一协议 | XC | `Partially Implemented (W2 P0 + W3 JCS v2 L1 Verified) · M2 Pending` | `001` / `002` / `005` / `005F` / `006` / `007` / `009` / `012`–`013` / `019` / `021`–`026` / `XC-003` / `XC-006` / `XC-008` / `XC-011` | `2`（+3 已落地） | [XC-2026-012-esign-seal-worm-audit.md](XC-2026-012-esign-seal-worm-audit.md) |
+| `XC-2026-013` | 最小完备 Agent Schema 与后端自动接管统一协议（`AsterCore/asterdoc` + `AsterNous`） | XC | `Implemented · L1 Verified` | `005A` / `023` | `0`（+3 已落地） | [XC-2026-013-minimal-agent-schema-and-backend-inference.md](XC-2026-013-minimal-agent-schema-and-backend-inference.md) |
