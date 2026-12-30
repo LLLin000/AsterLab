@@ -158,6 +158,7 @@
 - **`molarity_calc`**：默认 `mass_from_molarity`（已知摩尔浓度求称重），纯度/盐型/密度折叠按需展开。
 - **`centrifuge_calc`**：默认 `rcf_to_rpm`（文献写 `×g` 求 `RPM`），默认转子带齐 `15,000 RPM / 21,300 ×g` 双上限；温度留空代表室温。
 - **`reagent_budget`**：已绑定项默认实时库存只读投影，封存态冻结历史快照。
+- **全族台面信息层级（对齐 `SCI-005.4` / `SCI-005.5`）**：输入区统一采用 `.split-zones` 与列对齐 `.param-grid`（互斥来源收口为分段开关）；结果表严格执行三层分权——**P1 操作主量**（`serial_dilution` 的「移入」「稀释液」、`group_mastermix` 的「总管」、`seeding`/`ratio_dilution` 的「配制用量」、`molarity_calc` 的主称量/移取、`centrifuge_calc` 的计算目标读数、`reagent_budget` 的「需求量」、`aliquot_transfer` 的「单管」「管数」）加粗主墨色直读；**P2 目标核对**（「目标浓度」「单孔」「占比/说明」「可用余量」「等价换算」）浅灰常规字重降噪；**P3 推算明细**（`serial_dilution` 的「管内总液」「移出/弃液」、`aliquot_transfer` 的「管底死容」「移液损耗」）默认折叠，一键展开核查。
 
 #### ④ 单位、仪器修约精度与零静默覆写统一规范
 - **移液器体积（全族共用 `formatPipetteUL`）**：`< 10 µL` 最多 2 位小数、`≥ 10 µL` 最多 1 位小数（去尾零），禁 `216.5625 µL` 与整数截断 `2.5 → 3`。
