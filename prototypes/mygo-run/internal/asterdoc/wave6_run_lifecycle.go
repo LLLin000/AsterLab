@@ -113,7 +113,18 @@ func validateWave6RunPreflight(doc *Document) error {
 				}
 			} else if coreasterdoc.IsMolarityCalculator(m.Data) {
 				if mol, ok := coreasterdoc.ParseMolarityFromCalculator(m.Data); ok {
-					res := scimath.ComputeMolarity(scimath.MolarityInput{Mode: mol.Mode, MWGPerMol: mol.MWGPerMol, MolarityMM: mol.MolarityMM, VolumeML: mol.VolumeML, MassMG: mol.MassMG, PercentWV: mol.PercentWV})
+					res := scimath.ComputeMolarity(scimath.MolarityInput{
+						Mode:          mol.Mode,
+						MWGPerMol:     mol.MWGPerMol,
+						MolarityMM:    mol.MolarityMM,
+						VolumeML:      mol.VolumeML,
+						MassMG:        mol.MassMG,
+						PercentWV:     mol.PercentWV,
+						ConcMGPerML:   mol.ConcMGPerML,
+						PurityPct:     mol.PurityPct,
+						SaltFactor:    mol.SaltFactor,
+						DensityGPerML: mol.DensityGPerML,
+					})
 					if !res.Valid {
 						return fmt.Errorf("摩尔配液 %q 参数错误：%s", mol.Title, res.Error)
 					}

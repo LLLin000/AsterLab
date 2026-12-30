@@ -243,7 +243,16 @@ func (v *View) renderGroupTable(data map[string]any) {
 						return
 					}
 					next := append([]map[string]any{}, rows...)
-					gid := fmt.Sprintf("g-%s-%d", sanitizeIDFrag(*newName), len(rows)+1)
+					nextIdx := len(rows) + 1
+					for _, existing := range rows {
+						exID := textValue(existing, "id")
+						if pos := strings.LastIndex(exID, "-"); pos >= 0 && pos+1 < len(exID) {
+							if n, err := strconv.Atoi(exID[pos+1:]); err == nil && n >= nextIdx {
+								nextIdx = n + 1
+							}
+						}
+					}
+					gid := fmt.Sprintf("g-%s-%d", sanitizeIDFrag(*newName), nextIdx)
 					rowObj := map[string]any{
 						"id":        gid,
 						"name":      strings.TrimSpace(*newName),

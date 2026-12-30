@@ -2,6 +2,7 @@ package asterdoc
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -452,7 +453,19 @@ func CaptureRunImageSlot(
 
 	var ref ExternalAttachmentRef
 	if store != nil {
-		ref, err = store.StoreExternalAttachment(payload, firstNonEmpty(filename, slotID+".png"), "image/png")
+		fname := firstNonEmpty(filename, slotID+".png")
+		mimeType := "image/png"
+		switch strings.ToLower(filepath.Ext(fname)) {
+		case ".jpg", ".jpeg":
+			mimeType = "image/jpeg"
+		case ".tif", ".tiff":
+			mimeType = "image/tiff"
+		case ".webp":
+			mimeType = "image/webp"
+		case ".bmp":
+			mimeType = "image/bmp"
+		}
+		ref, err = store.StoreExternalAttachment(payload, fname, mimeType)
 		if err != nil {
 			return err
 		}

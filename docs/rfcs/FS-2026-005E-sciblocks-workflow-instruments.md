@@ -113,6 +113,44 @@
 | 6 | `multilayer_stack`<br>(`data_table@1`) | `kind: data_table` + `schema_id: multilayer_stack` | `columns: [layer_id, name, material, planned_um]`, `rows: [{_meta: stack_config, stack_mode, max_functional_sum_um}, {layer_id, name, material, is_substrate, planned_um, actual_um?, confirmed?, confirm_mode?}]` | `stack_mode: coating`, `max_functional_sum_um: 500` | 基底层 (`is_substrate: true`) 排除出功能层求与；`FunctionalThicknessUM > MaxFunctionalSumUM` 硬阻断 Run 启动；拒绝 `planned_um <= 0` 或 `actual_um < 0`；禁止静默用计划值冒充实测值 | Run 生成 `Wave6MultilayerStack`，逐层录入实测厚度与 `Δ` 偏差并校验实测约束 | 兼容旧块缺少 `confirm_mode` / `actual_um`（默认为未确认） |
 | 7 | `conceptual_schematic`<br>(`figure@1`) | `kind: figure` + `role: conceptual_schematic`（兼容旧 `caption` 含 `"概念示意"` / `"Schematic"`） | `role: conceptual_schematic`, `non_quantitative: true`, `title`, `caption`（必含非定量印记）, `svg`（经 `SanitizeSVG` 净化）, `max_height?` | `max_height: 220`, `caption: Schematic · 概念示意（非定量事实源）` | **非定量事实源硬隔离**（绝不进 `SciGraph` 定量抽取、绝不参与 Run 预检放行）；SVG 严格白名单净化（零 `<script>`/`on*`/`<foreignObject>`/`javascript:`/外部引用/XXE） | Design/Reading 渲染净化矢量图 + 灯箱缩放 + 源码编辑；Run 态纯只读参考图，不生成阻塞操作 | 兼容旧块无 `role` 字段（沿用 caption 判定，但带 `src` 的实拍图且 `role != conceptual_schematic` 不误劫持） |
 
+### 2.3 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+#### ① 引用公理清单
+- `SCI-001`：温度 `°C`（保留 `0.1°C` 精度）、时长 `s`/`min`/`h`、升降温 `°C/s`、层厚 `µm`（`<10` 2 位/`≥10` 1 位）、周期 `d` 全显式单位。
+- `SCI-002`：零静默篡改（禁 `ramp<=0→3.0`、`dur<=0→10s/30min/1min`、`DayOffset<0→0`）；顶层持久化 PCR 全局参数（禁绑在 `phases[0]`）。
+- `SCI-003`：严格隔离 `hands_on` 人工操作 vs `wait` 等待/上机；基底层 vs 功能层隔离。
+- `SCI-004`：Run 态禁止用计划值伪造 `ActualMeasured` 实测值；非定量示意图隔离于定量统计。
+- `SCI-005`：热盖超限/环路/QC 止损/功能层超厚硬阻断；SVG 零脚本净化；清除正文红框/钻石/绿勾/英文枚举/内部 ID。
+
+#### ② 内核 ↔ UI 字段映射矩阵
+| 组件 | 主面板露出 | 折叠进阶 | 明确不暴露 |
+| :--- | :--- | :--- | :--- |
+| `thermocycler` | `Preset`, `LidTempC`(`°C`), `Stages/Steps` (`TempC`, `DurationSec`, `InfiniteHold`, `PlateRead`), 熔解曲线（不双算耗时） | `RampRateCPerSec`, `DeltaTempPerCycle`, `MeltStart/End/Rate`, `LidOverrideReason` | — |
+| `workflow_dag` | 中文 `Title`, `NodeKind`, `DurationMin`, `ActionKind`, `CriticalPathMin` | `TransferRef`, `Collapsed` | 内部 `node.ID` / `FORK` / `JOIN` |
+| `qc_gate` | `Label`, `Condition`, `Outcome`, 实测依据 `Note` | `DependentOperationIDs`（映射中文名） | 英文 `ABORT` |
+| `schedule_calendar` | `Anchor`, `Events[]`（支持 `D-7`/`D-1` 负基线日）, `±1d` 级联平移 | `TotalDays`, `RecurrenceDays` (`<= TotalDays`), `ShiftLog[]` | — |
+| `proportional_timeline` | 按真实时长比例条（`人工操作` vs `等待`）、`NightWarningCount`、`CrossDayMarks` | `BaseStartRFC333`, `Lane`, `WindowMin/Max`, `ActualMin` 补录 | 内部英文 `SC-21` |
+| `multilayer_stack` | `MaxFunctionalSumUM`, `Layers[]` 规划/实测厚度（区分 `measured` vs `as_planned`） | `StackMode` | — |
+| `conceptual_schematic` | 净化后 `SVG` + 不可移除非定量印记 | `MaxHeight`, SVG 源码编辑 | 绝不劫持带 `src` 的实拍 `figure@1` |
+
+#### ③ 默认模式与台面心智声明
+- **`thermocycler`**：默认常规 3 步 PCR（`热盖 105°C · 3.0°C/s · 35 循环 · 4°C ∞`），上机恒归 `wait`；`melt_curve` 耗时不与步骤重复累加。
+- **`schedule_calendar`**：以 `D0` 为锚点支持 `D-n` 预适应；`Q2D` 等复发周期统一使用闭区间 `<= TotalDays`。
+- **`proportional_timeline`**：统一用语「人工操作 / 等待」；仅夜间人工操作触发 `NightWarningCount` 告警。
+- **`multilayer_stack` / `thermocycler` Run**：严禁点击完成时把计划值悄悄写入实测值冒充 `ActualMeasured`。
+
+#### ④ 单位、仪器修约精度与零静默覆写表
+| 字段 | 单位 | 显示修约 | 输入 `0` / 非法值行为 |
+| :--- | :--- | :--- | :--- |
+| `TempC` / `LidTempC` | `°C` | `0.1°C`（绝不 `%.0f` 吞 `58.5°C`） | 超 `[0,105]` / `[0,125]` 阻断；`0°C` 热盖需豁免原因 |
+| `DurationSec` (PCR) | `s` / `min` | `<60s` 显 `s`、`≥60s` 显 `min`/`m s` | 非 `InfiniteHold` 输 `0` 报错，不改 `10s` |
+| `DayOffset` | `D±N` | 整数 | 允许 `D-7`/`D-1`，不静默钳为 `0` |
+| `ThicknessUM` | `µm` | `<10` 2 位 / `≥10` 1 位 | 计划厚 `≤0` 或实测 `<0` 阻断；实测留空不填计划值 |
+
+#### ⑤ 真实湿实验手算演练（Bench Walkthrough）
+1. **SYBR qPCR 精确耗时**：`热盖 105°C`, `3.0 °C/s`, 预变性 `95°C 180s` + 40 循环 (`95°C 10s` + `60.5°C 30s`) + 熔解 `65→95°C @ 0.5°C/s`（降温 `1.5s` + 熔解 `60.0s`，不双算）→ `60.5°C` 完整保留零舍入；热盖改 `90°C` 触发防冷凝告警。
+2. **过夜免疫荧光 + 隔日给药**：`21:30` 加样（`15 min` 人工操作）→ `21:45` 过夜（`720 min` 等待）→ 次日 `09:45` 洗片（`20 min` 人工操作）→ `HandsOnMin=35`、`WaitMin=720`、`NightWarningCount=0`；`D0–D14` `Q2D` 严格生成 8 次（含 `D14`）。
+
 ---
 
 ## 3. 族内逐组件真源码深度契约（7 组件逐一核验）

@@ -90,6 +90,38 @@
 | 7 | `fill_ops` & `overrides` | `[]FillOp`, `[]CellOverride` | 声明式梯度操作（Stratum-1）与人工单孔锁定 `pinned: true`（Stratum-2） | `docengine/materialize.go` | `[]` | `pinned: true` 与 `GroupID/Role` 正交；重排按 `PolicySkipPinned` 保留 | 兼容无 `fill_ops` 静态板 |
 | 8 | `excluded_wells` | `[]well` | 运行/质控排除的异常孔（污染/气泡/漏加） | `plate_ops.go:1909` | `[]` | **绝对禁止改写原 `roles[w]` 或 `groups[w]`**（修复 G-005F-2 双处 bug） | 供 `plate_heatmap` / `analysis` 自动过滤 |
 
+### 2.3 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+#### ① 引用公理清单
+- `SCI-001`：浓度梯度显式单位（默认 `µM`，支持 `nM/mM/µg·mL⁻¹`），按 3 位有效数字修约（禁 `33.3333 uM`）。
+- `SCI-002`：按 12 道行/8 道列排枪习惯填充与加样；梯度非法参数与规格缩容切换零静默覆写或静默裁剪。
+- `SCI-003`：`edge_pbs` ≠ `blank` ≠ `sample` 严格隔离；`excluded_wells` 正交叠绘 `⊘` 不改原角色；CRD/RCBD 含尾块洗牌且锁 `pinned`/`blank`/`edge_pbs`/`excluded`。
+- `SCI-004` / `SCI-005`：关联读数表时缩容必经确认弹窗（修复 1-based `c >= 1 && c <= targetCols` 假阳性）；导出 SVG/PNG 分离三元统计；全中文角色文案，禁红框/绿勾/英文枚举。
+
+#### ② 内核 ↔ UI 字段映射矩阵（`plate@1`）
+| 内核字段 | UI 状态 | 说明 / 修复要点 |
+| :--- | :--- | :--- |
+| `Format / Rows / Columns / Topology` | 主面板露出 | 缩容经 `ApplyPlateFormatSwitchChecked` + `ShrinkConfirmState` |
+| `Groups / Samples / Replicates` | 主面板露出 | 分开统计独立样本 `n` 与复孔数 |
+| `Roles` (`sample`/`blank`/`edge_pbs`/`vehicle`/对照/标准/ntc) | 主面板露出 | 三元独立计数；修复 `plate_target.go` 不再混 `edge_pbs` 入 `blank` |
+| `Layers / Factors / FillOps` | 主面板露出（梯度条） | 暴露 `Include0` 末孔 0 浓度开关与 `Direction` |
+| `PinnedWells / ExcludedWells` | 主面板露出 | 补齐移动端 `RenderMobilePlateStudio` 透传，移除残留 `excluded -> blank` |
+| `Direction` (`row`/`col`) & `RandomizePlateLayout` | 折叠进阶 | 驱动加样顺序（跳过空孔/外圈/排除孔）；补 RCBD 尾块洗牌 |
+
+#### ③ 默认模式与台面心智声明
+- 默认 `96 孔板 (8×12)`、**默认关闭 `edge_pbs`**（用户按需一键开启，避免误判仅 60 孔可用）、默认按行（`row` 适配 12 道排枪）；台面加样 `ActiveWells` 仅遍历已分配有效孔。
+
+#### ④ 单位、仪器修约精度与零静默覆写表
+| 字段 | 单位控件 | 显示修约 | 输入 `0` / 非法值行为 |
+| :--- | :--- | :--- | :--- |
+| 梯度起始浓度 `TopVal` | 同行单位框（默认 `µM`） | 3 位有效数字（禁 `33.3333`） | 保留草稿并提示 `> 0`，不回退 `100` |
+| 稀释倍数 `Factor` | 预设 `÷2/÷3/÷3.162/÷10` + 自输 | 最多 3 位小数 | `≤1`/非法提示 `> 1`，不回退 `2` |
+| 规格 `Format` | 下拉（`6/12/24/48/96/384`） | 整数孔数 | 越界缩容默认取消，取消则零修改 |
+
+#### ⑤ 真实湿实验手算演练（Bench Walkthrough）
+- 96 孔板 CCK-8 药敏：开启外圈 PBS（36 孔 `edge_pbs`），`B2–D2` 光学空白（3 孔 `blank`），`B3–D10` 3 复孔 × 8 浓度 3 倍比梯度（`100 → 33.3 → 11.1 → 3.70 → 1.23 → 0.412 → 0.137 → 0 µM`），`C5` 标异常排除。
+- 验收真值：统计栏显示 `含样本 24（已排除 1）· 空白对照 3 · 外圈 PBS 36`（总 `63/96`）；`C5` 叠绘 `⊘` 不变 `blank`；缩容至 24 孔正确拦截 `B7–D10` 且**不误伤第 6 列 `B6–D6`**。
+
 ---
 
 ## 3. 统一 Go 组件 API、科学不变量与三栈收敛迁移方案

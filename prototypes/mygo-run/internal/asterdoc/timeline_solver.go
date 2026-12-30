@@ -182,7 +182,7 @@ func buildRelativeTimeline(doc *Document, stepTree *StepTree) []TimelineNode {
 					}
 					days := []int{ev.DayOffset}
 					if ev.RecurrenceDays > 0 && cal.TotalDays > ev.DayOffset {
-						for d := ev.DayOffset + ev.RecurrenceDays; d < cal.TotalDays; d += ev.RecurrenceDays {
+						for d := ev.DayOffset + ev.RecurrenceDays; d <= cal.TotalDays; d += ev.RecurrenceDays {
 							days = append(days, d)
 						}
 					}

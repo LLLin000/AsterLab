@@ -111,6 +111,39 @@
 | 3 | `factorial_matrix` | `data_table@1`<br>`schema_id: factorial_matrix` | `title`, `columns[]`, `rows[0]`（`_meta: factorial_axes`, `seed`, `design_only`, `randomization_scope`, `factors[].{name, levels[]}`）, `rows[1..]`（`cell_id`, `group_label`, `role`, `independent_n`, `tech_replicates`, `block_id`, `random_order`, `factor_values{}`） | `asterdoc/factorial.go` | `seed=1`, `randomization_scope="cell_order_only"`, `tech_replicates=1` | 至少 1 因素且无空水平/重复水平/重复因素名；非空白格 `independent_n >= 1` 硬守卫；均衡性校验排除 `blank` 格；不完整的笛卡尔积与缺失 `control` 基准臂触发警示；`independent_units` 域真实按独立单位展开区组随机 | 兼容无 `_meta` 行的旧表（从 `factor_values` 重建 `Factors`） |
 | 4 | `randomization_blinding` | `data_table@1`<br>`schema_id: randomization_blinding` | `title`, `columns[]`, `rows[0]`（`_meta: randomization_config`, `seed`, `arms[]`, `block_size`, `blinded`, `seal_sha256`, `seal_ref`, `unblind_audit[].{unblinded_at, operator, reason}`）, `rows[1..]`（`unit_id`, `stratum`, `block_id`, `arm`, `blind_code`, `confirmed`） | `asterdoc/wave6_randomization.go` | `seed=101`, `block_size=2*len(arms)`, `blinded=true` | 至少 2 臂、≥1 独立单位、自动去重 `unit_id`；`block_size` 必须为臂数正整数倍（非法报错不静默改）；尾块采用无偏整块截断随机；盲态分离密封盲底防明文泄密；解盲强制非空原因 + 本地时区 RFC3339 时间戳 | 兼容历史明文 `arm` 的 `.md`（读取后提示可一键升级密封盲态） |
 
+### 2.3 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+#### ① 引用公理清单
+- `SCI-001`：分装/余量 `µL`、处理剂量单位全显式标注，`<10 µL` 2 位/`≥10 µL` 1 位修约。
+- `SCI-002`：零静默篡改用户输入（禁静默回退 `Assays[0]`、禁非法 `n`/`BlockSize` 静默覆写、禁 `ToBlockMap` 抛弃随机盐毁坏盲底）。
+- `SCI-003`：空白/对照角色隔离；独立生物学样本 `n` 与技术复孔严格分离与防伪重复；分层区组尾块无偏洗牌、密封盲底与解盲审计。
+- `SCI-005`：禁用刺眼红框、钻石/绿勾装饰与英文/内部 ID 泄漏；盲底 SHA-256 防篡改。
+
+#### ② 内核 ↔ UI 字段映射矩阵
+| 组件 | 主面板露出 | 折叠进阶 | 明确不暴露 / 只读 |
+| :--- | :--- | :--- | :--- |
+| `group_table` | `name`, `role`, `condition`(含剂量+单位), `factors{}`, `independent_n`, `technical_repeats`, 伪重复诊断 | 下游引用计数、删前软拦截 | `id`（防重自动分配） |
+| `allocation_matrix` | `SampleID`, `Group`, `Assignments`, `Assays[].Label`, `Controls[]` | `AliquotUL` (`µL`), `AvailableUL` (`µL`), `SourceRef`, 每格复孔 | — |
+| `factorial_matrix` | `Factors[]`, `Cells[].{GroupLabel, Role, IndependentN, TechReplicates, RandomOrder}` | `Seed`, `RandomizationScope`, `BlockID`, `DesignOnly` | `blank` 格 `n` 锁定空/`—` |
+| `randomization_blinding` | `Arms[]`, `BlockSize`, `UnitID/Stratum`, `Blinded`, `Assignments[]`, `UnblindAudit[]` | `Seed`, `SealSHA256`, `SealRef` | 盲态下不展示明文 `arm` |
+
+#### ③ 默认模式与台面心智声明
+- **`group_table`**：默认单条件列 + `n`，空白对照自动剥离 `n`；删除前扫描 `plate`/`assay` 下游引用。
+- **`allocation_matrix`**：默认 1 行 = 1 独立生物学样本，底部独立无一抗对照区；未绑定指标的对照行不静默挂 `Assays[0]`。
+- **`factorial_matrix`**：默认全因子笛卡尔积 + `cell_order_only` 条件序随机；`blank` 格排除出均衡与总生物样本数。
+- **`randomization_blinding`**：默认开启 `Blinded = true` + 分离密封盲底；必须显式调用 `SealRandomization` 持久化盲底后才剥离明文 `arm`。
+
+#### ④ 单位、仪器修约精度与零静默覆写表
+| 字段 | 单位控件 | 显示修约 | 输入 `0` / 空值 / 非法值行为 |
+| :--- | :--- | :--- | :--- |
+| `independent_n` / `technical_repeats` | 整数计数（`独立 n` / `复孔`） | 整数 `tnum` | 非空白输 `0`/负保留草稿并提示「需 ≥ 1」；`blank` 锁空 |
+| `AliquotUL` / `AvailableUL` | `µL`（可切 `mL`） | `<10` 2 位 / `≥10` 1 位 | 空/`0` 关闭余量校验；负数阻断 |
+| `BlockSize` / `Seed` | 整数 | 整数 `tnum` | `BlockSize % K != 0` 显式阻断，不静默覆写 |
+
+#### ⑤ 真实湿实验手算演练（Bench Walkthrough）
+1. **双臂分层区组随机**：10 只小鼠按性别分层（雄 5 / 雌 5），2 臂，`BlockSize=4`，`Seed=101` → 每层前 4 只严格 `2:2`，第 5 只无偏落入两臂；盲态 `.md` 零明文臂名，凭 `.asterlab/blind_keys/` 验签解盲。
+2. **IHC 样本分配**：4 份独立样本（各 `100 µL`，单次 `40 µL`）× 3 指标 + 3 独立无一抗对照 → `独立样本 n=4`、`检测单元=12`、`独立对照=3`；`3×40=120 > 100` 精准触发低余量缺口 `20 µL`。
+
 ---
 
 ## 3. 族内逐组件真源码深度契约（4 组件逐节深审）

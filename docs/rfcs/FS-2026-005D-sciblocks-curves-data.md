@@ -116,6 +116,44 @@
 | 7 | `quantitative_canvas` | `attachment@1` + `media_hint: quantitative_canvas` | `scope: step_evidence`, `files[0]` (`kind: quant_canvas_meta`, `width_mm`, `height_mm`, `unit`, `pixel_calibrated`, `px_per_mm`, `bg_asset_path`, `bg_sha256`) + `files[1..]` (`kind: quant_shape`, `id`, `name`, `shape_kind`, `x_mm`, `y_mm`, `w_mm`, `h_mm`, `x2_mm`, `y2_mm`, `diameter_mm`, `measured_mm`, `confirmed`) | `AsterCore/asterdoc/wave6_structures.go:142` + `wave6_run_lifecycle.go:98, 258, 330` | `90×90 mm`, `pixel_calibrated=false` | `!PixelCalibrated \|\| PxPerMM<=0` 时有 `MeasuredMM>0` 硬阻断；几何对象越出画布物理边界硬阻断；Run 确认前须显式校准 | 兼容旧仅有 `diameter_mm` 的圆形记录，新增 `w_mm`/`h_mm`/`x2_mm`/`y2_mm` 可选扩展 |
 | 8 | 跨组件纯 `.md` 兼容与导出 | 纯 `.md` 围栏 + `.asterlab/blobs/<sha256>` | 围栏内严格标准 YAML（零二进制 Base64）；`data_table` 导出 `.pzfx` / `.xlsx` / `.csv` 仅含原始测量与 `excluded` 标记 | `AsterCore/asterdoc/asterdoc.go` + `widget_tables.go:2293` | 导出默认 UTF-8 / 标准 XML | `ParseResilient` 单块语法错不拖垮整篇笔记；严禁把衍生拟合值冒充原始数据写入 `.pzfx` | 完全淘汰 `.asterml`，全库单一 `.md` 事实源 |
 
+### 2.3 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+#### ① 引用公理清单
+- `SCI-001`：浓度/信号/时间/曝光/像素标尺全量显式带单位（禁裸数字 IC50、禁无单位均值）；`mm ↔ µm` 显式换算禁混算。
+- `SCI-003`：`edge_pbs` 隔离出 `blank` 与热度色阶；复孔与独立样本 `n` 分离；盲态 `BlindRedactedView` 脱敏且解盲审计。
+- `SCI-004`：实测点只读禁拖改；4PL 对数轴准确绘制 `LLOQ/ULOQ`、对齐残差、外推屏蔽主值、递增 4PL `Bottom < Top`；`dose_response` 全臂曲线独立渲染且非收敛 `R²` 显 `—`；Mann-Whitney/Wilcoxon 小样本守卫 + ANOVA 多重比较披露；比例尺严按 `ui.Contain` 实绘区计算。
+- `SCI-005`：`>2 MiB` 原图 SHA-256 归档；正文禁用红底横幅、冗余绿勾及英文内部枚举。
+
+#### ② 内核 ↔ UI 字段映射矩阵
+| 组件 | 主面板露出 | 折叠进阶 / 诊断 | 明确不暴露 |
+| :--- | :--- | :--- | :--- |
+| `standard_curve` | `Model`, `Points[]`, `Excluded`, `R2`, `RMSE`, `LLOQ/ULOQ`, `ResidualsAligned`, `XUnit/YUnit`, `XScale`, `StockConc/DF` | `BlankMode`, `LOD`, `RelativeErrorsPct`, 4PL 参数与诊断 | 原始英文 `ConvergenceErr` |
+| `dose_response` | `Mode`, **全部 `Arms[]`** 曲线/参数/`IC50`+`DoseUnit`/`R²` (`—` if fail), `ResponseUnit` | `SD \| SEM` 切换、`AssayQC` (`Z'`, `S/B`)、诊断告警 | — |
+| `plate_heatmap` | `Format (6..384)`, `Metric` 切换器, `Unit`, `LayerMode`, `Wells[].{Role, Status, Value, ExcludeReason}` | 去空白/相对对照倍数预览 | 内部状态英文码 |
+| `group_compare` | `CompareMode`, `TestKind`, `ControlGroup`, `MetricUnit`, `Blinded/UnblindAudit`（Run 可解盲）, `Statistic/PValue` | `TestScale`, `E`, `PairID`, 伪重复/多重比较提示 | 盲态明文组名 |
+| `data_table` | `Layout`, 多板绑定选择器, `Columns[].{Label, ValueKind, Unit}`, 四态筛选 | `CurveConfig`, `ImportBatches`, `Min/Max` | — |
+| `image_compare` | 分面矩阵 + 真实 `ui.Contain` 比例尺/ROI + 多 `FOV` 切换 | `UmPerPixel`, `ExposureMs`, 灯箱缩放 | 内部 `slotID` / 单图破坏性调亮 |
+| `quantitative_canvas` | 2D 物理标尺画布, 统一 `Unit`, `PxPerUnit > 0`, `Shapes[]` | 背景参考图叠加 | 未标定态禁止输出实测值 |
+
+#### ③ 默认模式与台面心智声明
+- **`standard_curve`**：常规 `OLS`，ELISA `4PL` 默认 `log₁₀` X 轴；未知样外推主列屏蔽显 `< LLOQ` / `> ULOQ`。
+- **`dose_response`**：默认 `log₁₀(剂量)` + `均值 ± SD` + 保留 `0` 剂量溶剂对照锚点。
+- **`plate_heatmap`**：默认 `读数热图` 并隔离 `edge_pbs` 出色阶；`nil ≠ 0` 四态独立编码。
+- **`group_compare`**：qPCR 默认 `ΔCt` 检验尺度与 `E=2.0`；2 组默认 `Welch t`，≥3 组默认 `One-way ANOVA` 并披露多重比较提示。
+- **`image_compare` / `quantitative_canvas`**：同通道标尺/曝光校验防偏倚；定量画布先 `Set Scale` 再 `Measure`。
+
+#### ④ 单位、仪器修约精度与零静默覆写表
+| 字段类别 | 单位控件 | 显示修约规则 | 非收敛 / 空值 / 非法值行为 |
+| :--- | :--- | :--- | :--- |
+| 浓度 (`X`, `IC50`, `StockConc`) | `pg/mL`..`mM` | 4 位有效数字 | 允许 `0`（断轴）；非法保留草稿 |
+| 信号 (`OD`, `RFU`, `Ct`) | `YUnit`/`MetricUnit` | OD 3 位、Ct 2 位、RFU 整数 | `0.0` 为有效实测；空=`missing` |
+| 统计量 (`R²`, `p`, `Z'`, `Fold`) | 无量纲标注 | `R²`/`p` 4 位、`Z'` 3 位、`Fold` 2 位 | 非收敛/小样本不可估计显 `—`（禁 `0.0000`） |
+| 比例尺 (`UmPerPixel`, `PxPerUnit`) | `µm/px`, `px/mm`, `px/µm` | 2–3 位小数 | `≤0` 视为未校定，硬阻断读数 |
+
+#### ⑤ 真实湿实验手算演练（Bench Walkthrough）
+1. **IL-6 ELISA 4PL + 10× 血清**：外圈 36 孔 `edge_pbs` 不入色阶；`4PL` 在 `log₁₀` 轴精准绘制 `LLOQ = 7.8`、`ULOQ = 250 pg/mL` 虚线；`S-01`（`10×`, 孔内 `62.5 pg/mL`）→ 原液 **`625.0 pg/mL`**；`S-02`（`2.1 pg/mL < LLOQ`）→ 主列显示 **`< LLOQ`**。
+2. **配对 qPCR + 显微比例尺**：3 对小鼠 `ΔΔCt = [-1.9, -2.0, -2.1]` → `FoldChange = 4.01× ± 0.28`，`paired_t` `df=2, t=-34.64, p=0.0008`；`1000×2000 px` 图（`0.5 µm/px`, `50 µm` 标尺占 10%）在 `240×116` `ui.Contain` 下实绘宽 `58 px`，标尺精确绘制 **`5.8 px`**（而非 `24 px`）。
+
 ---
 
 ## 3. 族内逐组件真源码深度契约

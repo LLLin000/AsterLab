@@ -456,11 +456,14 @@ func resolveReagentBudgetBinding(
 			conv, convOK, _ := scimath.Convert(live.qty, live.unit, it.Unit)
 			if !convOK {
 				state.UnitMismatches++
+				it.StockUnit = live.unit
 				continue
 			}
 			avail = conv
+			it.StockUnit = it.Unit
 		} else if strings.TrimSpace(it.Unit) == "" && strings.TrimSpace(live.unit) != "" {
 			it.Unit = live.unit
+			it.StockUnit = live.unit
 		}
 		if math.Abs(avail-it.AvailableStock) > 1e-6 {
 			state.DriftedRows++
@@ -606,7 +609,7 @@ func (v *View) renderQuantCanvas(tok theme.Tokens, data map[string]any, editable
 	}
 	moduleID := textValue(data, "id")
 	cache := getWave6Cache(v)
-	sig := fmt.Sprintf("t=%s|m=%d|%v", model.Title, len(model.Shapes), data["measurements"])
+	sig := fmt.Sprintf("t=%s|m=%d|%v", model.Title, len(model.Shapes), data["files"])
 	cached := cache.quantCanvas[moduleID]
 	if cached == nil {
 		st := &vizui.QuantCanvasState{ID: moduleID, Model: model, Rev: ui.NewSignal(uint64(1))}
@@ -621,7 +624,7 @@ func (v *View) renderQuantCanvas(tok theme.Tokens, data map[string]any, editable
 	st.ReadOnly = v.ReadOnly || !editableDesign
 	st.OnChange = func() {
 		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
-		cached.sig = fmt.Sprintf("t=%s|m=%d|%v", st.Model.Title, len(st.Model.Shapes), patch["measurements"])
+		cached.sig = fmt.Sprintf("t=%s|m=%d|%v", st.Model.Title, len(st.Model.Shapes), patch["files"])
 		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {

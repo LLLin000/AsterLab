@@ -5017,8 +5017,48 @@ func (v *View) plate(p *Plate) {
 			fmtSig := ui.NewSignal(fmtStr)
 			ui.Watch(fmtSig.Get, func(cur, _ string) {
 				if nextFmt, err := strconv.Atoi(cur); err == nil && nextFmt > 0 && nextFmt != p.Format {
+					patch, impact, err := ApplyPlateFormatSwitchChecked(v.Doc, p, nextFmt, false)
+					if err != nil && impact != nil && impact.RequiresConfirmation() {
+						nextRows, nextCols := resolvePlateFormatDims(normTopo, nextFmt)
+						prompt := plateui.EvaluateShrinkPrompt(wells, p.Roles, geometry.Rows, geometry.Columns, nextFmt, nextRows, nextCols, func(confirmedFmt int) {
+							if p2, _, err2 := ApplyPlateFormatSwitchChecked(v.Doc, p, confirmedFmt, true); err2 == nil && len(p2) > 0 {
+								v.plateSelections[p.ID] = nil
+								v.emitAnyModuleEdit(p.ID, p2)
+								v.invalidate()
+							}
+						}, func() {
+							fmtSig.Set(fmtStr)
+							v.invalidate()
+						})
+						if prompt == nil {
+							prompt = &plateui.ShrinkConfirmState{
+								TargetFormat:  nextFmt,
+								TargetRows:    nextRows,
+								TargetCols:    nextCols,
+								Summary:       fmt.Sprintf("切换为 %d 规格将裁掉 %d 个已配置/关联孔位", nextFmt, len(impact.AffectedWells)),
+								AffectedCount: len(impact.AffectedWells),
+								OnConfirm: func(confirmedFmt int) {
+									if p2, _, err2 := ApplyPlateFormatSwitchChecked(v.Doc, p, confirmedFmt, true); err2 == nil && len(p2) > 0 {
+										v.plateSelections[p.ID] = nil
+										v.emitAnyModuleEdit(p.ID, p2)
+										v.invalidate()
+									}
+								},
+								OnCancel: func() {
+									fmtSig.Set(fmtStr)
+									v.invalidate()
+								},
+							}
+						}
+						st.RequestShrinkConfirm(prompt)
+						v.invalidate()
+						return
+					}
 					v.plateSelections[p.ID] = nil
-					v.emitAnyModuleEdit(p.ID, buildPlateFormatPatch(p, normTopo, nextFmt))
+					if len(patch) == 0 {
+						patch = buildPlateFormatPatch(p, normTopo, nextFmt)
+					}
+					v.emitAnyModuleEdit(p.ID, patch)
 				}
 			})
 			fSel := ui.SelectBase(fmtSig)

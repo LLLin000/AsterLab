@@ -3800,6 +3800,7 @@ func buildRunPlateHeatmapState(doc *asterdoc.Document, run *asterdoc.ScientificR
 		hw := vizui.PlateHeatmapWell{
 			WellID: wellID, GroupID: gid, GroupName: gname,
 			SampleID: firstNonEmptyRun(row.SampleID, plate.Samples[wellID]),
+			Role:     plate.Roles[wellID],
 			RawValue: row.RawValue,
 		}
 		if row.Value != nil {

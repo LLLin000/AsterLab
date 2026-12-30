@@ -88,6 +88,49 @@
 | 6 | **`culture_dish`** | `plate@1` | `topology: "dish"` + `layers.container_subtype: "culture_dish"` | `asterdoc/wave6_labware.go:139-266` | 6 位空白器皿架 | 物理面积 `cm²` 按标准表（D-005B-3）零硬编码猜测；Transwell 绑定 `InsertID` 与 `TEER (Ω·cm²)`；面积 `≤0` 硬拦 | 兼容既有 `area_cm2` 与 `teer_ohms_cm2` |
 | 7 | **`animal_cage`** | `plate@1` | `topology: "cohort"` + `layers.container_subtype: "animal_cage"` | `asterdoc/wave6_labware.go:268-415` | 3×4 笼阵，默认 `MaxPerCage: 5` | 独立 `AnimalID` 非空且去重（防伪重复）；单笼计数 `> MaxPerCage` 伦理红阻断；同笼混性别强警示；绑定动物房走 `XC-2026-006` | 兼容既有 `cage_id`/`sex`/`weight_g` |
 
+### 2.3 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+#### ① 引用公理清单
+- `SCI-001`：电泳轴严守 `kDa`/`bp`（禁 `mm`）；上样体积 `µL`、质量 `µg`/`ng`、玻片滴加体积 `µL/区`、器皿面积 `cm²`、TEER `Ω·cm²`、体重 `g`、多层厚度 `nm/µm/mm`、定量画布 `px/mm ↔ px/µm` 显式单位换算与修约。
+- `SCI-002`：取消 `9.6 cm²`、`100 µL`、`30 µL`、`500 µm`、`5 只/笼`、`Cage-1` 等静默回退；WB 裁膜高阻尼 + 显式确认；`StoredDate`/`RunStages`/`Fluorophore` 无损往返。
+- `SCI-003`：玻片无一抗对照隔离；动物独立 `AnimalID` 防伪重复 + 笼容上限 + 同笼混性别告警。
+- `SCI-004`：电泳/WB 规划条带与实测图隔离；WB 超出 Marker 标外推（覆盖 mTOR `289 kDa` 等）；定量画布未校定比例尺硬阻断输出实测值。
+- `SCI-005`：电泳孔容溢出、WB 轴量纲错误、动物超笼、定量画布未校定硬阻断 Run 预检；全中文文案，禁用正文红横幅/绿勾/英文枚举；ECL `>2 MiB` 走 SHA-256 外置归档。
+
+#### ② 内核 ↔ UI 字段映射矩阵（精简汇总）
+| 组件 | 主面板露出 | 折叠进阶 | 明确不暴露（理由） |
+| :--- | :--- | :--- | :--- |
+| `slide_rack` | 靶标/一抗/二抗/中文宿主/荧光通道、`Regions`、`DefaultVolumePerRegionUL` | `AllocationRef`、`ExcludeReason` | `SlotID`（1-based 内部键） |
+| `gel_lanes` | `GelKind`/`GelPercent`/`AxisUnit`/`CombSlots`/`MaxWellVolUL`/`MarkerName`、`Lanes` (`LoadVolUL`, `LoadMass+MassUnit`) | 自定义 `LadderMarks`、`TargetProteins/Sizes`、`Note` | `SlotKey`（内部映射键） |
+| `wb_membrane_cut` | 动态 `SampleLaneCount`（继承 `gel_lanes`）、`MarkerBands`、`Targets`、`CutLines`、`Strips` | `CalibrationSource`、`<5 kDa` 实测确认勾选 | `ECLSlot.FOVIndex`（WB 恒 1） |
+| `cryo_box` | 9×9 点阵、`SampleID`/`ParentSampleID`/`CellLine`/`Passage`/`FreezeMedium`/`StoredDate`/`VolumeML` | Vault 绑定与快照状态（`XC-2026-006`） | `Occupied`（派生） |
+| `culture_dish` | 器皿预设 + 标准 `GrowthAreaCM2`、`Group`/`SampleID`/`InsertID`/`TEEROhmsCM2`（空=`—`） | 自定义面积、工作液量 `mL` | — |
+| `animal_cage` | `MaxPerCage`、`Species/Strain`、按笼分组卡（`CageID`/`AnimalID`/`Group`/`Sex`/`WeightG`） | 繁育笼豁免开关、Vivarium 绑定（`XC-2026-006`） | `Slot` 内部序号 |
+| `multilayer_stack` | `StackMode`、`Unit` (`nm`/`µm`/`mm`)、`MaxFunctionalSum`、`Layers` 规划/实测厚度 | — | `Layer.ID` |
+| `quantitative_canvas` | `CanvasWidth/Height` + 统一 `Unit`、`PixelCalibrated` + `PxPerUnit`、2D 画布与比例尺、`Shapes` | 背景参考图叠加 | — |
+
+#### ③ 默认模式与台面心智声明
+- **`slide_rack`**：默认 1 切片/玻片、独立阻水笔滴加区，样本片与无一抗阴性对照片物理分区。
+- **`gel_lanes`**：默认蛋白 SDS-PAGE（10% 胶、`kDa`、10 孔梳 `30 µL/孔`），支持 `±1 µL` 精细调整并按 `MaxWellVolUL` 拦截爆孔。
+- **`wb_membrane_cut`**：默认继承上游 `gel_lanes` Marker 与泳道数；`<5 kDa` 高阻尼提醒并需确认后放行 Run；支持 `>250 kDa` 蛋白归属并标「外推」。
+- **`cryo_box` / `culture_dish` / `animal_cage`**：新建为空容器（零捏造样本/动物）；`culture_dish` 按真实器皿查表（`transwell_12mm = 1.12 cm²`，禁静默写 `9.6 cm²`）。
+- **`multilayer_stack` / `quantitative_canvas`**：多层厚度 `0` 视作无上限不回退 `500`；定量画布未校定比例尺或 `PxPerUnit <= 0` 禁止标「已校定」。
+
+#### ④ 单位、仪器修约精度与零静默覆写表
+| 组件/字段 | 单位控件 | 显示修约规则 | 输入 `0` / 空值 / 非法值行为 |
+| :--- | :--- | :--- | :--- |
+| `slide_rack` 每区体积 | `µL/区` | `<10 µL` 2 位、`≥10 µL` 1 位 | `≤0` 标提醒并阻断配液换算，不回退 `100` |
+| `gel_lanes` 体积 / 质量 | `µL`；`µg`/`ng` | 体积 `<10` 2 位/`≥10` 1 位；质量 1 位 | 超 `MaxWellVolUL` 硬阻断；不回退 `30`/`10` |
+| `wb_membrane_cut` 分子量 | 锁死 `kDa` | 整数或 1 位小数 | 越 Marker 界标「外推」，不丢弃 `>250 kDa` |
+| `culture_dish` 面积 / TEER | `cm²`；`Ω·cm²` | 面积 2 位；TEER 整数 | `≤0` 报错，废除回退 `9.6`；TEER 空显 `—` |
+| `animal_cage` 笼容 / 体重 | `只/笼`；`g` | 笼容整数；体重 1 位 | `MaxPerCage ≤ 0` 报错，不回退 `5`；负体重硬拦 |
+| `multilayer_stack` 厚度 | `nm`/`µm`/`mm` | `<10` 2 位、`≥10` 1 位 | `MaxFunctionalSum=0` 表示无约束原样保留 |
+| `quantitative_canvas` | `mm`/`µm` + 联动 `px/mm`/`px/µm` | 2 位小数 | `PxPerUnit ≤ 0` 强制 `PixelCalibrated=false` |
+
+#### ⑤ 真实湿实验手算演练（Bench Walkthrough）
+1. **`slide_rack` + `gel_lanes` → `wb_membrane_cut`**：3 只鼠 × 2 切片 + 1 无一抗对照（`100 µL/区`）→ 一抗 `600 µL`、二抗 `700 µL`。10 孔 10% SDS-PAGE 胶（上限 `25 µL`），L2–L7 上样 `20 µg / 15 µL`，检测 mTOR(`289 kDa`)、COL1A1(`139 kDa`)、Vinculin(`117 kDa`)、GAPDH(`37 kDa`)；`190/75 kDa` 裁两刀 → 3 条带全覆盖（mTOR 标外推不丢失），零宿主冲突。
+2. **`culture_dish` + `animal_cage` + `quantitative_canvas`**：2 个 `60mm` 皿（`21.50 cm²` × 2）+ 2 个 `transwell_12mm`（`1.12 cm²` × 2）→ 总面积 **`45.24 cm²`**（非 `9.6×2`）；`Cage-1` 放 3 雄 + 1 雌 → 触发「同笼混性别」警示；`90×90 mm` 培养皿标定 `10.00 px/mm` 测得抑菌圈 `18.50 mm`（未校定硬阻断）。
+
 ---
 
 ## 3. 族内逐组件真源码深度契约（7 组件全覆盖）

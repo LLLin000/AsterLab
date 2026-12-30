@@ -2,6 +2,7 @@ package asterdoc
 
 import (
 	"fmt"
+	"strings"
 
 	"asterlab-mygo-prototype/internal/theme"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
@@ -110,6 +111,26 @@ func (v *View) renderWBMembrane(tok theme.Tokens, data map[string]any, editableD
 	st := cached.state
 	st.ID = moduleID
 	st.GelLabel = ResolvePlateDisplayTitle(v.Doc, st.Model.GelRef)
+	if v.Doc != nil && strings.TrimSpace(st.Model.GelRef) != "" {
+		for _, m := range v.Doc.Modules {
+			if m.ID == st.Model.GelRef && m.Plate != nil {
+				if pl := localPlateToCorePlate(m.Plate); pl != nil {
+					if gm, okG := coreasterdoc.ParseGelLanesFromPlate(pl); okG {
+						sampleCnt := 0
+						for _, ln := range gm.Lanes {
+							if strings.ToLower(strings.TrimSpace(ln.Role)) == "sample" {
+								sampleCnt++
+							}
+						}
+						if sampleCnt > 0 {
+							st.SampleLaneCount = sampleCnt
+						}
+					}
+				}
+				break
+			}
+		}
+	}
 	st.ReadOnly = v.ReadOnly || !editableDesign
 	st.OnChange = func() {
 		raw := coreasterdoc.SerializeWBMembraneToAttachment(moduleID, st.Model.Title, st.Model)

@@ -398,6 +398,9 @@ func (d *DosingChecklistState) ActiveWells(rows, cols int, wells map[string]Well
 			if IsPBSBarrierWell(w, role) {
 				continue
 			}
+			if strings.TrimSpace(w.Group) == "" && strings.TrimSpace(role) == "" {
+				continue
+			}
 			out = append(out, id)
 		}
 	}

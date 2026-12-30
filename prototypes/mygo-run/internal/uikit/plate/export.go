@@ -94,7 +94,8 @@ func RenderSVG(props Props, title string, dark bool) string {
 	if titleText == "" {
 		titleText = containerFormatSummary(rows, cols, props.Topology)
 	}
-	subText := fmt.Sprintf("%s · 已分配 %d / %d 孔", containerFormatSummary(rows, cols, props.Topology), len(props.Wells), rows*cols)
+	catCounts := CountWellCategories(props.Wells, props.Roles, rows, cols, props.OuterRingPBS)
+	subText := fmt.Sprintf("%s · %s", containerFormatSummary(rows, cols, props.Topology), FormatWellSummaryText(catCounts, rows*cols))
 
 	var b strings.Builder
 	wInt := int(math.Ceil(float64(cardW)))
@@ -311,7 +312,8 @@ func RenderPNG(props Props, title string, dark bool) ([]byte, error) {
 	if titleText == "" {
 		titleText = containerFormatSummary(rows, cols, props.Topology)
 	}
-	subText := fmt.Sprintf("%s · 已分配 %d / %d 孔", containerFormatSummary(rows, cols, props.Topology), len(props.Wells), rows*cols)
+	catCounts := CountWellCategories(props.Wells, props.Roles, rows, cols, props.OuterRingPBS)
+	subText := fmt.Sprintf("%s · %s", containerFormatSummary(rows, cols, props.Topology), FormatWellSummaryText(catCounts, rows*cols))
 
 	cleanProps := props
 	cleanProps.Interactive = false

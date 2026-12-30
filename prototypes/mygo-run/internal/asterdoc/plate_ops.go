@@ -2288,6 +2288,8 @@ func canonicalRoleAlias(raw string) string {
 		return "sample"
 	case "blank", "空白", "空白对照":
 		return "blank"
+	case "edge_pbs", "外圈pbs", "外圈 pbs", "pbs护城河", "护城河":
+		return "edge_pbs"
 	case "ntc", "无模板阴参", "无模板", "无模板对照":
 		return "ntc"
 	case "std", "standard", "标准品":
@@ -2674,9 +2676,6 @@ func (v *View) RenderMobilePlateStudio(plate *Plate, ownerStepID string, open *b
 			}
 		}
 		roleVal := plate.Roles[well]
-		if excludedSet[strings.ToUpper(well)] && roleVal == "" {
-			roleVal = "blank"
-		}
 		wells[well] = plateui.WellState{
 			Group:     group,
 			SampleID:  plate.Samples[well],

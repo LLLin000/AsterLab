@@ -68,7 +68,7 @@ title: CCK-8 Export Check
 	plateMod := doc.Modules[1]
 	plateSVG := v.RenderModuleSVG(plateMod.Kind, plateMod.Data, false)
 	assertValidXML("plate", plateSVG)
-	if !strings.Contains(plateSVG, "96 孔药敏板") || !strings.Contains(plateSVG, "已分配 6 / 96 孔") || !strings.Contains(plateSVG, "<path d=\"M") {
+	if !strings.Contains(plateSVG, "96 孔药敏板") || !strings.Contains(plateSVG, "6 / 96 孔已分配") || !strings.Contains(plateSVG, "<path d=\"M") {
 		t.Fatalf("plate SVG missing expected title/summary/excluded cross:\n%s", plateSVG)
 	}
 	platePNG, err := v.RenderModulePNG(plateMod.Kind, plateMod.Schema, plateMod.Data, false)

@@ -198,11 +198,21 @@ func TestSprint2GeometricToolbarAndMobileDosingChecklist(t *testing.T) {
 		t.Fatalf("expected summary '60 有效孔 + 36 PBS', texts=%v", ttDesk.Texts())
 	}
 
-	// 2. Mobile Cell-Room Dosing Checklist skips PBS outer ring wells
+	// 2. Mobile Cell-Room Dosing Checklist skips both PBS outer ring AND unassigned empty wells (FS-2026-005F)
 	var dc DosingChecklistState
-	active := dc.ActiveWells(8, 12, wells, nil, true)
+	partialActive := dc.ActiveWells(8, 12, wells, nil, true)
+	if len(partialActive) != 2 || partialActive[0] != "C4" || partialActive[1] != "C6" {
+		t.Fatalf("expected ActiveWells to skip unassigned wells and return [C4 C6], got %v", partialActive)
+	}
+	fullInner := ApplyOuterRingPBS(map[string]WellState{}, 8, 12, true)
+	for r := 1; r <= 6; r++ {
+		for col := 1; col <= 10; col++ {
+			fullInner[wellID(r, col)] = WellState{Group: "g-dox"}
+		}
+	}
+	active := dc.ActiveWells(8, 12, fullInner, nil, true)
 	if len(active) != 60 {
-		t.Fatalf("expected 60 active non-PBS wells, got %d", len(active))
+		t.Fatalf("expected 60 active assigned non-PBS wells, got %d", len(active))
 	}
 	if active[0] != "B2" || active[len(active)-1] != "G11" {
 		t.Fatalf("expected active wells B2..G11 skipping PBS border, got first=%s last=%s", active[0], active[len(active)-1])
@@ -235,7 +245,7 @@ func TestSprint2GeometricToolbarAndMobileDosingChecklist(t *testing.T) {
 			DilutionFactor: 3.162,
 			DosingMode:     true,
 			DosedWells:     dosedMap,
-			Wells:          wells,
+			Wells:          fullInner,
 			ExcludedIDs:    map[string]bool{"B3": true},
 			State:          stMob,
 			OnDosedChange: func(next map[string]bool) {

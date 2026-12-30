@@ -2069,7 +2069,8 @@ func normalizeSerialDilutionInputs(data map[string]any) map[string]any {
 		inMap["include_zero"] = boolValue(data, "include_zero")
 	}
 	if strings.TrimSpace(textValue(inMap, "mode")) == "" {
-		if dm := strings.TrimSpace(textValue(data, "mode")); dm != "" {
+		dm := strings.TrimSpace(textValue(data, "mode"))
+		if dm == "equal_volume_discard" || dm == "minimal_waste" {
 			inMap["mode"] = dm
 		} else {
 			inMap["mode"] = "equal_volume_discard"
@@ -2121,7 +2122,10 @@ func (v *View) renderWave2SerialDilutionCalculator(tok theme.Tokens, moduleID, t
 	vol := numOrDefault(inMap["step_volume_ul"], 200)
 	dead := numOrDefault(inMap["dead_volume_ul"], 0)
 	unit := firstNonEmpty(textValue(inMap, "conc_unit"), "µM")
-	mode := firstNonEmpty(textValue(inMap, "mode"), "equal_volume_discard")
+	mode := textValue(inMap, "mode")
+	if mode != "equal_volume_discard" && mode != "minimal_waste" {
+		mode = "equal_volume_discard"
+	}
 	stockConc := numOrDefault(inMap["stock_conc"], 0)
 	incZero := boolValue(inMap, "include_zero")
 	sdCheck := corescimath.ComputeSerialDilution(corescimath.SerialDilutionInput{TopConc: topConc, ConcUnit: unit, StockConc: stockConc, Mode: mode, DilutionFactor: factor, Steps: int(stepsVal), IncludeZero: incZero, TargetStepVolumeUL: vol, DeadVolumeUL: dead, Replicates: 1})
@@ -2183,7 +2187,8 @@ func (v *View) renderWave2StandardCurveCalculator(tok theme.Tokens, moduleID, ti
 	inMap := calcInputsMap(data)
 	model := normalizeStdModel(firstNonEmpty(textValue(inMap, "model"), "ols"))
 	canonModel := string(model)
-	fit := coreanalysis.FitStandardCurve(parseStandardPoints(inMap), model)
+	stdPts := parseStandardPoints(inMap)
+	fit := coreanalysis.FitStandardCurve(stdPts, model)
 	var specs []vizui.StandardPointSpec
 	var validIdx []int
 	for i, praw := range mapSlice(inMap["points"]) {
@@ -2224,7 +2229,7 @@ func (v *View) renderWave2StandardCurveCalculator(tok theme.Tokens, moduleID, ti
 		R2: fit.R2, RMSE: fit.RMSE, CalibrationMin: fit.CalibrationMin, CalibrationMax: fit.CalibrationMax,
 		HasAcceptedRange: &hasAccepted, LLOQ: fit.LLOQ, ULOQ: fit.ULOQ, EquationText: eqText,
 		Points: specs, Unknowns: unkSpecs, ReadOnly: v.ReadOnly,
-		CurveSamples: curveSamples, Residuals: fit.Residuals, RelativeErrorsPct: fit.RelativeErrorsPct,
+		CurveSamples: curveSamples, Residuals: fit.ResidualsAligned(stdPts), RelativeErrorsPct: fit.RelativeErrorsPct,
 		Top: fit.Top, Bottom: fit.Bottom, EC50: fit.EC50, HillSlope: fit.HillSlope,
 		AmbiguousFit: fit.AmbiguousFit, FitWarnings: fit.FitWarnings,
 	}
@@ -2253,7 +2258,7 @@ func (v *View) renderWave2StandardCurveCalculator(tok theme.Tokens, moduleID, ti
 func (v *View) renderWave2DoseResponseCalculator(tok theme.Tokens, moduleID, title string, data map[string]any) {
 	inMap := calcInputsMap(data)
 	curveMode := firstNonEmpty(textValue(inMap, "curve_mode"), "dose_response")
-	st := &vizui.DoseResponseBlockState{Title: title, Mode: curveMode, XLabel: firstNonEmpty(textValue(inMap, "x_label"), "浓度"), YLabel: firstNonEmpty(textValue(inMap, "y_label"), "响应"), Arms: nil}
+	st := &vizui.DoseResponseBlockState{Title: title, Mode: curveMode, XLabel: firstNonEmpty(textValue(inMap, "x_label"), "浓度"), YLabel: firstNonEmpty(textValue(inMap, "y_label"), "响应"), ReadOnly: v.ReadOnly, Arms: nil}
 	st.OnToggleMode = func(m string) {
 		nextInputs := cloneStringAnyMap(inMap)
 		nextInputs["curve_mode"] = m
@@ -2278,7 +2283,11 @@ func (v *View) renderWave2DoseResponseCalculator(tok theme.Tokens, moduleID, tit
 		}
 		byGroup := map[string][]vizui.DoseSummarySpec{}
 		for _, sp := range coreanalysis.AggregateTimeSeries(tsPts) {
-			byGroup[sp.Group] = append(byGroup[sp.Group], vizui.DoseSummarySpec{XLabel: st.XLabel, XVal: sp.Time, N: sp.N, Mean: sp.Mean, SD: sp.SD, SEM: sp.SEM})
+			xl := formatNumber(round4(sp.Time))
+			if u := strings.TrimSpace(sp.TimeUnit); u != "" {
+				xl += " " + u
+			}
+			byGroup[sp.Group] = append(byGroup[sp.Group], vizui.DoseSummarySpec{XLabel: xl, XVal: sp.Time, N: sp.N, Mean: sp.Mean, SD: sp.SD, SEM: sp.SEM})
 		}
 		for gi, gname := range groupOrder {
 			st.Arms = append(st.Arms, vizui.DoseResponseArm{GroupName: gname, ColorIdx: gi, Converged: true, IC50Text: "动力学聚合", Points: byGroup[gname]})
@@ -2299,12 +2308,21 @@ func (v *View) renderWave2DoseResponseCalculator(tok theme.Tokens, moduleID, tit
 				wa.IC50Text = formatNumber(round4(*dr.IC50))
 			}
 			for _, sp := range dr.Summary {
-				wa.Points = append(wa.Points, vizui.DoseSummarySpec{XLabel: st.XLabel, XVal: sp.Dose, N: sp.N, Mean: sp.Mean, SD: sp.SD, SEM: sp.SEM, FittedY: sp.FittedResponse})
+				wa.Points = append(wa.Points, vizui.DoseSummarySpec{XLabel: formatNumber(round4(sp.Dose)), XVal: sp.Dose, N: sp.N, Mean: sp.Mean, SD: sp.SD, SEM: sp.SEM, FittedY: sp.FittedResponse})
 			}
+			for _, cs := range dr.CurveSamples {
+				wa.CurveSamples = append(wa.CurveSamples, vizui.CurvePlotPoint{X: cs.X, Y: cs.Y})
+			}
+			wa.Bottom = dr.Bottom
+			wa.Top = dr.Top
+			wa.HillSlope = dr.HillSlope
+			wa.HasParams = dr.Converged
+			wa.IC50Type = dr.IC50Type
+			wa.ExtrapolatedIC50 = dr.ExtrapolatedIC50
+			wa.IncompletePlateau = dr.IncompletePlateau
+			wa.AmbiguousFit = dr.AmbiguousFit
 			if ai == 0 {
-				for _, cs := range dr.CurveSamples {
-					st.CurveSamples = append(st.CurveSamples, vizui.CurvePlotPoint{X: cs.X, Y: cs.Y})
-				}
+				st.CurveSamples = append(st.CurveSamples, wa.CurveSamples...)
 				st.Bottom = dr.Bottom
 				st.Top = dr.Top
 				st.HillSlope = dr.HillSlope
@@ -5021,6 +5039,15 @@ func (v *View) renderWave1RatioCalculator(tok theme.Tokens, moduleID, title stri
 		nextInputs["ratio_denom"] = st.Input.RatioDenom
 		nextInputs["volume_per_target_ul"] = st.Input.VolumePerTargetUL
 		nextInputs["overage_pct"] = st.Input.OveragePct
+		if st.Input.MinPipetteWarnUL > 0 {
+			nextInputs["min_pipette_warn_ul"] = st.Input.MinPipetteWarnUL
+		}
+		if strings.TrimSpace(st.StockLabel) != "" {
+			nextInputs["stock_label"] = st.StockLabel
+		}
+		if strings.TrimSpace(st.DiluentLabel) != "" {
+			nextInputs["diluent_label"] = st.DiluentLabel
+		}
 		modeOut := st.SourceMode
 		if modeOut == "" {
 			modeOut = "bound"

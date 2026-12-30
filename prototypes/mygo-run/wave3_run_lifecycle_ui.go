@@ -105,7 +105,7 @@ func (a *app) renderWave3RunTimerTimeline(relPath string, run *asterdoc.Scientif
 					break
 				}
 			}
-			msg := fmt.Sprintf("孵育超时提醒：已超出时间窗 +%.1f 分钟", float64(op.Timer.OvertimeSec)/60.0)
+			msg := fmt.Sprintf("等待超时提醒：已超出时间窗 +%.1f 分钟", float64(op.Timer.OvertimeSec)/60.0)
 			if overtimeLabel != "" {
 				msg = fmt.Sprintf("步骤 %s 已超出时间窗 +%.1f 分钟", overtimeLabel, float64(op.Timer.OvertimeSec)/60.0)
 			}
