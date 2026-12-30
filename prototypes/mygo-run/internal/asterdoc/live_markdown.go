@@ -4302,6 +4302,21 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			entry.lastOwnedSource = ""
 			entry.docUndoPreferred = true
 			curBuf = norm
+		} else if norm != entry.syncedText && curBuf != entry.syncedText && !isSelfCommit {
+			// Concurrent local edit (e.g., IME commit) and external surgical update
+			// (e.g., Calendar/Run): 3-way merge via UTF-8 rune-safe offset rebasing
+			// instead of letting line 5389 overwrite the external edit with stale bytes.
+			enqueuePendingExternalPatch(entry, entry.syncedText, norm, PatchUndoRemote, "external_sync", "")
+			if applied, merged, _, finalText := flushPendingExternalPatches(entry); applied {
+				curBuf = finalText
+				entry.lastVersion = ^uint64(0)
+				entry.lastActiveLn = -1
+				entry.docUndoPreferred = true
+				if merged && onCommit != nil {
+					entry.lastOwnedSource = onCommit(finalText)
+					entry.lastDocSrcForUndo = entry.lastOwnedSource
+				}
+			}
 		}
 	}
 
@@ -5386,7 +5401,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	}
 
 	// Detect live edits and handle Slash command sentinel execution (never during IME composition).
-	if !isComposing && curBuf != entry.syncedText {
+	if !isComposing && !entry.hasPendingExternal && curBuf != entry.syncedText {
 		prevSynced := entry.syncedText
 		if nextClean, slashCmd, slashPos, matched := extractSlashSentinel(curBuf, v.effectiveSlashItems()); matched {
 			entry.toolbarSlashActive = false

@@ -661,6 +661,9 @@ func (v *View) RenderFloatingStenoPad(tok theme.Tokens) {
 	if v == nil || v.Doc == nil {
 		return
 	}
+	if v.ShellPrepPadOpen != nil && v.ShellPrepPadOpen() {
+		return
+	}
 	v.ensureMaterialsRevSig()
 	v.ensureStenoRevSig()
 	pal := resolveStenoPalette(tok)
@@ -846,7 +849,124 @@ func (v *View) renderStenoBookmark(tok theme.Tokens, pal stenoPalette, count int
 		)
 	})
 	bm.OnClick(func() {
+		if v.OnOpenShellPrepPad != nil {
+			v.OnOpenShellPrepPad()
+			return
+		}
 		v.SetStenoPadOpen(true)
+	})
+}
+
+// RenderStenoPage1Body renders the live document materials checklist inside the
+// unified Shell-level PrepPad P.1 body so materials & box slots persist across tabs.
+func (v *View) RenderStenoPage1Body(tok theme.Tokens, onOpenScratch func()) {
+	if v == nil || v.Doc == nil {
+		return
+	}
+	v.ensureMaterialsRevSig()
+	v.ensureStenoRevSig()
+	pal := resolveStenoPalette(tok)
+	padH := float32(tok.Spacing12)
+
+	ui.Dynamic(func() {
+		_ = v.materialsRevSig.Get()
+		_ = v.stenoRevSig.Get()
+		rows := v.MaterialsRows(time.Now())
+
+		if len(rows) == 0 {
+			ui.Column().Key("shell-preppad-p1-empty").Style(
+				style.Width(style.Fill),
+				style.Padding(float32(tok.Spacing16), padH),
+				style.Align(style.Start),
+				style.Gap(float32(tok.Spacing12)),
+			).Children(func() {
+				ui.Text("正文写上试剂或配液（如 50 mM Tris-HCl 100 mL）后自动汇总在此").Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.LineHeight(1.5),
+				)
+				if onOpenScratch != nil {
+					gotoBtn := ui.ButtonBase().Key("shell-preppad-goto-p2").Label("打开速算页").Style(
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(style.Transparent),
+						style.BorderWidth(1),
+						style.BorderColor(tok.Line2),
+						style.Hover(style.Background(tok.GhostHover)),
+					)
+					gotoBtn.Children(func() {
+						ui.Text("打开速算页 →").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.SingleLine(true))
+					})
+					gotoBtn.OnClick(onOpenScratch)
+				}
+			})
+			return
+		}
+
+		// 2-column Gregg header with center vertical line.
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Padding(0, padH),
+			style.Align(style.Stretch),
+			style.NoShrink(true),
+		).Children(func() {
+			ui.Row().Style(
+				style.Grow(7),
+				style.MinWidth(0),
+				style.Padding(float32(tok.Spacing4), float32(tok.Spacing8), float32(tok.Spacing4), 0),
+				style.Align(style.Center),
+				style.Justify(style.Start),
+			).Children(func() {
+				ui.Text("材料 · 盒位").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+			})
+			ui.Box().Style(style.Width(1), style.AlignSelf(style.Stretch), style.Background(pal.greggDivider))
+			ui.Row().Style(
+				style.Grow(5),
+				style.MinWidth(0),
+				style.Padding(float32(tok.Spacing4), 0, float32(tok.Spacing4), float32(tok.Spacing8)),
+				style.Align(style.Center),
+				style.Justify(style.End),
+			).Children(func() {
+				ui.Text("浓度 · 用量").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+			})
+		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+
+		checkedCount := 0
+		for _, r := range rows {
+			if v.isMaterialChecked(r.Key) {
+				checkedCount++
+			}
+		}
+		if v.stenoP1Scroll == nil {
+			v.stenoP1Scroll = ui.NewScrollState()
+		}
+		ui.ScrollView().Key("shell-preppad-p1-scroll").TrackScroll(v.stenoP1Scroll).Style(
+			style.Width(style.Fill),
+			style.MinHeight(120),
+			style.MaxHeight(260),
+		).Children(func() {
+			ui.Column().Key("shell-preppad-p1-list").Style(style.Width(style.Fill)).Children(func() {
+				for i, row := range rows {
+					v.renderStenoRow(tok, pal, row, i, false, false, padH)
+				}
+			})
+		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing4), padH),
+			style.Align(style.Center),
+			style.Justify(style.SpaceBetween),
+			style.NoShrink(true),
+		).Children(func() {
+			ui.Text(fmt.Sprintf("已备 %d/%d", checkedCount, len(rows))).Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.TextColor(tok.TextMuted),
+				style.FontFeatures("tnum"),
+				style.SingleLine(true),
+			)
+		})
 	})
 }
 

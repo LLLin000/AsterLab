@@ -1043,10 +1043,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				}
 			}
 		}
-		if ld.ParseErr != nil {
-			a.shell.StatusSaveLabel = "待语法闭合"
-			a.shell.StatusWarnLabel = "笔记语法待修复"
-		} else if hasUncommittedSource {
+		if hasUncommittedSource {
 			a.shell.StatusSaveLabel = "未保存"
 			a.shell.StatusWarnLabel = ""
 		} else {
@@ -1084,9 +1081,6 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 				ui.Toolbar(func() {
 					if isSealed {
 						components.Badge("记录已锁定", components.BadgeNeutral).Style(style.AlignSelf(style.Center))
-					}
-					if ld.ParseErr != nil {
-						components.Badge("待语法闭合", components.BadgeWarning).Style(style.AlignSelf(style.Center))
 					}
 
 					var lv *asterdoc.View
@@ -1850,11 +1844,15 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			}
 			a.invalidateUI()
 		}
-		if !mobileLayout && a.shell != nil && pane.ID == a.shell.ActivePaneID {
-			ui.Shortcut(ui.Alt, ui.KeyM, func() {
-				v.ToggleStenoPad()
+		v.ShellPrepPadOpen = func() bool {
+			return a.shell != nil && a.shell.PrepPadIsOpen()
+		}
+		v.OnOpenShellPrepPad = func() {
+			if a.shell != nil {
+				a.shell.PrepPadBoundRelPath = tab.FilePath
+				a.shell.SetPrepPadOpen(true)
 				a.invalidateUI()
-			})
+			}
 		}
 		v.OnOpenVaultLink = func(relPath string) {
 			resolved := strings.TrimSpace(relPath)
@@ -3667,24 +3665,6 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 						}
 						renderPropsFields()
 
-						if len(ld.BlockErrors) > 0 {
-							var blkSummary []string
-							for _, be := range ld.BlockErrors {
-								label := firstNonEmptyRun(be.Kind, "模块")
-								if be.ID != "" {
-									label += " " + be.ID
-								}
-								if be.Line > 0 {
-									label += fmt.Sprintf("（第 %d 行）", be.Line)
-								}
-								blkSummary = append(blkSummary, label)
-							}
-							msg := fmt.Sprintf("发现 %d 个块语法异常（%s），其余正常块已继续展示。", len(ld.BlockErrors), strings.Join(blkSummary, "、"))
-							kit.InlineBanner(tok, lucide.TriangleAlert(), kit.BannerWarning, msg, "源码修复", func() {
-								setTabMode(shell.ModeSource)
-							})
-						}
-
 						if tab.Mode == shell.ModeLab {
 							activeRun := a.activeRunForDesign(tab.FilePath)
 							if mobileLayout {
@@ -3887,6 +3867,51 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			if !mobileLayout {
 				v.RenderFloatingStenoPad(tok)
 			}
+			if ld.ParseErr != nil && tab.Mode != shell.ModeSource {
+				var fixTooltip string
+				if len(ld.BlockErrors) > 0 {
+					var blkSummary []string
+					for _, be := range ld.BlockErrors {
+						lbl := localizedSyntaxBlockKind(be.Kind)
+						if be.Line > 0 {
+							lbl += fmt.Sprintf(" 第 %d 行", be.Line)
+						}
+						blkSummary = append(blkSummary, lbl)
+					}
+					fixTooltip = "待修复：" + strings.Join(blkSummary, "、") + "（点击切至源码）"
+				} else {
+					fixTooltip = "点击切至源码模式修复语法"
+				}
+				fixBtn := ui.ButtonBase().Key("doc-bot-syntax-fix:"+pane.ID+":"+tab.ID).
+					Label("待语法闭合").
+					Style(
+						style.Position(style.Absolute),
+						style.Left(float32(tok.Spacing16)),
+						style.Bottom(float32(tok.Spacing12)),
+						style.ZIndex(30),
+						style.Height(float32(tok.Spacing24)),
+						style.Padding(0, float32(tok.Spacing12)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(tok.Surface),
+						style.BorderWidth(1),
+						style.BorderColor(tok.Line2),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.Hover(style.Background(tok.GhostHover)),
+					)
+				fixBtn.Children(func() {
+					ui.Text("待语法闭合").Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontWeight(style.Medium),
+						style.TextColor(tok.TextMuted),
+						style.SingleLine(true),
+					)
+				})
+				components.Tooltip(fixBtn, fixTooltip)
+				fixBtn.OnClick(func() {
+					setTabMode(shell.ModeSource)
+				})
+			}
 			v.RenderPlateOverlay()
 			a.renderPlateImportDialog(tab.FilePath)
 		})
@@ -3927,6 +3952,26 @@ func (a *app) activeLiveViewForTab(tab shell.WorkspaceTab) *asterdoc.View {
 		if (tab.ID != "" && strings.HasSuffix(k, "|"+tab.ID+"|"+tab.FilePath)) ||
 			(tab.FilePath != "" && strings.HasSuffix(k, "|"+tab.FilePath)) {
 			return v
+		}
+	}
+	return nil
+}
+
+func (a *app) liveViewForPath(relPath string) *asterdoc.View {
+	if a == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed != "" && len(a.liveViews) > 0 {
+		for k, v := range a.liveViews {
+			if v != nil && strings.HasSuffix(k, "|"+trimmed) {
+				return v
+			}
+		}
+	}
+	if a.shell != nil {
+		if tab := a.shell.ActiveTab(); tab != nil && tab.Kind == shell.TabFile && tab.FilePath != "" {
+			return a.activeLiveViewForTab(*tab)
 		}
 	}
 	return nil
@@ -9046,4 +9091,35 @@ func (a *app) renderTemplatePreviewStrip(tok theme.Tokens, filePath string, read
 		})
 	})
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+}
+
+func localizedSyntaxBlockKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "plate":
+		return "孔板"
+	case "calculator":
+		return "计算器"
+	case "data_table":
+		return "数据表"
+	case "group_table":
+		return "分组表"
+	case "param_table":
+		return "参数表"
+	case "checklist":
+		return "核对清单"
+	case "timer":
+		return "计时器"
+	case "figure":
+		return "图表"
+	case "attachment":
+		return "附件"
+	case "subflow":
+		return "子流程"
+	case "instrument_profile":
+		return "仪器参数"
+	case "step":
+		return "步骤"
+	default:
+		return "模块"
+	}
 }

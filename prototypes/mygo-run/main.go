@@ -6251,6 +6251,41 @@ func main() {
 			}
 			return 0
 		},
+		PrepPadRenderP1: func(tok theme.Tokens, boundRelPath string) bool {
+			v := a.liveViewForPath(boundRelPath)
+			if v == nil || v.Doc == nil {
+				return false
+			}
+			docLabel := strings.TrimSpace(v.Doc.Title)
+			if docLabel == "" && strings.TrimSpace(boundRelPath) != "" {
+				base := filepath.Base(boundRelPath)
+				docLabel = strings.TrimSuffix(base, filepath.Ext(base))
+			}
+			if docLabel != "" {
+				ui.Row().Style(
+					style.Width(style.Fill),
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+					style.Align(style.Center),
+					style.NoShrink(true),
+				).Children(func() {
+					ui.Text(docLabel).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+						style.SingleLine(true),
+						style.Ellipsis("…"),
+						style.MinWidth(0),
+						style.Grow(1),
+					)
+				})
+				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+			}
+			v.RenderStenoPage1Body(tok, func() {
+				if a.shell != nil {
+					a.shell.SetPrepPadPage(1)
+				}
+			})
+			return true
+		},
 		RenderPantryContent: func() {
 			a.renderStandalonePantry()
 		},
@@ -6309,22 +6344,16 @@ func main() {
 		PaletteCommands: append([]shell.PaletteCommand{
 			{
 				ID:            "toggle-materials-steno",
-				Title:         "材料与配液速记本",
-				Subtitle:      "拉出或收起当前实验的悬浮备料与配液速记本",
+				Title:         "备料速记本",
+				Subtitle:      "拉出或收起跨视图常驻的悬浮备料与配液速记本",
 				Shortcut:      "Alt+M",
-				OnlyInFileTab: true,
+				OnlyInFileTab: false,
 				OnRun: func() {
 					if a.shell == nil {
 						return
 					}
-					tab := a.shell.ActiveTab()
-					if tab == nil || tab.Kind != shell.TabFile || tab.FilePath == "" {
-						return
-					}
-					if v := a.activeLiveViewForTab(*tab); v != nil {
-						v.ToggleStenoPad()
-						a.invalidateUI()
-					}
+					a.shell.TogglePrepPad()
+					a.invalidateUI()
 				},
 			},
 			{

@@ -386,6 +386,8 @@ type View struct {
 	materialsScaleMap        map[string]float64
 	materialsCheckedMap      map[string]bool
 	OnCloseMobileMaterials   func()
+	ShellPrepPadOpen         func() bool
+	OnOpenShellPrepPad       func()
 	stenoOpen                bool
 	stenoFlipped             bool
 	stenoCursor              int

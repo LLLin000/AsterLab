@@ -748,6 +748,7 @@ type Shell struct {
 	RenderSecondaryContent  func(WorkspaceTab)
 	RenderOverlays          func()
 	RenderPrepPad           func(tok theme.Tokens)
+	PrepPadRenderP1         func(tok theme.Tokens, boundRelPath string) bool
 	RenderRecoverySnapshots func(relPath string)
 	ExternalModalOpen       bool
 	IsExternalModalOpen     func() bool
@@ -2078,6 +2079,11 @@ func (s *Shell) renderShellPrepPad(tok theme.Tokens) {
 		s.RenderPrepPad(tok)
 		return
 	}
+	if !s.PrepPadPinned {
+		if tab := s.ActiveTab(); tab != nil && tab.Kind == TabFile && tab.FilePath != "" {
+			s.PrepPadBoundRelPath = tab.FilePath
+		}
+	}
 
 	// Keep the floating paper elevated distinctly in dark/darkroom modes so it never merges with dark canvas.
 	paperBg := tok.Surface
@@ -2319,42 +2325,46 @@ func (s *Shell) renderShellPrepPad(tok theme.Tokens) {
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
 
 		if s.PrepPadActivePage() == 0 {
-			ui.Column().Key("shell-preppad-p1").Style(
-				style.Width(style.Fill),
-				style.Grow(1),
-				style.Padding(float32(tok.Spacing16), float32(tok.Spacing12)),
-				style.Gap(float32(tok.Spacing12)),
-			).Children(func() {
-				boundText := "跨视图常驻 · Alt+M 随时呼出"
-				if strings.TrimSpace(s.PrepPadBoundRelPath) != "" {
-					boundText = "当前关联：" + s.PrepPadBoundRelPath
-				}
-				ui.Text(boundText).Style(
-					style.FontSize(float32(tok.TextMeta)),
-					style.TextColor(tok.TextMuted),
-					style.LineHeight(1.45),
-				)
-				ui.Text("打开实验笔记可汇总材料清单与盒位；切换至储藏室或日历时本窗口保持常驻。").Style(
-					style.FontSize(float32(tok.TextMeta)),
-					style.TextColor(tok.TextMuted),
-					style.LineHeight(1.5),
-				)
-				gotoScratch := ui.ButtonBase().Key("shell-preppad-goto-p2").Label("打开速算页").Style(
-					style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
-					style.Radius(float32(tok.ControlRadius)),
-					style.Background(style.Transparent),
-					style.BorderWidth(1),
-					style.BorderColor(tok.Line2),
-					style.AlignSelf(style.Start),
-					style.Hover(style.Background(tok.GhostHover)),
-				)
-				gotoScratch.Children(func() {
-					ui.Text("打开速算页 →").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.SingleLine(true))
+			if s.PrepPadRenderP1 != nil && s.PrepPadRenderP1(tok, s.PrepPadBoundRelPath) {
+				// Live document materials checklist rendered by host.
+			} else {
+				ui.Column().Key("shell-preppad-p1").Style(
+					style.Width(style.Fill),
+					style.Grow(1),
+					style.Padding(float32(tok.Spacing16), float32(tok.Spacing12)),
+					style.Gap(float32(tok.Spacing12)),
+				).Children(func() {
+					boundText := "跨视图常驻 · Alt+M 随时呼出"
+					if strings.TrimSpace(s.PrepPadBoundRelPath) != "" {
+						boundText = "当前关联：" + s.PrepPadBoundRelPath
+					}
+					ui.Text(boundText).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+						style.LineHeight(1.45),
+					)
+					ui.Text("打开实验笔记可汇总材料清单与盒位；切换至储藏室或日历时本窗口保持常驻。").Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+						style.LineHeight(1.5),
+					)
+					gotoScratch := ui.ButtonBase().Key("shell-preppad-goto-p2").Label("打开速算页").Style(
+						style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(style.Transparent),
+						style.BorderWidth(1),
+						style.BorderColor(tok.Line2),
+						style.AlignSelf(style.Start),
+						style.Hover(style.Background(tok.GhostHover)),
+					)
+					gotoScratch.Children(func() {
+						ui.Text("打开速算页 →").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.SingleLine(true))
+					})
+					gotoScratch.OnClick(func() {
+						s.SetPrepPadPage(1)
+					})
 				})
-				gotoScratch.OnClick(func() {
-					s.SetPrepPadPage(1)
-				})
-			})
+			}
 		} else {
 			ui.Column().Key("shell-preppad-p2").Style(
 				style.Width(style.Fill),
@@ -3671,6 +3681,7 @@ func (s *Shell) renderSplitView() {
 
 			s.renderFloatingAsterNous()
 			s.renderSpotlightTour(tok)
+			s.renderShellPrepPad(tok)
 		})
 	})
 	s.renderNousRootOverlays()

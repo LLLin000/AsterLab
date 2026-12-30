@@ -485,7 +485,7 @@ func renderReagentBudgetBindingBadge(tok theme.Tokens, bs reagentBudgetBindingSt
 	}
 	var label string
 	col := tok.TextMuted
-	dot := tok.Success
+	dot := tok.TextMuted.Alpha(0.55)
 	switch bs.Mode {
 	case "frozen":
 		if bs.SnapshotAt != "" {
@@ -497,22 +497,15 @@ func renderReagentBudgetBindingBadge(tok theme.Tokens, bs reagentBudgetBindingSt
 		} else {
 			label = "历史快照 · 只读"
 		}
-		dot = tok.TextMuted
 	case "live_drifted":
 		label = fmt.Sprintf("实时库存已更新（%d 项变动）", bs.DriftedRows)
-		col = tok.WarningText
-		dot = tok.Warning
 	case "missing":
 		label = "离线快照 · 未在本库找到关联试剂"
-		dot = tok.Warning
 	default:
 		label = "实时库存已同步"
-		dot = tok.Success
 	}
 	if bs.UnitMismatches > 0 {
 		label += fmt.Sprintf(" · %d 项单位待核对", bs.UnitMismatches)
-		col = tok.WarningText
-		dot = tok.Warning
 	}
 	ui.Row().Style(
 		style.Width(style.Fill),
