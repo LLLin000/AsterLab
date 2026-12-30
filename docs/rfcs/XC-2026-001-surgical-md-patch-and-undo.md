@@ -1,6 +1,6 @@
 # [XC-2026-001] 外部表面写回纯 `.md` 最小字节补丁（Surgical Range Patch）与编辑器光标 / IME / Undo 仲裁契约
 
-- **状态**：`Audited · Implementation-Ready Blueprint`（横切交叉机制 RFC · 依据 `WORKFLOW_AND_RELEASE.md` §1.5 交叉拆分规则独立建档）
+- **状态**：`Implemented · L1 Verified (Pending L2)`（Wave 0 已落地 `feat/wave0-wave1-p0`：`AsterCore@723b603` + `AsterLab@f260fca`；待 L2 实机像素审验）
 - **模板类型**：横切架构与交互仲裁协议（`XC-RFC`）
 - **审计基线**：`AsterLab@697063d` · `AsterCore@466f28f` · `mygo@v1.0.0-beta.17-asterlab.2`
 - **归属模块**：
@@ -23,10 +23,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 跨表面写回单一真源闭环** | `[~]` 待审 | 终结 `syncLiveEditorsForFile` 新建 `Buffer` 与 `live_markdown.go` 5 处 `st.Buffer.Reset` 暴力全量重置；全面接入真实 `mygo/ui/editor` 事务与变基原语 | 2026-12-30 |
+| **外环 · 跨表面写回单一真源闭环** | `[x]` Wave 0 已落地 | `SourceBytePatch` 最小字节补丁、`EndGroup+Transact+NameStep+Edit`/`EditRemote` 与 IME 队列已接入 `live_markdown.go` / `widget_ops.go`（D1/D2 已按推荐落地） | 2026-12-30 |
 | **中环 · 仲裁协议与六轴组合矩阵** | `8/8` 已就绪 | 锁定 `DocumentPatchCoordinator` Go 契约、IME `pendingPatches` 队列状态机、多窗格共享/双视图同步时序、UTF-8 边界对齐与兄弟调用点清扫 | 2026-12-30 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 多表面并发写回 + IME 组合态 + 分屏双缓冲 + `Ctrl+Z` 混合撤销 + Fuzz UTF-8 对抗测试（`-race`） | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 实机双栏（左编辑 + 右侧实时日程/分屏）连续敲字+拖拽零跳屏零闪烁截图核验 | — |
+| **内环 · L1 机器下限** | `[x]` Wave 0 已通过 | `AsterCore/asterdoc/surgical_patch_test.go`（`TestSurgicalPatchSnapRangeToRuneBounds` / `TestRebaseOffset` / `TestMinimalDiffPatch` / `TestMinimalDiffPatchProperty`）+ `internal/asterdoc/surgical_patch_test.go`（`TestXC001_UpstreamPatchPreservesCaret` / `TestXC001_IMEQueueMergeZeroDataLoss` / `TestXC001_UnifiedUndoRedoInterleaved` / `TestXC001_UTF8RuneSafety`）`-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | 实机双栏（左编辑 + 右侧实时日程/分屏）连续敲字+拖拽零跳屏零闪烁 `@2x` 截图核验 | 2026-12-30 |
 
 ---
 
@@ -288,10 +288,11 @@ sequenceDiagram
 
 ## 5. 内环验收与 PDCA 台账
 
-- [ ] **L1**：`TestXC001_*` 6 项组合矩阵 + `FuzzXC001_SurgicalUTF8Patch`（随机中文/Emoji/CRLF + 并发意图）在 `go test -race` 全绿；静态扫描确认外部写回路径 `st.Buffer.Reset` 与 `editor.NewBuffer` 替换调用次数归零。
-- [ ] **L2**：双栏实机联测（左文档输入中文 + 右侧实时日程连续拖拽改时长 + 左右分屏同步）零闪屏、零光标漂移、`Ctrl+Z` 回退标签准确。
+- [x] **L1（Wave 0 核心已落地）**：`AsterCore/asterdoc/surgical_patch.go` + `AsterCore/asterdoc/surgical_patch_test.go`（4 项属性/边界单测）及 `internal/asterdoc/surgical_patch_test.go`（`TestXC001_UpstreamPatchPreservesCaret`、`TestXC001_IMEQueueMergeZeroDataLoss`、`TestXC001_UnifiedUndoRedoInterleaved`、`TestXC001_UTF8RuneSafety`）在 `go test -race` 全绿；`vault_host.go` 并发竞态（`syncVaultWatcherAfterSelfWrite`）同步修复并通过。*待后续补齐 `TestXC001_SplitPaneDualSyncNoFocusSteal` 与 `FuzzXC001_SurgicalUTF8Patch` 深化覆盖。*
+- [ ] **L2**：待 L2 实机像素审验（双栏实机联测：左文档输入中文 + 右侧实时日程连续拖拽改时长 + 左右分屏同步）。
 
 | 日期 / 版本 | 审计发现 | 根因 | 受益兄弟模块 | 新增回归用例 |
 |---|---|---|---|---|
 | 2026-12-29 / `v0.1.20` | 侧栏改时长砸毁编辑器 Undo 栈、IME 组合期外部写回易丢更新、光标偏移漂移 | `commitDocumentEdit` → `st.Buffer.Reset(norm)` | `005` / `007` / `008` / `009` / `010` / `012` / `023` | `TestXC001_*` |
 | 2026-12-30 / `697063d` | ① 旧稿使用了伪 API `ReplaceRangeAsUndoGroup`；② `syncLiveEditorsForFile`（`vault_host.go:2571`）甚至重建 `ed.Buffer = editor.NewBuffer`；③ `quietSyncUnifiedBufferFromDoc`（`view.go:6848`）按字节找公共前后缀未对齐 UTF-8 rune 边界；④ 全仓零调用 `Transact`/`NameStep`/`EndGroup`/`EditRemote` | 未对接 `mygo/ui/editor/buffer.go` 真实事务与变基原语；`view.go` 旧引 `:1231` 已演进为 `:6895` 单模块哈希 | `live_markdown.go` 全部 5 处 `Buffer.Reset` + `vault_host.go` + `view.go` | `TestXC001_UnifiedUndoRedoInterleaved`、`FuzzXC001_SurgicalUTF8Patch` |
+| 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 0 落地**：新增 `AsterCore/asterdoc/surgical_patch.go`，接入 `live_markdown.go` / `widget_ops.go` / `view.go`（`EndGroup+Transact+NameStep+Edit`、UTF-8 rune 对齐、IME 排队与统一 Undo），并修复 `vault_host.go` `lastVaultSig` 数据竞态 | — | `005A–F` / `007` / `008` / `009` / `010` / `012` / `XC-011` | `TestSurgicalPatchSnapRangeToRuneBounds`、`TestRebaseOffset`、`TestMinimalDiffPatch`、`TestMinimalDiffPatchProperty`、`TestXC001_UpstreamPatchPreservesCaret`、`TestXC001_IMEQueueMergeZeroDataLoss`、`TestXC001_UnifiedUndoRedoInterleaved`、`TestXC001_UTF8RuneSafety` |

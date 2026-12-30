@@ -1770,11 +1770,16 @@ func (a *app) commitDocumentEditWithUndo(relPath, nextSource string, takeEditSna
 	return nil
 }
 
-var cascadeScheduleAnchorRe = regexp.MustCompile(`(?m)^(\s*(?:planned_date|planned_at|forecast_at|due_date|target_date|date_ymd)\s*:\s*["']?)(\d{4}-\d{2}-\d{2})(T[^\s"']*)?(["']?)`)
+var (
+	cascadeScheduleAnchorRe = regexp.MustCompile(`(?m)^(\s*(?:planned_date|planned_at|forecast_at|due_date|target_date|date_ymd)\s*:\s*["']?)(\d{4}-\d{2}-\d{2})(T[^\s"']*)?(["']?)`)
+	cascadeStepOpenTagRe    = regexp.MustCompile(`<step\b[^>]*>`)
+	cascadeStepDateAttrRe   = regexp.MustCompile(`(\sdate\s*=\s*["'])(\d{4}-\d{2}-\d{2})((?:T[^\s"'>]*)?["'])`)
+)
 
 // shiftDocScheduleDateAnchors shifts explicit schedule-anchor dates (excluding
 // scheduled_date which SetFrontmatterMetadata already updates and excluding
-// historical actual_at/started_at/completed_at timestamps) inside asterlab blocks.
+// historical actual_at/started_at/completed_at timestamps) inside asterlab blocks
+// and on <step ... date="YYYY-MM-DD" ...> opening tags outside code fences.
 func shiftDocScheduleDateAnchors(src string, deltaDays int) string {
 	if deltaDays == 0 || src == "" {
 		return src
@@ -1783,6 +1788,13 @@ func shiftDocScheduleDateAnchors(src string, deltaDays int) string {
 	lines := strings.Split(src, "\n")
 	inFence := false
 	isAsterFence := false
+	shiftYMD := func(ymd string) (string, bool) {
+		d, err := time.ParseInLocation("2006-01-02", ymd, time.Local)
+		if err != nil {
+			return ymd, false
+		}
+		return d.AddDate(0, 0, deltaDays).Format("2006-01-02"), true
+	}
 	for i, line := range lines {
 		trim := strings.TrimSpace(line)
 		if strings.HasPrefix(trim, "```") {
@@ -1801,12 +1813,26 @@ func shiftDocScheduleDateAnchors(src string, deltaDays int) string {
 				if len(sub) != 5 {
 					return match
 				}
-				d, err := time.ParseInLocation("2006-01-02", sub[2], time.Local)
-				if err != nil {
+				shifted, ok := shiftYMD(sub[2])
+				if !ok {
 					return match
 				}
-				shifted := d.AddDate(0, 0, deltaDays).Format("2006-01-02")
 				return sub[1] + shifted + sub[3] + sub[4]
+			})
+			out.WriteString(replaced)
+		} else if !inFence {
+			replaced := cascadeStepOpenTagRe.ReplaceAllStringFunc(line, func(tag string) string {
+				return cascadeStepDateAttrRe.ReplaceAllStringFunc(tag, func(attr string) string {
+					sub := cascadeStepDateAttrRe.FindStringSubmatch(attr)
+					if len(sub) != 4 {
+						return attr
+					}
+					shifted, ok := shiftYMD(sub[2])
+					if !ok {
+						return attr
+					}
+					return sub[1] + shifted + sub[3]
+				})
 			})
 			out.WriteString(replaced)
 		} else {
@@ -3805,6 +3831,17 @@ func (a *app) wireScientificNotebookV2Callbacks() {
 			Mode:     shell.OpenModeDefault,
 		})
 	}
+	a.shell.SetCalendarExtraCallbacks(shell.CalendarExtraCallbacks{
+		OnAppendStep: func(relPath, title, dateYMD, atHHMM string, durationMin int, mode string) error {
+			return a.appendScheduledStepToExperiment(relPath, title, dateYMD, atHHMM, durationMin, mode)
+		},
+		OnCreateNamedForSlot: func(folderRel, title, dateYMD, startHHMM string) string {
+			return a.createNamedExperimentAt(folderRel, title, dateYMD, startHHMM)
+		},
+		ListFolders: func() []string {
+			return a.listVaultFoldersForCalendar()
+		},
+	})
 
 	// Wave-2 Scientific Notebook File Tree, Preview, Tab & AsterNous hooks:
 	a.shell.OnTogglePinFile = func(relPath string) {
@@ -4173,6 +4210,170 @@ func (a *app) isFileOpenInLabMode(relPath string) bool {
 
 func (a *app) createBlankExperiment(folderRel string) {
 	a.createBlankExperimentAt(folderRel, "", "")
+}
+
+func (a *app) appendScheduledStepToExperiment(relPath, title, dateYMD, atHHMM string, durationMin int, mode string) error {
+	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
+		return errors.New("未选择目标实验")
+	}
+	if a.isDocumentSealed(relPath) {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "当前实验记录已电子签章锁定，只读状态下不可追加步骤"})
+		}
+		a.invalidateUI()
+		return errors.New("已电子签章封存，只读不可追加步骤")
+	}
+	ld, err := a.docStore.Open(relPath)
+	if err != nil || ld == nil {
+		return errors.New("打开目标实验失败")
+	}
+	fm, _, _ := asterdoc.ScanFrontmatter(ld.Source)
+	attrs := asterdoc.StepTagAttrs{}
+	baseYMD := asterdoc.NormalizeDateYMD(fm.ScheduledDate)
+	normTarget := asterdoc.NormalizeDateYMD(dateYMD)
+	if baseYMD != "" && normTarget != "" {
+		if tBase, e1 := time.ParseInLocation("2006-01-02", baseYMD, time.Local); e1 == nil {
+			if tTarget, e2 := time.ParseInLocation("2006-01-02", normTarget, time.Local); e2 == nil {
+				diff := int(math.Round(tTarget.Sub(tBase).Hours() / 24.0))
+				if diff >= 0 {
+					attrs.Day = &diff
+				} else {
+					attrs.Date = normTarget
+				}
+			}
+		}
+	} else if normTarget != "" {
+		attrs.Date = normTarget
+	}
+	if normT := asterdoc.NormalizeStartTimeHHMM(atHHMM); normT != "" {
+		attrs.At = normT
+	}
+	if durationMin > 0 {
+		attrs.Duration = asterdoc.FormatDurationCompact(time.Duration(durationMin) * time.Minute)
+	}
+	if strings.EqualFold(strings.TrimSpace(mode), string(asterdoc.ActionWait)) {
+		attrs.Mode = asterdoc.ActionWait
+	} else {
+		attrs.Mode = asterdoc.ActionHandsOn
+	}
+	stepTitle := strings.TrimSpace(title)
+	if stepTitle == "" {
+		stepTitle = "实验步骤"
+	}
+	next, aErr := asterdoc.AppendStepBlockInSource(ld.Source, stepTitle, "", attrs)
+	if aErr != nil {
+		return aErr
+	}
+	if err := a.commitDocumentEditWithUndo(relPath, next, true, "追加实验步骤", true); err != nil {
+		return err
+	}
+	if a.vaultWatcher != nil {
+		a.vaultWatcher.SyncSnapshot()
+	}
+	if a.shell != nil {
+		a.shell.PushToast(kit.Toast{Tone: kit.ToastSuccess, Message: fmt.Sprintf("已追加步骤「%s」· %s", stepTitle, attrs.At)})
+	}
+	a.invalidateUI()
+	return nil
+}
+
+func (a *app) createNamedExperimentAt(folderRel, title, dateYMD, startTimeHHMM string) string {
+	if a.vault == nil {
+		return ""
+	}
+	cleanTitle := strings.TrimSpace(title)
+	if cleanTitle == "" {
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "请填写实验标题后再创建"})
+		}
+		return ""
+	}
+	folder, err := vault.NormalizeFolderPath(folderRel)
+	if err != nil {
+		folder = ""
+	}
+	dirAbs := a.vault.AbsPath(folder)
+	if err := os.MkdirAll(dirAbs, 0o755); err != nil {
+		msg := fmt.Sprintf("新建实验失败：%v", err)
+		a.syncErr = msg
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: msg})
+		}
+		a.invalidateUI()
+		return ""
+	}
+	baseStem := vault.SanitizeFileName(cleanTitle)
+	if baseStem == "" {
+		baseStem = "实验记录"
+	}
+	cand := filepath.Join(dirAbs, baseStem+".md")
+	if _, stErr := os.Stat(cand); stErr == nil {
+		for n := 2; ; n++ {
+			c := filepath.Join(dirAbs, fmt.Sprintf("%s %d.md", baseStem, n))
+			if _, sErr := os.Stat(c); os.IsNotExist(sErr) {
+				cand = c
+				break
+			}
+		}
+	}
+	rel := a.vault.RelPath(cand)
+	nowRFC := time.Now().Format(time.RFC3339)
+	src := fmt.Sprintf("---\nid: %s\ntitle: %s\ncreated_at: %s\nstage: planned\n---\n\n",
+		vault.NewExperimentDocID(), cleanTitle, nowRFC)
+	if normDate := asterdoc.NormalizeDateYMD(dateYMD); normDate != "" {
+		src = asterdoc.SetFrontmatterMetadata(src, cleanTitle, normDate, "planned")
+	}
+	if normTime := asterdoc.NormalizeStartTimeHHMM(startTimeHHMM); normTime != "" {
+		src = asterdoc.SetFrontmatterStartTime(src, normTime)
+	}
+	if err := asterdoc.WriteFileAtomic(cand, []byte(src)); err != nil {
+		msg := fmt.Sprintf("新建实验失败：%v", err)
+		a.syncErr = msg
+		if a.shell != nil {
+			a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: msg})
+		}
+		a.invalidateUI()
+		return ""
+	}
+	a.newExpOpen = false
+	if a.vault.Events != nil {
+		a.vault.Events.Emit(vault.VaultEvent{Kind: vault.EventCreate, RelPath: rel})
+	}
+	if a.shell != nil && folder != "" {
+		a.shell.SelectAndExpandFolder(folder)
+	}
+	a.refreshVaultTreeAndCalendar()
+	a.openVaultIntentInActivePane(shell.OpenExperimentIntent{
+		FilePath: rel,
+		Title:    cleanTitle,
+		Mode:     shell.OpenModeEdit,
+	})
+	if a.shell != nil {
+		a.shell.SelectedTreePath = rel
+	}
+	a.invalidateUI()
+	return rel
+}
+
+func (a *app) listVaultFoldersForCalendar() []string {
+	folders := []string{""}
+	if a.shell == nil || a.shell.VaultTree == nil {
+		return folders
+	}
+	var walk func(n *vault.TreeNode)
+	walk = func(n *vault.TreeNode) {
+		if n == nil {
+			return
+		}
+		if n.IsDir && n.RelPath != "" && !strings.HasPrefix(n.Name, ".") {
+			folders = append(folders, filepath.ToSlash(n.RelPath))
+		}
+		for _, ch := range n.Children {
+			walk(ch)
+		}
+	}
+	walk(a.shell.VaultTree)
+	return folders
 }
 
 func (a *app) createBlankExperimentAt(folderRel, dateYMD, startTimeHHMM string) string {
@@ -5435,13 +5636,13 @@ func formatSealLocalTime(iso string) string {
 func sealMeaningLabel(meaning string) string {
 	switch strings.TrimSpace(meaning) {
 	case "final_lock":
-		return "终稿归档"
+		return "终版封存"
 	case "review":
 		return "复核确认"
 	case "approval":
 		return "批准放行"
 	default:
-		return "终稿归档"
+		return "终版封存"
 	}
 }
 
@@ -5519,9 +5720,9 @@ func (a *app) renderSealConfirmDialog() {
 							id    string
 							label string
 						}{
-							{"final_lock", "终稿归档 (final_lock)"},
-							{"review", "复核确认 (review)"},
-							{"approval", "批准放行 (approval)"},
+							{"final_lock", "终版封存"},
+							{"review", "复核确认"},
+							{"approval", "批准放行"},
 						}
 						cur := meaningSig.Peek()
 						for _, opt := range meaningOpts {

@@ -1,6 +1,6 @@
 # AsterLab 决策总图与拍板路线图（Decisions Roadmap）
 
-> **统计基线（2026-12-30 脚本实算）**：全库 **`44`** 份活 RFC（域 A `001`–`006` 已合并 `main` 且 L1 绿灯，`0` 项待拍板；其余 `38` 份待拍板/实施 RFC 合计 **`144`** 项开放决策）。返回总索引见 [`README.md`](README.md)。
+> **统计基线（2026-12-30 Wave 0–2 同步实算）**：全库 **`44`** 份活 RFC（域 A `001`–`006` 已合并 `main` 且 L1 绿灯，`0` 项开放决策；其余 `38` 份原共 `144` 项决策中，**`23` 项已按推荐默认方案在 Wave 0–2 落地并通过 L1 验证**，**`121` 项仍开放待 Wave 2.5 / Wave 3 拍板**）。返回总索引见 [`README.md`](README.md)。
 
 ---
 
@@ -77,24 +77,26 @@ flowchart LR
 
 | # | 决策 ID | 所属 RFC | 核心议题 | 推荐方案（Default） | 解锁的下游 RFC | 拍板 |
 |---|---|---|---|---|---|---|
-| 1 | `XC-2026-001:D1` | [`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md) | 外部表面写回纯 `.md` 补丁是否合并进活跃编辑器同一条 `Ctrl+Z` 时间线？ | 统一事务 Undo 时间线（`EndGroup` → `Transact` → `NameStep` → `Edit`/`EditRemote`） | `005A–F`, `007`, `008`, `009`, `010`, `012`, `023`, `025`, `XC-011` | `[ ]` |
-| 2 | `XC-2026-003:D-XC03-1` | [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md) | 多表面试剂告警口径（同时临期且低库存时如何计数与分组）？ | 唯一 `reagent.EvaluateHealth` 产出 4 独立布尔 + 1 主状态（列表去重附次标） | `011`, `015`, `016`, `017`, `XC-006`, `XC-011` | `[ ]` |
-| 3 | `XC-2026-005:D-XC005-2` | [`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md) | 内嵌科学块边缘空白拖选 vs 内部控件拖拽的主权分界？ | Origin-Wins Lease：按 `PointerPress` 落点锁定主权，期间零高度突变 | `002`, `003`, `005`, `005A–F`, `013`, `XC-010` | `[ ]` |
-| 4 | `XC-2026-006:D-XC006-1` | [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md) | 文档内嵌 `cryo_box` / `animal_cage` / `reagent_budget` 与 Vault 实体的权威主权？ | Vault LabOps 为实时态唯一真源，`.md` 存绑定引用 + 只读降级快照 | `005A`, `005B`, `005E`, `015`–`017`, `XC-003` | `[ ]` |
-| 5 | `XC-2026-006:D-XC006-2` | [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md) | 执行完成 / 签章封存后，绑定块如何对待后续库存/盒位变动？ | 自动固化为「历史快照（Frozen Snapshot）」，支持一键对比当前态 | `005A`, `009`, `015`–`017`, `024`, `XC-012` | `[ ]` |
-| 6 | `XC-2026-010:D-XC10-1` | [`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md) | 同一帧内 `Esc` 退栈的严格分层顺序？ | 固化 10 级权威 `LayerStack` 退栈表（IME → 录制/拖拽 → 菜单/悬浮卡 → 速记本 → 模态 → 灯箱 → 面板 → 编辑器） | `001`, `004`, `008`, `010`, `013`, `018`, `020`–`023`, `025`, `026`, `XC-011` | `[ ]` |
-| 7 | `XC-2026-011:D-XC11-1` | [`XC-2026-011`](XC-2026-011-offline-sync-and-conflict-resolution.md) | 同步冲突点击「稍后处理」后的常驻克制入口？ | 严禁文件树贴红标；仅底部状态栏/移动顶栏中性胶囊 `同步冲突 (N)` | `009`, `012`, `015`, `017`, `021`, `022`, `026` | `[ ]` |
-| 8 | `XC-2026-012:D-XC12-1` | [`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md) | Ed25519 签署私钥如何安全托管且绝不同步？ | OS 钥匙串优先 + Argon2id 加密信封兜底，绝对禁止私钥进同步/默认备份 | `009`, `021`, `024`, `026`, `XC-011` | `[ ]` |
-| 9 | `XC-2026-012:D-XC12-3` | [`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md) | 已封存实验被重命名、移动或删除时的仲裁规则？ | 原地硬禁止，统一走 `VaultTrustGuard.CanMutate`，仅允许「创建修订版副本」 | `005F`, `009`, `012`, `019`, `024`, `026` | `[ ]` |
-| 10 | `XC-2026-002:D1` | [`XC-2026-002`](XC-2026-002-global-timer-bus-and-dock.md) | 底栏多路计时坞同时运行 `≥ 3` 路计时器时如何收纳？ | 主位显示最紧急 1 路（`tnum` 倒计时/超时 `+mm:ss`）+ 右侧 `+N` 磨砂展开浮层 | `005E`, `007`, `009`, `011`, `022`, `025` | `[ ]` |
-| 11 | `XC-2026-004:D-XC04-1` | [`XC-2026-004`](XC-2026-004-inline-entity-refs-traceability.md) | 正文 `@试剂` 悬浮卡是否开放「快捷领用」按钮？ | 开放 1 键 `快速领用`（优先建议同行稀释实耗量）+ 5 秒撤销轻提示 | `001`, `004`, `009`, `010`, `015`–`017`, `019` | `[ ]` |
-| 12 | `XC-2026-007:D-XC07-1` | [`XC-2026-007`](XC-2026-007-structured-diagram-vs-mermaid-boundary.md) | `workflow_dag` / `qc_gate` 拓扑画布是否复用 `AsterCore/mermaid` 布局内核？ | 共享无头 `AsterCore/mermaid` Sugiyama 内核（纯 `.md` YAML 仍为唯一事实源） | `003`, `005D`, `005E`, `009`, `024`, `025` | `[ ]` |
-| 13 | `XC-2026-008:D-XC08-2` | [`XC-2026-008`](XC-2026-008-asset-path-and-media-archive.md) | 三类资产落盘策略分工（零重复复制原则）？ | 用户 `data/` 原位引用 + 外部拖入/粘贴走 `./assets/blobs/<sha256>` + 相机存 `<dataDir>/captures/` | `005D`, `006`, `012`–`014`, `018`, `024`, `026`, `XC-009` | `[ ]` |
-| 14 | `FS-2026-005F:D-005F-1` | [`FS-2026-005F`](FS-2026-005F-plate-designer-96well.md) | 三套孔板 UI 栈（`uikit/plate` / `vizui/plate_designer` / `MatrixBrush`）如何收敛？ | 统一收敛至 `AsterCore/vizui/plate` 单一权威组件，双端与 AsterNous 复用 | `005B`, `005D`, `009`, `023`, `024` | `[ ]` |
-| 15 | `FS-2026-007:D1` | [`FS-2026-007`](FS-2026-007-calendar-three-views.md) | 周/日视图空白时间轴「拖拽框选时间段」要不要做？松手落点？ | 要做（15min 磁吸、`<12px` 防误触），松手弹 3 出口锚定卡，严禁自动建垃圾文件 | `008`, `011`, `XC-001`, `XC-010` | `[ ]` |
-| 16 | `FS-2026-009:D1` | [`FS-2026-009`](FS-2026-009-run-mode-and-review.md) | 文档顶栏模式：收敛为 `设计 ↔ 执行` 两态还是保留三态？ | 严格收敛 `设计 ↔ 执行` 两态（`Ctrl+E`），复盘作为执行态内子切换 | `005A–F`, `010`, `022`, `XC-002`, `XC-012` | `[ ]` |
-| 17 | `FS-2026-024:D-024-3` | [`FS-2026-024`](FS-2026-024-export-manuscript-archive.md) | `.asterbundle` 与 `RO-Crate 1.1` 是否统一为双清单 ZIP？ | 统一为流式双清单 ZIP（`manifest.json` + `ro-crate-metadata.json` + 可选 `.seal.json`） | `005F`, `009`, `014`, `025`, `026`, `XC-008`, `XC-012` | `[ ]` |
-| 18 | `FS-2026-025:D-025-1` | [`FS-2026-025`](FS-2026-025-protocol-templates-guide-nl.md) | 三套工作流模型（`workflow` / `workflowtree` / `workflow_dag`）的单一真源？ | 以 `AsterCore/asterdoc/workflow_dag` + `<step>` 为持久化唯一真源 | `005E`, `009`, `023`, `024`, `XC-007` | `[ ]` |
+| 1 | `XC-2026-001:D1` | [`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md) | 外部表面写回纯 `.md` 补丁是否合并进活跃编辑器同一条 `Ctrl+Z` 时间线？ | 统一事务 Undo 时间线（`EndGroup` → `Transact` → `NameStep` → `Edit`/`EditRemote`） | `005A–F`, `007`, `008`, `009`, `010`, `012`, `023`, `025`, `XC-011` | `[x]` W0 |
+| 2 | `XC-2026-003:D-XC03-1` | [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md) | 多表面试剂告警口径（同时临期且低库存时如何计数与分组）？ | 唯一 `reagent.EvaluateHealth` 产出 4 独立布尔 + 1 主状态（列表去重附次标） | `011`, `015`, `016`, `017`, `XC-006`, `XC-011` | `[ ]` W3 |
+| 3 | `XC-2026-005:D-XC005-2` | [`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md) | 内嵌科学块边缘空白拖选 vs 内部控件拖拽的主权分界？ | Origin-Wins Lease：按 `PointerPress` 落点锁定主权，期间零高度突变 | `002`, `003`, `005`, `005A–F`, `013`, `XC-010` | `[x]` W0 |
+| 4 | `XC-2026-006:D-XC006-1` | [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md) | 文档内嵌 `cryo_box` / `animal_cage` / `reagent_budget` 与 Vault 实体的权威主权？ | Vault LabOps 为实时态唯一真源，`.md` 存绑定引用 + 只读降级快照 | `005A`, `005B`, `005E`, `015`–`017`, `XC-003` | `[ ]` W3 |
+| 5 | `XC-2026-006:D-XC006-2` | [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md) | 执行完成 / 签章封存后，绑定块如何对待后续库存/盒位变动？ | 自动固化为「历史快照（Frozen Snapshot）」，支持一键对比当前态 | `005A`, `009`, `015`–`017`, `024`, `XC-012` | `[ ]` W3 |
+| 6 | `XC-2026-010:D-XC10-1` | [`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md) | 同一帧内 `Esc` 退栈的严格分层顺序？ | 固化 10 级权威 `LayerStack` 退栈表（IME → 录制/拖拽 → 菜单/悬浮卡 → 速记本 → 模态 → 灯箱 → 面板 → 编辑器） | `001`, `004`, `008`, `010`, `013`, `018`, `020`–`023`, `025`, `026`, `XC-011` | `[x]` W0 |
+| 7 | `XC-2026-011:D-XC11-1` | [`XC-2026-011`](XC-2026-011-offline-sync-and-conflict-resolution.md) | 同步冲突点击「稍后处理」后的常驻克制入口？ | 严禁文件树贴红标；仅底部状态栏/移动顶栏中性胶囊 `同步冲突 (N)` | `009`, `012`, `015`, `017`, `021`, `022`, `026` | `[x]` W2 |
+| 8 | `XC-2026-012:D-XC12-1` | [`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md) | Ed25519 签署私钥如何安全托管且绝不同步？ | OS 钥匙串优先 + Argon2id 加密信封兜底，绝对禁止私钥进同步/默认备份 | `009`, `021`, `024`, `026`, `XC-011` | `[ ]` W2.5 |
+| 9 | `XC-2026-012:D-XC12-3` | [`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md) | 已封存实验被重命名、移动或删除时的仲裁规则？ | 原地硬禁止，统一走 `VaultTrustGuard.CanMutate`，仅允许「创建修订版副本」 | `005F`, `009`, `012`, `019`, `024`, `026` | `[x]` W2 |
+| 10 | `XC-2026-002:D1` | [`XC-2026-002`](XC-2026-002-global-timer-bus-and-dock.md) | 底栏多路计时坞同时运行 `≥ 3` 路计时器时如何收纳？ | 主位显示最紧急 1 路（`tnum` 倒计时/超时 `+mm:ss`）+ 右侧 `+N` 磨砂展开浮层 | `005E`, `007`, `009`, `011`, `022`, `025` | `[ ]` W2.5* |
+| 11 | `XC-2026-004:D-XC04-1` | [`XC-2026-004`](XC-2026-004-inline-entity-refs-traceability.md) | 正文 `@试剂` 悬浮卡是否开放「快捷领用」按钮？ | 开放 1 键 `快速领用`（优先建议同行稀释实耗量）+ 5 秒撤销轻提示 | `001`, `004`, `009`, `010`, `015`–`017`, `019` | `[ ]` W3 |
+| 12 | `XC-2026-007:D-XC07-1` | [`XC-2026-007`](XC-2026-007-structured-diagram-vs-mermaid-boundary.md) | `workflow_dag` / `qc_gate` 拓扑画布是否复用 `AsterCore/mermaid` 布局内核？ | 共享无头 `AsterCore/mermaid` Sugiyama 内核（纯 `.md` YAML 仍为唯一事实源） | `003`, `005D`, `005E`, `009`, `024`, `025` | `[ ]` W2.5 |
+| 13 | `XC-2026-008:D-XC08-2` | [`XC-2026-008`](XC-2026-008-asset-path-and-media-archive.md) | 三类资产落盘策略分工（零重复复制原则）？ | 用户 `data/` 原位引用 + 外部拖入/粘贴走 `./assets/blobs/<sha256>` + 相机存 `<dataDir>/captures/` | `005D`, `006`, `012`–`014`, `018`, `024`, `026`, `XC-009` | `[ ]` W3 |
+| 14 | `FS-2026-005F:D-005F-1` | [`FS-2026-005F`](FS-2026-005F-plate-designer-96well.md) | 三套孔板 UI 栈（`uikit/plate` / `vizui/plate_designer` / `MatrixBrush`）如何收敛？ | 统一收敛至 `AsterCore/vizui/plate` 单一权威组件，双端与 AsterNous 复用 | `005B`, `005D`, `009`, `023`, `024` | `[ ]` W2.5 |
+| 15 | `FS-2026-007:D1` | [`FS-2026-007`](FS-2026-007-calendar-three-views.md) | 周/日视图空白时间轴「拖拽框选时间段」要不要做？松手落点？ | 要做（15min 磁吸、`<12px` 防误触），松手弹 3 出口锚定卡，严禁自动建垃圾文件 | `008`, `011`, `XC-001`, `XC-010` | `[x]` W2 |
+| 16 | `FS-2026-009:D1` | [`FS-2026-009`](FS-2026-009-run-mode-and-review.md) | 文档顶栏模式：收敛为 `设计 ↔ 执行` 两态还是保留三态？ | 严格收敛 `设计 ↔ 执行` 两态（`Ctrl+E`），复盘作为执行态内子切换 | `005A–F`, `010`, `022`, `XC-002`, `XC-012` | `[ ]` W2.5 |
+| 17 | `FS-2026-024:D-024-3` | [`FS-2026-024`](FS-2026-024-export-manuscript-archive.md) | `.asterbundle` 与 `RO-Crate 1.1` 是否统一为双清单 ZIP？ | 统一为流式双清单 ZIP（`manifest.json` + `ro-crate-metadata.json` + 可选 `.seal.json`） | `005F`, `009`, `014`, `025`, `026`, `XC-008`, `XC-012` | `[ ]` W3 |
+| 18 | `FS-2026-025:D-025-1` | [`FS-2026-025`](FS-2026-025-protocol-templates-guide-nl.md) | 三套工作流模型（`workflow` / `workflowtree` / `workflow_dag`）的单一真源？ | 以 `AsterCore/asterdoc/workflow_dag` + `<step>` 为持久化唯一真源 | `005E`, `009`, `023`, `024`, `XC-007` | `[ ]` W3 |
+
+> \*`#10 XC-2026-002:D1` 在 Wave 2 已修复桌面 `shell.go` 遮蔽与移动 `mobile.go` 漏源/`+N` 胶囊，但完整统一 `GlobalTimerBus`（含 `ScientificRun` 离页聚合）仍留待 Wave 2.5，故诚实保持 `[ ]`。Top 18 合计：**`6` 项已落地（`[x]`）· `12` 项待 Wave 2.5 / Wave 3（`[ ]`）**。
 
 ---
 
@@ -108,9 +110,9 @@ flowchart LR
 
 ---
 
-## 4. 全量开放决策分组索引（44 份 RFC · 精确共 144 项）
+## 4. 全量决策分组索引（44 份 RFC · 基线共 144 项：23 已落地 / 121 开放）
 
-> **说明**：域 A（[`FE-2026-001`](FE-2026-001-editor-context-menu.md)–[`FS-2026-006`](FS-2026-006-markdown-syntax-and-latex.md)）已合并至 `main` 且 L1 验证通过，开放决策数为 **`0`**（仅保留本地 Windows 3.2K 真机 L2 视觉签收项）。
+> **说明**：域 A（[`FE-2026-001`](FE-2026-001-editor-context-menu.md)–[`FS-2026-006`](FS-2026-006-markdown-syntax-and-latex.md)）已合并至 `main` 且 L1 验证通过，开放决策数为 **`0`**（仅保留本地 Windows 3.2K 真机 L2 视觉签收项）。下列分组索引保留基线 `144` 项完整 ID，并在**已按推荐落地（Wave 0–2）**的 23 项处对应见 §5 计数校验与各源 RFC 状态看板。
 
 ### Wave 0 · 基础横切协议（Foundation XC，解锁全域）（12 份 RFC · 36 项）
 
@@ -286,13 +288,36 @@ flowchart LR
 
 ---
 
-## 5. 计数校验摘要
+## 5. 计数校验摘要（与 `README.md` 及源 RFC 1:1 对账）
 
-| 波次 / 分区 | RFC 数 | 开放决策数 |
-|---|---|---|
-| 已合并主干 · 域 A（`001`–`006`） | `6` | `0` |
-| Wave 0 · 基础横切协议 | `12` | `36` |
-| Wave 1 · 科学组件全域 | `6` | `30` |
-| Wave 2 · 时间规划与台面执行 | `4` | `16` |
-| Wave 3 · LabOps / 工作区 / 检索壳层 / 导出与韧性 | `16` | `62` |
-| **合计（全库）** | **`44`** | **`144`** |
+| 波次 / 分区 | RFC 数 | Wave 0–2 已按推荐落地 | 仍开放待拍板 | 基线合计 |
+|---|---|---|---|---|
+| 已合并主干 · 域 A（`001`–`006`） | `6` | `—` | `0` | `0` |
+| Wave 0 · 基础横切协议（`XC-001`–`012`） | `12` | `11` | `25` | `36` |
+| Wave 1 · 科学组件全域（`005A`–`005F`） | `6` | `9` | `21` | `30` |
+| Wave 2 · 时间规划与台面执行（`007`–`010`） | `4` | `3` | `13` | `16` |
+| Wave 3 · LabOps / 工作区 / 检索壳层 / 导出与韧性（16 份） | `16` | `0` | `62` | `62` |
+| **合计（全库）** | **`44`** | **`23`** | **`121`** | **`144`** |
+
+---
+
+## 6. 下一阶段路线图（Next Phases：L2 Pixel Gate → Wave 2.5 / 3 → Release & L3 PDCA）
+
+对齐 [`WORKFLOW_AND_RELEASE.md`](../WORKFLOW_AND_RELEASE.md#15-三层嵌套闭环研发模型与需求文档rfc标准模板) §1.5 与 §2 五级验收门禁：
+
+1. **Gate A · L2 实机像素审验（当前阻塞发布项）**：
+   - 在 Windows 3.2K（`200%`）、`1440×900`、`960×640` 与移动端 `402×874` 四档视口 × 四套主题下逐张审验 `@2x` 真实窗口截图，覆盖域 A（`001`–`006`）及 Wave 0–2 全部 12 份改动 RFC（5 类几何配液表单、三级日历全 24h/折叠带/sticky 泳道/拖选浮卡、同步冲突/安全弹窗、底栏计时坞与封存只读锁标）。
+   - 执行 [`WORKFLOW_AND_RELEASE.md`](../WORKFLOW_AND_RELEASE.md#2-五级本地与-ci-验收门禁) 实机冒烟门禁：`python scripts/ci/smoke_real_app.py --release-bin <mygo-run-release> --e2e-bin <mygo-run-e2e>`。
+2. **Wave 2.5 · M2 核心收敛与安全加固（补齐 12 份 RFC 的 Remaining M2）**：
+   - `XC-2026-002`：落地统一 `GlobalTimerBus`（接管 `ScientificRun` 离页计时与单次到点提醒）及 `TestXC002_*` 6 项专项测试 + 零每秒写盘断言；
+   - `FS-2026-005F`：推进三套孔板 UI 栈收敛至 `AsterCore/vizui/plate` 单一权威引擎 + 缩容实测数据拦截确认弹窗 + 384 孔内嵌微缩卡（M3）；
+   - `FS-2026-005A/005C/005D`：补齐 `group_table` 双脑收敛与删组引用软拦截、`allocation_matrix`/`factorial_matrix` 编辑、`plate_heatmap`/`image_compare` `ui.Contain` 比例尺/`quantitative_canvas` 2D 物理标尺画布与 `data_table` 多板选择器；
+   - `FS-2026-007/008`：补齐月视图跨度带拖拽、日视图 `Alt` 级联显式步、右侧窄侧栏空白拖选插步、单缓冲 `ScrollToStepID` 平滑滚动高亮与 3+ 并发重叠主副轨；
+   - `XC-2026-012`：OS 钥匙串 + Argon2id 私钥托管、RFC 8785 JCS 规范化、`signatures[]` `v2` 追加多签链与共享 `sealschema` 去重；
+   - `FS-2026-009`：顶栏 `设计 ↔ 执行` 两态收口。
+3. **Wave 3 · 剩余 62 项开放决策与全域闭环（LabOps / 工作区 / 导出 / 韧性）**：
+   - 先拍板 `XC-2026-003`（`reagent.EvaluateHealth` + `pantry_merge` v2 对齐 `XC-2026-011` `G-XC11-5`）、`XC-2026-006`（`reagent_budget` 等内嵌块实时绑定 Vault）、`XC-2026-004`、`XC-2026-007`、`XC-2026-008`、`XC-2026-009`；
+   - 依序推进域 D（`015`–`017` LabOps）、域 C（`011`–`014`）、域 E（`018`–`023`）与域 F（`024` `.asterbundle`/RO-Crate 双清单、`025` 工作流单真源与 `nlengine`、`026` 相机/R2 验签更新/灾备）。
+4. **Release 门禁 & L3 PDCA 持续进化**：
+   - 五级门禁全绿：`check_ui_hygiene.py`、`check_mygo_vet.py`、`run_go_gate.py`（含 `MYGO_CHECK_DAMAGE=1`）、`smoke_real_app.py`、`verify_release_bundle.py`、`scripts/sdk/check.py` 与 `assemble_site.py`；
+   - 正式发版使用 `-tags=mygo_noinspector`；发版后每次内测反馈（`FB-YYYYMMDD-HHMMSS`）严格走原 RFC 底部 4 步 PDCA 台账闭环（修根因 → 扫全仓同类兄弟 → 补永久回归用例 → 回写规范/Lint）。

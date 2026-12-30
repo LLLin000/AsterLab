@@ -24,10 +24,10 @@
 
 | 层级 | Token | Light (`paper`) | Dark (`paper`) | 用途 |
 |---|---|---|---|---|
-| 表面阶梯 | `Canvas / Surface / Elevated / SelectedRow` | `#f7f8fb / #ffffff / #f0f3f8 / #e4ebf5` | `#0f131b / #161c28 / #1d2535 / #253147` | 纸面、卡片、凹槽、选中行；配 `Fill1..4` 与 `Line1..4` 发丝线 |
-| 文字层级 | `Text / TextMuted` | `#11141b / #636b7a` | `#f1f4f9 / #8b95a8` | 靠字重与灰阶区分层级，不靠彩色文字 |
-| 主强调 & 蓝信号 | `Accent / AccentHover / InfoText` | `#141821 / #252b3b / #2563eb` | `#f1f4f9 / #ffffff / #60a5fa` | 每屏唯一 Primary CTA；钴蓝仅作精密仪器高亮 |
-| 信号色 | `Success / Warning / Danger` | `#0f8a5f / #b45309 / #dc2626` | `#65c996 / #f0a52b / #f08e96` | 语义状态与警示，软底无硬边框 |
+| 表面阶梯 | `Canvas / Surface / Elevated / SelectedRow` | `#F4F4F3 / #FFFFFF / #F7F7F5 / #E9E9E7` | `#0E0E10 / #131316 / #1A1A1E / #222227` | 纸面、卡片、凹槽、选中行；配 `Fill1..4` 与 `Line1..4` 发丝线 |
+| 文字层级 | `Text / TextMuted` | `#141416 / #6E6E73` | `#F2F2F4 / #888890` | 靠字重与灰阶区分层级，不靠彩色文字 |
+| 主强调 & 信息色 | `Accent / AccentHover / InfoText` | `#18181B / #27272A / #18181B` | `#EAEAEF / #FFFFFF / #EAEAEF` | 每屏唯一 Primary CTA；默认 `paper` 预设采用单色钛灰，0% AI 蓝 |
+| 信号色 | `Success / Warning / Danger` | `#2E6F4E / #B84323 / #B83B37` | `#52A67A / #E06B4D / #F47B76` | 语义状态与警示，软底无硬边框 |
 | 顶光与暗房 | `SpecularRimTop` / `HairlineDivider` / `Darkroom*` | 1px 顶光边线（`ApplyTopLitBorder`）与中性无彩色 OLED 纯黑暗室（`#000000`） | 同左 | 实体仪器质感与低眩光暗室使用 |
 
 **外观主题命名与极简原则**：
@@ -55,7 +55,7 @@
   - 桌面端从文档主区右缘约 `Top(15%)` 滑出（宽 `296–332px`，不遮挡顶栏与文档属性）；移动端暗色模式下必须使用抬高明度的深灰纸面 + 清晰亮边轮廓 + 钛灰线圈 + `0.68` 深色遮罩，杜绝与暗底融成一片。
 - **去大框套小框**：同类行放入单个容器并用 `1px` `tok.Line1`/`tok.HairlineDivider` 分隔；嵌套在 `step@1` 内的子块自动省略外层重框；宽表格（如分组表/矩阵表）必须包入横向 `ScrollX` + 顶层卡片 `Overflow(Clip)`，严禁内容飞出卡片边界。
 - **几何化优先（少文字多几何）**：
-  - 时间排班采用 **GPU 绘制的 24h 昼夜带 / 跨天节点标尺**（实心胶囊=人工操作，半透描边=等待孵育，琥珀点=夜间触点，水平拖拽直接推移启动时间），禁止按钮墙和纯文字清单。
+  - 时间排班采用 **GPU 绘制的 24h 昼夜带 / 跨天节点标尺**（实心胶囊=人工操作，半透描边=等待，琥珀点=夜间触点，水平拖拽直接推移启动时间），禁止按钮墙和纯文字清单。
   - 状态采用 `geo.StatusGlyph` / `geo.ProgressRing`；数值配比采用比例条与坐标标尺。
   - **Layer-2 直接几何操控原语（`AsterUI/geo/interact`）**：统一复用 `ScrubTrack`、`AxisHandle`、`InlineExact`、`ClusterHandle`、`CurveNode`、`RadialDial`、`MatrixBrush`、`ArcConnect`、`VernierScrubRail`（`Shift = 0.1×` 精调、`<= 6px` 阻尼墙）。
 - **组件唯一语义与右键收敛**：主/次按钮用 `components.Button`；图标按钮用 `components.IconButton` + `lucide.*`；右键与级联菜单**强制统一调用 `kit.ContextMenu` + `m.Submenu`**（内置安全三角区与防误关延时，禁止直接调用 `components.ContextMenu`）；对话框用 `components.Dialog`；「发给 AsterNous 分析」等 AI 协作入口统一收敛至右键上下文菜单，严禁裸露为顶栏按钮墙。

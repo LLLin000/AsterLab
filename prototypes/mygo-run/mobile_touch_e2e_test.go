@@ -310,8 +310,11 @@ func TestMobileTouchPocketBenchWheelAndSheetDismiss402x874(t *testing.T) {
 	}
 
 	// Tap 手工补录 -> verify native mobile.Wheel pickers render & respond to vertical finger spin!
-	if _, found := tt.Find("手工补录"); !found {
-		// Scroll down with a finger pan to bring timer controls into viewport
+	// Ensure 手工补录 is inside the unobstructed viewport above the floating bottom dock before tapping.
+	for range 4 {
+		if r, found := tt.Find("手工补录"); found && r.Y >= 60 && r.Y+r.H <= 760 {
+			break
+		}
 		touchSwipe(tt, ui.Point{X: 201, Y: 700}, ui.Point{X: 201, Y: 260}, 10, 14)
 	}
 	touchTapLabel(t, tt, "手工补录")
@@ -348,6 +351,7 @@ func TestMobileTouchGroupTableWrapAndTapToEdit402x874(t *testing.T) {
 	rel := writeTouchAuditProtocol(t, vaultRoot)
 	_, sh := newWiredFSMTestApp(t, vaultRoot)
 	sh.ForceMobilePreview = true
+	sh.DefaultOpenMode = "edit"
 	sh.OpenFileInPane(sh.ActivePaneID, rel, "触控自动化验证两日实验", shell.ModeEdit, false)
 
 	tt := ui.NewTester(func() {

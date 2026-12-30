@@ -2001,6 +2001,7 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 			}
 		}
 		ui.Spacer()
+		s.RenderSyncConflictStatusPill(tok)
 		if s.UpdateStatus == "available" && s.UpdateLatestVersion != "" {
 			updBtn := ui.ButtonBase().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius))).Label("发现新版本")
 			updBtn.Children(func() {
@@ -2018,9 +2019,10 @@ func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {
 		}
 		if len(s.ActiveTimers) > 0 {
 			s.renderDesktopTimerDockPill(tok)
-		} else if len(s.VaultTimers) > 0 {
+		}
+		if len(s.VaultTimers) > 0 {
 			timerTotal := len(s.VaultTimers)
-			btn := ui.ButtonBase().Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius))).Label("查看计时器")
+			btn := ui.ButtonBase().Key("status-vault-timer-pill").Style(style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.ControlRadius))).Label("查看计时器")
 			btn.Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 					geo.ProgressRing(tok.Tokens, 0.65,

@@ -36,6 +36,18 @@ func (v *View) renderEmbedCard(seg DocSegment, resolvedBySpan map[int]ResolvedRe
 	linkPopOpen := v.ensureWidgetBool("emb_link:" + cardKey)
 
 	rr, hasResolved := resolvedBySpan[emb.SpanStart]
+	// Inside live single-buffer editor blocks, ui.Dynamic may run with a frameResolvedBySpan
+	// snapshot captured just before onChange updated v.Doc.Source. Fall back to the memoized
+	// resolver for v.Doc so newly promoted relation embeds resolve on the very first frame.
+	if (!hasResolved || len(rr.Contexts) == 0) && emb.HasRelation() && v.Doc != nil {
+		for _, cand := range CachedResolveRelations(v.Doc) {
+			if cand.SourceKind == "inline" && cand.SpanStart == emb.SpanStart && cand.Asset == emb.Asset {
+				rr = cand
+				hasResolved = true
+				break
+			}
+		}
+	}
 	if !hasResolved {
 		rr = ResolvedRelation{InlineRelation: emb, SourceKind: "inline"}
 	}

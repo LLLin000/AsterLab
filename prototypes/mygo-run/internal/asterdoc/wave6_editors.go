@@ -250,14 +250,16 @@ func (v *View) renderCentrifuge(tok theme.Tokens, data map[string]any, editableD
 	}
 	moduleID := textValue(data, "id")
 	cache := getWave6Cache(v)
-	sig := fmt.Sprintf("t=%s|v=%v", model.Title, data["inputs"])
+	sig := fmt.Sprintf("t=%s|m=%s|rn=%s|r=%.4f|rpm=%.2f|rcf=%.2f|mrpm=%.2f|mrcf=%.2f|d=%.2f|tc=%.2f",
+		model.Title, model.Mode, model.RotorName, model.RadiusMM, model.RPM, model.RCF,
+		model.MaxRotorRPM, model.MaxRotorRCF, model.DurationMin, model.TempC)
 	cached := cache.centrifuge[moduleID]
 	if cached == nil {
 		st := &vizui.CentrifugeState{ID: moduleID, Model: model, Rev: ui.NewSignal(uint64(1))}
 		cached = &cachedCentrifugeState{sig: sig, state: st}
 		cache.centrifuge[moduleID] = cached
 	} else if cached.sig != sig {
-		cached.state.Model = model
+		cached.state.SyncFromExternal(model)
 		cached.sig = sig
 	}
 	st := cached.state
@@ -265,7 +267,9 @@ func (v *View) renderCentrifuge(tok theme.Tokens, data map[string]any, editableD
 	st.ReadOnly = v.ReadOnly || !editableDesign
 	st.OnChange = func() {
 		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
-		cached.sig = fmt.Sprintf("t=%s|v=%v", st.Model.Title, patch["inputs"])
+		cached.sig = fmt.Sprintf("t=%s|m=%s|rn=%s|r=%.4f|rpm=%.2f|rcf=%.2f|mrpm=%.2f|mrcf=%.2f|d=%.2f|tc=%.2f",
+			st.Model.Title, st.Model.Mode, st.Model.RotorName, st.Model.RadiusMM, st.Model.RPM, st.Model.RCF,
+			st.Model.MaxRotorRPM, st.Model.MaxRotorRCF, st.Model.DurationMin, st.Model.TempC)
 		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
@@ -282,14 +286,16 @@ func (v *View) renderMolarity(tok theme.Tokens, data map[string]any, editableDes
 	}
 	moduleID := textValue(data, "id")
 	cache := getWave6Cache(v)
-	sig := fmt.Sprintf("t=%s|v=%v", model.Title, data["inputs"])
+	sig := fmt.Sprintf("t=%s|m=%s|s=%s|mw=%.4f|mm=%.4f|v=%.4f|mg=%.4f|pct=%.4f|mgml=%.4f|pur=%.2f|salt=%.4f|den=%.4f",
+		model.Title, model.Mode, model.SoluteName, model.MWGPerMol, model.MolarityMM, model.VolumeML,
+		model.MassMG, model.PercentWV, model.ConcMGPerML, model.PurityPct, model.SaltFactor, model.DensityGPerML)
 	cached := cache.molarity[moduleID]
 	if cached == nil {
 		st := &vizui.MolarityState{ID: moduleID, Model: model, Rev: ui.NewSignal(uint64(1))}
 		cached = &cachedMolarityState{sig: sig, state: st}
 		cache.molarity[moduleID] = cached
 	} else if cached.sig != sig {
-		cached.state.Model = model
+		cached.state.SyncFromExternal(model)
 		cached.sig = sig
 	}
 	st := cached.state
@@ -297,7 +303,9 @@ func (v *View) renderMolarity(tok theme.Tokens, data map[string]any, editableDes
 	st.ReadOnly = v.ReadOnly || !editableDesign
 	st.OnChange = func() {
 		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
-		cached.sig = fmt.Sprintf("t=%s|v=%v", st.Model.Title, patch["inputs"])
+		cached.sig = fmt.Sprintf("t=%s|m=%s|s=%s|mw=%.4f|mm=%.4f|v=%.4f|mg=%.4f|pct=%.4f|mgml=%.4f|pur=%.2f|salt=%.4f|den=%.4f",
+			st.Model.Title, st.Model.Mode, st.Model.SoluteName, st.Model.MWGPerMol, st.Model.MolarityMM, st.Model.VolumeML,
+			st.Model.MassMG, st.Model.PercentWV, st.Model.ConcMGPerML, st.Model.PurityPct, st.Model.SaltFactor, st.Model.DensityGPerML)
 		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	if v.StepID != "" {
@@ -321,7 +329,7 @@ func (v *View) renderReagentBudget(tok theme.Tokens, data map[string]any, editab
 		cached = &cachedReagentBudgetState{sig: sig, state: st}
 		cache.reagentBudget[moduleID] = cached
 	} else if cached.sig != sig {
-		cached.state.Model = model
+		cached.state.SyncFromExternal(model)
 		cached.sig = sig
 	}
 	st := cached.state

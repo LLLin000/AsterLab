@@ -70,9 +70,10 @@ func tryCurrentUI() (ctx *ui.Context) {
 	return ui.Current()
 }
 
-// allowRunOpAdvance prevents rapid double-clicks on "完成当前操作" / "跳过" / "确认按计划"
-// from advancing two consecutive operations in a single double-tap gesture.
-func allowRunOpAdvance(run *asterdoc.ScientificRun, opID string) bool {
+// canRunOpAdvance checks whether an operation advance gesture ("完成当前操作" / "跳过" / "确认按计划")
+// is allowed without recording a cooldown yet. Call recordRunOpAdvance only AFTER the mutation
+// succeeds so validation failures never permanently lock out retrying the same operation.
+func canRunOpAdvance(run *asterdoc.ScientificRun, opID string) bool {
 	if run == nil || strings.TrimSpace(opID) == "" {
 		return false
 	}
@@ -105,13 +106,29 @@ func allowRunOpAdvance(run *asterdoc.ScientificRun, opID string) bool {
 			return false
 		}
 	}
+	return true
+}
+
+func recordRunOpAdvance(run *asterdoc.ScientificRun, opID string) {
+	if run == nil || strings.TrimSpace(opID) == "" {
+		return
+	}
+	nowReal := time.Now()
+	c := tryCurrentUI()
+	var nowUI time.Time
+	hasUI := false
+	if c != nil {
+		nowUI = c.Now()
+		hasUI = true
+	}
+	runMutationGuardMu.Lock()
 	runOpAdvanceGuardByRun[run.RunID] = runOpAdvanceGuardState{
 		lastOpID:   opID,
 		lastRealAt: nowReal,
 		lastUINow:  nowUI,
 		hasUINow:   hasUI,
 	}
-	return true
+	runMutationGuardMu.Unlock()
 }
 
 func clearRunOpAdvanceCooldown(runID string) {
@@ -5134,7 +5151,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 						if a.rejectIfSealedForRun(relPath) {
 							return
 						}
-						if !allowRunOpAdvance(run, op.OperationID) {
+						if !canRunOpAdvance(run, op.OperationID) {
 							return
 						}
 						if err := asterdoc.SkipRunOperation(run, op.OperationID, noteSig.Peek(), time.Now()); err != nil {
@@ -5142,6 +5159,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 							a.invalidateUI()
 							return
 						}
+						recordRunOpAdvance(run, op.OperationID)
 						syncDayAfterAdvance()
 						a.saveUpdatedRun(relPath, run)
 					})
@@ -5204,7 +5222,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 						a.completeRunAndSyncStage(relPath, run)
 						return
 					}
-					if !allowRunOpAdvance(run, op.OperationID) {
+					if !canRunOpAdvance(run, op.OperationID) {
 						return
 					}
 					var actualPtr *float64
@@ -5224,6 +5242,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 						a.invalidateUI()
 						return
 					}
+					recordRunOpAdvance(run, op.OperationID)
 					mygo.Haptics.Success()
 					syncDayAfterAdvance()
 					a.saveUpdatedRun(relPath, run)
@@ -5313,7 +5332,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 						if a.rejectIfSealedForRun(relPath) {
 							return
 						}
-						if !allowRunOpAdvance(run, op.OperationID) {
+						if !canRunOpAdvance(run, op.OperationID) {
 							return
 						}
 						if err := asterdoc.CompleteRunOperationWithConfirm(run, op.OperationID, asterdoc.ActualConfirmedAsPlanned, nil, noteSig.Peek(), time.Now()); err != nil {
@@ -5321,6 +5340,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 							a.invalidateUI()
 							return
 						}
+						recordRunOpAdvance(run, op.OperationID)
 						syncDayAfterAdvance()
 						a.saveUpdatedRun(relPath, run)
 					})
@@ -5330,7 +5350,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 						if a.rejectIfSealedForRun(relPath) {
 							return
 						}
-						if !allowRunOpAdvance(run, op.OperationID) {
+						if !canRunOpAdvance(run, op.OperationID) {
 							return
 						}
 						if err := asterdoc.SkipRunOperation(run, op.OperationID, noteSig.Peek(), time.Now()); err != nil {
@@ -5338,6 +5358,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 							a.invalidateUI()
 							return
 						}
+						recordRunOpAdvance(run, op.OperationID)
 						syncDayAfterAdvance()
 						a.saveUpdatedRun(relPath, run)
 					})
@@ -5354,7 +5375,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 						if a.rejectIfSealedForRun(relPath) {
 							return
 						}
-						if !allowRunOpAdvance(run, op.OperationID) {
+						if !canRunOpAdvance(run, op.OperationID) {
 							return
 						}
 						var actualPtr *float64
@@ -5374,6 +5395,7 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 							a.invalidateUI()
 							return
 						}
+						recordRunOpAdvance(run, op.OperationID)
 						syncDayAfterAdvance()
 						a.saveUpdatedRun(relPath, run)
 					})

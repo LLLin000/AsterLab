@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/syncengine"
 )
 
 func TestSyncHost_NetworkMeteredRefreshAndTTL_GXC114(t *testing.T) {
@@ -91,5 +92,71 @@ func TestSyncHost_ResolveConflictRemoteReopensBeforeReset_GXC112(t *testing.T) {
 	}
 	if !strings.Contains(curLD.Source, "对端正文") {
 		t.Fatalf("expected reopened LiveDocument to carry remote content, got:\n%s", curLD.Source)
+	}
+}
+
+func TestSyncHost_ConflictBackupBeforeOverwrite_DXC113(t *testing.T) {
+	for _, tc := range []struct {
+		choice     string
+		wantSide   string
+		wantBackup string
+	}{
+		{choice: "local", wantSide: "_remote_", wantBackup: "对端内容-即将被丢弃"},
+		{choice: "remote", wantSide: "_local_", wantBackup: "本机内容-即将被覆盖"},
+	} {
+		t.Run(tc.choice, func(t *testing.T) {
+			vaultRoot := filepath.Join(t.TempDir(), "BackupVault")
+			a, sh := newWiredFSMTestApp(t, vaultRoot)
+
+			relPath := "Exp/Assay.md"
+			conflictRel := "Exp/Assay.sync-conflict-Phone-20261230-120000.md"
+			if err := asterdoc.WriteFileAtomic(filepath.Join(vaultRoot, filepath.FromSlash(relPath)), []byte("本机内容-即将被覆盖")); err != nil {
+				t.Fatal(err)
+			}
+			if err := asterdoc.WriteFileAtomic(filepath.Join(vaultRoot, filepath.FromSlash(conflictRel)), []byte("对端内容-即将被丢弃")); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := a.resolveSyncConflict(relPath, conflictRel, tc.choice); err != nil {
+				t.Fatalf("resolveSyncConflict(%s): %v", tc.choice, err)
+			}
+
+			backupDir := filepath.Join(vaultRoot, filepath.FromSlash(conflictBackupDirRel))
+			entries, err := os.ReadDir(backupDir)
+			if err != nil {
+				t.Fatalf("expected conflict backup directory %s: %v", backupDir, err)
+			}
+			if len(entries) != 1 {
+				t.Fatalf("expected 1 backup file, got %d (%v)", len(entries), entries)
+			}
+			name := entries[0].Name()
+			if !strings.Contains(name, tc.wantSide) {
+				t.Fatalf("expected backup filename to contain %q, got %q", tc.wantSide, name)
+			}
+			backupRel := conflictBackupDirRel + "/" + name
+			if !syncengine.IsSyncIgnored(backupRel) {
+				t.Fatalf("expected conflict backup path %q to be excluded from sync manifest", backupRel)
+			}
+			backupBytes, err := os.ReadFile(filepath.Join(backupDir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(backupBytes), tc.wantBackup) {
+				t.Fatalf("expected backup content %q, got %q", tc.wantBackup, string(backupBytes))
+			}
+
+			// Verify terse Chinese toast mentions 已留存历史备份.
+			foundToast := false
+			if sh != nil && sh.Toasts != nil {
+				for _, item := range sh.Toasts.Items() {
+					if strings.Contains(item.Message, "已留存历史备份") {
+						foundToast = true
+					}
+				}
+			}
+			if !foundToast {
+				t.Fatalf("expected toast containing '已留存历史备份', got %+v", sh.Toasts)
+			}
+		})
 	}
 }

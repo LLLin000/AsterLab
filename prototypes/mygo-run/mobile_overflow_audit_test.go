@@ -635,6 +635,7 @@ func TestMobileNativeGesturesScrimAndFootnoteUX402x874(t *testing.T) {
 	if p := sh.ActivePane(); p != nil {
 		paneID = p.ID
 	}
+	sh.DefaultOpenMode = "edit"
 	sh.OpenFileInPane(paneID, "实验模板/空白实验.md", "空白实验", shell.ModeEdit, false)
 	sh.MobileDockForceNav = false
 	tt.SetInsets(59, 0, 336, 0)
@@ -643,6 +644,7 @@ func TestMobileNativeGesturesScrimAndFootnoteUX402x874(t *testing.T) {
 	if !tt.HasText("+步骤") {
 		t.Fatalf("expected Mobile Edit Toolbar visible when ModeEdit keyboard is open")
 	}
+	sh.DefaultOpenMode = ""
 	sh.OpenCalendarTab()
 	tt.SetInsets(59, 0, 34, 0)
 	settleIPhoneFrames(tt, 220)

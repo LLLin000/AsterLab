@@ -130,7 +130,7 @@ func (v *View) renderAliquotTransfer(tok theme.Tokens, data map[string]any, edit
 		cached = &cachedAliquotTransferState{sig: sig, state: st}
 		v.vizAliquotStates[moduleID] = cached
 	} else if cached.sig != sig {
-		cached.state.Model = model
+		cached.state.SyncFromExternal(model)
 		cached.sig = sig
 	}
 	st := cached.state

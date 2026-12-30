@@ -167,7 +167,7 @@ func (v *View) renderWave4MasterMix(tok theme.Tokens, moduleID string, data map[
 	if !ok {
 		return
 	}
-	sig := fmt.Sprintf("t=%s|n=%d|v=%.2f|ov=%.1f|%v", model.Title, model.ReactionCount, model.ReactionVolUL, model.OveragePct, data["components"])
+	sig := fmt.Sprintf("t=%s|sm=%s|ref=%s|n=%d|v=%.2f|ov=%.1f|%v", model.Title, model.SourceMode, model.TargetRef.ContainerID, model.ReactionCount, model.ReactionVolUL, model.OveragePct, data["components"])
 	if v.vizWave4MasterMixStates == nil {
 		v.vizWave4MasterMixStates = map[string]*cachedWave4MasterMixState{}
 	}
@@ -177,18 +177,18 @@ func (v *View) renderWave4MasterMix(tok theme.Tokens, moduleID string, data map[
 		cached = &cachedWave4MasterMixState{sig: sig, state: st}
 		v.vizWave4MasterMixStates[moduleID] = cached
 	} else if cached.sig != sig {
-		cached.state.Model = model
-		cached.state.Doc = coreDoc
+		cached.state.SyncFromExternal(model, coreDoc)
 		cached.sig = sig
 	}
 	st := cached.state
 	st.ID = moduleID
 	st.Doc = coreDoc
+	st.ContainerLabel = ResolvePlateDisplayTitle(v.Doc, st.Model.TargetRef.ContainerID)
 	st.ReadOnly = v.ReadOnly || !editableDesign
 	st.OnChange = func() {
 		raw := coreasterdoc.SerializeMasterMixToCalculator(moduleID, st.Model.Title, st.Model)
 		patch := stripModuleMetaKeys(raw)
-		cached.sig = fmt.Sprintf("t=%s|n=%d|v=%.2f|ov=%.1f|%v", st.Model.Title, st.Model.ReactionCount, st.Model.ReactionVolUL, st.Model.OveragePct, patch["components"])
+		cached.sig = fmt.Sprintf("t=%s|sm=%s|ref=%s|n=%d|v=%.2f|ov=%.1f|%v", st.Model.Title, st.Model.SourceMode, st.Model.TargetRef.ContainerID, st.Model.ReactionCount, st.Model.ReactionVolUL, st.Model.OveragePct, patch["components"])
 		v.emitModuleSelfEdit(moduleID, patch)
 	}
 	vizui.RenderMasterMixContent(tok.Tokens, st, isMobileAsterdocViewport(v))

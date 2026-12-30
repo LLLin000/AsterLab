@@ -101,9 +101,56 @@ type AuditChainReport struct {
 }
 
 var (
-	sealAssetRefRe = regexp.MustCompile(`(?:\./)?(assets/[A-Za-z0-9_.\-/]+)`)
+	sealAssetRefRe = regexp.MustCompile(`(?:\./)?((?:assets|data)/[^\r\n"'<>\]\x60]+)`)
+	sealWikiLinkRe = regexp.MustCompile(`(!?\[\[)([^\]\r\n]+)(\]\])`)
 	auditLogMu     sync.Mutex
 )
+
+func writeFileAtomicPerm(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := f.Name()
+	cleanup := func() {
+		_ = os.Remove(tmpPath)
+	}
+	if err := f.Chmod(perm); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
+}
+
+func defaultSealAuditDeviceID() string {
+	if host, err := os.Hostname(); err == nil && strings.TrimSpace(host) != "" {
+		return strings.TrimSpace(host)
+	}
+	return "local"
+}
 
 func (v *Vault) keysDir() string {
 	return v.systemPath(KeysDirName)
@@ -194,12 +241,17 @@ func (v *Vault) EnsureSigningKey(keyID string) (SigningKeyInfo, error) {
 	if err := asterdoc.WriteFileAtomic(pubPath, pubBytes); err != nil {
 		return SigningKeyInfo{}, err
 	}
-	if err := os.WriteFile(privPath, privBytes, 0o600); err != nil {
+	if err := writeFileAtomicPerm(privPath, privBytes, 0o600); err != nil {
+		_ = os.Remove(pubPath)
 		return SigningKeyInfo{}, err
 	}
-	_, _ = v.AppendAuditEvent("system", "signing_key_created", id, map[string]any{
+	if _, err := v.AppendDeviceAuditEvent(defaultSealAuditDeviceID(), "system", "signing_key_created", id, map[string]any{
 		"publicKeyHex": pubHex,
-	})
+	}); err != nil {
+		_ = os.Remove(privPath)
+		_ = os.Remove(pubPath)
+		return SigningKeyInfo{}, fmt.Errorf("vault: append signing key audit event: %w", err)
+	}
 	return SigningKeyInfo{
 		KeyID:        id,
 		PublicKeyHex: pubHex,
@@ -284,9 +336,424 @@ func sealFilePathForExp(sealsDir, expRel string) string {
 	return filepath.Join(sealsDir, hex.EncodeToString(sum[:16])+".seal.json")
 }
 
+func stripURLFragmentAndQuery(s string) string {
+	if idx := strings.IndexAny(s, "#?"); idx >= 0 {
+		s = s[:idx]
+	}
+	return strings.TrimSpace(s)
+}
+
+func isExternalOrAnchorRef(ref string) bool {
+	low := strings.ToLower(strings.TrimSpace(ref))
+	return low == "" ||
+		strings.HasPrefix(low, "http://") ||
+		strings.HasPrefix(low, "https://") ||
+		strings.HasPrefix(low, "data:") ||
+		strings.HasPrefix(low, "mailto:") ||
+		strings.HasPrefix(low, "#")
+}
+
+func (v *Vault) isKnownAssetOrDataPath(rel string) bool {
+	norm := normalizeVaultRel(rel)
+	if norm == "" {
+		return false
+	}
+	low := strings.ToLower(norm)
+	if strings.HasPrefix(low, "assets/") || strings.HasPrefix(low, "data/") {
+		return true
+	}
+	// Check if path is inside any configured project data directory (including nested/custom Unicode names).
+	if v != nil {
+		if _, _, ok := v.IsInsideProjectDataDir(norm); ok {
+			return true
+		}
+		if def := v.DefaultDataDirName(); def != "" {
+			defLow := strings.ToLower(def)
+			for _, seg := range strings.Split(low, "/") {
+				if seg == defLow {
+					return true
+				}
+			}
+		}
+		for _, custom := range v.Config.ProjectDataDirs {
+			cLow := strings.ToLower(strings.TrimSpace(custom))
+			if cLow != "" && strings.Contains(low, "/"+cLow+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (v *Vault) resolveCandidateAssetRel(expRel, rawTarget string) string {
+	clean := stripURLFragmentAndQuery(rawTarget)
+	clean = strings.TrimSpace(strings.Trim(clean, "<>\"'"))
+	if isExternalOrAnchorRef(clean) {
+		return ""
+	}
+	clean = filepath.ToSlash(clean)
+	// Strip optional leading file slash so paths stay vault-relative.
+	if strings.HasPrefix(clean, "/") {
+		return normalizeVaultRel(clean)
+	}
+	expDir := filepath.ToSlash(filepath.Dir(expRel))
+	if expDir == "." || expDir == "/" {
+		expDir = ""
+	}
+	if strings.HasPrefix(clean, "./") || strings.HasPrefix(clean, "../") {
+		if expDir != "" {
+			joined := filepath.ToSlash(filepath.Clean(filepath.Join(expDir, clean)))
+			if !strings.HasPrefix(joined, "../") && joined != ".." {
+				if v != nil {
+					if _, err := os.Stat(v.AbsPath(joined)); err == nil {
+						return normalizeVaultRel(joined)
+					}
+				}
+				rootNorm := normalizeVaultRel(strings.TrimPrefix(clean, "./"))
+				if v != nil && rootNorm != joined {
+					if _, err := os.Stat(v.AbsPath(rootNorm)); err == nil {
+						return rootNorm
+					}
+				}
+				// Prefer doc-relative when inside a project data dir or when file doesn't exist under root.
+				if v.isKnownAssetOrDataPath(joined) {
+					return normalizeVaultRel(joined)
+				}
+				return rootNorm
+			}
+		}
+		return normalizeVaultRel(strings.TrimPrefix(clean, "./"))
+	}
+	// Bare relative path: check vault-root first, then doc-relative.
+	normRoot := normalizeVaultRel(clean)
+	if v != nil {
+		if _, err := os.Stat(v.AbsPath(normRoot)); err == nil {
+			return normRoot
+		}
+		if expDir != "" {
+			docRel := normalizeVaultRel(filepath.ToSlash(filepath.Clean(filepath.Join(expDir, clean))))
+			if !strings.HasPrefix(docRel, "../") && docRel != ".." {
+				if _, err := os.Stat(v.AbsPath(docRel)); err == nil {
+					return docRel
+				}
+				if v.isKnownAssetOrDataPath(docRel) && !v.isKnownAssetOrDataPath(normRoot) {
+					return docRel
+				}
+			}
+		}
+	}
+	return normRoot
+}
+
+// extractMarkdownLinkTargets extracts targets from Markdown links/images (`[label](target)`),
+// supporting angle-bracketed paths, Unicode, spaces, and balanced nested parentheses.
+func extractMarkdownLinkTargets(text string) []string {
+	var out []string
+	n := len(text)
+	for i := 0; i < n-2; i++ {
+		if text[i] != ']' || text[i+1] != '(' {
+			continue
+		}
+		j := i + 2
+		for j < n && (text[j] == ' ' || text[j] == '\t') {
+			j++
+		}
+		if j >= n {
+			break
+		}
+		if text[j] == '<' {
+			end := strings.IndexByte(text[j+1:], '>')
+			if end >= 0 {
+				target := strings.TrimSpace(text[j+1 : j+1+end])
+				if target != "" {
+					out = append(out, target)
+				}
+				i = j + 1 + end
+				continue
+			}
+		}
+		depth := 1
+		start := j
+		for j < n && depth > 0 {
+			ch := text[j]
+			if ch == '\n' || ch == '\r' {
+				depth = -1
+				break
+			}
+			if ch == '(' {
+				depth++
+			} else if ch == ')' {
+				depth--
+				if depth == 0 {
+					break
+				}
+			}
+			j++
+		}
+		if depth == 0 && j > start {
+			raw := strings.TrimSpace(text[start:j])
+			// Strip optional Markdown title: `path "title"`
+			if qIdx := strings.Index(raw, ` "`); qIdx > 0 {
+				raw = strings.TrimSpace(raw[:qIdx])
+			} else if qIdx := strings.Index(raw, ` '`); qIdx > 0 {
+				raw = strings.TrimSpace(raw[:qIdx])
+			}
+			if raw != "" {
+				out = append(out, raw)
+			}
+			i = j
+		}
+	}
+	return out
+}
+
+func trimTrailingAssetPunct(s string) string {
+	s = strings.TrimSpace(s)
+	for len(s) > 0 {
+		last := s[len(s)-1]
+		switch last {
+		case '.', ',', ';', ':', '!', '?', '\'', '"':
+			s = strings.TrimSpace(s[:len(s)-1])
+		case ')':
+			if strings.Count(s, ")") > strings.Count(s, "(") {
+				s = strings.TrimSpace(s[:len(s)-1])
+			} else {
+				return s
+			}
+		default:
+			return s
+		}
+	}
+	return s
+}
+
+func (v *Vault) collectSealAssetRefs(expRel, canonText string, explicit []string) []string {
+	assetSeen := map[string]bool{}
+	var assetRels []string
+	addAsset := func(p string) {
+		n := normalizeVaultRel(p)
+		if n == "" || assetSeen[n] {
+			return
+		}
+		assetSeen[n] = true
+		assetRels = append(assetRels, n)
+	}
+
+	// 1. Markdown links/images (handles Unicode, spaces, balanced parentheses, <...>).
+	for _, raw := range extractMarkdownLinkTargets(canonText) {
+		resolved := v.resolveCandidateAssetRel(expRel, raw)
+		if resolved == "" {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(resolved))
+		if v.isKnownAssetOrDataPath(resolved) {
+			addAsset(resolved)
+		} else if ext != "" && ext != ".md" && v != nil {
+			if st, err := os.Stat(v.AbsPath(resolved)); err == nil && !st.IsDir() {
+				addAsset(resolved)
+			}
+		}
+	}
+
+	// 2. Obsidian wikilinks (`![[...]]` embeds and `[[...]]` pointing to asset/data dirs).
+	for _, m := range sealWikiLinkRe.FindAllStringSubmatch(canonText, -1) {
+		if len(m) < 3 {
+			continue
+		}
+		isEmbed := strings.HasPrefix(m[1], "!")
+		target := m[2]
+		if pipeIdx := strings.IndexByte(target, '|'); pipeIdx >= 0 {
+			target = target[:pipeIdx]
+		}
+		target = stripURLFragmentAndQuery(target)
+		if isExternalOrAnchorRef(target) {
+			continue
+		}
+		resolved := v.resolveCandidateAssetRel(expRel, target)
+		if resolved == "" {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(resolved))
+		// If bare filename embed like ![[荧光图 1.png]], also probe assets/ and project data dir.
+		if v != nil && !strings.Contains(target, "/") {
+			if _, err := os.Stat(v.AbsPath(resolved)); err != nil {
+				cands := []string{"assets/" + target, "data/" + target}
+				expDir := filepath.ToSlash(filepath.Dir(expRel))
+				if expDir != "" && expDir != "." {
+					projData := v.DataDirNameForProject(expDir)
+					cands = append(cands, filepath.ToSlash(filepath.Join(expDir, projData, target)))
+					cands = append(cands, filepath.ToSlash(filepath.Join(expDir, target)))
+				}
+				for _, cand := range cands {
+					if st, sErr := os.Stat(v.AbsPath(cand)); sErr == nil && !st.IsDir() {
+						resolved = normalizeVaultRel(cand)
+						break
+					}
+				}
+			}
+		}
+		if v.isKnownAssetOrDataPath(resolved) || (isEmbed && ext != "" && ext != ".md") {
+			addAsset(resolved)
+		}
+	}
+
+	// 3. Direct bare references (assets/..., data/..., and configured custom project data dirs).
+	linePrefixes := []string{"assets/", "data/"}
+	seenPrefix := map[string]bool{"assets/": true, "data/": true}
+	if v != nil {
+		if def := strings.TrimSpace(v.DefaultDataDirName()); def != "" && !seenPrefix[def+"/"] {
+			linePrefixes = append(linePrefixes, def+"/")
+			seenPrefix[def+"/"] = true
+		}
+		for proj, custom := range v.Config.ProjectDataDirs {
+			c := strings.TrimSpace(custom)
+			if c == "" {
+				continue
+			}
+			full := normalizeVaultRel(proj + "/" + c)
+			if full != "" && !seenPrefix[full+"/"] {
+				linePrefixes = append(linePrefixes, full+"/")
+				seenPrefix[full+"/"] = true
+			}
+			if !seenPrefix[c+"/"] {
+				linePrefixes = append(linePrefixes, c+"/")
+				seenPrefix[c+"/"] = true
+			}
+		}
+	}
+
+	for _, line := range strings.Split(canonText, "\n") {
+		// Skip markdown/wiki spans already handled precisely above.
+		cleaned := sealWikiLinkRe.ReplaceAllString(line, " ")
+		if strings.Contains(cleaned, "](") {
+			// Still keep searching only if line has bare prefix outside markdown links.
+		}
+		for _, pref := range linePrefixes {
+			searchFrom := 0
+			for searchFrom < len(cleaned) {
+				idx := strings.Index(cleaned[searchFrom:], pref)
+				if idx < 0 {
+					break
+				}
+				absIdx := searchFrom + idx
+				searchFrom = absIdx + len(pref)
+				// Ensure prefix starts at token boundary or after `./` or `/`.
+				if absIdx > 0 {
+					prev := cleaned[absIdx-1]
+					if prev != ' ' && prev != '\t' && prev != '/' && prev != ':' && prev != '"' && prev != '\'' && prev != '(' && prev != '<' && prev != '=' && prev != '`' {
+						continue
+					}
+				}
+				// If preceded by a project dir component (e.g. `ExoGel-DM/原始数据/foo.csv`), include it.
+				tokStart := absIdx
+				if absIdx > 0 && cleaned[absIdx-1] == '/' {
+					scan := absIdx - 2
+					for scan >= 0 {
+						ch := cleaned[scan]
+						if ch == ' ' || ch == '\t' || ch == ':' || ch == '"' || ch == '\'' || ch == '(' || ch == '<' || ch == '=' || ch == '`' || ch == '[' {
+							break
+						}
+						scan--
+					}
+					candPrefix := strings.TrimPrefix(cleaned[scan+1:absIdx], "./")
+					if candPrefix != "" && candPrefix != "./" {
+						tokStart = scan + 1
+					}
+				}
+				rest := cleaned[tokStart:]
+				end := len(rest)
+				for k, ch := range rest {
+					if ch == '"' || ch == '\'' || ch == '`' || ch == '<' || ch == '>' || ch == ']' || ch == '\r' || ch == '\n' {
+						end = k
+						break
+					}
+				}
+				cand := trimTrailingAssetPunct(strings.TrimPrefix(rest[:end], "./"))
+				if cand == "" {
+					continue
+				}
+				// Prefer the full candidate (with spaces & parentheses) when it exists on disk.
+				if v != nil {
+					if st, err := os.Stat(v.AbsPath(cand)); err == nil && !st.IsDir() {
+						addAsset(cand)
+						continue
+					}
+					// Otherwise check doc-relative for this candidate.
+					expDir := filepath.ToSlash(filepath.Dir(expRel))
+					if expDir != "" && expDir != "." {
+						docCand := normalizeVaultRel(filepath.ToSlash(filepath.Clean(filepath.Join(expDir, cand))))
+						if !strings.HasPrefix(docCand, "../") && docCand != ".." {
+							if st, err := os.Stat(v.AbsPath(docCand)); err == nil && !st.IsDir() {
+								addAsset(docCand)
+								continue
+							}
+						}
+					}
+					// Fallback: first whitespace-delimited token (e.g. "assets/plate.csv next word").
+					if sp := strings.IndexAny(cand, " \t"); sp > 0 {
+						firstTok := trimTrailingAssetPunct(cand[:sp])
+						if firstTok != "" {
+							addAsset(firstTok)
+							continue
+						}
+					}
+				}
+				addAsset(cand)
+			}
+		}
+	}
+
+	// Keep compatibility with direct regex scan for any remaining assets/data tokens.
+	for _, m := range sealAssetRefRe.FindAllStringSubmatch(canonText, -1) {
+		if len(m) >= 2 {
+			raw := trimTrailingAssetPunct(m[1])
+			if raw == "" {
+				continue
+			}
+			// Do not double-add a partial prefix if a longer path with spaces was already matched.
+			alreadyCovered := false
+			for seen := range assetSeen {
+				if seen == raw || strings.HasPrefix(seen, raw+" ") || strings.HasSuffix(seen, "/"+raw) {
+					alreadyCovered = true
+					break
+				}
+				if sp := strings.IndexAny(raw, " \t"); sp > 0 && seen == trimTrailingAssetPunct(raw[:sp]) {
+					alreadyCovered = true
+					break
+				}
+			}
+			if !alreadyCovered {
+				if sp := strings.IndexAny(raw, " \t"); sp > 0 && v != nil {
+					if _, err := os.Stat(v.AbsPath(raw)); err != nil {
+						firstTok := trimTrailingAssetPunct(raw[:sp])
+						if firstTok != "" {
+							resolved := v.resolveCandidateAssetRel(expRel, firstTok)
+							if resolved != "" && !assetSeen[resolved] {
+								addAsset(resolved)
+							}
+							continue
+						}
+					}
+				}
+				resolved := v.resolveCandidateAssetRel(expRel, raw)
+				if resolved != "" {
+					addAsset(resolved)
+				}
+			}
+		}
+	}
+
+	// 4. Explicit AssetRelPaths.
+	for _, p := range explicit {
+		addAsset(p)
+	}
+	sort.Strings(assetRels)
+	return assetRels
+}
+
 // SealExperiment hashes the canonical `.md` document and all referenced assets,
 // signs the payload with an Ed25519 key under `.asterlab/keys/`, writes the seal to
-// `.asterlab/seals/`, and appends an immutable event to `.asterlab/audit_log.jsonl`.
+// `.asterlab/seals/`, and appends an immutable event to `.asterlab/audit_log.<device>.jsonl`.
 func (v *Vault) SealExperiment(expRelPath string, opts SealOptions) (*ExperimentSealRecord, error) {
 	if v == nil || strings.TrimSpace(v.Root) == "" {
 		return nil, errors.New("vault: uninitialized vault")
@@ -309,26 +776,7 @@ func (v *Vault) SealExperiment(expRelPath string, opts SealOptions) (*Experiment
 	expSum := sha256.Sum256(canonExp)
 	expSHA := hex.EncodeToString(expSum[:])
 
-	// Collect referenced assets + explicit AssetRelPaths.
-	assetSeen := map[string]bool{}
-	var assetRels []string
-	addAsset := func(p string) {
-		n := normalizeVaultRel(p)
-		if n == "" || assetSeen[n] {
-			return
-		}
-		assetSeen[n] = true
-		assetRels = append(assetRels, n)
-	}
-	for _, m := range sealAssetRefRe.FindAllStringSubmatch(string(canonExp), -1) {
-		if len(m) >= 2 {
-			addAsset(m[1])
-		}
-	}
-	for _, p := range opts.AssetRelPaths {
-		addAsset(p)
-	}
-	sort.Strings(assetRels)
+	assetRels := v.collectSealAssetRefs(normExp, string(canonExp), opts.AssetRelPaths)
 
 	var assets []SealedAssetDigest
 	for _, rel := range assetRels {
@@ -384,25 +832,33 @@ func (v *Vault) SealExperiment(expRelPath string, opts SealOptions) (*Experiment
 		return nil, err
 	}
 	sealPath := sealFilePathForExp(v.sealsDir(), normExp)
+	prevSealBytes, hadPrevSeal := []byte(nil), false
+	if existing, rErr := os.ReadFile(sealPath); rErr == nil {
+		prevSealBytes = existing
+		hadPrevSeal = true
+	}
 	if err := asterdoc.WriteFileAtomic(sealPath, recBytes); err != nil {
 		return nil, err
 	}
 
 	deviceID := strings.TrimSpace(opts.DeviceID)
 	if deviceID == "" {
-		if host, hErr := os.Hostname(); hErr == nil && strings.TrimSpace(host) != "" {
-			deviceID = strings.TrimSpace(host)
-		}
+		deviceID = defaultSealAuditDeviceID()
 	}
-	if deviceID == "" {
-		deviceID = "local"
-	}
-	_, _ = v.AppendDeviceAuditEvent(deviceID, sealedBy, "experiment_sealed", normExp, map[string]any{
+	if _, err := v.AppendDeviceAuditEvent(deviceID, sealedBy, "experiment_sealed", normExp, map[string]any{
 		"experimentSha256": expSHA,
 		"assetCount":       len(assets),
 		"keyId":            keyInfo.KeyID,
 		"meaning":          meaning,
-	})
+	}); err != nil {
+		// Fail-closed (XC-2026-012 D-XC12-2): roll back seal artifact when WORM audit append fails.
+		if hadPrevSeal {
+			_ = asterdoc.WriteFileAtomic(sealPath, prevSealBytes)
+		} else {
+			_ = os.Remove(sealPath)
+		}
+		return nil, fmt.Errorf("vault: append seal audit event: %w", err)
+	}
 	return rec, nil
 }
 

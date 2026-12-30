@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"asterlab-mygo-prototype/internal/schedule"
@@ -244,6 +245,27 @@ func ComputeSplit(parent CageInput, newCageCode string, splitMale, splitFemale i
 	return ComputeSplitWithOccupied(parent, newCageCode, splitMale, splitFemale, []string{parent.RackPos}, time.Now())
 }
 
+var lastVivSplitIDNano atomic.Int64
+
+// nextVivariumSplitID generates a strictly monotonic `viv-<nano>` identifier so
+// rapid consecutive splits within the same Windows clock tick never collide.
+func nextVivariumSplitID(now time.Time) string {
+	ns := now.UnixNano()
+	if ns <= 0 {
+		ns = time.Now().UnixNano()
+	}
+	for {
+		prev := lastVivSplitIDNano.Load()
+		next := ns
+		if next <= prev {
+			next = prev + 1
+		}
+		if lastVivSplitIDNano.CompareAndSwap(prev, next) {
+			return fmt.Sprintf("viv-%d", next)
+		}
+	}
+}
+
 // ComputeSplitWithOccupied behaves like ComputeSplit while avoiding all coordinates in occupied
 // and filtering upcoming milestones against now (when non-zero).
 func ComputeSplitWithOccupied(parent CageInput, newCageCode string, splitMale, splitFemale int, occupied []string, now time.Time) (CageInput, CageInput, error) {
@@ -267,7 +289,7 @@ func ComputeSplitWithOccupied(parent CageInput, newCageCode string, splitMale, s
 	updParent.FemaleCount -= splitFemale
 
 	child := parent
-	child.ID = fmt.Sprintf("viv-%d", time.Now().UnixNano())
+	child.ID = nextVivariumSplitID(now)
 	child.CageCode = code
 	child.MaleCount = splitMale
 	child.FemaleCount = splitFemale

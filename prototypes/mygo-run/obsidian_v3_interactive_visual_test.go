@@ -336,8 +336,8 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 		st.Frame()
 		st.Advance(220 * time.Millisecond)
 		st.Frame()
-		if !st.HasText("打开命令面板 / 快速切换实验") || !st.HasText("全库搜索") {
-			t.Fatalf("expected Obsidian hotkeys settings content")
+		if !st.HasText("命令面板") || !st.HasText("全库搜索") {
+			t.Fatalf("expected Obsidian hotkeys settings content, got %v", st.Texts())
 		}
 	})
 	sh.SettingsView = shell.SettingsState{Category: "vault", Query: "恢复"}
@@ -369,17 +369,14 @@ func TestVisualArchiveSettingsMobileAndContextMenus(t *testing.T) {
 	})
 	sh.GlobalSearchOpen = false
 
-	sh.SetRightDrawer(true, 2)
+	sh.SetRightDrawer(true, 0)
 	renderVisualPNGSteps(t, outDir, "companion_drawer_links_diagnostics_light.png", 1360, 880, false, func() {
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
-		if err := st.Click("关联与诊断"); err != nil {
-			t.Fatalf("click companion drawer tab 2: %v", err)
-		}
 		st.Advance(220 * time.Millisecond)
 		st.Frame()
-		if !st.HasText("L929 药物梯度复现验证") {
+		if !st.HasText("关联") || !st.HasText("反向链接") || !st.HasText("L929 药物梯度复现验证") {
 			t.Fatalf("expected backlinks/repeat lineage in companion drawer, got: %q", st.Texts())
 		}
 	})

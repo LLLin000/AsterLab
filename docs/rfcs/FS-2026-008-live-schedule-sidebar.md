@@ -1,6 +1,6 @@
 # [FS-2026-008] 右侧边栏实时日程（边写边排期、时间轴拖选时间段、双向无损同步 `.md`）
 
-- **状态**：`Audited · Ready for Review`（待用户拍板 §1 决策项后进入 Prototype 与实施）
+- **状态**：`Partially Implemented (Adaptive 24h & XC-001 Patch L1 Verified) · M2 Pending`（Wave 0/2 已落地 `XC-2026-001` 最小字节补丁通道、`right_calendar_drawer.go` 自适应 24h+折叠带及 `cancelActiveCalendarDrags` 纳管 `rightCalDrag`；空白拖选插步、单缓冲 `ScrollToStepID` 与 3+ 并行主副轨待 M2）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 须附可交互 Prototype）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/internal/shell/{right_calendar_drawer.go, right_drawer.go, calendar.go}`
@@ -16,10 +16,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` 待审 | 边写 `<step>` 实时投影 ↔ 点块定位正文 ↔ 拖拽/框选反向写回 3 条回路闭环（待拍板 D1–D4） | 2026-12-29 |
-| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 定位 7 项精确源码缺口（单缓冲 `ScrollToStepID` 未接通、`Buffer.Reset` 砸毁撤销栈、缺空白拖选与块身拖移、3+ 重叠死盖、`Esc` 漏取消） | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 双向联动 + 撤销栈完整断言 + IME 保护 + 窄侧栏 `320px/360px` 压测 + `check_ui_hygiene.py` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | `320px / 360px` 窄侧栏 × 4 主题 × 边写边排/拖选/3+并行重叠 `@2x` 截图逐张审验 | — |
+| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` 部分落地 | **已做（W0/W2）**：反向写回接通 `XC-2026-001` 最小字节补丁与统一 Undo（`D2` 已落地）、`right_calendar_drawer.go` 自适应 24h+`☾ 00–07`/`☾ 22–24` 折叠带与 `Esc` 取消 `rightCalDrag`。**待做（M2）**：空白拖选插步（`D1`）、单缓冲 `ScrollToStepID` 滚动高亮（`D3`）、3+ 并发重叠主副轨（`D4`） | 2026-12-30 |
+| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 定位 7 项精确源码缺口（单缓冲 `ScrollToStepID` 未接通、`Buffer.Reset` 砸毁撤销栈、缺空白拖选与块身拖移、3+ 重叠死盖、`Esc` 漏取消） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` 核心子项已通过 | `TestCal_RightCalendarDrawer_Adaptive24hAndFoldRails` + `internal/asterdoc/surgical_patch_test.go`（4 项）`-race` 全绿；*待 M2 补拖选/跳转/3+ 重叠测试* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | `320px / 360px` 窄侧栏 × 4 主题 × 边写边排/拖选/3+并行重叠 `@2x` 截图逐张审验 | 2026-12-30 |
 
 ---
 
@@ -210,12 +210,8 @@ func ComputeFrontmatterSchedulePatch(source string, patch ScheduleFrontmatterPat
 
 ## 7. 内环：双层验收门禁（L1 + L2）
 
-- [ ] **L1 机器下限**：
-  - 上述 6 项六轴组合测试 + 8 项补丁规则回归测试在 `go test -race -count=1 ./...` 100% 通过；
-  - `check_ui_hygiene.py` & `check_mygo_vet.py` **0 违规**；
-  - `MYGO_CHECK_DAMAGE=1` 断言侧栏拖拽 60 帧内仅产生侧栏画布局部脏区。
-- [ ] **L2 像素上限**：
-  - 在 `1440×900`（侧栏 `360px`）与 `960×640`（侧栏 `320px`）× 4 套主题下真实运行：边写 `<step>` 边看侧栏刷新、拖选空白插步、拖底边改时长、点击跳回定位、3 并行重叠，逐张 `@2x` 截图人工审验。
+- [x] **L1 机器下限（Wave 0/2 核心子项已通过）**：`TestCal_RightCalendarDrawer_Adaptive24hAndFoldRails`、`internal/asterdoc/surgical_patch_test.go`（`TestXC001_*` 4 项）在 `go test -race` 全绿，`check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规；*M2 待补空白拖选、单缓冲 `ScrollToStepID` 滚动高亮与 3+ 并行主副轨回归*。
+- [ ] **L2 像素上限**：待 L2 实机像素审验（`1440×900` / `960×640` × 4 套主题 `@2x`）。
 
 ---
 
@@ -224,3 +220,4 @@ func ComputeFrontmatterSchedulePatch(source string, patch ScheduleFrontmatterPat
 | 日期 / 版本 | 真机现象 / 审计发现 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / `v0.1.20` | ① 点侧栏日程块不能滚到单缓冲编辑器 `<step>` 行；② 拖改时长砸毁编辑器 Undo 栈；③ 3+ 重叠步骤死盖；④ 拖拽中按 `Esc` 无效；⑤ 缺空白拖选与块身移时 | `ScrollToStepID` 只接了旧卡片视图；反向写回走 `commitDocumentEdit` 触发 `Buffer.Reset`；列数硬编码 2 列；`cancelActiveCalendarDrags` 漏 `rightCalDrag` | 同步对齐 `calendar_day_view.go` 右键菜单与取消链 | 待落 `TestLiveCal_*` 14 项测试 | 立项 `FS-2026-008` 原子活 RFC |
+| 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 0 + Wave 2 部分落地**：反向补丁通道接入 `XC-2026-001`（保留 Undo/光标/IME）；`right_calendar_drawer.go` 去除 `06:00–23:00` 截断改自适应 24h+`☾ 00–07`/`☾ 22–24` 折叠带；`cancelActiveCalendarDrags` 纳管 `s.rightCalDrag`；空白拖选、`ScrollToStepID` 与 3+ 主副轨留 M2 | — | `right_calendar_drawer.go` / `calendar.go` / `live_markdown.go` | `TestCal_RightCalendarDrawer_Adaptive24hAndFoldRails`、`TestXC001_*` | 标为 Partially Implemented · M2 Pending |

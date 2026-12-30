@@ -1036,9 +1036,44 @@ func (a *app) fetchAssetOriginalOnDemand(ctx context.Context, relPath string) er
 	return nil
 }
 
+const conflictBackupDirRel = ".asterlab/history/conflict-backup"
+
+// archiveConflictBackup saves a timestamped copy of the overwritten losing file
+// under `.asterlab/history/conflict-backup/` (excluded from sync manifests via
+// `.asterlab/history/` in syncengine.IsSyncIgnored) before resolving a conflict.
+func (a *app) archiveConflictBackup(normRel string, data []byte, side string) (string, error) {
+	if a == nil || a.vault == nil || strings.TrimSpace(a.vault.Root) == "" {
+		return "", errors.New("sync: no active vault")
+	}
+	backupDir := filepath.Join(a.vault.Root, filepath.FromSlash(conflictBackupDirRel))
+	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+		return "", err
+	}
+	stamp := time.Now().UTC().Format("20060102-150405.000")
+	safeSide := strings.ToLower(strings.TrimSpace(side))
+	if safeSide == "" {
+		safeSide = "loser"
+	}
+	safeName := strings.ReplaceAll(normRel, "/", "__")
+	safeName = strings.ReplaceAll(safeName, "\\", "__")
+	fileName := fmt.Sprintf("%s_%s_%s", stamp, safeSide, safeName)
+	destAbs := filepath.Join(backupDir, fileName)
+	for n := 2; ; n++ {
+		if _, err := os.Stat(destAbs); os.IsNotExist(err) {
+			break
+		}
+		fileName = fmt.Sprintf("%s_%d_%s_%s", stamp, n, safeSide, safeName)
+		destAbs = filepath.Join(backupDir, fileName)
+	}
+	if err := asterdoc.WriteFileAtomic(destAbs, data); err != nil {
+		return "", err
+	}
+	return conflictBackupDirRel + "/" + fileName, nil
+}
+
 // resolveSyncConflict resolves a `.sync-conflict-...` file created during concurrent edits:
-//   - "local" / "keep_local": keep the current local file and discard the conflict copy.
-//   - "remote" / "keep_remote": snapshot the current local file, promote the conflict copy over it, and remove the conflict copy.
+//   - "local" / "keep_local": archive losing remote copy, keep local file, and remove conflict copy.
+//   - "remote" / "keep_remote": archive losing local copy, snapshot local file, promote conflict copy over it, and remove conflict copy.
 //   - "both" / "keep_both": rename the conflict copy to a regular non-conflict `.md` file so both are kept.
 func (a *app) resolveSyncConflict(relPath, conflictCopyPath, keepSide string) error {
 	if a == nil || a.vault == nil || strings.TrimSpace(a.vault.Root) == "" {
@@ -1058,14 +1093,28 @@ func (a *app) resolveSyncConflict(relPath, conflictCopyPath, keepSide string) er
 	var resolvedToast string
 	switch strings.ToLower(strings.TrimSpace(keepSide)) {
 	case "local", "keep_local":
+		if remoteData, rErr := os.ReadFile(conflictAbs); rErr == nil {
+			if _, bErr := a.archiveConflictBackup(normTarget, remoteData, "remote"); bErr != nil {
+				return fmt.Errorf("sync: backup losing remote version: %w", bErr)
+			}
+		} else if !errors.Is(rErr, os.ErrNotExist) {
+			return rErr
+		}
 		if err := os.Remove(conflictAbs); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		resolvedToast = "已保留本机版本"
+		resolvedToast = "已保留本机版本，已留存历史备份"
 	case "remote", "keep_remote", "use_remote":
 		remoteData, err := os.ReadFile(conflictAbs)
 		if err != nil {
 			return err
+		}
+		if localData, rErr := os.ReadFile(targetAbs); rErr == nil {
+			if _, bErr := a.archiveConflictBackup(normTarget, localData, "local"); bErr != nil {
+				return fmt.Errorf("sync: backup losing local version: %w", bErr)
+			}
+		} else if !errors.Is(rErr, os.ErrNotExist) {
+			return rErr
 		}
 		_, _, _ = a.snapshotDocFile(normTarget, "pre-conflict-resolve", true)
 		if err := asterdoc.WriteFileAtomic(targetAbs, remoteData); err != nil {
@@ -1081,7 +1130,7 @@ func (a *app) resolveSyncConflict(relPath, conflictCopyPath, keepSide string) er
 			_, _ = a.docStore.Open(normTarget)
 		}
 		a.resetLiveDraftCachesForFile(normTarget)
-		resolvedToast = "已采用对端版本"
+		resolvedToast = "已采用对端版本，已留存历史备份"
 	case "open_copy":
 		a.openVaultFileInActivePane(normConflict, filepath.Base(normConflict))
 		return nil

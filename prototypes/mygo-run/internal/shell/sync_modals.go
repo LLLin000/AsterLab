@@ -210,6 +210,46 @@ func formatByteSizeCompact(n int64) string {
 	}
 }
 
+// PendingSyncConflictCount returns the number of unresolved sync conflicts awaiting user choice.
+func (s *Shell) PendingSyncConflictCount() int {
+	if s == nil {
+		return 0
+	}
+	return len(s.SyncConflicts)
+}
+
+// RenderSyncConflictStatusPill renders a quiet, non-alarmist recall pill
+// ("◐ 同步冲突 (N)") whenever unresolved conflicts remain and the modal is closed
+// (XC-2026-011 G-XC11-1). Clicking reopens OpenSyncConflictModal(0).
+func (s *Shell) RenderSyncConflictStatusPill(tok theme.Tokens) {
+	n := s.PendingSyncConflictCount()
+	if n <= 0 || s.SyncConflictModalOpen {
+		return
+	}
+	label := fmt.Sprintf("◐ 同步冲突 (%d)", n)
+	btn := ui.ButtonBase().Key("sync-conflict-recall-pill").Label(label).Style(
+		style.Padding(0, float32(tok.Spacing8)),
+		style.Radius(float32(tok.PillRadius)),
+		style.Background(tok.Elevated),
+		style.BorderWidth(1),
+		style.BorderColor(tok.BorderSubtle),
+		style.Hover(style.Background(tok.GhostHover)),
+		style.Align(style.Center),
+		style.NoShrink(true),
+	).OnClick(func() {
+		s.OpenSyncConflictModal(0)
+	})
+	btn.Children(func() {
+		ui.Text(label).Style(
+			style.FontSize(float32(tok.TextMeta)),
+			style.FontFeatures("tnum"),
+			style.TextColor(tok.TextMuted),
+			style.SingleLine(true),
+			style.NoShrink(true),
+		)
+	})
+}
+
 func (s *Shell) OpenSyncConflictModal(idx int) {
 	if len(s.SyncConflicts) == 0 {
 		s.SyncConflictModalOpen = false

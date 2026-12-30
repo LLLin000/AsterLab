@@ -573,6 +573,42 @@ func (s *Shell) cancelActiveCalendarDrags() bool {
 		if s.dayAxisRepaint != nil {
 			s.dayAxisRepaint()
 		}
+		if ex := s.calExtra(); ex != nil && ex.dayGutterRepaint != nil {
+			ex.dayGutterRepaint()
+		}
+	}
+	if s.rightCalDrag.active {
+		s.rightCalDrag = rightCalResizeDrag{}
+		cancelled = true
+	}
+	if ex, ok := calendarExtraStates.get(s); ok && ex != nil {
+		if ex.weekTimedDrag.active {
+			ex.weekTimedDrag = weekTimedDragState{}
+			cancelled = true
+			if s.weekAxisRepaint != nil {
+				s.weekAxisRepaint()
+			}
+		}
+		if ex.blankRangeDrag.active {
+			surf := ex.blankRangeDrag.surface
+			ex.blankRangeDrag = blankRangeDragState{}
+			cancelled = true
+			if surf == "day" && s.dayAxisRepaint != nil {
+				s.dayAxisRepaint()
+				if ex.dayGutterRepaint != nil {
+					ex.dayGutterRepaint()
+				}
+			} else if s.weekAxisRepaint != nil {
+				s.weekAxisRepaint()
+			}
+		}
+		if ex.slotPopover.open {
+			ex.slotPopover.open = false
+			cancelled = true
+			if s.pool != nil {
+				s.pool.Bool("cal-slot-popover-open", &ex.slotPopover.open).Set(false)
+			}
+		}
 	}
 	if cancelled {
 		s.Invalidate()
@@ -2670,16 +2706,50 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 	}
 	gutterW := float32(tok.Spacing48) + float32(tok.Spacing8)
 
-	// Compute 07:00-22:00 grid metrics upfront so the top translucent-white unscheduled
-	// strip can drag-drop directly onto exact 30-min magnetic slots.
+	// Compute adaptive hour bounds across all 7 days (default 07:00-22:00, auto-expanding
+	// seamlessly for any <07:00 early or >=22:00 late/overnight items — ZERO silent drops).
+	type wkTimedItem struct {
+		exp      ExperimentItem
+		startMin float32
+		endMin   float32
+		lane     int
+	}
+	wkTimedByYMD := make(map[string][]wkTimedItem, 7)
+	wkHasTimed := false
+	wkMinStart := 24 * 60
+	wkMaxEnd := 0
+	for _, day := range days {
+		ymd := day.Format("2006-01-02")
+		for _, exp := range DedupeCalendarExperiments(byDate[ymd]) {
+			sMin, eMin, ok := experimentWeekRunSpan(exp, ymd)
+			if !ok {
+				continue
+			}
+			wkTimedByYMD[ymd] = append(wkTimedByYMD[ymd], wkTimedItem{
+				exp:      exp,
+				startMin: sMin,
+				endMin:   eMin,
+			})
+			wkHasTimed = true
+			if int(sMin) < wkMinStart {
+				wkMinStart = int(sMin)
+			}
+			if int(math.Ceil(float64(eMin))) > wkMaxEnd {
+				wkMaxEnd = int(math.Ceil(float64(eMin)))
+			}
+		}
+	}
+	ex := s.calExtra()
+	wkBounds := resolveDayHourBounds(wkMinStart, wkMaxEnd, wkHasTimed, ex.expandWeek24h)
+	startHr := wkBounds.StartHr
+	endHr := wkBounds.EndHr
+
 	curHour := s.CurrentHour
 	if curHour <= 0 {
 		now := time.Now()
 		curHour = float32(now.Hour()) + float32(now.Minute())/60.0
 	}
 	availH := c.Size().Peek().Height
-	const startHr = 7
-	const endHr = 22
 	rowCount := float32(endHr - startHr + 1)
 	rowH := float32(tok.Spacing48)
 	if availH > 260 {
@@ -2770,10 +2840,21 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
 
-		// 3. Scrollable 07:00 – 22:00 Hourly Axis (UI-09 & UI-18: full-width continuous timeline
-		// with gentle 30-minute magnetic snap across all 7 weekday columns).
+		// 3. Scrollable Hourly Axis (adaptive 07:00–22:00 window + slim 22px fold rails for
+		// quiet 00–07 / 22–24 bands; auto-expands seamlessly when early/late steps exist).
 		ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-			if s.AnyModalOpen() {
+			if wkBounds.ShowEarlyRail {
+				s.renderCalendarFoldRail(tok, "wk-fold-early", "☾ 00–07", false, func() {
+					ex.expandWeek24h = true
+					s.Invalidate()
+				})
+			} else if ex.expandWeek24h && !wkBounds.HasEarlySteps {
+				s.renderCalendarFoldRail(tok, "wk-fold-collapse-top", "☾ 00–07 · 收起", true, func() {
+					ex.expandWeek24h = false
+					s.Invalidate()
+				})
+			}
+			if s.AnyModalOpen() || ex.slotPopover.open {
 				s.weekHoverOn = false
 			}
 			// UI-04: Virtualized single-canvas week hourly grid with quantized ObserveInput —
@@ -2782,7 +2863,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 			axisBox := ui.Box().Key("wk-axis-canvas").Label("周视图时间轴").Style(style.Width(style.Fill), style.Height(totalGridH))
 			s.weekAxisRepaint = func() { axisBox.Repaint() }
 			axisBox.OnHover(func(in bool) {
-				if !in || s.AnyModalOpen() {
+				if !in || s.AnyModalOpen() || ex.slotPopover.open {
 					s.weekHoverOn = false
 					axisBox.Repaint()
 				}
@@ -2795,7 +2876,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 			})
 			axisBox.OnPointerMove(func(x, y float32) {
 				s.weekHoverX = x
-				if s.AnyModalOpen() || y < 0 || y > totalGridH {
+				if s.AnyModalOpen() || ex.slotPopover.open || y < 0 || y > totalGridH {
 					if s.weekHoverOn {
 						s.weekHoverOn = false
 						axisBox.Repaint()
@@ -2872,28 +2953,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 							// Partition timed events into connected [startMin, endMin) overlap components,
 							// assign each event to the first free lane, and render each component as a
 							// Flexbox Row of equal-width lane boxes so adjacent/overlapping blocks NEVER cross.
-							type wkTimedItem struct {
-								exp      ExperimentItem
-								startMin float32
-								endMin   float32
-								lane     int
-							}
-							var timed []wkTimedItem
-							for _, exp := range DedupeCalendarExperiments(byDate[ymd]) {
-								sMin, eMin, ok := experimentWeekRunSpan(exp, ymd)
-								if !ok {
-									continue
-								}
-								sh := sMin / 60.0
-								if sh < float32(startHr) || sh > float32(endHr)+0.95 {
-									continue
-								}
-								timed = append(timed, wkTimedItem{
-									exp:      exp,
-									startMin: sMin,
-									endMin:   eMin,
-								})
-							}
+							timed := append([]wkTimedItem(nil), wkTimedByYMD[ymd]...)
 							sort.SliceStable(timed, func(i, j int) bool {
 								if timed[i].startMin != timed[j].startMin {
 									return timed[i].startMin < timed[j].startMin
@@ -3037,6 +3097,7 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 														style.BorderWidth(1),
 														style.BorderColor(borderCol),
 														style.Overflow(style.Clip),
+														style.Cursor(style.CursorGrab),
 													).Label(exp.Title)
 													effDur := int(math.Round(float64(it.endMin - it.startMin)))
 													if exp.DurationMin > 0 {
@@ -3159,7 +3220,108 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 															}
 														})
 													})
+													blkStartMin := int(math.Round(float64(it.startMin)))
+													blkDurMin := effDur
+													if blkDurMin <= 0 {
+														blkDurMin = 30
+													}
+													blk.OnPointer(func(ev ui.PointerEvent) {
+														resolveMoveTarget := func(winPt ui.Point, mods ui.Modifiers) (dIdx int, tYMD string, mins int, lineY float32, ok bool) {
+															ab := s.weekAxisBounds
+															gridW := ab.W - gutterW
+															if gridW <= 0 || ab.H <= 0 || len(days) != 7 {
+																return 0, "", 0, 0, false
+															}
+															if winPt.X < ab.X+gutterW || winPt.X > ab.X+ab.W || winPt.Y < ab.Y || winPt.Y > ab.Y+ab.H {
+																return 0, "", 0, 0, false
+															}
+															dIdx = int((winPt.X - (ab.X + gutterW)) / (gridW / 7.0))
+															if dIdx < 0 {
+																dIdx = 0
+															}
+															if dIdx > 6 {
+																dIdx = 6
+															}
+															tYMD = days[dIdx].Format("2006-01-02")
+															snapUnit := 15
+															if mods&ui.Shift != 0 {
+																snapUnit = 5
+															}
+															mins = snapDayTimeMin(float64(startHr*60)+float64(winPt.Y-ab.Y)/float64(rowH)*60.0, snapUnit, startHr, endHr)
+															lineY = float32(mins-startHr*60) / 60.0 * rowH
+															return dIdx, tYMD, mins, lineY, true
+														}
+														switch ev.Kind {
+														case ui.PointerPress:
+															if ev.Button == 0 && !s.AnyModalOpen() && !ex.slotPopover.open {
+																ex.weekTimedDrag = weekTimedDragState{
+																	active:       true,
+																	exp:          exp,
+																	srcYMD:       ymd,
+																	startWin:     ev.Window,
+																	curWin:       ev.Window,
+																	origStartMin: blkStartMin,
+																	origDurMin:   blkDurMin,
+																}
+															}
+														case ui.PointerMove:
+															if !ex.weekTimedDrag.active || ex.weekTimedDrag.exp.ID != exp.ID {
+																return
+															}
+															ex.weekTimedDrag.curWin = ev.Window
+															dx := ev.Window.X - ex.weekTimedDrag.startWin.X
+															dy := ev.Window.Y - ex.weekTimedDrag.startWin.Y
+															if dx*dx+dy*dy >= 36 {
+																ex.weekTimedDrag.moved = true
+															}
+															if ex.weekTimedDrag.moved {
+																if dIdx, tYMD, mins, lineY, ok := resolveMoveTarget(ev.Window, ev.Mods); ok {
+																	ex.weekTimedDrag.hoverValid = true
+																	ex.weekTimedDrag.hoverDay = dIdx
+																	ex.weekTimedDrag.hoverYMD = tYMD
+																	ex.weekTimedDrag.hoverStartMin = mins
+																	ex.weekTimedDrag.hoverLineY = lineY
+																} else {
+																	ex.weekTimedDrag.hoverValid = false
+																}
+																if s.weekAxisRepaint != nil {
+																	s.weekAxisRepaint()
+																}
+															}
+														case ui.PointerRelease:
+															if !ex.weekTimedDrag.active || ex.weekTimedDrag.exp.ID != exp.ID {
+																return
+															}
+															drag := ex.weekTimedDrag
+															ex.weekTimedDrag = weekTimedDragState{}
+															dx := ev.Window.X - drag.startWin.X
+															dy := ev.Window.Y - drag.startWin.Y
+															if drag.moved || dx*dx+dy*dy >= 36 {
+																ex.weekTimedDrag.suppressNextClick = true
+																if _, tYMD, mins, _, ok := resolveMoveTarget(ev.Window, ev.Mods); ok {
+																	if tYMD != drag.srcYMD || mins != drag.origStartMin {
+																		s.applyWeekSetStartTime(drag.exp, drag.srcYMD, tYMD, mins)
+																		return
+																	}
+																} else if drag.hoverValid && (drag.hoverYMD != drag.srcYMD || drag.hoverStartMin != drag.origStartMin) {
+																	s.applyWeekSetStartTime(drag.exp, drag.srcYMD, drag.hoverYMD, drag.hoverStartMin)
+																	return
+																}
+																s.Invalidate()
+															}
+														case ui.PointerCancel:
+															ex.weekTimedDrag = weekTimedDragState{}
+															if s.weekAxisRepaint != nil {
+																s.weekAxisRepaint()
+															}
+															s.Invalidate()
+														}
+													})
 													blk.OnClick(func() {
+														if ex.weekTimedDrag.suppressNextClick {
+															ex.weekTimedDrag.suppressNextClick = false
+															return
+														}
 														s.openExperiment(exp)
 														s.Invalidate()
 													})
@@ -3212,26 +3374,186 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 			})
 
 			axisBox.OnPointer(func(ev ui.PointerEvent) {
-				if !s.AnyModalOpen() && ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 && s.weekHoverX > gutterW {
+				if s.AnyModalOpen() || ex.slotPopover.open || s.weekUntimedDrag.active || ex.weekTimedDrag.active {
+					return
+				}
+				resolveWeekColAndMin := func(winPt ui.Point, mods ui.Modifiers) (dIdx int, ymd string, mins int, localY float32, ok bool) {
 					bounds := axisBox.LayoutBounds()
+					if bounds.W <= gutterW || bounds.H <= 0 {
+						bounds = s.weekAxisBounds
+					}
 					gridW := bounds.W - gutterW
-					if gridW > 0 {
-						dIdx := int((s.weekHoverX - gutterW) / (gridW / 7.0))
-						if dIdx >= 0 && dIdx < 7 {
-							ymd := days[dIdx].Format("2006-01-02")
-							s.selectCalendarDate(ymd)
-							totalMins, _, _ := weekGridYToMinutes(s.weekHoverY, rowH, startHr, endHr)
-							startHHMM := fmt.Sprintf("%02d:%02d", totalMins/60, totalMins%60)
-							s.weekHoverOn = false
-							s.triggerCreateForDateTime(ymd, startHHMM)
-							s.Invalidate()
+					if gridW <= 0 || bounds.H <= 0 {
+						return 0, "", 0, 0, false
+					}
+					relX := winPt.X - bounds.X
+					relY := winPt.Y - bounds.Y
+					if relX <= gutterW || relX > bounds.W || relY < 0 || relY > bounds.H {
+						return 0, "", 0, 0, false
+					}
+					dIdx = int((relX - gutterW) / (gridW / 7.0))
+					if dIdx < 0 {
+						dIdx = 0
+					}
+					if dIdx > 6 {
+						dIdx = 6
+					}
+					snapUnit := 15
+					if mods&ui.Shift != 0 {
+						snapUnit = 5
+					}
+					mins = snapDayTimeMin(float64(startHr*60)+float64(relY)/float64(rowH)*60.0, snapUnit, startHr, endHr)
+					return dIdx, days[dIdx].Format("2006-01-02"), mins, relY, true
+				}
+				switch ev.Kind {
+				case ui.PointerPress:
+					if ev.Button != 0 {
+						return
+					}
+					if dIdx, ymd, mins, localY, ok := resolveWeekColAndMin(ev.Window, ev.Mods); ok {
+						ex.blankRangeDrag = blankRangeDragState{
+							active:      true,
+							moved:       false,
+							pressClicks: ev.Clicks,
+							surface:     "week",
+							ymd:         ymd,
+							dayIdx:      dIdx,
+							startWin:    ev.Window,
+							curWin:      ev.Window,
+							startLocalY: localY,
+							curLocalY:   localY,
+							startMin:    mins,
+							endMin:      min((endHr+1)*60, mins+15),
 						}
 					}
+				case ui.PointerMove:
+					if !ex.blankRangeDrag.active || ex.blankRangeDrag.surface != "week" {
+						return
+					}
+					ex.blankRangeDrag.curWin = ev.Window
+					dy := ev.Window.Y - ex.blankRangeDrag.startWin.Y
+					if abs32Cal(dy) >= 12 {
+						ex.blankRangeDrag.moved = true
+						bounds := axisBox.LayoutBounds()
+						if bounds.H <= 0 {
+							bounds = s.weekAxisBounds
+						}
+						relY := clampFloat32(ev.Window.Y-bounds.Y, 0, totalGridH)
+						ex.blankRangeDrag.curLocalY = relY
+						snapUnit := 15
+						if ev.Mods&ui.Shift != 0 {
+							snapUnit = 5
+						}
+						aMin := snapDayTimeMin(float64(startHr*60)+float64(ex.blankRangeDrag.startLocalY)/float64(rowH)*60.0, snapUnit, startHr, endHr)
+						bMin := snapDayTimeMin(float64(startHr*60)+float64(relY)/float64(rowH)*60.0, snapUnit, startHr, endHr)
+						if bMin < aMin {
+							aMin, bMin = bMin, aMin
+						}
+						if bMin-aMin < 15 {
+							bMin = min((endHr+1)*60, aMin+15)
+						}
+						ex.blankRangeDrag.startMin = aMin
+						ex.blankRangeDrag.endMin = bMin
+						axisBox.Repaint()
+					}
+				case ui.PointerRelease:
+					if !ex.blankRangeDrag.active || ex.blankRangeDrag.surface != "week" {
+						return
+					}
+					drag := ex.blankRangeDrag
+					ex.blankRangeDrag = blankRangeDragState{}
+					if drag.moved && drag.endMin > drag.startMin {
+						s.selectCalendarDate(drag.ymd)
+						s.weekHoverOn = false
+						s.openSlotSchedulePopover("week", drag.ymd, drag.startMin, drag.endMin, "")
+						return
+					}
+					// Blank double-click opens anchored slot popover (NEVER dumps 未命名实验.md into Vault root!)
+					isDblClick := drag.pressClicks >= 2 || ev.Clicks >= 2
+					now := time.Now()
+					if !isDblClick && !ex.lastBlankClickAt.IsZero() && now.Sub(ex.lastBlankClickAt) <= 500*time.Millisecond {
+						dx := ev.Window.X - ex.lastBlankClickPos.X
+						dy := ev.Window.Y - ex.lastBlankClickPos.Y
+						if dx*dx+dy*dy <= 64 {
+							isDblClick = true
+						}
+					}
+					if isDblClick {
+						ex.lastBlankClickAt = time.Time{}
+						if _, ymd, mins, _, ok := resolveWeekColAndMin(ev.Window, ev.Mods); ok {
+							s.selectCalendarDate(ymd)
+							s.weekHoverOn = false
+							endMin := min((endHr+1)*60, mins+60)
+							s.openSlotSchedulePopover("week", ymd, mins, endMin, "")
+						}
+					} else {
+						ex.lastBlankClickAt = now
+						ex.lastBlankClickPos = ev.Window
+					}
+				case ui.PointerCancel:
+					ex.blankRangeDrag = blankRangeDragState{}
+					axisBox.Repaint()
 				}
 			})
 
-			// Live untimed-pill drop ghost preview + smooth hover timeline with 30-min magnetic snap.
+			// Live drag ghost previews (untimed drop, timed block move, blank drag-select) + hover line.
 			axisBox.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				if ex.blankRangeDrag.active && ex.blankRangeDrag.surface == "week" && ex.blankRangeDrag.moved {
+					gridW := r.W - gutterW
+					if gridW > 0 {
+						colW := gridW / 7.0
+						colX := r.X + gutterW + float32(ex.blankRangeDrag.dayIdx)*colW + 2
+						selW := colW - 4
+						yTop := r.Y + float32(ex.blankRangeDrag.startMin-startHr*60)/60.0*rowH
+						yBot := r.Y + float32(ex.blankRangeDrag.endMin-startHr*60)/60.0*rowH
+						selH := max(float32(18), yBot-yTop)
+						selRect := ui.Rect{X: colX, Y: yTop, W: selW, H: selH}
+						p.Fill(selRect, tok.Accent.Alpha(0.16), float32(tok.ControlRadius))
+						p.StrokeDashed(selRect, tok.Accent, float32(tok.ControlRadius), 1.5)
+						rangeLbl := formatSlotRangeHeader(ex.blankRangeDrag.startMin, ex.blankRangeDrag.endMin)
+						fontPx := float32(tok.TextMeta)
+						if selW > 32 {
+							tl := c.ShapeText(rangeLbl, style.Of(style.FontSize(fontPx), style.FontFeatures("tnum")), selW-8)
+							p.Text(tl, colX+4, yTop+4, tok.Accent)
+						}
+						pillW := gutterW - 8
+						pillH := float32(20)
+						pillY := max(r.Y, yTop-pillH*0.5)
+						p.Fill(ui.Rect{X: r.X + 4, Y: pillY, W: pillW, H: pillH}, tok.Accent, float32(tok.ControlRadius))
+						pl := c.ShapeText(formatClockHHMM(ex.blankRangeDrag.startMin), style.Of(style.FontSize(fontPx), style.FontFeatures("tnum")), pillW)
+						p.Text(pl, r.X+8, pillY+(pillH-fontPx)*0.35, tok.AccentText)
+					}
+					return
+				}
+				if ex.weekTimedDrag.active && ex.weekTimedDrag.moved && ex.weekTimedDrag.hoverValid {
+					gridW := r.W - gutterW
+					if gridW > 0 {
+						colW := gridW / 7.0
+						colX := r.X + gutterW + float32(ex.weekTimedDrag.hoverDay)*colW + 2
+						ghostW := colW - 4
+						yAbs := r.Y + ex.weekTimedDrag.hoverLineY
+						ghostH := max(rowH*0.5, float32(ex.weekTimedDrag.origDurMin)/60.0*rowH)
+						if yAbs+ghostH > r.Y+r.H {
+							ghostH = max(rowH*0.5, (r.Y+r.H)-yAbs)
+						}
+						ghostRect := ui.Rect{X: colX, Y: yAbs, W: ghostW, H: ghostH}
+						p.Fill(ghostRect, tok.Surface.Alpha(0.88), float32(tok.ControlRadius))
+						p.StrokeDashed(ghostRect, tok.Accent, float32(tok.ControlRadius), 1.5)
+						timeLbl := formatClockHHMM(ex.weekTimedDrag.hoverStartMin)
+						pillW := gutterW - 8
+						pillH := float32(20)
+						pillY := max(r.Y, yAbs-pillH*0.5)
+						p.Fill(ui.Rect{X: r.X + 4, Y: pillY, W: pillW, H: pillH}, tok.Accent, float32(tok.ControlRadius))
+						fontPx := float32(tok.TextMeta)
+						lblLayout := c.ShapeText(timeLbl, style.Of(style.FontSize(fontPx), style.FontFeatures("tnum")), pillW)
+						p.Text(lblLayout, r.X+8, pillY+(pillH-fontPx)*0.35, tok.AccentText)
+						if ghostW > 24 {
+							titleLbl := c.ShapeText(timeLbl+" · "+ex.weekTimedDrag.exp.Title, style.Of(style.FontSize(fontPx), style.FontFeatures("tnum")), ghostW-8)
+							p.Text(titleLbl, colX+4, yAbs+4, tok.Text)
+						}
+					}
+					return
+				}
 				if s.weekUntimedDrag.active && s.weekUntimedDrag.moved && s.weekUntimedDrag.hoverValid {
 					gridW := r.W - gutterW
 					if gridW > 0 {
@@ -3293,7 +3615,19 @@ func (s *Shell) renderAppleWeekTimeGrid(tok theme.Tokens, cursor time.Time, toda
 				lblLayout := c.ShapeText(timeLbl, style.Of(style.FontSize(fontPx), style.FontFeatures("tnum")), pillW)
 				p.Text(lblLayout, pillX+float32(tok.Spacing4), pillY+(pillH-fontPx)*0.35, tok.AccentText)
 			})
+			if wkBounds.ShowLateRail {
+				s.renderCalendarFoldRail(tok, "wk-fold-late", "☾ 22–24", false, func() {
+					ex.expandWeek24h = true
+					s.Invalidate()
+				})
+			} else if ex.expandWeek24h && !wkBounds.HasLateSteps {
+				s.renderCalendarFoldRail(tok, "wk-fold-collapse-bot", "☾ 22–24 · 收起", true, func() {
+					ex.expandWeek24h = false
+					s.Invalidate()
+				})
+			}
 		})
+		s.renderSlotSchedulePopover(tok)
 	})
 }
 
@@ -3401,6 +3735,494 @@ type weekAllDayPopState struct {
 }
 
 var weekAllDayPopStates weakShellMap[*weekAllDayPopState]
+
+// CalendarExtraCallbacks carries optional Wave-2 calendar actions stored via
+// weakShellMap so Shell struct remains decoupled from feature extensions.
+type CalendarExtraCallbacks struct {
+	OnAppendStep         func(relPath, title, dateYMD, atHHMM string, durationMin int, mode string) error
+	OnCreateNamedForSlot func(folderRel, title, dateYMD, startHHMM string) string
+	ListFolders          func() []string
+}
+
+type weekTimedDragState struct {
+	active            bool
+	moved             bool
+	suppressNextClick bool
+	exp               ExperimentItem
+	srcYMD            string
+	startWin          ui.Point
+	curWin            ui.Point
+	origStartMin      int
+	origDurMin        int
+	hoverValid        bool
+	hoverDay          int
+	hoverYMD          string
+	hoverStartMin     int
+	hoverLineY        float32
+}
+
+type blankRangeDragState struct {
+	active      bool
+	moved       bool
+	pressClicks int
+	surface     string // "week" | "day"
+	ymd         string
+	dayIdx      int
+	laneIdx     int
+	laneRelPath string
+	startWin    ui.Point
+	curWin      ui.Point
+	startLocalY float32
+	curLocalY   float32
+	startMin    int
+	endMin      int
+}
+
+type slotSchedulePopoverState struct {
+	open      bool
+	surface   string // "week" | "day"
+	ymd       string
+	startMin  int
+	endMin    int
+	durMin    int
+	dest      int // 0=append <step>, 1=schedule untimed exp, 2=new named experiment
+	targetRel string
+	stepTitle string
+	stepMode  string // "hands_on" | "wait"
+	newFolder string
+	newTitle  string
+	errMsg    string
+}
+
+type calendarExtraState struct {
+	callbacks         CalendarExtraCallbacks
+	expandWeek24h     bool
+	expandDay24h      bool
+	expandRight24h    bool
+	weekTimedDrag     weekTimedDragState
+	blankRangeDrag    blankRangeDragState
+	lastBlankClickAt  time.Time
+	lastBlankClickPos ui.Point
+	slotPopover       slotSchedulePopoverState
+	dayGutterRepaint  func()
+}
+
+var calendarExtraStates weakShellMap[*calendarExtraState]
+
+func (s *Shell) calExtra() *calendarExtraState {
+	if s == nil {
+		return &calendarExtraState{}
+	}
+	if st, ok := calendarExtraStates.get(s); ok && st != nil {
+		return st
+	}
+	st := &calendarExtraState{}
+	calendarExtraStates.set(s, st)
+	return st
+}
+
+// SetCalendarExtraCallbacks registers Wave-2 calendar callbacks (append step,
+// create named experiment in explicit folder, list folders) without mutating Shell.
+func (s *Shell) SetCalendarExtraCallbacks(cb CalendarExtraCallbacks) {
+	if s == nil {
+		return
+	}
+	s.calExtra().callbacks = cb
+}
+
+type dayHourBounds struct {
+	StartHr       int
+	EndHr         int
+	HasEarlySteps bool
+	HasLateSteps  bool
+	ShowEarlyRail bool
+	ShowLateRail  bool
+}
+
+// resolveDayHourBounds returns the adaptive visual hour window.
+// Default window is 07:00–22:00 (inclusive hour rows 7..22) and expands seamlessly
+// to cover ANY <07:00 early or >=22:00 late/overnight items — ZERO silent drops.
+func resolveDayHourBounds(minStartMin, maxEndMin int, hasItems, expandFull24h bool) dayHourBounds {
+	if expandFull24h {
+		return dayHourBounds{
+			StartHr:       0,
+			EndHr:         23,
+			HasEarlySteps: hasItems && minStartMin < 7*60,
+			HasLateSteps:  hasItems && maxEndMin > 22*60,
+			ShowEarlyRail: false,
+			ShowLateRail:  false,
+		}
+	}
+	b := dayHourBounds{
+		StartHr:       dayViewStartHr,
+		EndHr:         dayViewEndHr,
+		HasEarlySteps: hasItems && minStartMin < dayViewStartHr*60,
+		HasLateSteps:  hasItems && maxEndMin > dayViewEndHr*60,
+	}
+	if b.HasEarlySteps {
+		sh := minStartMin / 60
+		if sh < 0 {
+			sh = 0
+		}
+		if sh < b.StartHr {
+			b.StartHr = sh
+		}
+	}
+	if b.HasLateSteps {
+		eh := (maxEndMin - 1) / 60
+		if maxEndMin >= 24*60 || eh >= 23 {
+			eh = 23
+		}
+		if eh > b.EndHr {
+			b.EndHr = eh
+		}
+	}
+	b.ShowEarlyRail = !b.HasEarlySteps && b.StartHr > 0
+	b.ShowLateRail = !b.HasLateSteps && b.EndHr < 23
+	return b
+}
+
+func formatSlotRangeHeader(startMin, endMin int) string {
+	dur := endMin - startMin
+	if dur < 0 {
+		dur = 0
+	}
+	return fmt.Sprintf("%s ━━━ %s · %dm", formatClockHHMM(startMin), formatClockHHMM(endMin), dur)
+}
+
+func (s *Shell) renderCalendarFoldRail(tok theme.Tokens, key, label string, expanded bool, onToggle func()) {
+	bg := tok.Elevated.Alpha(0.55)
+	if expanded {
+		bg = tok.Fill2.Alpha(0.7)
+	}
+	btn := ui.ButtonBase().Key(key).Label(label).Style(
+		style.Width(style.Fill),
+		style.Height(dayFoldRailH),
+		style.Padding(0, float32(tok.Spacing12)),
+		style.Background(bg),
+		style.Hover(style.Background(tok.GhostHover)),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.BorderWidth(0),
+		style.Cursor(style.CursorPointer),
+		style.NoShrink(true),
+	)
+	btn.Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
+			ui.Box().Style(style.Width(18), style.Height(1), style.Background(tok.BorderStrong.Alpha(0.4)))
+			ui.Text(label).Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.FontFeatures("tnum"),
+				style.TextColor(tok.TextMuted),
+				style.SingleLine(true),
+			)
+			ui.Box().Style(style.Width(18), style.Height(1), style.Background(tok.BorderStrong.Alpha(0.4)))
+		})
+	})
+	btn.OnClick(onToggle)
+}
+
+func (s *Shell) openSlotSchedulePopover(surface, ymd string, startMin, endMin int, preferredRel string) {
+	ex := s.calExtra()
+	if endMin <= startMin {
+		endMin = min(24*60, startMin+60)
+	}
+	targetRel := strings.TrimSpace(preferredRel)
+	if targetRel == "" {
+		for _, exp := range s.resolvedExperiments() {
+			if exp.IsDerivedStep {
+				continue
+			}
+			rel := firstNonEmptyStr(exp.FilePath, exp.DesignID)
+			if rel != "" {
+				targetRel = rel
+				break
+			}
+		}
+	}
+	dest := 0
+	if targetRel == "" {
+		dest = 2
+	}
+	folder := ""
+	if ex.callbacks.ListFolders != nil {
+		if list := ex.callbacks.ListFolders(); len(list) > 0 {
+			folder = list[0]
+		}
+	}
+	ex.slotPopover = slotSchedulePopoverState{
+		open:      true,
+		surface:   surface,
+		ymd:       ymd,
+		startMin:  startMin,
+		endMin:    endMin,
+		durMin:    endMin - startMin,
+		dest:      dest,
+		targetRel: targetRel,
+		stepTitle: "",
+		stepMode:  "hands_on",
+		newFolder: folder,
+		newTitle:  "",
+		errMsg:    "",
+	}
+	if s.pool != nil {
+		s.pool.Bool("cal-slot-popover-open", &ex.slotPopover.open).Set(true)
+		s.pool.String("cal-slot-step-title", &ex.slotPopover.stepTitle).Set("")
+		s.pool.String("cal-slot-new-title", &ex.slotPopover.newTitle).Set("")
+	}
+	s.Invalidate()
+}
+
+func (s *Shell) renderSlotSchedulePopover(tok theme.Tokens) {
+	ex, ok := calendarExtraStates.get(s)
+	if !ok || ex == nil || !ex.slotPopover.open {
+		return
+	}
+	sp := &ex.slotPopover
+	openSig := s.signalPool().Bool("cal-slot-popover-open", &sp.open)
+	stepTitleSig := s.signalPool().String("cal-slot-step-title", &sp.stepTitle)
+	newTitleSig := s.signalPool().String("cal-slot-new-title", &sp.newTitle)
+
+	allExps := s.resolvedExperiments()
+	seenExp := make(map[string]bool)
+	var existingExps []ExperimentItem
+	var untimedExps []ExperimentItem
+	for _, exp := range allExps {
+		if exp.IsDerivedStep {
+			continue
+		}
+		rel := firstNonEmptyStr(exp.FilePath, exp.DesignID)
+		if rel == "" || seenExp[rel] {
+			continue
+		}
+		seenExp[rel] = true
+		existingExps = append(existingExps, exp)
+		if !exp.StartTimeSet || exp.StartHour <= 0 {
+			untimedExps = append(untimedExps, exp)
+		}
+	}
+
+	headerRange := formatSlotRangeHeader(sp.startMin, sp.endMin)
+	startHHMM := formatClockHHMM(sp.startMin)
+
+	ui.Box().Key("cal-slot-popover").Children(func() {
+		components.Dialog(openSig, func(panel ui.Element) {
+			panel.Label("安排时间段").Style(
+				style.Width(420),
+				style.Padding(float32(tok.Spacing16)),
+				style.Radius(float32(tok.DialogRadius)),
+				style.Background(tok.Surface),
+				style.BorderWidth(1),
+				style.BorderColor(tok.Border),
+				style.Gap(float32(tok.Spacing12)),
+			)
+			panel.Children(func() {
+				// Header: 10:00 ━━━ 11:30 · 90m
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
+					ui.Text(headerRange).Style(
+						style.FontSize(float32(tok.TextSection)),
+						style.FontWeight(style.Semibold),
+						style.FontFeatures("tnum"),
+						style.TextColor(tok.Text),
+					)
+					ui.Text(sp.ymd).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontFeatures("tnum"),
+						style.TextColor(tok.TextMuted),
+					)
+				})
+
+				// 3 clean destination tabs
+				ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+					dests := []struct {
+						id    int
+						label string
+					}{
+						{0, "追加步骤"},
+						{1, "排入待定时"},
+						{2, "新建实验"},
+					}
+					for _, d := range dests {
+						d := d
+						v := components.ButtonSecondary
+						if sp.dest == d.id {
+							v = components.ButtonPrimary
+						}
+						components.Button(d.label, v).Key(fmt.Sprintf("cal-slot-dest-%d", d.id)).OnClick(func() {
+							sp.dest = d.id
+							sp.errMsg = ""
+							s.Invalidate()
+						})
+					}
+				})
+
+				switch sp.dest {
+				case 0: // Append <step> to existing experiment
+					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+						if len(existingExps) == 0 {
+							ui.Text("当前暂无可追加步骤的实验，可切换至「新建实验」").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						} else {
+							ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing4))).Children(func() {
+								limit := len(existingExps)
+								if limit > 8 {
+									limit = 8
+								}
+								for _, exp := range existingExps[:limit] {
+									exp := exp
+									rel := firstNonEmptyStr(exp.FilePath, exp.DesignID)
+									v := components.ButtonSecondary
+									if sp.targetRel == rel {
+										v = components.ButtonPrimary
+									}
+									components.Button(firstNonEmptyStr(exp.Title, rel), v).Key("cal-slot-exp-"+rel).OnClick(func() {
+										sp.targetRel = rel
+										sp.errMsg = ""
+										s.Invalidate()
+									})
+								}
+							})
+							components.TextBox(stepTitleSig, components.TextBoxOptions{Placeholder: "步骤名称（如：加样混匀）"}).Key("cal-slot-step-input")
+							ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+								for _, m := range []struct {
+									id    string
+									label string
+								}{
+									{"hands_on", "人工操作"},
+									{"wait", "等待"},
+								} {
+									m := m
+									v := components.ButtonSecondary
+									if sp.stepMode == m.id {
+										v = components.ButtonPrimary
+									}
+									components.Button(m.label, v).Key("cal-slot-mode-"+m.id).OnClick(func() {
+										sp.stepMode = m.id
+										s.Invalidate()
+									})
+								}
+							})
+						}
+					})
+				case 1: // Schedule an untimed experiment
+					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+						if len(untimedExps) == 0 {
+							ui.Text("当前无待定时实验").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						} else {
+							limit := len(untimedExps)
+							if limit > 8 {
+								limit = 8
+							}
+							for _, exp := range untimedExps[:limit] {
+								exp := exp
+								rel := firstNonEmptyStr(exp.FilePath, exp.DesignID)
+								btn := components.Button(firstNonEmptyStr(exp.Title, rel), components.ButtonSecondary).Key("cal-slot-untimed-" + rel)
+								btn.OnClick(func() {
+									sp.open = false
+									openSig.Set(false)
+									s.applyWeekSetStartTime(exp, exp.Date, sp.ymd, sp.startMin)
+								})
+							}
+						}
+					})
+				case 2: // New experiment (explicit folder + title)
+					ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
+						folders := []string{""}
+						if ex.callbacks.ListFolders != nil {
+							if list := ex.callbacks.ListFolders(); len(list) > 0 {
+								folders = list
+							}
+						}
+						ui.Text("目标文件夹").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing4))).Children(func() {
+							limit := len(folders)
+							if limit > 8 {
+								limit = 8
+							}
+							for _, f := range folders[:limit] {
+								f := f
+								lbl := f
+								if lbl == "" {
+									lbl = "根目录"
+								}
+								v := components.ButtonSecondary
+								if sp.newFolder == f {
+									v = components.ButtonPrimary
+								}
+								components.Button(lbl, v).Key("cal-slot-folder-"+lbl).OnClick(func() {
+									sp.newFolder = f
+									s.Invalidate()
+								})
+							}
+						})
+						ui.Text("实验标题").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+						components.TextBox(newTitleSig, components.TextBoxOptions{Placeholder: "请输入实验标题"}).Key("cal-slot-title-input")
+					})
+				}
+
+				if sp.errMsg != "" {
+					ui.Text(sp.errMsg).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.DangerText))
+				}
+
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
+					components.Button("取消", components.ButtonSecondary).Key("cal-slot-cancel").OnClick(func() {
+						sp.open = false
+						sp.errMsg = ""
+						openSig.Set(false)
+						s.Invalidate()
+					})
+					if sp.dest != 1 {
+						components.Button("确认安排", components.ButtonPrimary).Key("cal-slot-confirm").OnClick(func() {
+							if sp.dest == 0 {
+								if strings.TrimSpace(sp.targetRel) == "" {
+									sp.errMsg = "请选择目标实验"
+									s.Invalidate()
+									return
+								}
+								title := strings.TrimSpace(stepTitleSig.Peek())
+								if title == "" {
+									title = "实验步骤"
+								}
+								if ex.callbacks.OnAppendStep != nil {
+									if err := ex.callbacks.OnAppendStep(sp.targetRel, title, sp.ymd, startHHMM, sp.durMin, sp.stepMode); err != nil {
+										sp.errMsg = err.Error()
+										s.Invalidate()
+										return
+									}
+								}
+								sp.open = false
+								openSig.Set(false)
+								s.Invalidate()
+								return
+							}
+							title := strings.TrimSpace(newTitleSig.Peek())
+							if title == "" {
+								sp.errMsg = "请输入实验标题"
+								s.Invalidate()
+								return
+							}
+							if ex.callbacks.OnCreateNamedForSlot != nil {
+								ex.callbacks.OnCreateNamedForSlot(sp.newFolder, title, sp.ymd, startHHMM)
+							}
+							sp.open = false
+							openSig.Set(false)
+							s.Invalidate()
+						})
+					}
+				})
+			})
+		})
+	})
+}
+
+func clampFloat32(v, lo, hi float32) float32 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
 
 func (s *Shell) weekAllDayPopState() *weekAllDayPopState {
 	if s == nil {

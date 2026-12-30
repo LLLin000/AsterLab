@@ -1,6 +1,8 @@
 package recovery
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,9 +16,76 @@ import (
 )
 
 const (
-	TrashDirRel     = ".asterlab/trash"
-	TrashMetaRel    = ".asterlab/trash_meta.json"
+	TrashDirRel  = ".asterlab/trash"
+	TrashMetaRel = ".asterlab/trash_meta.json"
 )
+
+// ErrSealedProtected is returned when attempting to trash, overwrite, or purge
+// a document/asset protected by an electronic signature seal (XC-2026-012).
+var ErrSealedProtected = errors.New("已电子签章封存，禁止移入回收站/删除")
+
+func normalizeSealCheckRel(rel string) string {
+	s := filepath.ToSlash(strings.TrimSpace(rel))
+	s = strings.TrimPrefix(s, "./")
+	s = strings.TrimPrefix(s, "/")
+	return s
+}
+
+func isSealedOrProtectedPath(vaultRoot, relPath string) bool {
+	norm := normalizeSealCheckRel(relPath)
+	if norm == "" {
+		return false
+	}
+	low := strings.ToLower(norm)
+	if strings.HasPrefix(low, ".asterlab/seals/") ||
+		strings.HasPrefix(low, ".asterlab/plan-snapshots/") ||
+		(strings.HasPrefix(low, ".asterlab/audit_log") && strings.HasSuffix(low, ".jsonl")) {
+		return true
+	}
+	sealsDir := filepath.Join(filepath.Clean(vaultRoot), ".asterlab", "seals")
+	sum := sha256.Sum256([]byte(norm))
+	directSeal := filepath.Join(sealsDir, hex.EncodeToString(sum[:16])+".seal.json")
+	if _, err := os.Stat(directSeal); err == nil {
+		return true
+	}
+	entries, err := os.ReadDir(sealsDir)
+	if err != nil {
+		return false
+	}
+	type minSealRecord struct {
+		Payload struct {
+			ExperimentRelPath string `json:"experimentRelPath"`
+			Assets            []struct {
+				Path string `json:"path"`
+			} `json:"assets"`
+		} `json:"payload"`
+	}
+	dirPrefix := norm + "/"
+	for _, ent := range entries {
+		if ent.IsDir() || !strings.HasSuffix(strings.ToLower(ent.Name()), ".seal.json") {
+			continue
+		}
+		raw, rErr := os.ReadFile(filepath.Join(sealsDir, ent.Name()))
+		if rErr != nil {
+			continue
+		}
+		var rec minSealRecord
+		if uErr := json.Unmarshal(raw, &rec); uErr != nil {
+			continue
+		}
+		expRel := normalizeSealCheckRel(rec.Payload.ExperimentRelPath)
+		if expRel == norm || strings.HasPrefix(expRel, dirPrefix) {
+			return true
+		}
+		for _, a := range rec.Payload.Assets {
+			aRel := normalizeSealCheckRel(a.Path)
+			if aRel == norm || strings.HasPrefix(aRel, dirPrefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // TrashEntry mirrors `.asterlab/trash_meta.json` records for soft-deleted vault items.
 type TrashEntry struct {
@@ -33,6 +102,9 @@ func MoveToTrash(vaultRoot, relPath string) (TrashEntry, error) {
 	normRel, srcAbs, err := hm.resolveVaultFile(relPath)
 	if err != nil {
 		return TrashEntry{}, err
+	}
+	if isSealedOrProtectedPath(hm.VaultRoot, normRel) {
+		return TrashEntry{}, fmt.Errorf("%s: %w", normRel, ErrSealedProtected)
 	}
 	info, err := os.Stat(srcAbs)
 	if err != nil {
@@ -139,6 +211,9 @@ func RestoreFromTrash(vaultRoot, trashName string, overwrite bool) (string, erro
 
 	if _, statErr := os.Stat(destAbs); statErr == nil {
 		if overwrite {
+			if isSealedOrProtectedPath(root, normRel) {
+				return "", fmt.Errorf("%s: %w", normRel, ErrSealedProtected)
+			}
 			if err := os.RemoveAll(destAbs); err != nil {
 				return "", err
 			}
@@ -171,15 +246,17 @@ func PurgeTrashItem(vaultRoot, trashName string) error {
 	if safeName == "" || safeName == "." || safeName == ".." {
 		return errors.New("recovery: invalid trashName")
 	}
-	if err := os.RemoveAll(filepath.Join(root, filepath.FromSlash(TrashDirRel), safeName)); err != nil {
-		return err
-	}
 	items := loadTrashMeta(root)
 	var remaining []TrashEntry
 	for _, it := range items {
 		if it.TrashName != safeName {
 			remaining = append(remaining, it)
+		} else if isSealedOrProtectedPath(root, it.OrigRel) {
+			return fmt.Errorf("%s: %w", it.OrigRel, ErrSealedProtected)
 		}
+	}
+	if err := os.RemoveAll(filepath.Join(root, filepath.FromSlash(TrashDirRel), safeName)); err != nil {
+		return err
 	}
 	return saveTrashMeta(root, remaining)
 }

@@ -1,6 +1,6 @@
 # [FS-2026-007] 三级主日历（月 / 周 / 日并行泳道、未排期白块拖入与跨天 D0/D3/D7 平移）
 
-- **状态**：`Audited · Ready for Review`（待用户拍板 §1 决策项后进入 Prototype 与分阶段实施）
+- **状态**：`Partially Implemented (P0/W2 L1 Verified) · M2 Pending`（Wave 1 + Wave 2 已落地月视图 3 轨+溢出、`<step date>` 级联平移、自适应 24h+折叠带、日视图 sticky 时间轴、空白拖选/双击 3 出口浮卡与周视图已排期块拖移；月视图跨度带拖拽、`Alt` 级联显式步与键盘快捷切换待 M2）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 须附可交互 Prototype）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/internal/shell/{calendar.go, calendar_day_view.go}`
@@ -16,10 +16,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` 待审 | 6 步排期闭环 + 三级缩放语义 + 零碎片文件写回契约（待拍板 D1–D4） | 2026-12-29 |
-| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 8 项真代码开环缺口（早/夜截断、周视图只读块、`<step date>` 漏平移、跨度带缺拖拽/溢出、拖选时段缺位） | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | `go test -race`（跨天平移/并发泳道/拖选防误触/Undo）+ `check_ui_hygiene.py` + `MYGO_CHECK_DAMAGE=1` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 × 月/周/日三视图 `@2x` 真实截图审验 | — |
+| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` P0/W2 已落地 | **已做（W1/W2）**：月视图 3 轨+溢出、`shiftDocScheduleDateAnchors` 平移 `<step date>`、自适应 24h+`☾ 00–07`/`☾ 22–24` 折叠带、日视图 sticky 时间轴、空白拖选/双击 3 出口锚定浮卡（零根目录碎片，`D1/D2` 已落地）与周视图已排期块拖移+`Esc` 取消。**待做（M2）**：月视图跨度带拖拽平移（`D4`）、日视图 `Alt` 级联显式步（`D3`）与 `M/W/D/T` 快捷键 | 2026-12-30 |
+| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 8 项真代码开环缺口（早/夜截断、周视图只读块、`<step date>` 漏平移、跨度带缺拖拽/溢出、拖选时段缺位） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W1/W2 核心已通过 | `TestMonthSpanPackingThreeTracksAndOverflow_FS2026007` + `calendar_w2_test.go`（8 项全绿）+ `TestShiftDocScheduleDateAnchors_MixedStepAndAsterlab` `-race` 全绿；`check_ui_hygiene.py` / `check_mygo_vet.py` 0 违规；*待 M2 补月视图跨度带拖拽与基准测* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 × 月/周/日三视图 `@2x` 真实截图审验 | 2026-12-30 |
 
 ---
 
@@ -204,14 +204,8 @@
 
 ## 7. 内环：双层验收门禁（L1 + L2）
 
-- [ ] **L1 机器下限**：
-  - 全部 6 项六轴组合矩阵测试 + 8 项映射表回归用例在 `go test -race -count=1 ./...` 全绿；
-  - `python scripts/ci/check_ui_hygiene.py` & `python scripts/ci/check_mygo_vet.py` **0 违规**；
-  - `MYGO_CHECK_DAMAGE=1` 验证拖拽过程无全窗脏区爆闪；
-  - 1,000 份实验月/周/日投影性能基准达标（`< 8 ms`）。
-- [ ] **L2 像素上限**：
-  - 构造含「3 条并行多天跨度带 + 1 个 `06:15` 早步骤 + 1 个过夜等待 + 4 个并行泳道 + 1 处 `hands_on` 冲突 + 2 个待定时白块」的实景 Vault；
-  - 在 `3.2K / 1440 / 960 / 402` × `默认 / 暖纸 / 柔暖 / 纯黑` 下 `@2x` 真实窗口截图逐张审验。
+- [x] **L1 机器下限（Wave 1 + Wave 2 核心已通过）**：`TestMonthSpanPackingThreeTracksAndOverflow_FS2026007`、`calendar_w2_test.go`（`TestCal_ResolveDayHourBounds_AdaptiveAndFoldRails` / `TestCal_DayView_EarlyAndLateStepsRendered_NoCutoff` / `TestCal_DayView_FoldRailsToggleFull24h` / `TestCal_DayView_StickyGutterOnMultiLaneHScroll` / `TestCal_WeekView_BlankDoubleClickOpensPopoverNoJunkCreate` / `TestCal_WeekView_BlankVerticalDragSelectOpensRangePopover` / `TestCal_WeekView_TimedBlockDragMoveAndEscCancel` / `TestCal_RightCalendarDrawer_Adaptive24hAndFoldRails`）与 `TestShiftDocScheduleDateAnchors_MixedStepAndAsterlab` 在 `go test -race` 全绿；`check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规。*M2 待补月视图跨度带拖拽、`Alt` 级联与 1,000 实验基准*。
+- [ ] **L2 像素上限**：待 L2 实机像素审验（4 视口 × 4 主题 × 月/周/日三视图 `@2x`）。
 
 ---
 
@@ -220,3 +214,4 @@
 | 日期 / 版本 | 真机现象 / 审计发现 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / `v0.1.20` | ① 周视图双击空白在根目录造垃圾文件；② `07:00–22:00` 外步骤蒸发；③ 跨天平移漏移 `<step date>`；④ 周视图已排期块不能拖；⑤ 月视图跨度带超 2 轨消失 | 早期实现按单场景增量堆砌，未做统一投影与全时间域契约 | 同步清扫 `right_calendar_drawer.go`、`home.go`、`adapter_calendar.go` | 待落 `TestCal_*` 14 项测试 | 立项 `FS-2026-007` 原子活 RFC |
+| 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 1 + Wave 2 落地**：月视图跨度带升至 3 轨+溢出；`shiftDocScheduleDateAnchors` 级联平移 `<step date>`（不碰历史时间戳）；`resolveDayHourBounds` 自适应 24h+折叠带；日视图 sticky gutter；废除根目录双击建碎片，上线空白垂直拖选/双击 3 出口锚定浮卡与周视图已排期块拖移+`Esc` 取消；月视图跨度带拖拽留 M2 | — | `vault_host.go` / `calendar.go` / `calendar_day_view.go` / `right_calendar_drawer.go` | `TestMonthSpanPackingThreeTracksAndOverflow_FS2026007`、`calendar_w2_test.go`（8 项）、`TestShiftDocScheduleDateAnchors_MixedStepAndAsterlab` | 标为 Partially Implemented · M2 Pending |

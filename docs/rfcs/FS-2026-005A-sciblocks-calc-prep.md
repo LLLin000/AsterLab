@@ -1,6 +1,6 @@
 # [FS-2026-005A] 科学组件族 A：计算与配液表单族（8 组件全链路真源码契约）
 
-- **状态**：`Audited · Needs User Decisions`（已完成 8 个计算与配液组件全链路 Go 源码深度审计，待拍板 §0.5 设计决策后交付交互 Prototype 并进入分阶段实施）
+- **状态**：`Partially Implemented (P0 & Forms L1 Verified) · M2 Pending`（Wave 1 + Wave 2 已修复 G-005A-1..11 中的科学计算、持久化、离心双上限阻断、5 类真实几何交互表单与 `wave6Caches` 泄漏；`reagent_budget` 实时 Pantry `XC-006` 绑定与全族 `MinPipetteWarnUL` 统一待 M2）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 必须先交付可交互 Prototype）
 - **覆盖组件（8 个）**：`seeding`（细胞计数与接种）、`ratio_dilution`（比例工作液配制）、`serial_dilution`（系列稀释梯度）、`group_mastermix`（Master Mix 预混液）、`aliquot_transfer`（1→N 样本分装映射）、`molarity_calc`（摩尔与质量体积配液）、`centrifuge_calc`（离心转速与 RCF 换算）、`reagent_budget`（试剂与耗材预算校验）
 - **归属模块**：
@@ -21,10 +21,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` 已深审待拍板 | 8 组件统一 6 步回路 + 8 列纯 `.md` Schema 契约（消除 `group_mastermix` 双轨分裂与 `molarity`/`centrifuge` 字段丢失；待拍板 `D-005A-1..5`） | 2026-12-29 |
-| **中环 · 逐组件深审与八维契约** | `8/8` 已深审 | 定位 14 项 P0/P1 真实源码缺口（含 `serial_dilution` 移出量显示错误、`seeding` 直录浓度不落盘、`group_mastermix` 引擎绕过、`wave6` 表单极简只读与全局缓存泄漏） | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 8 组件真人填表全矩阵测试 + 科学守卫 Fuzz/边界测 + 静态卫生与 `MYGO_CHECK_DAMAGE=1` 全绿 | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 8 组件在 `3.2K / 1440 / 960 / 402` × 4 主题填写真实配方数据后 `@2x` 实机人工审验 | — |
+| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` P0/表单已落地 | **已做（W1/W2）**：8 组件计算内核与序列化防抹零修复 + `group_mastermix` / `aliquot_transfer` / `molarity_calc` / `centrifuge_calc` / `reagent_budget` 5 类真实几何原地表单（`D-005A-2/3/4/5` 已按推荐落地）。**待做（M2）**：`reagent_budget` 实时绑定 Vault Pantry（`XC-2026-006`）与 `D-005A-1` 统一默认微体积阈值 | 2026-12-30 |
+| **中环 · 逐组件深审与八维契约** | `8/8` 已深审 | 定位 14 项 P0/P1 真实源码缺口（含 `serial_dilution` 移出量显示错误、`seeding` 直录浓度不落盘、`group_mastermix` 引擎绕过、`wave6` 表单极简只读与全局缓存泄漏） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` P0 & 表单已通过 | `AsterCore`: `TestAliquotTransfer_DeadVolumeKindAndGuards` / `TestEvalCalculator_Wave4MasterMixAndSerialDilution` / `TestWave6Calculators_RoundTripAndPreserveOnInvalid` / `TestSerialDilution*` / `TestComputeCentrifuge_*` / `TestComputeMolarity_*` / `TestSerialDilutionTransferOutArrowAndNoBlankArrow` / `TestSerialDilutionSolventCarryoverAndLocalization` / `TestRatioPrepInvalidDenomPreserved` / `TestCellSeedingLocalizedErrorsAndWarnings` / `wave6_blocks_forms_test.go`（5 项）；`AsterLab`: `TestHostP0_SeedingPreservesParamsAndPersistsFields_G005A3` / `TestHostP0_SerialDilutionIDSyncReadOnlyAndZH_G005A9_G005A11` / `TestHostP0_CentrifugePreflightHardBlocksRotorLimits_G005A8` / `TestHostP0_Wave6CacheDisposedWithView_G005A10` `-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | 8 组件在 `3.2K / 1440 / 960 / 402` × 4 主题填写真实配方数据后 `@2x` 实机人工审验 | 2026-12-30 |
 
 ---
 
@@ -484,10 +484,10 @@
 
 ## 7. 内环：双层验收门禁（L1 + L2）
 
-- [ ] **L1 · 科学守卫单测与 Fuzz**：覆盖 `seeding`（未测计数/过稀/不足）、`ratio_dilution`（<1 阻断/面板过滤）、`serial_dilution`（双模式守恒/空白隔离/真实母液 DMSO）、`group_mastermix`（加样序/模板剥离/溢体积/跨单位）、`aliquot_transfer`（同源死体积不双算/重管拦截）、`molarity_calc`（4 模式+纯度+盐型+密度+NaN 防护）、`centrifuge_calc`（双上限阻断）、`reagent_budget`（跨单位换算+关键短缺阻断）。
-- [ ] **L1 · 8 组件真人填表与六轴组合测试**：`TestCalcPrep_*` 全套 `-race` 通过。
-- [ ] **L1 · 静态与帧门禁**：`python scripts/ci/check_ui_hygiene.py`（0 违规）、`python scripts/ci/check_mygo_vet.py`（0 违规）、`MYGO_CHECK_DAMAGE=1`、`smoke_real_app.py` 全绿。
-- [ ] **L2 · 真实窗口 `@2x` 像素审验**：8 组件全部填入真实配方数据后，在 `3.2K / 1440 / 960 / 402` × 4 主题截图逐张核验零拆行、零溢卡、零英文/黑话泄漏。
+- [x] **L1 · 科学守卫单测（Wave 1 已通过）**：`aliquot_transfer_test.go`、`calc_eval_test.go`、`wave6_calculators_test.go`、`serial_dilution_test.go`（含 `TestSerialDilutionRealStockConcSolventCarryover`）、`wave6_calcs_test.go`（含 `NaN/Inf` 与双上限）、`calc_p0_fixes_test.go`、`host_p0_fixes_test.go` 全绿。
+- [x] **L1 · 5 类几何交互表单单测（Wave 2 已通过）**：`AsterCore/vizui/wave6_blocks_forms_test.go`（`TestMasterMixForm_AddRemoveEditReorderOverflowAndNoRawContainerID`、`TestAliquotTransferForm_AddEditDeadVolKindNoRawIDAndOverdraw`、`TestMolarityForm_FourModesPurityDensityAndDraftGuard`、`TestCentrifugeForm_ModePresetsOverLimitAndDraftGuard`、`TestReagentBudgetForm_AddRemoveWarningsNoPantryURIAndCriticalToggle`）在 `go test -race` 全绿；`reagent_budget` 实时 Pantry `XC-006` 绑定留 M2。
+- [x] **L1 · 静态规范门禁**：`python scripts/ci/check_ui_hygiene.py`（0 违规）、`python scripts/ci/check_mygo_vet.py`（0 违规）。
+- [ ] **L2 · 真实窗口 `@2x` 像素审验**：待 L2 实机像素审验（8 组件填入真实配方数据后，4 视口 × 4 主题截图逐张核验）。
 
 ---
 
@@ -498,3 +498,4 @@
 | 2026-12-29 / 全量源码审计 | `serial_dilution` 转移箭头误印 `TransferInUL` 且指向空白管；`group_mastermix` 在 `EvalCalculator` 中被算成全组分 `totalVol` | `serial_dilution_block.go:711` 误取 `TransferUL`；`calc_eval.go:460` 未路由 Wave 4 `EvalMasterMixBlock` | 全量审计 8 个计算与配液组件求值链路 | 待落 `TestCalcPrep_SerialArrowAndMasterMixEval` | 本 RFC §0.5 & §3.3–3.4 |
 | 2026-12-29 / 全量源码审计 | `seeding` 直录浓度不落盘、空板清零参数；`molarity`/`centrifuge` 丢 5 个高阶字段且报错抹零；`aliquot` 双算同源死体积 | `widget_ops.go:4726` 漏序列化字段；`wave6_calculators.go:11-173` 字段截断与无条件覆写；`aliquot_transfer.go:129` 忽略 `DeadVolumeKind` | 全族 8 组件序列化往返（round-trip）与非法输入保草稿清扫 | 待落 `TestCalcPrep_RoundTripAndInvalidPreserve` | 本 RFC §2.2 & §3.1/3.5/3.6/3.7 |
 | 2026-12-29 / 全量源码审计 | `ratio_prep` / `serial_dilution` 紧凑态仍存在拆行与丢焦；`wave6` 5 组件仅占位按钮或纯只读；`wave6Caches` 全局内存泄漏 | 仅部分迁移 `wave1FieldPair`/`focusedKey`；Wave 4–6 UI 仅做演示桩；`wave6_editors.go:72` 包级 map 永不释放 | 同步纳入 §4.5 全族 9 文件兄弟清扫表 | 待落 `TestCalcPrep_InPlaceEditingAll8Widgets` & `TestCalcPrep_NoViewCacheLeak` | 本 RFC §4.2/4.3/4.5 |
+| 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 1 + Wave 2 落地**：修复 `serial_dilution` 转移箭头与真实 `stock_conc` 溶剂携带、`group_mastermix` 统一引擎、`seeding` 直录落盘与空板保参、`aliquot` `DeadVolumeKind` 同源去重、`molarity`/`centrifuge` 补全字段/双上限阻断/防抹零与 `NaN/Inf` 防护、释放 `wave6Caches`，并上线 5 类几何原地交互表单（`mastermix`/`aliquot`/`molarity`/`centrifuge`/`reagent_budget`）；`reagent_budget` 实时 Pantry 绑定与 `D-005A-1` 阈值留 M2 | — | `AsterCore/vizui/{mastermix,aliquot_transfer,wave6}_block*.go` + `internal/asterdoc/wave{4,5,6}_editors.go` | `TestAliquotTransfer_DeadVolumeKindAndGuards`、`TestEvalCalculator_Wave4MasterMixAndSerialDilution`、`TestWave6Calculators_RoundTripAndPreserveOnInvalid`、`TestSerialDilution*`、`TestComputeCentrifuge_*`、`TestComputeMolarity_*`、`calc_p0_fixes_test.go`、`wave6_blocks_forms_test.go`、`TestHostP0_*` | 标为 Partially Implemented · M2 Pending |

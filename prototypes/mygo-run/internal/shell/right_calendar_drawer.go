@@ -826,28 +826,49 @@ func (s *Shell) renderRightCalendarDayView(tok theme.Tokens, ymd, todayYMD strin
 		})
 	}
 
-	// Adaptive hour range — rich, spacious, never stuffed wall-to-wall with dead night hours
-	startHr := 8
-	endHr := 19
+	// Adaptive 24h hour range (default 07:00–22:00, auto-expanding seamlessly for ANY <07:00
+	// early or >=22:00 late/overnight step — ZERO silent cutoff or dropped steps).
+	ex := s.calExtra()
+	minStart := 24 * 60
+	maxEnd := 0
 	for _, blk := range blocks {
-		sh := blk.startMin / 60
-		eh := (blk.startMin + max(30, blk.durationMin) + 59) / 60
-		if sh < startHr {
-			startHr = max(6, sh)
+		sMin := blk.startMin
+		eMin := blk.startMin + max(30, blk.durationMin)
+		if sMin < 0 {
+			sMin = 0
 		}
-		if eh > endHr {
-			endHr = min(23, eh)
+		if eMin > 24*60 {
+			eMin = 24 * 60
+		}
+		if sMin < minStart {
+			minStart = sMin
+		}
+		if eMin > maxEnd {
+			maxEnd = eMin
 		}
 	}
-	if endHr <= startHr {
-		endHr = startHr + 8
-	}
+	rBounds := resolveDayHourBounds(minStart, maxEnd, len(blocks) > 0, ex.expandRight24h)
+	startHr := rBounds.StartHr
+	endHr := rBounds.EndHr + 1
 	rowH := float32(56)
 	totalH := float32(endHr-startHr) * rowH
 	gutterW := float32(42)
 
 	ui.ScrollView().Key("rcal-day-scroll-" + ymd).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), float32(tok.Spacing12), float32(tok.Spacing20), float32(tok.Spacing8))).Children(func() {
+			if rBounds.ShowEarlyRail {
+				s.renderCalendarFoldRail(tok, "rcal-fold-early", "☾ 00–07", false, func() {
+					ex.expandRight24h = true
+					s.bumpRightCalRev()
+					s.Invalidate()
+				})
+			} else if ex.expandRight24h && !rBounds.HasEarlySteps {
+				s.renderCalendarFoldRail(tok, "rcal-fold-collapse-top", "☾ 00–07 · 收起", true, func() {
+					ex.expandRight24h = false
+					s.bumpRightCalRev()
+					s.Invalidate()
+				})
+			}
 			if len(blocks) == 0 {
 				ui.Row().Key("rcal-empty-whisper").Style(
 					style.Width(style.Fill),
@@ -1166,6 +1187,19 @@ func (s *Shell) renderRightCalendarDayView(tok theme.Tokens, ymd, todayYMD strin
 					}
 				})
 			})
+			if rBounds.ShowLateRail {
+				s.renderCalendarFoldRail(tok, "rcal-fold-late", "☾ 22–24", false, func() {
+					ex.expandRight24h = true
+					s.bumpRightCalRev()
+					s.Invalidate()
+				})
+			} else if ex.expandRight24h && !rBounds.HasLateSteps {
+				s.renderCalendarFoldRail(tok, "rcal-fold-collapse-bot", "☾ 22–24 · 收起", true, func() {
+					ex.expandRight24h = false
+					s.bumpRightCalRev()
+					s.Invalidate()
+				})
+			}
 		})
 	})
 }

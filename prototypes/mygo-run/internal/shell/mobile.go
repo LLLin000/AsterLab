@@ -1432,6 +1432,20 @@ func (s *Shell) renderMobileGlassTopBar(tok theme.Tokens, activeTab *WorkspaceTa
 		s.Invalidate()
 	})
 
+	if s.PendingSyncConflictCount() > 0 && !s.SyncConflictModalOpen {
+		ui.Row().Key("mb-top-conflict-pill-wrap").Style(
+			style.Position(style.Absolute),
+			style.Top(float32(tok.Spacing4)),
+			style.Left(62),
+			style.Right(102),
+			style.Height(40),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+		).PassThrough(true).Children(func() {
+			s.RenderSyncConflictStatusPill(tok)
+		})
+	}
+
 	// Right: Clean twin-icon merged Liquid Glass pill (Zero nested boxes!)
 	rightPill := ui.Row().Key("mb-top-right-pill").Style(style.Position(style.Absolute), style.Top(float32(tok.Spacing4)), style.Right(14), style.Height(40), style.Padding(0, float32(tok.Spacing8)), style.Radius(float32(tok.PillRadius)), style.Align(style.Center), style.Gap(2))
 	theme.ApplyCapsuleGlass(rightPill, tok, false)
@@ -1896,7 +1910,8 @@ func (s *Shell) renderMobileFloatingBottomBar(
 	if vw > 48 {
 		maxCapsuleW = vw - 32
 	}
-	if len(s.ActiveTimers) > 0 && !editingBar {
+	hasAnyTimer := len(s.ActiveTimers) > 0 || len(s.VaultTimers) > 0 || s.BenchTimer.Running
+	if hasAnyTimer && !editingBar {
 		s.renderMobileMiniTimerCapsule(tok, bottomMargin, maxCapsuleW, hideT)
 	}
 	if extra.dockSwipeX == nil {
@@ -1958,10 +1973,71 @@ func (s *Shell) renderMobileFloatingBottomBar(
 
 func (s *Shell) renderMobileMiniTimerCapsule(tok theme.Tokens, bottomMargin, maxCapsuleW, hideT float32) {
 	timers := orderedTimers(s.ActiveTimers)
-	if len(timers) == 0 {
+	extraCount := len(s.VaultTimers)
+	if s.BenchTimer.Running {
+		extraCount++
+	}
+	if len(timers) == 0 && extraCount == 0 {
 		return
 	}
-	primary := timers[0]
+	primaryName := ""
+	primaryClock := ""
+	totalCount := len(timers) + extraCount
+	var onTap func()
+	switch {
+	case len(timers) > 0:
+		primary := timers[0]
+		primaryName = compactTimerName(primary.RunTitle, 16)
+		primaryClock = formatCompactTimerMMSS(primary)
+		onTap = func() {
+			if s.OnTimerSelect != nil {
+				s.OnTimerSelect(primary.RunID)
+				s.Invalidate()
+			} else {
+				s.RightTab = 1
+				s.MobileDrawer = "outline"
+				s.Invalidate()
+			}
+		}
+	case len(s.VaultTimers) > 0:
+		vt := s.VaultTimers[0]
+		primaryName = compactTimerName(firstNonEmptyStr(vt.Title, vt.DocTitle), 16)
+		primaryClock = formatVaultTimerClock(vt, time.Now())
+		onTap = func() {
+			if s.OnOpenIntent != nil {
+				s.dispatchOpenIntent(OpenExperimentIntent{
+					FilePath: vt.RelPath,
+					Title:    firstNonEmptyStr(vt.DocTitle, vt.RelPath),
+					StepID:   vt.StepID,
+					Mode:     OpenModeLab,
+				})
+			} else {
+				s.RightTab = 1
+				s.MobileDrawer = "outline"
+			}
+			s.Invalidate()
+		}
+	default:
+		primaryName = compactTimerName(firstNonEmptyStr(s.BenchTimer.Title, "倒计时"), 16)
+		rem := s.BenchTimer.RemainingSec
+		if !s.BenchTimer.StartedAt.IsZero() {
+			rem = s.BenchTimer.BaseRemSec - int(time.Since(s.BenchTimer.StartedAt).Seconds())
+		}
+		if rem < 0 {
+			rem = 0
+		}
+		h, m, sec := rem/3600, (rem%3600)/60, rem%60
+		if h > 0 {
+			primaryClock = fmt.Sprintf("%d:%02d:%02d", h, m, sec)
+		} else {
+			primaryClock = fmt.Sprintf("%02d:%02d", m, sec)
+		}
+		onTap = func() {
+			s.RightTab = 1
+			s.MobileDrawer = "outline"
+			s.Invalidate()
+		}
+	}
 	bg := tok.Text
 	fg := tok.Surface
 	dot := tok.Surface
@@ -2001,14 +2077,14 @@ func (s *Shell) renderMobileMiniTimerCapsule(tok theme.Tokens, bottomMargin, max
 		pill.Children(func() {
 			ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dot), style.NoShrink(true))
-				ui.Text(compactTimerName(primary.RunTitle, 16)).Style(
+				ui.Text(primaryName).Style(
 					style.FontSize(float32(tok.TextMeta)),
 					style.FontWeight(style.Medium),
 					style.TextColor(fg),
 					style.SingleLine(true),
 					style.Ellipsis("…"),
 				)
-				ui.Text(formatCompactTimerMMSS(primary)).Style(
+				ui.Text(primaryClock).Style(
 					style.FontSize(float32(tok.TextMeta)),
 					style.FontWeight(style.Semibold),
 					style.TextColor(fg),
@@ -2016,8 +2092,8 @@ func (s *Shell) renderMobileMiniTimerCapsule(tok theme.Tokens, bottomMargin, max
 					style.SingleLine(true),
 					style.NoShrink(true),
 				)
-				if len(timers) > 1 {
-					ui.Textf("+%d", len(timers)-1).Style(
+				if totalCount > 1 {
+					ui.Textf("+%d", totalCount-1).Style(
 						style.FontSize(float32(tok.TextMeta)),
 						style.TextColor(fg.Alpha(0.75)),
 						style.FontFeatures("tnum"),
@@ -2027,12 +2103,7 @@ func (s *Shell) renderMobileMiniTimerCapsule(tok theme.Tokens, bottomMargin, max
 				}
 			})
 		})
-		pill.OnClick(func() {
-			if s.OnTimerSelect != nil {
-				s.OnTimerSelect(primary.RunID)
-				s.Invalidate()
-			}
-		})
+		pill.OnClick(onTap)
 	})
 }
 

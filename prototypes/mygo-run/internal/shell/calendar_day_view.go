@@ -22,6 +22,7 @@ import (
 const (
 	dayViewStartHr   = 7
 	dayViewEndHr     = 22
+	dayFoldRailH     = float32(22)
 	dayStepMinDurMin = 5
 	dayStepMaxDurMin = 720
 )
@@ -1034,6 +1035,52 @@ func nextDefaultUntimedSlotMin(lanes []daySwimlane) int {
 	return 9 * 60
 }
 
+func resolveDayHourBoundsForLanes(lanes []daySwimlane, drag dayStepDragState, expandFull24h bool) dayHourBounds {
+	hasItems := false
+	minStart := 24 * 60
+	maxEnd := 0
+	for _, lane := range lanes {
+		for _, st := range lane.Steps {
+			sMin := st.StartMin
+			eMin := sMin + 30
+			if st.HasDuration && st.DurationMin > 0 {
+				eMin = sMin + st.DurationMin
+			}
+			if sMin < 0 {
+				sMin = 0
+			}
+			if eMin > 24*60 {
+				eMin = 24 * 60
+			}
+			hasItems = true
+			if sMin < minStart {
+				minStart = sMin
+			}
+			if eMin > maxEnd {
+				maxEnd = eMin
+			}
+		}
+	}
+	if drag.active && drag.moved {
+		hasItems = true
+		sMin := drag.previewStartMin
+		if drag.kind == dayDragResize || drag.kind == dayDragMilestonePull {
+			sMin = drag.origStartMin
+		}
+		eMin := sMin + max(30, drag.previewDurMin)
+		if drag.kind == dayDragMoveAt {
+			eMin = sMin + max(30, drag.origDurMin)
+		}
+		if sMin < minStart {
+			minStart = max(0, sMin)
+		}
+		if eMin > maxEnd {
+			maxEnd = min(24*60, eMin)
+		}
+	}
+	return resolveDayHourBounds(minStart, maxEnd, hasItems, expandFull24h)
+}
+
 func (s *Shell) renderDaySwimlanesView(
 	tok theme.Tokens,
 	cursor time.Time,
@@ -1042,18 +1089,23 @@ func (s *Shell) renderDaySwimlanesView(
 	evByDate map[string][]schedule.Event,
 ) {
 	c := ui.Current()
+	ex := s.calExtra()
 	selectedYMD := cursor.Format("2006-01-02")
 	lanes, untimed := collectDaySwimlanes(selectedYMD, allExps, s.Query, s.CalendarDomainFilter.ShowExperiment, tok)
 	conflicts := detectDayHandsOnConflicts(lanes, s.dayDrag)
 	dayEvs := evByDate[selectedYMD]
 
+	dayBounds := resolveDayHourBoundsForLanes(lanes, s.dayDrag, ex.expandDay24h)
+	startHr := dayBounds.StartHr
+	endHr := dayBounds.EndHr
+
 	isMobile := s.PeekMobileLayout()
-	gutterW := float32(tok.Spacing48) + float32(tok.Spacing8)
+	gutterW := float32(56)
 	if isMobile {
-		gutterW = float32(tok.Spacing48)
+		gutterW = float32(48)
 	}
-	rowCount := float32(dayViewEndHr - dayViewStartHr + 1)
-	dayRowH := float32(tok.Spacing48) + float32(tok.Spacing24) // 72px/hr -> 1.2 px/min
+	rowCount := float32(endHr - startHr + 1)
+	dayRowH := float32(72) // 72px/hr -> 1.2 px/min
 	pxPerMin := dayRowH / 60.0
 	totalGridH := dayRowH * rowCount
 
@@ -1139,7 +1191,7 @@ func (s *Shell) renderDaySwimlanesView(
 		}
 
 		if len(untimed) > 0 {
-			s.renderDayUntimedStrip(tok, untimed, lanes, gutterW, dayRowH)
+			s.renderDayUntimedStrip(tok, untimed, lanes, gutterW, dayRowH, startHr, endHr)
 		}
 
 		// 2. Main Surface Container: Empty state OR Parallel Swimlanes over 07:00-22:00 axis
@@ -1190,11 +1242,139 @@ func (s *Shell) renderDaySwimlanesView(
 			}
 			compactCard := isMobile || (estLaneW > 0 && estLaneW < 240)
 
-			// 2a. Sticky Swimlane Header Row
+			const dayLaneHeaderH = float32(48)
+
+			// Helper to draw live drag badge inside either the pinned gutter or inline gutter.
+			drawDragGutterBadge := func(p *ui.Painter, baseX, baseY, maxH float32) {
+				var badgeText string
+				var targetY float32
+				if ex.blankRangeDrag.active && ex.blankRangeDrag.surface == "day" && ex.blankRangeDrag.moved {
+					badgeText = formatClockHHMM(ex.blankRangeDrag.startMin)
+					targetY = baseY + (float32(ex.blankRangeDrag.startMin)-float32(startHr*60))*pxPerMin
+				} else if s.dayDrag.active && s.dayDrag.moved {
+					switch s.dayDrag.kind {
+					case dayDragResize, dayDragMilestonePull:
+						if s.dayDrag.previewDurMin > 0 {
+							badgeText = formatMinutesCompact(s.dayDrag.previewDurMin)
+							endMin := s.dayDrag.origStartMin + s.dayDrag.previewDurMin
+							targetY = baseY + (float32(endMin)-float32(startHr*60))*pxPerMin
+						}
+					case dayDragMoveAt:
+						badgeText = formatClockHHMM(s.dayDrag.previewStartMin)
+						targetY = baseY + (float32(s.dayDrag.previewStartMin)-float32(startHr*60))*pxPerMin
+					}
+				} else if s.dayUntimedDrag.active && s.dayUntimedDrag.moved && s.dayUntimedDrag.hoverValid {
+					badgeText = formatClockHHMM(s.dayUntimedDrag.hoverMins)
+					targetY = baseY + s.dayUntimedDrag.hoverLineY
+				}
+				if badgeText == "" {
+					return
+				}
+				pillW := gutterW - 8
+				pillH := float32(20)
+				pillY := targetY - pillH*0.5
+				if pillY < baseY {
+					pillY = baseY
+				}
+				if pillY+pillH > baseY+maxH {
+					pillY = max(baseY, baseY+maxH-pillH)
+				}
+				p.Fill(ui.Rect{X: baseX + 4, Y: pillY, W: pillW, H: pillH}, tok.Accent, float32(tok.ControlRadius))
+				fontPx := float32(tok.TextMeta)
+				lbl := c.ShapeText(badgeText, style.Of(style.FontSize(fontPx), style.FontFeatures("tnum")), pillW)
+				p.Text(lbl, baseX+8, pillY+(pillH-fontPx)*0.35, tok.AccentText)
+			}
+
+			drawGutterConflictBars := func(p *ui.Painter, baseX, baseY, maxH float32) {
+				for _, cb := range conflicts {
+					cStartY := (float32(cb.StartMin) - float32(startHr*60)) * pxPerMin
+					cEndY := (float32(cb.EndMin) - float32(startHr*60)) * pxPerMin
+					if cEndY <= 0 || cStartY >= maxH {
+						continue
+					}
+					if cStartY < 0 {
+						cStartY = 0
+					}
+					if cEndY > maxH {
+						cEndY = maxH
+					}
+					ch := cEndY - cStartY
+					if ch < 2 {
+						ch = 2
+					}
+					p.Fill(ui.Rect{X: baseX, Y: baseY + cStartY, W: gutterW, H: ch}, tok.Warning.Alpha(0.12), 0)
+					p.Fill(ui.Rect{X: baseX + gutterW - 3, Y: baseY + cStartY, W: 3, H: ch}, tok.Warning.Alpha(0.55), 0)
+				}
+			}
+
+			renderLaneHeaderCells := func() {
+				for lIdx, lane := range lanes {
+					lane := lane
+					if lIdx > 0 || !useHScroll {
+						ui.Box().Style(style.Height(style.Fill), style.Width(1), style.Background(tok.Border))
+					}
+					hdrAttrs := []style.Attr{
+						style.Height(dayLaneHeaderH),
+						style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+						style.Justify(style.Start),
+						style.Align(style.Center),
+						style.Hover(style.Background(tok.GhostHover)),
+					}
+					if useHScroll {
+						hdrAttrs = append(hdrAttrs, style.Width(laneMinW), style.NoShrink(true))
+					} else {
+						hdrAttrs = append(hdrAttrs, style.Grow(1), style.MinWidth(0))
+					}
+					hdrBtn := ui.ButtonBase().Key(fmt.Sprintf("day-lane-hdr-%d-%s", lIdx, lane.RelPath)).
+						Label(lane.Title).
+						Style(hdrAttrs...)
+					hdrBtn.Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+							ui.Box().Style(
+								style.Width(float32(tok.Spacing8)),
+								style.Height(float32(tok.Spacing8)),
+								style.Radius(float32(tok.PillRadius)),
+								style.Background(lane.Accent),
+								style.NoShrink(true),
+							)
+							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+								ui.Text(lane.Title).Style(
+									style.FontSize(float32(tok.TextData)),
+									style.FontWeight(style.Semibold),
+									style.TextColor(tok.Text),
+									style.SingleLine(true),
+									style.Ellipsis("…"),
+								)
+								meta := fmt.Sprintf("%d 步", len(lane.Steps))
+								if lane.HandsOnMin > 0 {
+									meta += " · 操作 " + formatMinutesCompact(lane.HandsOnMin)
+								}
+								if lane.WaitMin > 0 {
+									meta += " · 等待 " + formatMinutesCompact(lane.WaitMin)
+								}
+								ui.Text(meta).Style(
+									style.FontSize(float32(tok.TextMeta)),
+									style.TextColor(tok.TextMuted),
+									style.FontFeatures("tnum"),
+									style.SingleLine(true),
+									style.Ellipsis("…"),
+								)
+							})
+						})
+					})
+					hdrBtn.OnClick(func() {
+						s.openExperiment(lane.Exp)
+						s.Invalidate()
+					})
+				}
+			}
+
+			// 2a. Sticky Swimlane Header Row (used in non-hscroll mode)
 			renderLaneHeaderRow := func() {
-				ui.Row().Style(style.Width(style.Fill), style.Background(tok.Surface), style.Gap(0)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Height(dayLaneHeaderH), style.Background(tok.Surface), style.Gap(0)).Children(func() {
 					ui.Row().Style(
 						style.Width(gutterW),
+						style.Height(dayLaneHeaderH),
 						style.NoShrink(true),
 						style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
 						style.Align(style.Center),
@@ -1202,74 +1382,154 @@ func (s *Shell) renderDaySwimlanesView(
 					).Children(func() {
 						ui.Text("时间").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
 					})
-					for lIdx, lane := range lanes {
-						lane := lane
-						ui.Box().Style(style.Height(style.Fill), style.Width(1), style.Background(tok.Border))
-						hdrAttrs := []style.Attr{
-							style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
-							style.Justify(style.Start),
-							style.Align(style.Center),
-							style.Hover(style.Background(tok.GhostHover)),
-						}
-						if useHScroll {
-							hdrAttrs = append(hdrAttrs, style.Width(laneMinW), style.NoShrink(true))
-						} else {
-							hdrAttrs = append(hdrAttrs, style.Grow(1), style.MinWidth(0))
-						}
-						hdrBtn := ui.ButtonBase().Key(fmt.Sprintf("day-lane-hdr-%d-%s", lIdx, lane.RelPath)).
-							Label(lane.Title).
-							Style(hdrAttrs...)
-						hdrBtn.Children(func() {
-							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
-								ui.Box().Style(
-									style.Width(float32(tok.Spacing8)),
-									style.Height(float32(tok.Spacing8)),
-									style.Radius(float32(tok.PillRadius)),
-									style.Background(lane.Accent),
-									style.NoShrink(true),
-								)
-								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-									ui.Text(lane.Title).Style(
-										style.FontSize(float32(tok.TextData)),
-										style.FontWeight(style.Semibold),
-										style.TextColor(tok.Text),
-										style.SingleLine(true),
-										style.Ellipsis("…"),
-									)
-									meta := fmt.Sprintf("%d 步", len(lane.Steps))
-									if lane.HandsOnMin > 0 {
-										meta += " · 操作 " + formatMinutesCompact(lane.HandsOnMin)
-									}
-									if lane.WaitMin > 0 {
-										meta += " · 等待 " + formatMinutesCompact(lane.WaitMin)
-									}
-									ui.Text(meta).Style(
-										style.FontSize(float32(tok.TextMeta)),
-										style.TextColor(tok.TextMuted),
-										style.FontFeatures("tnum"),
-										style.SingleLine(true),
-										style.Ellipsis("…"),
-									)
-								})
-							})
-						})
-						hdrBtn.OnClick(func() {
-							s.openExperiment(lane.Exp)
-							s.Invalidate()
-						})
-					}
+					renderLaneHeaderCells()
 				})
 			}
 
-			renderAxisBody := func() {
+			renderAxisBody := func(includeGutter bool) {
+				localGutterW := float32(0)
+				if includeGutter {
+					localGutterW = gutterW
+				}
 				axisBox := ui.Box().Key("day-axis-canvas").Label("日视图时间轴").Style(
 					style.Width(style.Fill),
 					style.Height(totalGridH),
 				)
 				s.dayAxisRepaint = func() { axisBox.Repaint() }
+
+				// Blank time-axis vertical drag-select (>=12px, 15m snap, Esc cancel) & double-click popover.
+				axisBox.OnPointer(func(ev ui.PointerEvent) {
+					if s.AnyModalOpen() || ex.slotPopover.open || s.dayDrag.active || s.dayUntimedDrag.active {
+						return
+					}
+					resolveDaySlot := func(winPt ui.Point, mods ui.Modifiers) (lIdx int, laneRel string, mins int, localY float32, ok bool) {
+						bounds := axisBox.LayoutBounds()
+						if bounds.W <= localGutterW || bounds.H <= 0 {
+							bounds = s.dayAxisBounds
+						}
+						gridW := bounds.W - localGutterW
+						if gridW <= 0 || bounds.H <= 0 || len(lanes) == 0 {
+							return 0, "", 0, 0, false
+						}
+						relX := winPt.X - bounds.X
+						relY := winPt.Y - bounds.Y
+						if relX < localGutterW || relX > bounds.W || relY < 0 || relY > bounds.H {
+							return 0, "", 0, 0, false
+						}
+						lW := gridW / float32(len(lanes))
+						if useHScroll {
+							lW = laneMinW
+						}
+						lIdx = int((relX - localGutterW) / lW)
+						if lIdx < 0 {
+							lIdx = 0
+						}
+						if lIdx >= len(lanes) {
+							lIdx = len(lanes) - 1
+						}
+						snapUnit := 15
+						if mods&ui.Shift != 0 {
+							snapUnit = 5
+						}
+						mins = snapDayTimeMin(float64(startHr*60)+float64(relY)/float64(dayRowH)*60.0, snapUnit, startHr, endHr)
+						return lIdx, lanes[lIdx].RelPath, mins, relY, true
+					}
+					switch ev.Kind {
+					case ui.PointerPress:
+						if ev.Button != 0 {
+							return
+						}
+						if lIdx, laneRel, mins, localY, ok := resolveDaySlot(ev.Window, ev.Mods); ok {
+							ex.blankRangeDrag = blankRangeDragState{
+								active:      true,
+								moved:       false,
+								pressClicks: ev.Clicks,
+								surface:     "day",
+								ymd:         selectedYMD,
+								laneIdx:     lIdx,
+								laneRelPath: laneRel,
+								startWin:    ev.Window,
+								curWin:      ev.Window,
+								startLocalY: localY,
+								curLocalY:   localY,
+								startMin:    mins,
+								endMin:      min((endHr+1)*60, mins+15),
+							}
+						}
+					case ui.PointerMove:
+						if !ex.blankRangeDrag.active || ex.blankRangeDrag.surface != "day" {
+							return
+						}
+						ex.blankRangeDrag.curWin = ev.Window
+						dy := ev.Window.Y - ex.blankRangeDrag.startWin.Y
+						if abs32Cal(dy) >= 12 {
+							ex.blankRangeDrag.moved = true
+							bounds := axisBox.LayoutBounds()
+							if bounds.H <= 0 {
+								bounds = s.dayAxisBounds
+							}
+							relY := clampFloat32(ev.Window.Y-bounds.Y, 0, totalGridH)
+							ex.blankRangeDrag.curLocalY = relY
+							snapUnit := 15
+							if ev.Mods&ui.Shift != 0 {
+								snapUnit = 5
+							}
+							aMin := snapDayTimeMin(float64(startHr*60)+float64(ex.blankRangeDrag.startLocalY)/float64(dayRowH)*60.0, snapUnit, startHr, endHr)
+							bMin := snapDayTimeMin(float64(startHr*60)+float64(relY)/float64(dayRowH)*60.0, snapUnit, startHr, endHr)
+							if bMin < aMin {
+								aMin, bMin = bMin, aMin
+							}
+							if bMin-aMin < 15 {
+								bMin = min((endHr+1)*60, aMin+15)
+							}
+							ex.blankRangeDrag.startMin = aMin
+							ex.blankRangeDrag.endMin = bMin
+							axisBox.Repaint()
+							if ex.dayGutterRepaint != nil {
+								ex.dayGutterRepaint()
+							}
+						}
+					case ui.PointerRelease:
+						if !ex.blankRangeDrag.active || ex.blankRangeDrag.surface != "day" {
+							return
+						}
+						drag := ex.blankRangeDrag
+						ex.blankRangeDrag = blankRangeDragState{}
+						if drag.moved && drag.endMin > drag.startMin {
+							s.openSlotSchedulePopover("day", selectedYMD, drag.startMin, drag.endMin, drag.laneRelPath)
+							return
+						}
+						isDblClick := drag.pressClicks >= 2 || ev.Clicks >= 2
+						now := time.Now()
+						if !isDblClick && !ex.lastBlankClickAt.IsZero() && now.Sub(ex.lastBlankClickAt) <= 500*time.Millisecond {
+							dx := ev.Window.X - ex.lastBlankClickPos.X
+							dy := ev.Window.Y - ex.lastBlankClickPos.Y
+							if dx*dx+dy*dy <= 64 {
+								isDblClick = true
+							}
+						}
+						if isDblClick {
+							ex.lastBlankClickAt = time.Time{}
+							if _, laneRel, mins, _, ok := resolveDaySlot(ev.Window, ev.Mods); ok {
+								endMin := min((endHr+1)*60, mins+60)
+								s.openSlotSchedulePopover("day", selectedYMD, mins, endMin, laneRel)
+							}
+						} else {
+							ex.lastBlankClickAt = now
+							ex.lastBlankClickPos = ev.Window
+						}
+					case ui.PointerCancel:
+						ex.blankRangeDrag = blankRangeDragState{}
+						axisBox.Repaint()
+						if ex.dayGutterRepaint != nil {
+							ex.dayGutterRepaint()
+						}
+					}
+				})
+
 				axisBox.Draw(func(p *ui.Painter, r ui.Rect) {
 					s.dayAxisBounds = r
-					gridW := r.W - gutterW
+					gridW := r.W - localGutterW
 					if gridW <= 0 {
 						return
 					}
@@ -1283,27 +1543,32 @@ func (s *Shell) renderDaySwimlanesView(
 					}
 
 					// 1. Horizontal hour & half-hour guide lines
-					for hr := dayViewStartHr; hr <= dayViewEndHr; hr++ {
-						y := r.Y + float32(hr-dayViewStartHr)*dayRowH
-						if hr > dayViewStartHr {
+					for hr := startHr; hr <= endHr; hr++ {
+						y := r.Y + float32(hr-startHr)*dayRowH
+						if hr > startHr {
 							p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: 1}, tok.Border, 0)
 						}
 						halfY := y + dayRowH*0.5
-						p.Fill(ui.Rect{X: r.X + gutterW, Y: halfY, W: r.W - gutterW, H: 1}, tok.Border.Alpha(0.32), 0)
+						p.Fill(ui.Rect{X: r.X + localGutterW, Y: halfY, W: r.W - localGutterW, H: 1}, tok.Border.Alpha(0.32), 0)
 					}
 					p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, tok.Border.Alpha(0.6), 0)
 
 					// 2. Vertical swimlane dividers
 					for lIdx := 0; lIdx < laneCount; lIdx++ {
-						colX := r.X + gutterW + float32(lIdx)*laneW
+						if lIdx == 0 && !includeGutter {
+							continue
+						}
+						colX := r.X + localGutterW + float32(lIdx)*laneW
 						p.Fill(ui.Rect{X: colX, Y: r.Y, W: 1, H: r.H}, tok.Border, 0)
 					}
 
-					// 3. Gentle pale-yellow conflict bands along overlapping gutter
-					// (ONLY for hands_on x hands_on across different swimlanes; NEVER loud red!)
+					// 3. Gentle pale-yellow conflict bands (ONLY for hands_on x hands_on across different swimlanes)
+					if includeGutter {
+						drawGutterConflictBars(p, r.X, r.Y, r.H)
+					}
 					for _, cb := range conflicts {
-						cStartY := (float32(cb.StartMin) - float32(dayViewStartHr*60)) * pxPerMin
-						cEndY := (float32(cb.EndMin) - float32(dayViewStartHr*60)) * pxPerMin
+						cStartY := (float32(cb.StartMin) - float32(startHr*60)) * pxPerMin
+						cEndY := (float32(cb.EndMin) - float32(startHr*60)) * pxPerMin
 						if cEndY <= 0 || cStartY >= r.H {
 							continue
 						}
@@ -1317,43 +1582,42 @@ func (s *Shell) renderDaySwimlanesView(
 						if ch < 2 {
 							ch = 2
 						}
-						// Soft pale-yellow gutter highlight + 3px warning bar on time gutter right edge
-						p.Fill(ui.Rect{X: r.X, Y: r.Y + cStartY, W: gutterW, H: ch}, tok.Warning.Alpha(0.12), 0)
-						p.Fill(ui.Rect{X: r.X + gutterW - 3, Y: r.Y + cStartY, W: 3, H: ch}, tok.Warning.Alpha(0.55), 0)
-						// Subtle horizontal band across lanes so overlap window reads at a glance
-						p.Fill(ui.Rect{X: r.X + gutterW, Y: r.Y + cStartY, W: r.W - gutterW, H: ch}, tok.Warning.Alpha(0.05), 0)
+						p.Fill(ui.Rect{X: r.X + localGutterW, Y: r.Y + cStartY, W: r.W - localGutterW, H: ch}, tok.Warning.Alpha(0.05), 0)
 					}
 
 					// 4. Today live current-time line
-					if selectedYMD == todayYMD && curHour >= float32(dayViewStartHr) && curHour <= float32(dayViewEndHr+1) {
-						cy := r.Y + (curHour-float32(dayViewStartHr))*dayRowH
-						dotR := float32(tok.Spacing4)
-						p.Fill(ui.Rect{X: r.X + gutterW - dotR, Y: cy - dotR, W: dotR * 2, H: dotR * 2}, tok.Danger, dotR)
-						p.Fill(ui.Rect{X: r.X + gutterW, Y: cy - 0.75, W: r.W - gutterW, H: 1.5}, tok.Danger, 0)
+					if selectedYMD == todayYMD && curHour >= float32(startHr) && curHour <= float32(endHr+1) {
+						cy := r.Y + (curHour-float32(startHr))*dayRowH
+						if includeGutter {
+							dotR := float32(4)
+							p.Fill(ui.Rect{X: r.X + localGutterW - dotR, Y: cy - dotR, W: dotR * 2, H: dotR * 2}, tok.Danger, dotR)
+						}
+						p.Fill(ui.Rect{X: r.X + localGutterW, Y: cy - 0.75, W: r.W - localGutterW, H: 1.5}, tok.Danger, 0)
 					}
 				})
 
 				axisBox.Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(0)).Children(func() {
-						// Left 07:00-22:00 hour labels
-						ui.Column().Style(style.Width(gutterW), style.Height(style.Fill), style.NoShrink(true), style.Gap(0)).Children(func() {
-							for hr := dayViewStartHr; hr <= dayViewEndHr; hr++ {
-								ui.Row().Style(
-									style.Width(style.Fill),
-									style.Height(dayRowH),
-									style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-									style.Align(style.Start),
-									style.Justify(style.End),
-								).Children(func() {
-									ui.Textf("%02d:00", hr).Style(
-										style.FontSize(float32(tok.TextMeta)),
-										style.TextColor(tok.TextMuted),
-										style.FontFeatures("tnum"),
-										style.SingleLine(true),
-									)
-								})
-							}
-						})
+						if includeGutter {
+							ui.Column().Style(style.Width(gutterW), style.Height(style.Fill), style.NoShrink(true), style.Gap(0)).Children(func() {
+								for hr := startHr; hr <= endHr; hr++ {
+									ui.Row().Style(
+										style.Width(style.Fill),
+										style.Height(dayRowH),
+										style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+										style.Align(style.Start),
+										style.Justify(style.End),
+									).Children(func() {
+										ui.Textf("%02d:00", hr).Style(
+											style.FontSize(float32(tok.TextMeta)),
+											style.TextColor(tok.TextMuted),
+											style.FontFeatures("tnum"),
+											style.SingleLine(true),
+										)
+									})
+								}
+							})
+						}
 
 						// Parallel vertical swimlane columns
 						for lIdx, lane := range lanes {
@@ -1366,33 +1630,56 @@ func (s *Shell) renderDaySwimlanesView(
 							}
 							ui.Box().Key(fmt.Sprintf("day-lane-%d-%s", lIdx, lane.RelPath)).Style(colAttrs...).Children(func() {
 								for _, st := range lane.Steps {
-									s.renderDaySwimlaneStep(tok, lIdx, lane, st, dayRowH, pxPerMin, totalGridH, compactCard)
+									s.renderDaySwimlaneStep(tok, lIdx, lane, st, dayRowH, pxPerMin, totalGridH, startHr, endHr, compactCard)
 								}
 							})
 						}
 					})
 				})
 
-				// Live drag overlay: duration readout pill while resizing/pulling, time badge while moving/dropping untimed
+				// Live drag overlay: blank range select, duration resize ghost, move ghost, untimed drop ghost.
 				axisBox.DrawOver(func(p *ui.Painter, r ui.Rect) {
+					if ex.blankRangeDrag.active && ex.blankRangeDrag.surface == "day" && ex.blankRangeDrag.moved && len(lanes) > 0 {
+						gridW := r.W - localGutterW
+						laneW := gridW / float32(len(lanes))
+						if useHScroll {
+							laneW = laneMinW
+						}
+						lx := r.X + localGutterW + float32(ex.blankRangeDrag.laneIdx)*laneW + 4
+						lw := laneW - 8
+						yTop := r.Y + (float32(ex.blankRangeDrag.startMin)-float32(startHr*60))*pxPerMin
+						yBot := r.Y + (float32(ex.blankRangeDrag.endMin)-float32(startHr*60))*pxPerMin
+						lh := max(float32(20), yBot-yTop)
+						if lw > 4 {
+							p.Fill(ui.Rect{X: lx, Y: yTop, W: lw, H: lh}, tok.Accent.Alpha(0.16), float32(tok.ControlRadius))
+							p.StrokeDashed(ui.Rect{X: lx, Y: yTop, W: lw, H: lh}, tok.Accent, float32(tok.ControlRadius), 1.5)
+							fontPx := float32(tok.TextMeta)
+							lbl := c.ShapeText(formatSlotRangeHeader(ex.blankRangeDrag.startMin, ex.blankRangeDrag.endMin), style.Of(style.FontSize(fontPx), style.FontFeatures("tnum")), lw-8)
+							p.Text(lbl, lx+4, yTop+4, tok.Accent)
+						}
+						if includeGutter {
+							drawDragGutterBadge(p, r.X, r.Y, r.H)
+						}
+						return
+					}
 					if s.dayDrag.active && s.dayDrag.moved {
-						var badgeText string
+						var hasLine bool
 						var targetY float32
 						switch s.dayDrag.kind {
 						case dayDragResize, dayDragMilestonePull:
 							if s.dayDrag.previewDurMin > 0 {
-								badgeText = formatMinutesCompact(s.dayDrag.previewDurMin)
-								startY := r.Y + (float32(s.dayDrag.origStartMin)-float32(dayViewStartHr*60))*pxPerMin
+								hasLine = true
+								startY := r.Y + (float32(s.dayDrag.origStartMin)-float32(startHr*60))*pxPerMin
 								endMin := s.dayDrag.origStartMin + s.dayDrag.previewDurMin
-								targetY = r.Y + (float32(endMin)-float32(dayViewStartHr*60))*pxPerMin
+								targetY = r.Y + (float32(endMin)-float32(startHr*60))*pxPerMin
 								if len(lanes) > 0 && s.dayDrag.laneIdx >= 0 && s.dayDrag.laneIdx < len(lanes) {
-									gridW := r.W - gutterW
+									gridW := r.W - localGutterW
 									laneW := gridW / float32(len(lanes))
 									if useHScroll {
 										laneW = laneMinW
 									}
-									lx := r.X + gutterW + float32(s.dayDrag.laneIdx)*laneW + float32(tok.Spacing4)
-									lw := laneW - float32(tok.Spacing8)
+									lx := r.X + localGutterW + float32(s.dayDrag.laneIdx)*laneW + 4
+									lw := laneW - 8
 									lh := targetY - startY
 									if lw > 4 && lh > 2 {
 										accent := lanes[s.dayDrag.laneIdx].Accent
@@ -1402,17 +1689,17 @@ func (s *Shell) renderDaySwimlanesView(
 								}
 							}
 						case dayDragMoveAt:
-							badgeText = formatClockHHMM(s.dayDrag.previewStartMin)
-							targetY = r.Y + (float32(s.dayDrag.previewStartMin)-float32(dayViewStartHr*60))*pxPerMin
+							hasLine = true
+							targetY = r.Y + (float32(s.dayDrag.previewStartMin)-float32(startHr*60))*pxPerMin
 							if len(lanes) > 0 && s.dayDrag.laneIdx >= 0 && s.dayDrag.laneIdx < len(lanes) {
-								gridW := r.W - gutterW
+								gridW := r.W - localGutterW
 								laneW := gridW / float32(len(lanes))
 								if useHScroll {
 									laneW = laneMinW
 								}
-								lx := r.X + gutterW + float32(s.dayDrag.laneIdx)*laneW + float32(tok.Spacing4)
-								lw := laneW - float32(tok.Spacing8)
-								lh := max(float32(tok.Spacing24), float32(s.dayDrag.origDurMin)*pxPerMin)
+								lx := r.X + localGutterW + float32(s.dayDrag.laneIdx)*laneW + 4
+								lw := laneW - 8
+								lh := max(float32(24), float32(s.dayDrag.origDurMin)*pxPerMin)
 								if lw > 4 && lh > 2 {
 									accent := lanes[s.dayDrag.laneIdx].Accent
 									p.Fill(ui.Rect{X: lx, Y: targetY, W: lw, H: lh}, accent.Alpha(0.14), float32(tok.ControlRadius))
@@ -1420,59 +1707,150 @@ func (s *Shell) renderDaySwimlanesView(
 								}
 							}
 						}
-						if badgeText != "" {
-							p.Fill(ui.Rect{X: r.X + gutterW, Y: targetY - 0.75, W: r.W - gutterW, H: 1.5}, tok.Accent.Alpha(0.75), 0)
-							pillW := gutterW - float32(tok.Spacing8)
-							pillH := float32(tok.Spacing20)
-							pillX := r.X + float32(tok.Spacing4)
-							pillY := targetY - pillH*0.5
-							if pillY < r.Y {
-								pillY = r.Y
+						if hasLine {
+							p.Fill(ui.Rect{X: r.X + localGutterW, Y: targetY - 0.75, W: r.W - localGutterW, H: 1.5}, tok.Accent.Alpha(0.75), 0)
+							if includeGutter {
+								drawDragGutterBadge(p, r.X, r.Y, r.H)
 							}
-							p.Fill(ui.Rect{X: pillX, Y: pillY, W: pillW, H: pillH}, tok.Accent, float32(tok.ControlRadius))
-							fontPx := float32(tok.TextMeta)
-							lbl := c.ShapeText(badgeText, style.Of(style.FontSize(fontPx), style.FontFeatures("tnum")), pillW)
-							p.Text(lbl, pillX+float32(tok.Spacing4), pillY+(pillH-fontPx)*0.35, tok.AccentText)
 						}
 					}
 					if s.dayUntimedDrag.active && s.dayUntimedDrag.moved && s.dayUntimedDrag.hoverValid {
 						yAbs := r.Y + s.dayUntimedDrag.hoverLineY
 						ghostH := dayRowH * 0.5
-						p.Fill(ui.Rect{X: r.X + gutterW + float32(tok.Spacing4), Y: yAbs, W: r.W - gutterW - float32(tok.Spacing8), H: ghostH}, tok.AccentSoftBg.Alpha(0.72), float32(tok.ControlRadius))
-						p.StrokeDashed(ui.Rect{X: r.X + gutterW + float32(tok.Spacing4), Y: yAbs, W: r.W - gutterW - float32(tok.Spacing8), H: ghostH}, tok.Accent, float32(tok.ControlRadius), 1.5)
-						timeLbl := formatClockHHMM(s.dayUntimedDrag.hoverMins)
-						pillW := gutterW - float32(tok.Spacing8)
-						pillH := float32(tok.Spacing20)
-						pillX := r.X + float32(tok.Spacing4)
-						pillY := yAbs - pillH*0.5
-						if pillY < r.Y {
-							pillY = r.Y
+						p.Fill(ui.Rect{X: r.X + localGutterW + 4, Y: yAbs, W: r.W - localGutterW - 8, H: ghostH}, tok.AccentSoftBg.Alpha(0.72), float32(tok.ControlRadius))
+						p.StrokeDashed(ui.Rect{X: r.X + localGutterW + 4, Y: yAbs, W: r.W - localGutterW - 8, H: ghostH}, tok.Accent, float32(tok.ControlRadius), 1.5)
+						if includeGutter {
+							drawDragGutterBadge(p, r.X, r.Y, r.H)
 						}
-						p.Fill(ui.Rect{X: pillX, Y: pillY, W: pillW, H: pillH}, tok.Accent, float32(tok.ControlRadius))
-						fontPx := float32(tok.TextMeta)
-						lbl := c.ShapeText(timeLbl, style.Of(style.FontSize(fontPx), style.FontFeatures("tnum")), pillW)
-						p.Text(lbl, pillX+float32(tok.Spacing4), pillY+(pillH-fontPx)*0.35, tok.AccentText)
 					}
 				})
 			}
 
+			showFoldTop := dayBounds.ShowEarlyRail || (ex.expandDay24h && !dayBounds.HasEarlySteps)
+			showFoldBot := dayBounds.ShowLateRail || (ex.expandDay24h && !dayBounds.HasLateSteps)
+			renderFoldTop := func() {
+				if dayBounds.ShowEarlyRail {
+					s.renderCalendarFoldRail(tok, "day-fold-early", "☾ 00–07", false, func() {
+						ex.expandDay24h = true
+						s.Invalidate()
+					})
+				} else if ex.expandDay24h && !dayBounds.HasEarlySteps {
+					s.renderCalendarFoldRail(tok, "day-fold-collapse-top", "☾ 00–07 · 收起", true, func() {
+						ex.expandDay24h = false
+						s.Invalidate()
+					})
+				}
+			}
+			renderFoldBot := func() {
+				if dayBounds.ShowLateRail {
+					s.renderCalendarFoldRail(tok, "day-fold-late", "☾ 22–24", false, func() {
+						ex.expandDay24h = true
+						s.Invalidate()
+					})
+				} else if ex.expandDay24h && !dayBounds.HasLateSteps {
+					s.renderCalendarFoldRail(tok, "day-fold-collapse-bot", "☾ 22–24 · 收起", true, func() {
+						ex.expandDay24h = false
+						s.Invalidate()
+					})
+				}
+			}
+
 			if useHScroll {
-				totalW := gutterW + float32(len(lanes))*laneMinW
-				ui.ScrollView().Key("day-hscroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-					ui.Column().Style(style.Width(totalW), style.Gap(0)).Children(func() {
-						renderLaneHeaderRow()
-						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
-						renderAxisBody()
+				// Sticky left time gutter pinned OUTSIDE the horizontal ScrollView of >4 lanes!
+				lanesTotalW := float32(len(lanes)) * laneMinW
+				ui.ScrollView().Key("day-vscroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+						// Pinned left gutter column
+						ui.Column().Key("day-sticky-gutter").Label("固定时间轴").Style(
+							style.Width(gutterW),
+							style.NoShrink(true),
+							style.Background(tok.Surface),
+							style.Gap(0),
+						).Children(func() {
+							ui.Row().Style(
+								style.Width(style.Fill),
+								style.Height(dayLaneHeaderH),
+								style.Padding(float32(tok.Spacing8), float32(tok.Spacing8)),
+								style.Align(style.Center),
+								style.Justify(style.End),
+							).Children(func() {
+								ui.Text("时间").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+							})
+							ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
+							if showFoldTop {
+								ui.Box().Style(style.Width(style.Fill), style.Height(dayFoldRailH))
+							}
+							gutterAxis := ui.Box().Key("day-sticky-gutter-axis").Style(style.Width(style.Fill), style.Height(totalGridH))
+							ex.dayGutterRepaint = func() { gutterAxis.Repaint() }
+							gutterAxis.Draw(func(p *ui.Painter, r ui.Rect) {
+								for hr := startHr; hr <= endHr; hr++ {
+									y := r.Y + float32(hr-startHr)*dayRowH
+									if hr > startHr {
+										p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: 1}, tok.Border, 0)
+									}
+								}
+								p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, tok.Border.Alpha(0.6), 0)
+								drawGutterConflictBars(p, r.X, r.Y, r.H)
+								if selectedYMD == todayYMD && curHour >= float32(startHr) && curHour <= float32(endHr+1) {
+									cy := r.Y + (curHour-float32(startHr))*dayRowH
+									p.Fill(ui.Rect{X: r.X + r.W - 4, Y: cy - 4, W: 8, H: 8}, tok.Danger, 4)
+								}
+							})
+							gutterAxis.Children(func() {
+								ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(0)).Children(func() {
+									for hr := startHr; hr <= endHr; hr++ {
+										ui.Row().Style(
+											style.Width(style.Fill),
+											style.Height(dayRowH),
+											style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+											style.Align(style.Start),
+											style.Justify(style.End),
+										).Children(func() {
+											ui.Textf("%02d:00", hr).Style(
+												style.FontSize(float32(tok.TextMeta)),
+												style.TextColor(tok.TextMuted),
+												style.FontFeatures("tnum"),
+												style.SingleLine(true),
+											)
+										})
+									}
+								})
+							})
+							gutterAxis.DrawOver(func(p *ui.Painter, r ui.Rect) {
+								drawDragGutterBadge(p, r.X, r.Y, r.H)
+							})
+							if showFoldBot {
+								ui.Box().Style(style.Width(style.Fill), style.Height(dayFoldRailH))
+							}
+						})
+						ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(tok.Border))
+
+						// Horizontally scrollable parallel experiment lanes ONLY
+						ui.ScrollView().Key("day-hscroll").Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+							ui.Column().Style(style.Width(lanesTotalW), style.Gap(0)).Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.Height(dayLaneHeaderH), style.Background(tok.Surface), style.Gap(0)).Children(func() {
+									renderLaneHeaderCells()
+								})
+								ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
+								renderFoldTop()
+								renderAxisBody(false)
+								renderFoldBot()
+							})
+						})
 					})
 				})
 			} else {
+				ex.dayGutterRepaint = nil
 				renderLaneHeaderRow()
 				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border))
 				ui.ScrollView().Key("day-vscroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-					renderAxisBody()
+					renderFoldTop()
+					renderAxisBody(true)
+					renderFoldBot()
 				})
 			}
 		})
+		s.renderSlotSchedulePopover(tok)
 	})
 }
 
@@ -1507,7 +1885,7 @@ func (s *Shell) renderDayEmptyState(tok theme.Tokens, selectedYMD string, hasUnt
 	})
 }
 
-func (s *Shell) renderDayUntimedStrip(tok theme.Tokens, untimed []dayUntimedEntry, lanes []daySwimlane, gutterW, dayRowH float32) {
+func (s *Shell) renderDayUntimedStrip(tok theme.Tokens, untimed []dayUntimedEntry, lanes []daySwimlane, gutterW, dayRowH float32, startHr, endHr int) {
 	stripBg := tok.Elevated
 	pillBg := tok.Surface.Alpha(0.86)
 	pillHover := tok.Surface
@@ -1595,11 +1973,11 @@ func (s *Shell) renderDayUntimedStrip(tok theme.Tokens, untimed []dayUntimedEntr
 						s.dayUntimedDrag.moved = true
 					}
 					ab := s.dayAxisBounds
-					if s.dayUntimedDrag.moved && ab.W > gutterW && ab.H > 0 &&
+					if s.dayUntimedDrag.moved && ab.W > 0 && ab.H > 0 &&
 						ev.Window.X >= ab.X && ev.Window.X <= ab.X+ab.W &&
 						ev.Window.Y >= ab.Y && ev.Window.Y <= ab.Y+ab.H {
 						relY := ev.Window.Y - ab.Y
-						mins, lineY := snapWeekDropMinutes30(relY, dayRowH, dayViewStartHr, dayViewEndHr)
+						mins, lineY := snapWeekDropMinutes30(relY, dayRowH, startHr, endHr)
 						s.dayUntimedDrag.hoverValid = true
 						s.dayUntimedDrag.hoverMins = mins
 						s.dayUntimedDrag.hoverLineY = lineY
@@ -1609,6 +1987,9 @@ func (s *Shell) renderDayUntimedStrip(tok theme.Tokens, untimed []dayUntimedEntr
 					if s.dayAxisRepaint != nil {
 						s.dayAxisRepaint()
 					}
+					if ex := s.calExtra(); ex != nil && ex.dayGutterRepaint != nil {
+						ex.dayGutterRepaint()
+					}
 				case ui.PointerRelease:
 					if !s.dayUntimedDrag.active {
 						return
@@ -1617,10 +1998,10 @@ func (s *Shell) renderDayUntimedStrip(tok theme.Tokens, untimed []dayUntimedEntr
 					s.dayUntimedDrag = dayUntimedDragState{}
 					if st.moved {
 						ab := s.dayAxisBounds
-						if ab.W > gutterW && ab.H > 0 &&
+						if ab.W > 0 && ab.H > 0 &&
 							ev.Window.X >= ab.X && ev.Window.X <= ab.X+ab.W &&
 							ev.Window.Y >= ab.Y && ev.Window.Y <= ab.Y+ab.H {
-							mins, _ := snapWeekDropMinutes30(ev.Window.Y-ab.Y, dayRowH, dayViewStartHr, dayViewEndHr)
+							mins, _ := snapWeekDropMinutes30(ev.Window.Y-ab.Y, dayRowH, startHr, endHr)
 							s.landDayUntimedEntry(st.entry, mins)
 							return
 						}
@@ -1668,7 +2049,7 @@ func (s *Shell) renderDayUntimedStrip(tok theme.Tokens, untimed []dayUntimedEntr
 	})
 }
 
-func (s *Shell) attachDayStepContextMenu(el ui.Element, tok theme.Tokens, lane daySwimlane, st dayLaneStep) {
+func (s *Shell) attachDayStepContextMenu(el ui.Element, tok theme.Tokens, lane daySwimlane, st dayLaneStep, endHr int) {
 	kit.ContextMenu(el, tok, func(m *kit.Menu) {
 		m.Item("打开并定位步骤").OnClick(func() {
 			s.openCalendarStep(lane.Exp, st.Step.StepID)
@@ -1700,7 +2081,7 @@ func (s *Shell) attachDayStepContextMenu(el ui.Element, tok theme.Tokens, lane d
 		if s.OnCalendarStepUpdateAt != nil || st.Step.StepID != "" {
 			m.Item("顺延 30 分钟").OnClick(func() {
 				nextMin := st.StartMin + 30
-				maxMin := dayViewEndHr*60 + 45
+				maxMin := endHr*60 + 45
 				if nextMin > maxMin {
 					nextMin = maxMin
 				}
@@ -1716,6 +2097,7 @@ func (s *Shell) renderDaySwimlaneStep(
 	lane daySwimlane,
 	st dayLaneStep,
 	dayRowH, pxPerMin, totalGridH float32,
+	startHr, endHr int,
 	compactCard bool,
 ) {
 	effStartMin := st.StartMin
@@ -1734,10 +2116,14 @@ func (s *Shell) renderDaySwimlaneStep(
 		}
 	}
 
-	if effStartMin < dayViewStartHr*60 || effStartMin > (dayViewEndHr+1)*60 {
-		return
+	// Never silently drop steps! startHr..endHr already auto-expands via resolveDayHourBoundsForLanes.
+	topY := (float32(effStartMin) - float32(startHr*60)) * pxPerMin
+	if topY < 0 {
+		topY = 0
 	}
-	topY := (float32(effStartMin) - float32(dayViewStartHr*60)) * pxPerMin
+	if topY > totalGridH-4 {
+		topY = max(0, totalGridH-4)
+	}
 	stepKey := fmt.Sprintf("%d-%s-%s", laneIdx, lane.RelPath, st.Step.StepID)
 
 	// Case 3: Step with HasDuration == false -> Zero-height milestone tick line
@@ -1761,7 +2147,7 @@ func (s *Shell) renderDaySwimlaneStep(
 			style.Top(tickTop),
 			style.Height(tickBoxH),
 		)
-		s.attachDayStepContextMenu(tickWrap, tok, lane, st)
+		s.attachDayStepContextMenu(tickWrap, tok, lane, st, endHr)
 		tickWrap.Draw(func(p *ui.Painter, r ui.Rect) {
 			lineY := r.Y + float32(tok.Spacing4)
 			dotR := float32(3)
@@ -1799,7 +2185,7 @@ func (s *Shell) renderDaySwimlaneStep(
 				titleBtn.OnClick(func() {
 					s.openCalendarStep(lane.Exp, st.Step.StepID)
 				})
-				s.attachDayStepContextMenu(titleBtn, tok, lane, st)
+				s.attachDayStepContextMenu(titleBtn, tok, lane, st, endHr)
 
 				addBtn := ui.ButtonBase().Key("day-ms-add15-"+stepKey).Label("设为15分钟 "+st.Step.Title).Style(
 					style.Padding(0, float32(tok.Spacing4)),
@@ -1950,7 +2336,7 @@ func (s *Shell) renderDaySwimlaneStep(
 		style.BorderColor(cardBorderCol),
 		style.Overflow(style.Clip),
 	)
-	s.attachDayStepContextMenu(cardWrap, tok, lane, st)
+	s.attachDayStepContextMenu(cardWrap, tok, lane, st, endHr)
 
 	// Draw solid left accent bar (hands_on) or dashed border + dashed left bar (wait)
 	cardWrap.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -1989,7 +2375,7 @@ func (s *Shell) renderDaySwimlaneStep(
 			style.Padding(float32(tok.Spacing4)*0.5, bodyPadR, bodyPadB, bodyPadL),
 			style.Cursor(style.CursorGrab),
 		)
-		s.attachDayStepContextMenu(bodyBox, tok, lane, st)
+		s.attachDayStepContextMenu(bodyBox, tok, lane, st, endHr)
 		bodyBox.OnPointer(func(ev ui.PointerEvent) {
 			switch ev.Kind {
 			case ui.PointerPress:
@@ -2026,10 +2412,13 @@ func (s *Shell) renderDaySwimlaneStep(
 					}
 					s.dayDrag.previewStartMin = snapDayTimeMin(
 						float64(s.dayDrag.origStartMin)+float64(dy)/float64(pxPerMin),
-						snapUnit, dayViewStartHr, dayViewEndHr,
+						snapUnit, startHr, endHr,
 					)
 					if s.dayAxisRepaint != nil {
 						s.dayAxisRepaint()
+					}
+					if ex := s.calExtra(); ex != nil && ex.dayGutterRepaint != nil {
+						ex.dayGutterRepaint()
 					}
 				}
 			case ui.PointerRelease:
@@ -2046,7 +2435,7 @@ func (s *Shell) renderDaySwimlaneStep(
 					}
 					nextStart := snapDayTimeMin(
 						float64(drag.origStartMin)+float64(dy)/float64(pxPerMin),
-						snapUnit, dayViewStartHr, dayViewEndHr,
+						snapUnit, startHr, endHr,
 					)
 					if nextStart != drag.origStartMin {
 						s.applyDayStepAt(drag.expIdx, drag.stepIdx, drag.relPath, drag.stepID, nextStart)
@@ -2092,7 +2481,7 @@ func (s *Shell) renderDaySwimlaneStep(
 			titleBtn.OnClick(func() {
 				s.openCalendarStep(lane.Exp, st.Step.StepID)
 			})
-			s.attachDayStepContextMenu(titleBtn, tok, lane, st)
+			s.attachDayStepContextMenu(titleBtn, tok, lane, st, endHr)
 		}
 
 		renderStepControls := func(compact bool) {

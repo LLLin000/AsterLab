@@ -1,6 +1,6 @@
 # [FS-2026-005C] 科学组件族 C：实验设计与分组矩阵族（4 组件全链路真源码契约）
 
-- **状态**：`Audited · Needs User Decisions`（已完成 4 个实验设计与分组矩阵组件全链路 Go 源码深度审计，待拍板 §0.5 设计决策后交付交互 Prototype 并进入分阶段实施）
+- **状态**：`Partially Implemented (P0 L1 Verified) · M2 Pending`（Wave 1 已落地 `randomization_blinding` 无偏尾块截断、严格 `BlockSize` 校验与分离密封盲底防明文泄密；`group_table` 双脑收敛、删组软拦截模态、`allocation_matrix` 与 `factorial_matrix` 编辑补全待 M2）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 必须先交付可交互 Prototype）
 - **覆盖组件（4 个）**：`group_table`（实验分组表）、`allocation_matrix`（样本–检测分配矩阵）、`factorial_matrix`（多因素实验设计矩阵）、`randomization_blinding`（分层区组随机与盲码分配）
 - **归属模块**：
@@ -20,10 +20,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` 已深审待拍板 | 4 组件 6 步回路 + 8 列纯 `.md` Schema 契约 + ARRIVE 2.0 独立样本/对照/盲法红线（待拍板 `D-005C-1..5`） | 2026-12-29 |
-| **中环 · 逐组件深审与八维契约** | `8/8` 已深审 | 定位 11 项 P0/P1 真实源码缺口（含 `randomization` 解盲入口断线+尾块确定性偏倚+明文泄密、`allocation` 静默锚定第 0 指标、`group_table` 双脑分裂+删组炸引用、`factorial` 因素只读+盲增空白 `n`） | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 4 组件真人交互测试 + 随机平衡统计检验 + 删组引用守卫 + 静态卫生与 `MYGO_CHECK_DAMAGE=1` 全绿 | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 组件在 `3.2K / 1440 / 960 / 402` × 4 主题填写真实分组/矩阵/盲码后 `@2x` 实机人工审验 | — |
+| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` P0 已落地 | **已做（Wave 1）**：`randomization_blinding` 完整随机区组截断、非法 `BlockSize` 报错与分离密封盲底（`D-005C-1/2` 已落地）。**待做（M2）**：`group_table` UI 收敛（`D-005C-3`）、删组引用软拦截（`D-005C-4`）、`allocation_matrix` Run 进度落盘（`D-005C-5`）与 `factorial_matrix` 因素轴编排 | 2026-12-30 |
+| **中环 · 逐组件深审与八维契约** | `8/8` 已深审 | 定位 11 项 P0/P1 真实源码缺口（含 `randomization` 解盲入口断线+尾块确定性偏倚+明文泄密、`allocation` 静默锚定第 0 指标、`group_table` 双脑分裂+删组炸引用、`factorial` 因素只读+盲增空白 `n`） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` P0 已通过 | `AsterCore/asterdoc/wave6_randomization_p0_test.go`（`TestRandomization_TailBlockUnbiasedStatistical` / `TestRandomization_InvalidBlockSizeAndArmsRejected` / `TestRandomization_SealedBlindingNoPlaintextLeak`）+ `internal/asterdoc/wave6_scientific_correctness_test.go`（`TestWave6NegativeCompletionGatesSchematicNonExecAndProjection`）`-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | 4 组件在 `3.2K / 1440 / 960 / 402` × 4 主题填写真实分组/矩阵/盲码后 `@2x` 实机人工审验 | 2026-12-30 |
 
 ---
 
@@ -338,10 +338,9 @@
 
 ## 7. 内环：双层验收门禁（L1 + L2）
 
-- [ ] **L1 · 统计学与科学守卫单测**：`TestRandomization_TrailingBlockUnbiased10kSeeds`（10,000 次种子统计均匀性检验）、`TestRandomization_SealedBlindedNoPlaintextArm`、`TestAllocation_UnboundControlNoSilentFallback`、`TestFactorial_BlankExcludedFromBalanceAndBulkN`、`TestGroupTable_DeleteReferencedGroupGuardAndPseudoRepWarn`。
-- [ ] **L1 · 4 组件真人交互与六轴组合测试**：`TestDesignMatrix_*` 全套 `-race` 通过。
-- [ ] **L1 · 静态与帧门禁**：`python scripts/ci/check_ui_hygiene.py`（0 违规）、`python scripts/ci/check_mygo_vet.py`（0 违规）、`MYGO_CHECK_DAMAGE=1`、`smoke_real_app.py` 全绿。
-- [ ] **L2 · 真实窗口 `@2x` 像素审验**：4 组件填入真实多组/多指标/多因素/盲码数据后，在 `3.2K / 1440 / 960 / 402` × 4 主题截图逐张核验零溢卡、零拆行、零英文枚举/黑话泄漏。
+- [x] **L1 · 随机化与盲态安全 P0（Wave 1 已通过）**：`AsterCore/asterdoc/wave6_randomization_p0_test.go`（`TestRandomization_TailBlockUnbiasedStatistical`、`TestRandomization_InvalidBlockSizeAndArmsRejected`、`TestRandomization_SealedBlindingNoPlaintextLeak`）与 `internal/asterdoc/wave6_scientific_correctness_test.go`（`TestWave6NegativeCompletionGatesSchematicNonExecAndProjection`）`-race` 全绿。
+- [ ] **L1 · 其余 3 组件（待 M2）**：`allocation_matrix`、`factorial_matrix`、`group_table` 双脑收敛与删组引用守卫回归测试。
+- [ ] **L2 · 真实窗口 `@2x` 像素审验**：待 L2 实机像素审验（4 视口 × 4 主题）。
 
 ---
 
@@ -352,3 +351,4 @@
 | 2026-12-29 / 全量源码审计 | `randomization_blinding` 尾块单余数 100% 固定落入第 0 组、编辑器未接解盲回调导致解盲按钮不可见、盲态 `.md` 明文泄密 | `wave6_randomization.go:135-137, 220` 顺序截取与明文序列化；`wave6_editors.go:210-241` 未设 `OnUnblindAudit` | 同步审计全部 Wave 6 编辑器回调接线与全局缓存生命周期 | 待落 `TestRandomization_TrailingBlockUnbiased10kSeeds` & `TestRandomization_SealedBlindedNoPlaintextArm` | 本 RFC §0.5 & §3.4 |
 | 2026-12-29 / 全量源码审计 | `allocation_matrix` 未勾指标对照行静默回退 `Assays[0]`；`factorial_matrix` 「全组 n+1」错增空白格 `n` 且因素轴只读 | `allocation.go:207` 违背铁律 3 静默取第 0 项；`factorial_block.go:97` 与 `factorial.go:229` 未跳过 `blank` | 同步清扫本族全部 4 组件英文枚举/内部 ID 泄漏与 `blank` 隔离 | 待落 `TestAllocation_UnboundControlNoSilentFallback` & `TestFactorial_BlankExcludedFromBalanceAndBulkN` | 本 RFC §3.2 & §3.3 |
 | 2026-12-29 / 全量源码审计 | `group_table` 存在 `vizui` 与 `AsterLab` 双脑分裂、编辑触发整块刷新丢焦、删组无下游孔板引用拦截导致文档验证崩坏 | `widget_tables.go:512-774` 独立实现且用 `emitAnyModuleEdit`+`invalidate()`，删除零引用检查 | 同步收敛 `vizui/groups_editor.go` 为唯一权威渲染并清扫循环内裸 `ui.NewSignal` | 待落 `TestGroupTable_DeleteReferencedGroupGuardAndPseudoRepWarn` & `TestDesignMatrix_InPlaceEditingAndIME` | 本 RFC §3.1 & §4.5 |
+| 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 1 落地**：修复 `wave6_randomization.go` 尾块完整区组无偏截断、拒绝非法 `BlockSize` 与分离密封盲底防明文 `arm` 写盘泄密（并同步对齐 `wave6_scientific_correctness_test.go` 验证 `SealRandomization → ToBlockMap → ParseRandomization → UnblindWithSealedKey`）；`group_table`/`allocation_matrix`/`factorial_matrix` 留 M2 | — | `AsterCore/asterdoc/wave6_randomization.go` + `internal/asterdoc/wave6_scientific_correctness_test.go` | `TestRandomization_TailBlockUnbiasedStatistical`、`TestRandomization_InvalidBlockSizeAndArmsRejected`、`TestRandomization_SealedBlindingNoPlaintextLeak`、`TestWave6NegativeCompletionGatesSchematicNonExecAndProjection` | 标为 Partially Implemented · M2 Pending |

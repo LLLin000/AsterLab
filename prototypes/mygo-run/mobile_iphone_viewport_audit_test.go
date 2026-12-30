@@ -117,12 +117,12 @@ func TestIPhonePantryTopClearanceAndAddReagent402x874(t *testing.T) {
 		}
 	}
 
-	if err := tt.Click("新建试剂"); err != nil {
-		t.Fatalf("click 新建试剂 button failed (pull zone may be blocking): %v", err)
+	if err := tt.Click("+ 新建试剂"); err != nil {
+		t.Fatalf("click + 新建试剂 button failed (pull zone may be blocking): %v", err)
 	}
 	settleIPhoneFrames(tt, 320)
 	if !a.tools.PantryDialogOpen {
-		t.Fatalf("expected clicking 新建试剂 to open PantryDialogOpen on 402x874")
+		t.Fatalf("expected clicking + 新建试剂 to open PantryDialogOpen on 402x874")
 	}
 }
 
@@ -170,16 +170,16 @@ func TestIPhoneDrawerSwipeOpenCloseAndRightPanelNoOverlap402x874(t *testing.T) {
 		t.Fatalf("open Right Drawer panel switcher: %v", err)
 	}
 	tt.Frame()
-	if err := tt.Click("速算与计时"); err != nil {
-		t.Fatalf("switch Right Drawer tab to 速算与计时: %v", err)
+	if err := tt.Click("收起面板切换菜单"); err != nil {
+		t.Fatalf("dismiss Right Drawer panel switcher: %v", err)
 	}
 	settleIPhoneFrames(tt, 120)
-	startR, ok := tt.Find("开始")
+	pillR, ok := tt.Find("切换右侧面板 日程概览")
 	if !ok {
-		t.Fatalf("expected 快捷倒计时 开始 button in Right Drawer, texts=%v", tt.Texts())
+		t.Fatalf("expected Right Drawer bottom switcher pill, texts=%v", tt.Texts())
 	}
-	if startR.Y+startR.H > 840 {
-		t.Fatalf("expected 开始 button clear above bottom safeArea (<=840), got %+v", startR)
+	if pillR.Y+pillR.H > 840 {
+		t.Fatalf("expected Right Drawer bottom pill clear above bottom safeArea (<=840), got %+v", pillR)
 	}
 
 	swipeHorizontal(tt, 140, 388, 300)
@@ -230,9 +230,11 @@ func TestIPhoneMobileSheetsWidthAndLabels402x874(t *testing.T) {
 	if tt.HasText("Ctrl+Enter") {
 		t.Fatalf("Command Palette on mobile should omit desktop Ctrl+Enter footer hints")
 	}
-	scopeR, ok := tt.Find("文件与储藏室")
-	if !ok || scopeR.W < 50 || scopeR.X+scopeR.W > 403 {
-		t.Fatalf("Command Palette mobile scope chip invalid: ok=%v rect=%+v", ok, scopeR)
+	for _, lbl := range []string{"全部", "文件", "试剂库", "动物房"} {
+		scopeR, ok := tt.Find(lbl)
+		if !ok || scopeR.W < 32 || scopeR.X+scopeR.W > 403 {
+			t.Fatalf("Command Palette mobile scope chip %q invalid: ok=%v rect=%+v texts=%v", lbl, ok, scopeR, tt.Texts())
+		}
 	}
 	sh.PaletteOpen = false
 	sh.Invalidate()

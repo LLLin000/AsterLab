@@ -1706,6 +1706,7 @@ func formatBenchStepDur(sec int) string {
 
 func benchStepModeMeta(mode string, tok theme.Tokens) (string, style.Color, style.Color) {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
+	// Keep legacy NL aliases ("incubation"/"incubate") mapped to canonical ActionWait -> 「等待」.
 	case "incubation", "wait", "incubate", "passive", "rest":
 		return "等待", tok.InfoText, tok.InfoBg
 	default:
@@ -1714,7 +1715,7 @@ func benchStepModeMeta(mode string, tok theme.Tokens) (string, style.Color, styl
 }
 
 // SelectBenchTimerStep activates a single BenchTimer.Steps segment without
-// blending hands-on and incubation durations (Iron Law #3).
+// blending hands-on and wait (ActionWait) durations (Iron Law #3).
 func (s *Shell) SelectBenchTimerStep(idx int) {
 	if s == nil {
 		return
@@ -1739,7 +1740,7 @@ func (s *Shell) SelectBenchTimerStep(idx int) {
 }
 
 // AdvanceBenchTimerStep completes the active BenchTimer segment and prepares the
-// next segment (paused/ready so hands-on and incubation phases never auto-blend).
+// next segment (paused/ready so hands-on and wait phases never auto-blend).
 // Returns true when advanced to a subsequent segment, false when all segments finished.
 func (s *Shell) AdvanceBenchTimerStep() bool {
 	if s == nil {
@@ -1849,7 +1850,7 @@ func (s *Shell) renderDrawerBenchTimer(tok theme.Tokens) {
 			ui.Text(statusLbl).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(statusColor), style.SingleLine(true), style.NoShrink(true))
 		})
 
-		// Segmented BenchTimer.Steps (strictly separating hands_on vs incubation phases).
+		// Segmented BenchTimer.Steps (strictly separating hands_on vs wait phases).
 		if len(bt.Steps) > 0 {
 			activeIdx := bt.ActiveStepIdx
 			if activeIdx < 0 {

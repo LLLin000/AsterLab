@@ -619,9 +619,11 @@ func TestSEPUnassistedAuthoring_InteractiveDensityAndOperateRoundTrip(t *testing
 	tt.Advance(50 * time.Millisecond)
 	tt.Frame()
 
-	// Close Operate overlay.
-	if err := tm.click(tt, "完成"); err != nil {
-		t.Fatalf("click 完成 to close calculator Operate overlay: %v", err)
+	// Close Operate overlay (if still open after 应用到方案 committed and refreshed state).
+	if tt.HasText("参数与操作 · 各组工作液配方") {
+		if err := tm.click(tt, "完成"); err != nil {
+			t.Fatalf("click 完成 to close calculator Operate overlay: %v", err)
+		}
 	}
 	if tt.HasText("参数与操作 · 各组工作液配方") {
 		t.Fatalf("calculator Operate overlay remained stuck open")

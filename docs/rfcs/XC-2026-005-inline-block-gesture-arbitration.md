@@ -1,6 +1,6 @@
 # [XC-2026-005] 内嵌科学块内部指针手势 vs 外层单缓冲编辑器文本拖选与滚动仲裁协议
 
-- **状态**：`Audited · Needs User Decisions`（横切交叉机制独立拆分 RFC，待用户拍板 §0.5 决策项后进入实施）
+- **状态**：`Partially Implemented (Core Arbiter L1 Verified) · M2 Pending`（Wave 0 已落地 `AsterCore/vizui/gesture_arbiter.go` 与 `plate_designer` 越界/取消修复；全组件与移动端统一接入待 M2）
 - **模板类型**：横切交叉架构协议（`XC-RFC` · 跨 ≥2 域共享控制权仲裁，遵循 `WORKFLOW_AND_RELEASE.md` §1.5 交叉拆分规则）
 - **审计基线**：`AsterLab@697063d` · `AsterCore@466f28f` · `AsterUI@a0c7371`
 - **归属模块**：
@@ -20,10 +20,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 跨表面手势主权闭环** | `[~]` 已深审待拍板 | 统一「起拖来源定主权」铁律、5 类指针租约类型、滚轮缩放与页面滚动防劫持契约（待拍板 D-XC005-1..3） | 2026-12-30 |
+| **外环 · 跨表面手势主权闭环** | `[~]` 部分落地 | **已做（Wave 0）**：落地 `Origin-Wins Lease`、`3 DIP` 死区、越界转发、`CancelAll` 重入安全与裸滚轮隔离（D-XC005-2/3 已按推荐落地）。**待做（M2）**：移动端各科学组件统一接入紧凑卡→全屏 Sheet（D-XC005-1）与 `live_markdown` 全链路接线 | 2026-12-30 |
 | **中环 · 内核仲裁器与六轴矩阵** | `8/8` 已就绪 | 定位 5 项真代码手势撕裂/粘滞缺陷，锁定 `BlockGestureArbiter`、`SessionController` 接线、完整指针状态机与六轴矩阵 | 2026-12-30 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 块内拖出边界释放、`PointerCancel`、块外 1→2→3 扫过孔板/裁膜轨零误改、`Esc` 瞬时撤回、滚轮不误缩放自动化回归 | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 桌面 1440 / 移动端 402 下孔板框选、裁膜线微调、画布标尺与跨块文本拖选 `@2x` 实机核验 | — |
+| **内环 · L1 机器下限** | `[x]` 核心仲裁器已通过 | `AsterCore/vizui/gesture_arbiter_test.go`（`TestGestureArbiter_OriginWinsLease` / `TestGestureArbiter_Deadzone3DIP` / `TestGestureArbiter_OutOfBoundsMoveAndRelease` / `TestGestureArbiter_CancelAllReentrancySafe` / `TestGestureArbiter_WheelModifierIsolation`）+ `TestPlateDesigner_OutOfBoundsAndPointerCancelDragCleanup` `-race` 全绿；*待 M2 补 `TestXC005_InsertBlockLeavesGestureIdle` 等跨层 E2E* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | 桌面 1440 / 移动端 402 下孔板框选、裁膜线微调、画布标尺与跨块文本拖选 `@2x` 实机核验 | 2026-12-30 |
 
 ---
 
@@ -184,10 +184,11 @@ type BlockGestureArbiter struct {
 
 ## 6. 内环验收门禁与 PDCA 进化台账
 
-- [ ] **L1**：上述 6 项 `TestXC005_*` / `TestGestureArbiter_*` 全部在 `go test -race` 通过，并校验 `plate_designer.go` 与 `uikit/plate/plate.go` 零遗漏 `PointerCancel`。
-- [ ] **L2**：桌面 `1440×900` 与移动端 `402×874` 实机验证 1→2→3 跨块拖选、孔板框选拖出边界松手、WB 裁膜拖到 5 kDa 硬墙回弹与 `Esc` 撤回。
+- [x] **L1（Wave 0 核心已通过）**：`AsterCore/vizui/gesture_arbiter_test.go` 5 项 + `TestPlateDesigner_OutOfBoundsAndPointerCancelDragCleanup` 在 `go test -race` 全绿；*M2 待补其余跨组件（`wb_membrane`/`image_compare`/`quant_canvas`）接线与 `TestXC005_*` 全链路回归*。
+- [ ] **L2**：待 L2 实机像素审验（桌面 `1440×900` 与移动端 `402×874` 实机验证 1→2→3 跨块拖选、孔板框选拖出边界松手、`Esc` 撤回）。
 
 | 日期 / 版本 | 发现来源 | 根因 | 受益兄弟模块 | 新增回归用例 / 门禁 |
 |---|---|---|---|---|
 | 2026-12-29 / 架构深审 | 孔板拖出界粘滞、外层拖选穿透块内悬停、移动端单指冲突、`Esc` 无法取消拖拽、裸滚轮吞滚动 | `plate_designer.go:629` 无 `PointerCancel`/越界捕获；`inline_blocks.go:636` 未联动 `live_markdown.go:4298` | `plate` / `plate_designer` / `wb_membrane` / `ratio_prep` / `quant_canvas` / `table` | `TestGestureArbiter_*` |
 | 2026-12-30 / `697063d` | 补全 `ratio_prep_block.go:848` 与 `wb_membrane_block.go:409` 防卸载真实现状、绑定 `interact.SessionController`（`engine.go:551-715`）精确签名，补齐六轴矩阵与 PDCA 表 | 统一跨 4 仓手势租约与 `XC-2026-010` `TierTransientDrag` 接线契约 | `AsterUI/geo/interact` + `AsterCore/vizui` + `AsterLab/internal/asterdoc` | `TestXC005_InsertBlockLeavesGestureIdle`、`TestXC005_InnerDragZeroRebuildAndSingleCommit` |
+| 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 0 落地**：新增 `AsterCore/vizui/gesture_arbiter.go`（Origin-Wins 租约、3 DIP 死区、越界转发、重入安全取消、滚轮修饰键隔离）并接入 `plate_designer.go` `PointerCancel` 清理；其余科学组件移动端 Sheet 收口留 M2 | — | `vizui/plate_designer.go`（待 M2 扩至全科学组件） | `TestGestureArbiter_OriginWinsLease`、`TestGestureArbiter_Deadzone3DIP`、`TestGestureArbiter_OutOfBoundsMoveAndRelease`、`TestGestureArbiter_CancelAllReentrancySafe`、`TestGestureArbiter_WheelModifierIsolation`、`TestPlateDesigner_OutOfBoundsAndPointerCancelDragCleanup` |

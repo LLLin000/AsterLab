@@ -45,7 +45,38 @@ func clearFolderDeleteState(s *Shell) {
 	delete(folderDeleteStates, s)
 }
 
+func (s *Shell) isPathSealed(relPath string) bool {
+	if s == nil || s.IsDocumentSealed == nil {
+		return false
+	}
+	norm := normalizeVaultRel(relPath)
+	if norm == "" {
+		return false
+	}
+	return s.IsDocumentSealed(norm)
+}
+
+func (s *Shell) treeNodeContainsSealed(node *vault.TreeNode) bool {
+	if s == nil || s.IsDocumentSealed == nil || node == nil {
+		return false
+	}
+	if !node.IsDir {
+		return s.isPathSealed(node.RelPath)
+	}
+	for _, ch := range node.Children {
+		if s.treeNodeContainsSealed(ch) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Shell) requestDeleteFolder(relPath, displayName string) {
+	if node := s.findTreeNodeByRelPath(relPath); node != nil && s.treeNodeContainsSealed(node) {
+		s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "目录内含已电子签章封存文件，禁止删除"})
+		s.Invalidate()
+		return
+	}
 	st := getFolderDeleteState(s)
 	st.relPath = relPath
 	st.displayName = firstNonEmptyStr(displayName, relPath)
@@ -75,6 +106,11 @@ func (s *Shell) confirmPendingDeleteFolder() {
 	}
 	clearFolderDeleteState(s)
 	if rel != "" && s.OnVaultDelete != nil {
+		if node := s.findTreeNodeByRelPath(rel); node != nil && s.treeNodeContainsSealed(node) {
+			s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "目录内含已电子签章封存文件，禁止删除"})
+			s.Invalidate()
+			return
+		}
 		s.OnVaultDelete(rel)
 	}
 	s.Invalidate()
@@ -1062,10 +1098,15 @@ func (s *Shell) renderFileTreeScrollBody(tok theme.Tokens) {
 
 	// Drop onto empty root tree area moves item to Vault root ""
 	scrollArea.OnDragOver(func(dragged fileDragPayload, over bool) {
-		dragOver.Set(over && canDropVaultItem(dragged, ""))
+		dragOver.Set(over && !s.isPathSealed(dragged.RelPath) && canDropVaultItem(dragged, ""))
 	})
 	scrollArea.OnDrop(func(dragged fileDragPayload, _ ui.Point) {
 		dragOver.Set(false)
+		if s.isPathSealed(dragged.RelPath) {
+			s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "已电子签章封存，禁止移动"})
+			s.Invalidate()
+			return
+		}
 		if canDropVaultItem(dragged, "") && s.OnVaultMove != nil {
 			s.OnVaultMove(dragged.RelPath, "")
 			s.Invalidate()
@@ -1228,8 +1269,14 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			}
 			return false
 		})
+		dirHasSealed := s.treeNodeContainsSealed(node)
 		row.OnShortcut(0, ui.KeyF2, func() {
 			if s.SelectedTreePath == node.RelPath && !node.IsSystem {
+				if dirHasSealed {
+					s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "目录内含已电子签章封存文件，禁止重命名"})
+					s.Invalidate()
+					return
+				}
 				s.renamingRelPath = node.RelPath
 				s.renameDraft = node.Name
 				s.renameSelectedRel = ""
@@ -1238,22 +1285,32 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 		})
 		row.OnShortcut(0, ui.KeyDelete, func() {
 			if s.SelectedTreePath == node.RelPath && !node.IsSystem && s.OnVaultDelete != nil {
+				if dirHasSealed {
+					s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "目录内含已电子签章封存文件，禁止删除"})
+					s.Invalidate()
+					return
+				}
 				s.requestDeleteFolder(node.RelPath, dispName)
 			}
 		})
 
 		// Drop a dragged file/folder into this folder to move it (forbid dropping into self or own descendant)
 		row.OnDragOver(func(dragged fileDragPayload, over bool) {
-			dragOver.Set(over && canDropVaultItem(dragged, node.RelPath))
+			dragOver.Set(over && !s.isPathSealed(dragged.RelPath) && canDropVaultItem(dragged, node.RelPath))
 		})
 		row.OnDrop(func(dragged fileDragPayload, _ ui.Point) {
 			dragOver.Set(false)
+			if s.isPathSealed(dragged.RelPath) {
+				s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "已电子签章封存，禁止移动"})
+				s.Invalidate()
+				return
+			}
 			if canDropVaultItem(dragged, node.RelPath) && s.OnVaultMove != nil {
 				s.OnVaultMove(dragged.RelPath, node.RelPath)
 				s.Invalidate()
 			}
 		})
-		if !node.IsSystem {
+		if !node.IsSystem && !dirHasSealed {
 			row.Drag(fileDragPayload{RelPath: node.RelPath, Title: node.Name, IsDir: true})
 		}
 
@@ -1339,7 +1396,10 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				}
 			}
 			m.Separator()
-			m.Item("重命名").Shortcut("F2").Disabled(node.IsSystem).OnClick(func() {
+			m.Item("重命名").Shortcut("F2").Disabled(node.IsSystem || dirHasSealed).OnClick(func() {
+				if dirHasSealed {
+					return
+				}
 				s.renamingRelPath = node.RelPath
 				s.renameDraft = node.Name
 				s.Invalidate()
@@ -1349,8 +1409,8 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 					s.OnRevealInExplorer(node.RelPath)
 				}
 			})
-			m.Item("删除").Shortcut("Del").Danger().Disabled(node.IsSystem || s.OnVaultDelete == nil).OnClick(func() {
-				if !node.IsSystem && s.OnVaultDelete != nil {
+			m.Item("删除").Shortcut("Del").Danger().Disabled(node.IsSystem || dirHasSealed || s.OnVaultDelete == nil).OnClick(func() {
+				if !node.IsSystem && !dirHasSealed && s.OnVaultDelete != nil {
 					s.requestDeleteFolder(node.RelPath, dispName)
 				}
 			})
@@ -1387,6 +1447,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	}
 	activeTab := s.ActiveTab()
 	selected := s.isTreeRowSelected(node.RelPath, false, activeTab)
+	isSealed := s.isPathSealed(node.RelPath)
 
 	icon := iconForTreeNode(node)
 
@@ -1437,6 +1498,14 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				style.FontSize(float32(tok.TextData)), style.TextColor(tok.Text),
 			)
 			nameEl.Style(style.Grow(1), style.MinWidth(0))
+			if isSealed {
+				ui.Icon(lucide.Lock()).Style(
+					style.Width(float32(tok.IconSm)),
+					style.Height(float32(tok.IconSm)),
+					style.TextColor(tok.TextMuted),
+					style.NoShrink(true),
+				)
+			}
 			if entry != nil && !isTemplate && !isAsset {
 				status := strings.ToLower(strings.TrimSpace(entry.Status))
 				todayYMD := s.resolvedToday().Format("2006-01-02")
@@ -1472,6 +1541,11 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	})
 	row.OnShortcut(0, ui.KeyF2, func() {
 		if s.isTreeRowSelected(node.RelPath, false, activeTab) {
+			if isSealed {
+				s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "已电子签章封存，禁止重命名"})
+				s.Invalidate()
+				return
+			}
 			s.renamingRelPath = node.RelPath
 			s.renameDraft = node.Name
 			s.renameSelectedRel = ""
@@ -1480,6 +1554,11 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 	})
 	row.OnShortcut(0, ui.KeyDelete, func() {
 		if s.isTreeRowSelected(node.RelPath, false, activeTab) && s.OnVaultDelete != nil {
+			if isSealed {
+				s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "已电子签章封存，禁止删除"})
+				s.Invalidate()
+				return
+			}
 			s.OnVaultDelete(node.RelPath)
 			s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已移入回收站"})
 			s.Invalidate()
@@ -1488,10 +1567,15 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 
 	// Drop onto a leaf file targets its parent folder rather than falling through to vault root.
 	row.OnDragOver(func(dragged fileDragPayload, over bool) {
-		fileDragOver.Set(over && canDropVaultItem(dragged, parentDir))
+		fileDragOver.Set(over && !s.isPathSealed(dragged.RelPath) && canDropVaultItem(dragged, parentDir))
 	})
 	row.OnDrop(func(dragged fileDragPayload, _ ui.Point) {
 		fileDragOver.Set(false)
+		if s.isPathSealed(dragged.RelPath) {
+			s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "已电子签章封存，禁止移动"})
+			s.Invalidate()
+			return
+		}
 		if canDropVaultItem(dragged, parentDir) && s.OnVaultMove != nil {
 			s.OnVaultMove(dragged.RelPath, parentDir)
 			s.Invalidate()
@@ -1506,7 +1590,9 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			titleVal = entry.Title
 		}
 	}
-	row.Drag(fileDragPayload{RelPath: node.RelPath, Title: titleVal, Date: dateVal})
+	if !isSealed {
+		row.Drag(fileDragPayload{RelPath: node.RelPath, Title: titleVal, Date: dateVal})
+	}
 
 	c := ui.Current()
 	kit.ContextMenu(row, tok, func(m *kit.Menu) {
@@ -1612,7 +1698,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			s.triggerSendFileToNous(node.RelPath)
 		})
 
-		if len(s.VaultFolders) > 0 && s.OnVaultMove != nil {
+		if len(s.VaultFolders) > 0 && s.OnVaultMove != nil && !isSealed {
 			m.Submenu("移动至", func(sub *kit.Menu) {
 				sub.Item("根目录 /").OnClick(func() {
 					s.OnVaultMove(node.RelPath, "")
@@ -1643,7 +1729,10 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			s.Invalidate()
 		})
 		m.Separator()
-		m.Item("重命名").Shortcut("F2").OnClick(func() {
+		m.Item("重命名").Shortcut("F2").Disabled(isSealed).OnClick(func() {
+			if isSealed {
+				return
+			}
 			s.renamingRelPath = node.RelPath
 			s.renameDraft = node.Name
 			s.renameSelectedRel = ""
@@ -1654,7 +1743,10 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				s.OnRevealInExplorer(node.RelPath)
 			}
 		})
-		m.Item("删除").Shortcut("Del").Danger().Disabled(s.OnVaultDelete == nil).OnClick(func() {
+		m.Item("删除").Shortcut("Del").Danger().Disabled(isSealed || s.OnVaultDelete == nil).OnClick(func() {
+			if isSealed {
+				return
+			}
 			if s.OnVaultDelete != nil {
 				s.OnVaultDelete(node.RelPath)
 				s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已移入回收站"})
@@ -1768,6 +1860,11 @@ func (s *Shell) triggerTreeRenameShortcut() bool {
 	if node == nil || node.IsSystem {
 		return false
 	}
+	if s.isPathSealed(node.RelPath) || s.treeNodeContainsSealed(node) {
+		s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "已电子签章封存，禁止重命名"})
+		s.Invalidate()
+		return false
+	}
 	if parent := parentVaultFolder(node.RelPath); parent != "" {
 		s.SelectAndExpandFolder(parent)
 	} else if !s.LeftExpanded() {
@@ -1791,6 +1888,11 @@ func (s *Shell) renderInlineTreeRename(tok theme.Tokens, relPath, origName strin
 		next := strings.TrimSpace(s.renameDraft)
 		s.renamingRelPath = ""
 		s.renameSelectedRel = ""
+		if s.isPathSealed(relPath) {
+			s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "已电子签章封存，禁止重命名"})
+			s.Invalidate()
+			return
+		}
 		if next != "" && next != origName && s.OnVaultRename != nil {
 			s.OnVaultRename(relPath, next)
 		}

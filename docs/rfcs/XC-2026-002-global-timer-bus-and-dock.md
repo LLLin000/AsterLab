@@ -1,6 +1,6 @@
 # [XC-2026-002] 全局多路计时总线与底栏计时坞（RunWorkspace / `ScientificRun` / `.md` `timer@1` / `BenchTimer` 四源统一收敛）
 
-- **状态**：`Audited · Implementation-Ready Blueprint`（横切交叉机制 RFC · 依据 `WORKFLOW_AND_RELEASE.md` §1.5 交叉拆分规则独立建档）
+- **状态**：`Partially Implemented (W2 Dock Fixes L1 Verified) · M2 Pending`（Wave 2 已修复桌面/移动底栏遮蔽与 `right_drawer.go` 术语残留；统一 `GlobalTimerBus` 与 `ScientificRun` 离页聚合待 Wave 2.5 / M2）
 - **模板类型**：横切架构与跨表面状态总线（`XC-RFC`）
 - **审计基线**：`AsterLab@697063d` · `AsterCore@466f28f`
 - **归属模块**：
@@ -21,10 +21,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 跨表面计时单一真源闭环** | `[~]` 待审 | 终结 `runworkspace` / `ScientificRun` / `.md` `timer@1` / `BenchTimer` 四源割裂；离页持续跳动 + 单次到点轻提示 + 一键回跳 | 2026-12-30 |
+| **外环 · 跨表面计时单一真源闭环** | `[~]` 部分落地 | **已做（Wave 2）**：修复 `shell.go` `else if` 遮蔽 `VaultTimers`、`mobile.go` 接入 `VaultTimers`+`BenchTimer`+`+N` 溢出、清理 `right_drawer.go` `incubation` 注释残留。**待做（M2）**：统一 `GlobalTimerBus` 接管 `ScientificRun` 离页计时与单次到点提醒（D1/D2 待收口） | 2026-12-30 |
 | **中环 · 总线架构与六轴组合矩阵** | `8/8` 已就绪 | 明确 `GlobalTimerBus` Go 接口、完整状态机、壁钟恢复与持久化契约、0 写盘 1Hz 内存 Tick、兄弟清扫与权威词汇 | 2026-12-30 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 并发多路计时 + 跨标签页跳转 + 休眠壁钟恢复 + 零每秒写盘 I/O 断言（`-race`） | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 桌面 24px 底栏多路计时坞 + 手机 28px 迷你计时舱在 4 视口 × 4 主题 `@2x` 审验 | — |
+| **内环 · L1 机器下限** | `[~]` 底栏回归已过 | **已通过**：`internal/shell` `-race`（含 `shell.go`/`mobile.go` 底栏计时坞修复与 `right_drawer.go` 清理）及 `check_ui_hygiene.py` 0 违规。**待补（M2）**：`TestXC002_*` 四源统一总线并发/冷重启/零写盘 I/O 专项测试 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | 桌面 24px 底栏多路计时坞 + 手机 28px 迷你计时舱在 4 视口 × 4 主题 `@2x` 审验 | 2026-12-30 |
 
 ---
 
@@ -199,10 +199,11 @@ stateDiagram-v2
 
 ## 4. 内环验收与 PDCA 台账
 
-- [ ] **L1**：`TestXC002_*` 6 项组合测试在 `go test -race` 全绿；断言稳定运行 10 秒磁盘写入次数 == `0`；`check_ui_hygiene.py` 0 违规；`MYGO_CHECK_DAMAGE=1` 确认每秒仅局部重绘计时胶囊。
-- [ ] **L2**：桌面 `1440/960` 底栏多路展开浮层 + 手机 `402` 迷你计时舱在 4 主题 `@2x` 真实截图审验。
+- [~] **L1（Wave 2 底栏已修复，M2 总线待建）**：`internal/shell` `-race` 全绿（`shell.go` 独立 `status-vault-timer-pill`、`mobile.go` 聚合 `VaultTimers`/`BenchTimer`/`+N`、`right_drawer.go:1717,1742,1852` 注释对齐 `ActionWait`）；待 M2 落地 `GlobalTimerBus` 及 `TestXC002_*` 6 项专项测试 + 10 秒零写盘断言。
+- [ ] **L2**：待 L2 实机像素审验（桌面 `1440/960` 底栏多路展开浮层 + 手机 `402` 迷你计时舱 4 主题 `@2x`）。
 
 | 日期 / 版本 | 审计发现 | 根因 | 受益兄弟模块 | 新增回归用例 |
 |---|---|---|---|---|
 | 2026-12-29 / `v0.1.20` | Run 计时器离页后底栏不可见且无到点提醒；存在互不通气的计时器 | `ScientificRun`、`.md` `VaultTimers`、`BenchTimer` 各自演化 | `005E` / `007` / `009` / `011` / `022` | `TestXC002_*` |
 | 2026-12-30 / `697063d` | ① 实查为 **4 套**计时模型（漏记 `internal/runworkspace` 的 `runs.TimerRecord`）；② `shell.go:2019-2022` 用 `else if` 导致 `ActiveTimers` 隐藏 `VaultTimers`；③ `mobile.go:1899` 完全漏掉 `VaultTimers`/`BenchTimer`；④ `shell/asternous.go:884` 漏掉 `ScientificRun` | 缺乏统一 `GlobalTimerBus` 聚合与去重接口 | `runworkspace` / `shell` / `mobile` / `asternous` / `nousadapter` | `TestXC002_MultiChannelPriorityAndDeduplication` |
+| 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 2 部分落地**：修复 `shell.go` `else if` 遮蔽与 `mobile.go` 漏 `VaultTimers`/`BenchTimer`，清理 `right_drawer.go` `incubation` 注释残留（保留 NL 解析别名映射「等待」）；`GlobalTimerBus` + `ScientificRun` 离页聚合留 M2 | — | `shell.go` / `mobile.go` / `right_drawer.go` | `internal/shell` `-race` 全绿（待 M2 补 `TestXC002_*`） |

@@ -1,6 +1,6 @@
 # [FS-2026-005F] 孔板设计器（`plate` · 6/12/24/48/96/384 孔）：多图层笔刷、保护性自动排布、防伪重复守卫与台面加样闭环
 
-- **状态**：`Audited · Needs User Decisions`（单组件升格独立活 RFC：因 `plate` 真源码逾 10,000 LOC 且拥有完整独立状态机与三端渲染栈，从 [`FS-2026-005B`](FS-2026-005B-sciblocks-spatial-grid.md) 独立升格；交互原型见 [`prototypes/proto-plate-384-and-brush.html`](prototypes/proto-plate-384-and-brush.html)）
+- **状态**：`Partially Implemented (P0 L1 Verified) · M2 Pending`（Wave 1 已落地 `edge_pbs` 与 `blank` 分离、`excluded_wells` 保角色、中文标签与越界/`PointerCancel` 清理；三套 UI 栈收敛至 `AsterCore/vizui/plate`、缩容数据保护弹窗与 384 孔微缩卡待 M2/M3）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 必须先交付交互 Prototype）
 - **归属模块（实查源码体量总计 ~12,286 LOC）**：
   - 核心模型与排布内核：`AsterCore/asterdoc/{plate_layout.go (1,161 LOC), plate_target.go (592 LOC), asterdoc.go, units.go}`、`AsterCore/docengine/{engine.go, drag_session.go (189 LOC), materialize.go}`
@@ -20,10 +20,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 孔板语义与纯 `.md` 单真源闭环** | `[~]` 已深审待拍板 | 6/12/24/48/96/384 规格切换防裁切、多图层统一语法、`edge_pbs` vs `blank` & `excluded_wells` 不变量、Run 态逐孔加样与 Seal 只读守卫 | 2026-12-30 |
+| **外环 · 孔板语义与纯 `.md` 单真源闭环** | `[~]` P0 已落地 | **已做（Wave 1）**：`edge_pbs` 脱离 `blank` 统计（G-005F-1 / `D-005F-4`）、修复内嵌与放大两处 `excluded_wells` 改写为 `blank`（G-005F-2）、清除英文枚举（G-005F-5）与 `PointerCancel` 清理（G-005F-4）。**待做（M2/M3）**：三栈收敛（`D-005F-1`）、缩容实测数据拦截（`D-005F-2`）、384 孔微缩卡（`D-005F-3`） | 2026-12-30 |
 | **中环 · 内核与前端八维完备契约** | `8/8` 已深审 | 补齐统一 Go 组件 API（`AsterCore/vizui/plate`）、三套 UI 栈精确收敛迁移表、形式化科学不变量、定位到内嵌与放大两处 `excluded_wells -> blank` 篡改点 | 2026-12-30 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 全规格布局/溢板/锁孔保护/防伪重复/`edge_pbs` 隔离/`excluded_wells` 保角色/拖拽防卡死/Seal 阻断自动化回归 + `check_ui_hygiene.py` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 对照交互原型，在 96/384/24/6 孔板内嵌态、桌面放大模态、移动端全屏 Sheet、Run 加样态的 4 视口×4 主题 `@2x` 审验 | — |
+| **内环 · L1 机器下限** | `[x]` P0 已通过 | `AsterCore/vizui/plate_designer_test.go`（`TestPlateDesigner_EdgePBSNotCountedAsBlank` / `TestPlateDesigner_OutOfBoundsAndPointerCancelDragCleanup` / `TestPlateDesigner_LocalizedChineseLabels`）+ `internal/asterdoc/host_p0_fixes_test.go`（`TestHostP0_ExcludedWellPreservesEmptyRole_G005F2`）`-race` 全绿；*待 M2 补三栈收敛与缩容拦截测试* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | 对照交互原型，在 96/384/24/6 孔板内嵌态、桌面放大模态、移动端全屏 Sheet、Run 加样态的 4 视口×4 主题 `@2x` 审验 | 2026-12-30 |
 
 ---
 
@@ -284,11 +284,12 @@ func RenderPlate(tok tokens.Tokens, props PlateRenderProps)
 - **M3（384 孔与移动端打磨）**：384 孔微缩内嵌卡 + 放大模态小地图（对齐 [`prototypes/proto-plate-384-and-brush.html`](prototypes/proto-plate-384-and-brush.html)），4 视口×4 主题 `@2x` 像素终审。
 
 ### 内环验收门禁
-- [ ] L1：`go test -race ./...`（含 §3.4 全 8 项回归用例）+ `check_ui_hygiene.py` 0 违规 + `check_mygo_vet.py` 0 违规 + `MYGO_CHECK_DAMAGE=1` 全绿。
-- [ ] L2：对照交互原型，96/384/24 孔板在 `3.2K / 1440 / 960 / 402` × 4 主题实机刷孔、开外圈 PBS、标异常孔、进入 Run 加样态与 Seal 只读态 `@2x` 截图逐张审验。
+- [x] L1（Wave 1 P0 已通过）：`TestPlateDesigner_EdgePBSNotCountedAsBlank`、`TestPlateDesigner_OutOfBoundsAndPointerCancelDragCleanup`、`TestPlateDesigner_LocalizedChineseLabels`、`TestHostP0_ExcludedWellPreservesEmptyRole_G005F2` 在 `go test -race` 全绿；`check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规。*M2/M3 待落三栈收敛、缩容实测数据拦截与 384 孔微缩卡*。
+- [ ] L2：待 L2 实机像素审验（对照交互原型，96/384/24 孔板 4 视口 × 4 主题 `@2x`）。
 
 ### PDCA 台账
 | 日期 / 版本 | 真机 / 审计现象 | 根因 | 兄弟清扫 | 新增回归 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / `v0.1.20` | 审计发现 `plate` 逾 10k LOC 分裂为 3 套 UI 栈、`edge_pbs` 混入 `blank` 计数、放大模态把异常孔变 `blank`、拖出界卡死 | 历史波次分别在 `uikit/plate`、`docengine_bridge`、`vizui` 叠床架屋；缺跨块手势租约 | 同步清扫 `FS-2026-005B` 与 `plate_heatmap` | 立项 §3.4 8 项回归 + `XC-2026-005` | 正式升格独立 `FS-2026-005F` |
 | 2026-12-30 / 实现级深审 | 复核 `view.go` 发现 `excluded_wells -> blank` 篡改同时存在于内嵌（`:4383-4384`）与放大模态（`:5539-5540`）两处；补齐 `AsterCore/vizui/plate` API 与三栈迁移表 | 放大模态代码复制了内嵌渲染转换逻辑导致双份缺陷 | 联动 [`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md) Seal 守卫与交互原型 | 更新 `TestPlateDesigner_ExcludedWellPreservesRoleInInlineAndModal` 与 `TestPlateDesigner_RunModeDosingAndSealedReadOnly` | 校正行号并补齐 §3.1-§3.3 与原型互链 |
+| 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 1 M1 P0 落地**：修复 `plate_designer.go` `edge_pbs` 与 `blank` 分离计数、越界与 `PointerCancel` 清理、中文化标签，并修复 `view.go` 两处 `excluded_wells` 保角色；M2 三栈收敛与缩容拦截、M3 384 孔微缩卡待实施 | — | `AsterCore/vizui/plate_designer.go` + `internal/asterdoc/view.go` | `TestPlateDesigner_EdgePBSNotCountedAsBlank`、`TestPlateDesigner_OutOfBoundsAndPointerCancelDragCleanup`、`TestPlateDesigner_LocalizedChineseLabels`、`TestHostP0_ExcludedWellPreservesEmptyRole_G005F2` | 标为 Partially Implemented · M2 Pending |

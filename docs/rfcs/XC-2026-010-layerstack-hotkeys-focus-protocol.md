@@ -1,6 +1,6 @@
 # [XC-2026-010] 全局 `LayerStack` `Esc` 退栈仲裁、跨端快捷键路由与焦点归位协议
 
-- **状态**：`Audited · Implementation-Ready Blueprint`（横切基础协议，须先于消费域改造完成拍板）
+- **状态**：`Implemented · L1 Verified (Pending L2)`（Wave 0 已落地 `internal/shell/layer_stack_arbiter.go` 10 级退栈与焦点归位栈，同步弹窗已接入 `LayerStack`；待 L2 实机像素审验）
 - **模板类型**：横切交叉架构协议（`XC-RFC` · Cross-Cutting）
 - **审计基线**：`AsterLab@697063d` · `AsterUI@a0c7371`
 - **为何独立拆分（触发全部 3 条拆分条件）**：
@@ -20,10 +20,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 统一退栈与快捷键契约** | `[~]` 已深审待批 | 确定 10 级权威 `Esc` 退栈优先级表 + `CommandRegistry` 唯一快捷键真源 + 焦点锚定归位栈 | 2026-12-30 |
+| **外环 · 统一退栈与快捷键契约** | `[x]` Wave 0 已落地 | 10 级权威 `Esc` 退栈、`OpenSeq` 单帧单消锁、同步模态框阻塞注册与 `FocusAnchor` 焦点归位栈已实现（D-XC10-1/2 已按推荐落地） | 2026-12-30 |
 | **中环 · 八维契约与六轴矩阵** | `8/8` 已就绪 | 全量核验 HEAD 行号、锁定升级版 `kit.LayerStack` Go 接口、焦点归位契约与六轴防冲突矩阵 | 2026-12-30 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 多层叠开逐层 `Esc` 退栈测试、IME 组合期全局短路测试、焦点归位断言、全快捷键无冲突契约测试 | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 模态叠层时底层零 Tooltip 穿帮、聚焦环准确归位至原编辑器/按钮实机验收 | — |
+| **内环 · L1 机器下限** | `[x]` Wave 0 已通过 | `internal/shell/layer_stack_arbiter_test.go`（`TestXC010_10TierEscapeUnwindOrderAndSingleConsume` / `TestXC010_SameTierOpenSeqAndFocusRestoration` / `TestXC010_SyncModalsLayerStackRegistrationAndBlocking`）`-race` 全绿；*`Alt+M` 快捷键注册表全量收口列后续跟踪* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | 模态叠层时底层零 Tooltip 穿帮、聚焦环准确归位至原编辑器/按钮实机 `@2x` 验收 | 2026-12-30 |
 
 ---
 
@@ -174,8 +174,8 @@ func (s *LayerStack) TopID() string
 
 ## 3. 内环：双层验收门禁（L1 + L2）
 
-- [ ] **L1**：`TestLayerStack_10TierEscapeUnwindNoDoubleConsume`、`TestLayerStack_SingleSourceAnyModalAndTooltipSuppression`、`TestLayerStack_FocusRestorationAfterDismiss`、`TestHotkeys_SingleRegistryParityAndBackslashRoundTrip`、`TestHotkeys_IMECompositionNeverHijacked`、`TestXC010_HotkeyTransitionsSafeCaret` 在 `go test -race` 全绿。
-- [ ] **L2**：真实窗口实测连开设置 → `/model` → 按 `Esc` 回设置 → 按 `Esc` 回编辑器立即打字，确认光标零丢失且零残余 Tooltip。
+- [x] **L1（Wave 0 核心已通过）**：`internal/shell/layer_stack_arbiter.go` + `layer_stack_arbiter_test.go`（`TestXC010_10TierEscapeUnwindOrderAndSingleConsume`、`TestXC010_SameTierOpenSeqAndFocusRestoration`、`TestXC010_SyncModalsLayerStackRegistrationAndBlocking`）在 `go test -race` 全绿。*后续可继续补全 `CommandRegistry` 全量快捷键对齐（含 `Alt+M`）测试。*
+- [ ] **L2**：待 L2 实机像素审验（真实窗口实测连开设置 → `/model` → 按 `Esc` 回设置 → 按 `Esc` 回编辑器立即打字，确认光标零丢失且零残余 Tooltip）。
 
 ---
 
@@ -185,3 +185,4 @@ func (s *LayerStack) TopID() string
 |---|---|---|---|---|---|
 | 2026-12-29 / 跨城域架构审计 | 多套 `Esc` 竞争、3 套弹窗活跃态清单漂移、`LayerStack` 漏注同步/灯箱/速记本/AsterNous 浮层、仅 `command_palette` 做了焦点归位、快捷键表 3 处重复维护 | `commands_registry.go:196`、`kit/layer_stack.go`、`shell.go:846,1347,1884`、`settings.go:498` | 覆盖全部 10 个弹窗/浮层消费域 | `TestLayerStack_*` & `TestHotkeys_*` | 按交叉拆分规则独立建档 `XC-2026-010` 并全网双向互链 |
 | 2026-12-30 / `697063d` | 补齐全仓精确 `file:line` 核验（新增 `calendar.go:720`、`calendar_day_view.go:1072`、`tour.go:291,395`、`sync_modals.go:389`、`asternous.go:2520,2665`、`AsterNous/ui/composer.go:262,349`）、证实 `Alt+M` 无实际绑定、补充 `FocusAnchor` 契约与六轴交叉矩阵 | 消除 RFC 与当前 HEAD 偏差，对齐 `WORKFLOW_AND_RELEASE.md §1.5` 全部必填项 | `shell/` 全文件 + `AsterNous/ui/composer.go` + `AsterUI/components/overlays.go` | `TestXC010_HotkeyTransitionsSafeCaret`、`TestLayerStack_FocusRestorationAfterDismiss` | 升格为可实施蓝图 |
+| 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 0 落地**：新增 `internal/shell/layer_stack_arbiter.go`（10 级 `LayerTier` + `OpenSeq` 单帧单消 + `FocusAnchor` 焦点归位栈），并将 `sync_modals.go` 同步冲突/告警模态框注册至 `LayerStack` | — | `internal/shell/sync_modals.go` | `TestXC010_10TierEscapeUnwindOrderAndSingleConsume`、`TestXC010_SameTierOpenSeqAndFocusRestoration`、`TestXC010_SyncModalsLayerStackRegistrationAndBlocking` | 标为 L1 Verified（待 L2 像素审验） |

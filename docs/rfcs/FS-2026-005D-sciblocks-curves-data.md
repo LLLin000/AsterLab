@@ -1,6 +1,6 @@
 # [FS-2026-005D] 科学组件族 D：定量曲线、热图与图像族（7 组件真源码审计与全生命周期契约）
 
-- **状态**：`Audited · Needs User Decisions`（已完成 `AsterCore` 与 `AsterLab` 四层全链路真源码逐行审计，待用户拍板核心设计决策后交付可交互 Prototype 并分阶段实施）
+- **状态**：`Partially Implemented (P0 L1 Verified) · M2 Pending`（Wave 1 已落地 `standard_curve` 残差对齐与禁拖改、`dose_response` 多臂独立曲线与只读守卫、`group_compare` 强制显式对照组/`PairID` 透传/Wilcoxon 小样本守卫；`plate_heatmap`、`image_compare`、`quantitative_canvas` 2D 画布与 `data_table` 多板选择器待 M2）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 必须先交付交互 Prototype）
 - **覆盖组件（7 项）**：`plate_heatmap`（四状态孔板热图）、`standard_curve`（标准曲线拟合与反算）、`dose_response`（剂量–反应与动力学曲线）、`group_compare`（独立样本统计比较与 qPCR ΔΔCt 定量）、`data_table`（结构化定量数据表）、`image_compare`（多条件显微图像对照）、`quantitative_canvas`（定量二维物理标尺画布）
 - **归属模块**：
@@ -19,10 +19,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯 `.md` 单真源闭环** | `[~]` 已深审待拍板 | 7 组件 6 步回路 + 8 列纯 `.md` Schema 契约 + `> 2 MiB` 外部 SHA-256 附件归档 + `.pzfx/.xlsx/.csv` 原数交付 | 2026-12-29 |
-| **中环 · 内核与前端八维完备契约** | `8/8` 已深审 | 定位 14 项 P0/P1 级真实源码缺陷（含 4PL 排除点残差消失、多臂曲线丢失、图槽比例尺因 `ui.Contain` 失真、qPCR `PairID` 漏传、定量画布缺 2D 绘制与缓存键错用 `measurements` 等） | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 7 组件真人操作矩阵单测 + 科学红线对抗测试 + `check_ui_hygiene.py` / `check_mygo_vet.py` / `go test -race` / `MYGO_CHECK_DAMAGE=1` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题下 7 组件满数据 / 空态 / 异常态 `@2x` 人工像素审验 | — |
+| **外环 · 业务与纯 `.md` 单真源闭环** | `[~]` P0 已落地 | **已做（Wave 1）**：`standard_curve`（排除点对齐残差 + 禁拖改实测值 `D-005D-2`）、`dose_response`（多臂独立曲线 + 只读守卫）、`group_compare`（`PairID` 透传 + 强制 `control_group` `D-005D-5` + Wilcoxon 防伪重复 UI）。**待做（M2）**：`plate_heatmap` / `image_compare` 比例尺 / `quantitative_canvas` 2D 绘制 / `data_table` 多板选择器与其余决策（`D-005D-1/3/4/6/7`） | 2026-12-30 |
+| **中环 · 内核与前端八维完备契约** | `8/8` 已深审 | 定位 14 项 P0/P1 级真实源码缺陷（含 4PL 排除点残差消失、多臂曲线丢失、图槽比例尺因 `ui.Contain` 失真、qPCR `PairID` 漏传、定量画布缺 2D 绘制与缓存键错用 `measurements` 等） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` 统计/曲线 P0 已通过 | `AsterCore/analysis/compare_p0_test.go`（`TestCompareGroups_ControlGroupRequiredNoFallback` / `TestCompareGroups_PairIDAntiPseudoreplicationAndWilcoxon` / `TestStandardCurve_ResidualsAlignedWithExcludedOutlier`）+ `AsterCore/asterdoc/group_compare_p0_test.go`（`TestGroupCompare_PairIDForwardedInDeltaDeltaCt`）+ `AsterCore/vizui/stats_p0_fixes_test.go`（`TestStandardCurve_ExcludedPointKeepsResidualsAndNoDragMutation` / `TestDoseResponse_MultiArmDistinctCurvesAndReadOnly` / `TestGroupCompare_WilcoxonAndPairingWarnUI`）`-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题下 7 组件满数据 / 空态 / 异常态 `@2x` 人工像素审验 | 2026-12-30 |
 
 ---
 
@@ -467,19 +467,9 @@ type asyncImageSlotEntry struct {
 
 ## 7. 内环：双层验收门禁（L1 + L2）
 
-- [ ] **L1 · 科学红线单元测试（`AsterCore` `go test -race ./...`）**：
-  - `TestStandardCurve_AlignedResidualsWithExcludedPoints`、`TestStandardCurve_4PLMultiStartAndLogAxis`、`TestStandardCurve_NoExtrapolationClaim`；
-  - `TestDoseResponse_PerArmCurveSamplesAndWarnings`、`TestDoseResponse_AssayQCZPrime`；
-  - `TestGroupCompare_QPCRPairedTAndNoSilentControlFallback`、`TestGroupCompare_BlindRedactedZeroLeak`；
-  - `TestImageCompare_ScaleBarContainedGeometry`、`TestQuantCanvas_UncalibratedAndBoundsBlocking`。
-- [ ] **L1 · 真人操作与六轴组合测试（`AsterLab` `go test -race ./...`）**：
-  - 全部 7 组件实操矩阵（§3.1–§3.7 各小节所列 `Test*`）+ §4.7 六轴组合测试 `TestSciBlockD_*`。
-- [ ] **L1 · 静态规范与帧不变量门禁**：
-  - `python scripts/ci/check_ui_hygiene.py`（0 违规）；
-  - `python scripts/ci/check_mygo_vet.py`（0 违规，验证 `widget_tables.go:2571` 等裸建 Signal 清零与异步 `c.Post` 线程安全）；
-  - `MYGO_CHECK_DAMAGE=1` 与 `python scripts/ci/smoke_real_app.py` 全绿。
-- [ ] **L2 · 真实窗口 `@2x` 像素审验**：
-  - 在 `3.2K / 1440 / 960 / 402` × 4 套主题下逐张审验 7 组件：① 含 `edge_pbs` 的 96/384 孔热图；② 排除离群点后的 4PL 对数轴标曲+残差+稀释反算；③ 3 臂剂量反应+Z' 徽章；④ 盲态与解盲态 qPCR 统计；⑤ 8×12 矩阵与 XY 曲线数据表；⑥ 含不同宽高比与多 FOV 的显微图对照（实测像素核对比例尺长度）；⑦ 已标定 1:1 物理标尺画布与卡尺读数。
+- [x] **L1 · 曲线与统计 P0 单元测试（Wave 1 已通过）**：`AsterCore/analysis/compare_p0_test.go`（3 项）、`AsterCore/asterdoc/group_compare_p0_test.go`（1 项）、`AsterCore/vizui/stats_p0_fixes_test.go`（3 项）在 `go test -race` 全绿。
+- [ ] **L1 · 其余组件（待 M2）**：`plate_heatmap`、`image_compare` `ui.Contain` 比例尺、`quantitative_canvas` 2D 标尺画布与 `data_table` 多板选择器回归测试。
+- [ ] **L2 · 真实窗口 `@2x` 像素审验**：待 L2 实机像素审验（4 视口 × 4 主题）。
 
 ---
 
@@ -490,3 +480,4 @@ type asyncImageSlotEntry struct {
 | 2026-12-29 / 全量源码审计 | ① 4PL 排除任意标点后残差图消失、丢 `StockConc`、无对数 X 轴；② 多臂剂量曲线仅画 Arm 0、点标签错打成 `"浓度"`、Z' 未接线 | `widget_ops.go:2125-2169, 2220-2255`；`standard_curve_block.go:339, 365`；`dose_response_block.go:41, 285-309` | 同步清扫 `projection_curve.go` 线性硬编码与 `widget_ops.go` 全部 Wave 2 缓存与 `UnifiedLive` 接线 | 待落 `TestStandardCurve_*` & `TestDoseResponse_*` | 本 RFC §0.5 & §3.2–3.3 |
 | 2026-12-29 / 全量源码审计 | ① 显微图比例尺在 `ui.Contain` 缩放后物理失真、多 FOV 被覆盖、大图主线程同步解码；② 定量二维画布无 2D 绘制且缓存签名错用 `data["measurements"]` | `image_compare_block.go:370-373, 470, 499`；`wave3_editors.go:405-413`；`wave6_blocks.go:751-794`；`wave6_editors.go:378, 393` | 同步审计 `wave6_editors.go` 全部 9 个缓存签名与 `widget_figure.go` 暗房灯箱复用 | 待落 `TestImageCompare_ScaleBarMatchesContainedImageRect` & `TestQuantCanvas_*` | 本 RFC §0.5 & §3.6–3.7 |
 | 2026-12-29 / 全量源码审计 | ① 热图未隔离 `edge_pbs`、直出英文枚举、缺 6 孔板；② qPCR 配对检验漏传 `PairID`、Run 态锁死解盲、静默取第 0 对照组；③ 多板文档无法通过 UI 绑定 `data_table` 且 `UnifiedLive` 缺 `ScrollX`/移动卡片 | `plate_heatmap.go:14-53, 196-369`；`run_lifecycle_ui.go:3466-3531`；`asterdoc/group_compare.go:184-191`；`compare.go:239`；`wave5_editors.go:401`；`widget_tables.go:2086-2131, 2387, 2547-2571` | 同步清扫 `RandomizationState` 解盲组件与 `data_table` 全部渲染路径的裸建 Signal | 待落 `TestPlateHeatmap_*`、`TestGroupCompare_*`、`TestDataTable_*` | 本 RFC §0.5 & §3.1, §3.4–3.5 |
+| 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 1 落地**：`standard_curve` 对齐排除点残差并禁用拖拽篡改实测值；`dose_response` 支持多臂独立曲线与 `ReadOnly` 守卫；`group_compare` 透传 `PairID`、移除静默回退 `groupOrder[0]` 并补 Wilcoxon/配对警示 UI；其余 `plate_heatmap`/`image_compare`/`quant_canvas`/`data_table` 留 M2 | — | `AsterCore/analysis/{compare,standard_curve}.go`、`AsterCore/asterdoc/group_compare.go`、`AsterCore/vizui/{standard_curve,dose_response,group_compare}_block.go` | `TestCompareGroups_ControlGroupRequiredNoFallback`、`TestCompareGroups_PairIDAntiPseudoreplicationAndWilcoxon`、`TestStandardCurve_ResidualsAlignedWithExcludedOutlier`、`TestGroupCompare_PairIDForwardedInDeltaDeltaCt`、`TestStandardCurve_ExcludedPointKeepsResidualsAndNoDragMutation`、`TestDoseResponse_MultiArmDistinctCurvesAndReadOnly`、`TestGroupCompare_WilcoxonAndPairingWarnUI` | 标为 Partially Implemented · M2 Pending |

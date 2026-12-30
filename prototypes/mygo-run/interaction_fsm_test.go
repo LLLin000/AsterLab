@@ -353,8 +353,10 @@ func TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening(t *testing.T) {
 	}, 1440, 900)
 	assertBoundedFrame(t, st, "initial-clean-frame")
 
-	// 1. Open Experiment #1 by clicking it in the left File Tree.
-	st.Click("Van-Lys-液体共培养")
+	// 1. Open Experiment #1 by clicking it in the left File Tree (tree renders document title).
+	if err := st.Click("Van-Lys 液体共培养涂板计数计划"); err != nil {
+		t.Fatalf("click doc 1 in file tree: %v (texts=%q)", err, st.Texts())
+	}
 	assertBoundedFrame(t, st, "open-doc-1")
 	assertUniquePaneTreeIDs(t, sh.RootPane)
 	if tab := sh.ActiveTab(); tab == nil || tab.FilePath != "Fig3.5-抗菌实验/Van-Lys-液体共培养.md" {
@@ -365,7 +367,9 @@ func TestFSM_CorruptWorkspaceRecoveryAndMultiDocOpening(t *testing.T) {
 	}
 
 	// 2. Open Experiment #2 by clicking it in the left File Tree — MUST NOT freeze or stick on doc 1!
-	st.Click("Van-Lys-滤纸片抑菌圈")
+	if err := st.Click("Van-Lys 滤纸片扩散抑菌圈计划"); err != nil {
+		t.Fatalf("click doc 2 in file tree: %v (texts=%q)", err, st.Texts())
+	}
 	assertBoundedFrame(t, st, "open-doc-2")
 	assertUniquePaneTreeIDs(t, sh.RootPane)
 	if tab := sh.ActiveTab(); tab == nil || tab.FilePath != "Fig3.5-抗菌实验/Van-Lys-滤纸片抑菌圈.md" {

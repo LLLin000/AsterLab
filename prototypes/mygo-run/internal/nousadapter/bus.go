@@ -551,6 +551,7 @@ func buildCanonicalIndices(st canonicalPantryStore) (map[string]int, map[string]
 // the local calendar date used for derived expiry status.
 type pantrySnapshotCache struct {
 	mu       sync.RWMutex
+	fileMu   sync.RWMutex
 	saveMu   sync.Mutex
 	writeGen uint64
 	seq      uint64
@@ -1109,8 +1110,10 @@ func parseCanonicalPantryBytesWithStats(raw []byte, now time.Time) (canonicalPan
 func loadCanonicalPantryStoreReadOnly(vaultRoot string) (canonicalPantryStore, error) {
 	path := canonicalPantryPath(vaultRoot)
 	key := canonicalPantryCacheKey(path)
+	canonicalPantryCache.fileMu.RLock()
 	fi, err := os.Stat(path)
 	if err != nil {
+		canonicalPantryCache.fileMu.RUnlock()
 		if os.IsNotExist(err) {
 			if canonicalPantryCache.hasKey(key) {
 				canonicalPantryCache.invalidate(key)
@@ -1122,10 +1125,12 @@ func loadCanonicalPantryStoreReadOnly(vaultRoot string) (canonicalPantryStore, e
 
 	now := time.Now()
 	if snap, gen, ok := canonicalPantryCache.get(key, fi, now); ok {
+		canonicalPantryCache.fileMu.RUnlock()
 		return snap, nil
 	} else {
 		f, openErr := os.Open(path)
 		if openErr != nil {
+			canonicalPantryCache.fileMu.RUnlock()
 			if os.IsNotExist(openErr) {
 				if canonicalPantryCache.hasKey(key) {
 					canonicalPantryCache.invalidate(key)
@@ -1137,6 +1142,7 @@ func loadCanonicalPantryStoreReadOnly(vaultRoot string) (canonicalPantryStore, e
 		readFi, statErr := f.Stat()
 		raw, readErr := io.ReadAll(f)
 		_ = f.Close()
+		canonicalPantryCache.fileMu.RUnlock()
 		if statErr != nil {
 			return emptyCanonicalPantryStore(), statErr
 		}
@@ -1242,11 +1248,18 @@ func saveCanonicalPantryStoreLocked(path, key string, st canonicalPantryStore) e
 	now := time.Now()
 	cachedSnap := normalizeCanonicalPantryStore(st, now)
 
-	if err := atomicReplaceFile(path, buf.Bytes(), 0o644); err != nil {
-		canonicalPantryCache.invalidate(key)
-		return err
+	canonicalPantryCache.fileMu.Lock()
+	replaceErr := atomicReplaceFile(path, buf.Bytes(), 0o644)
+	var fi os.FileInfo
+	var statErr error
+	if replaceErr == nil {
+		fi, statErr = os.Stat(path)
 	}
-	fi, statErr := os.Stat(path)
+	canonicalPantryCache.fileMu.Unlock()
+	if replaceErr != nil {
+		canonicalPantryCache.invalidate(key)
+		return replaceErr
+	}
 	canonicalPantryCache.putAfterSave(key, fi, statErr, now, cachedSnap)
 	return nil
 }
@@ -1346,7 +1359,9 @@ func appendCanonicalPantryDelta(vaultRoot string, delta canonicalPantryDelta) er
 
 	ent, _, ok := canonicalPantryCache.getEntry(key, fi, now)
 	if !ok {
+		canonicalPantryCache.fileMu.RLock()
 		raw, rErr := os.ReadFile(path)
+		canonicalPantryCache.fileMu.RUnlock()
 		if rErr != nil {
 			return rErr
 		}
@@ -1465,8 +1480,10 @@ func appendCanonicalPantryDelta(vaultRoot string, delta canonicalPantryDelta) er
 		return nil
 	}
 
+	canonicalPantryCache.fileMu.Lock()
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
+		canonicalPantryCache.fileMu.Unlock()
 		return err
 	}
 	_, wErr := f.Write(buf.Bytes())
@@ -1476,6 +1493,7 @@ func appendCanonicalPantryDelta(vaultRoot string, delta canonicalPantryDelta) er
 		postFi, postStatErr = f.Stat()
 	}
 	cErr := f.Close()
+	canonicalPantryCache.fileMu.Unlock()
 	if wErr != nil {
 		canonicalPantryCache.invalidate(key)
 		return wErr

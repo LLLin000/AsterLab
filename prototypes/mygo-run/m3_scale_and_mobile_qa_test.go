@@ -402,6 +402,7 @@ func TestM3_MobileAndHighDPIVisualMatrix(t *testing.T) {
 			}
 			_, sh := newWiredFSMTestApp(t, vaultRoot)
 			sh.ForceMobilePreview = true
+			sh.DefaultOpenMode = "edit"
 			sh.MobileEditToolbar = true
 			sh.MobileKeyboardOpen = true
 			sh.OpenFileInPane(sh.ActivePaneID, "Proj/Alpha.md", "Alpha", shell.ModeEdit, false)
@@ -906,9 +907,35 @@ func assertM3VisualFrame(t *testing.T, tt *ui.Tester, outDir, name string, wantW
 
 	// Verify required texts exist, are non-truncated (non-zero reasonable rect inside viewport),
 	// and do not overlap one another.
+	// Prefer the smallest (leaf) matching access node when a RoleGroup wrapper aggregates child text.
+	findTight := func(want string) (ui.Rect, bool) {
+		var best ui.Rect
+		bestArea := float32(0)
+		found := false
+		for _, acc := range tt.AccessAll() {
+			if acc.Offscreen || acc.Bounds.W <= 0 || acc.Bounds.H <= 0 {
+				continue
+			}
+			if acc.Role == ui.RoleGroup && strings.TrimSpace(acc.Name) != want {
+				continue
+			}
+			if strings.Contains(acc.Name, want) || acc.Name == want {
+				area := acc.Bounds.W * acc.Bounds.H
+				if !found || (acc.Name == want && area < bestArea) || (acc.Role != ui.RoleGroup && area < bestArea) {
+					best = acc.Bounds
+					bestArea = area
+					found = true
+				}
+			}
+		}
+		if found {
+			return best, true
+		}
+		return tt.Find(want)
+	}
 	rects := make([]ui.Rect, 0, len(requiredTexts))
 	for _, want := range requiredTexts {
-		r, ok := tt.Find(want)
+		r, ok := findTight(want)
 		if !ok {
 			t.Fatalf("%s: missing required text %q in %v", name, want, tt.Texts())
 		}

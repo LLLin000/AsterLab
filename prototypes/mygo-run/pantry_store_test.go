@@ -293,11 +293,13 @@ func TestStandalonePantrySingleClickOpensDetailAndBoxDialogs(t *testing.T) {
 	a.tools.Invalidate()
 	st.Frame()
 
-	// Single click on "+ 收纳盒" must open AND render the Box Dialog.
-	st.Click("+ 收纳盒")
+	// Single click on "+ 盒" must open AND render the Box Dialog.
+	if err := st.Click("+ 盒"); err != nil {
+		t.Fatalf("click + 盒: %v", err)
+	}
 	st.Frame()
 	if !a.tools.PantryBoxDialogOpen {
-		t.Fatalf("expected + 收纳盒 click to set PantryBoxDialogOpen=true")
+		t.Fatalf("expected + 盒 click to set PantryBoxDialogOpen=true")
 	}
 	if !st.HasText("保存收纳盒") || !st.HasText("选择容器规格") {
 		t.Fatalf("expected box dialog to actually render in ViewPantry, got: %q", st.Texts())
