@@ -123,7 +123,7 @@
       </div>
       <div class="card-body">
         <div class="tbl-wrap"><table class="tnum"><thead><tr><th>试剂名</th><th>盒位</th><th class="num">余量</th><th class="num">效期</th><th>HealthFlags</th><th>自适应快扣</th></tr></thead><tbody id="pTbody"></tbody></table></div>
-        <div class="calm-note" id="pNote">同一试剂（如 DMEM）同时命中「临期 + 偏低」时，货架、右抽屉与首页均同步计入两个独立维度，零内部 URI 与 <code>[UNIT_MISMATCH]</code> 错误码。</div>
+        <div class="calm-note" id="pNote" style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>多维计数：<strong>临期</strong> 与 <strong>偏低</strong> 独立累加</span><span style="color:var(--muted)">零内部协议 URI</span></div>
       </div>
     </section>
 
@@ -144,7 +144,7 @@
         <div class="cryo-wrap">
           <div class="cryo-grid" id="cryoGrid"></div>
           <div style="display:flex;flex-direction:column;gap:9px">
-            <div class="calm-note" id="cryoInfo">点击 <strong>A1–A6</strong> 柔亮同批号细胞；点击 <strong>C4</strong> 组织管可一键溯源源动物笼。</div>
+            <div class="calm-note" id="cryoInfo">A1–A6 同批号 · C4 组织管</div>
             <button class="btn" id="cTraceBtn" style="display:none">溯源源动物笼 C-101 →</button>
           </div>
         </div>

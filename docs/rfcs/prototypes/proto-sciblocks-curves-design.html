@@ -217,7 +217,7 @@ function renderStd(){
   $('stdSvg').innerHTML=`<line x1="56" y1="20" x2="56" y2="124" stroke="var(--border-strong)"/><line x1="56" y1="124" x2="660" y2="124" stroke="var(--border-strong)"/><line x1="${lloqX}" y1="20" x2="${lloqX}" y2="124" stroke="var(--muted)" stroke-dasharray="4 3"/><text x="${lloqX+3}" y="30" font-size="9.5" fill="var(--muted)">LLOQ 1</text><line x1="${uloqX}" y1="20" x2="${uloqX}" y2="124" stroke="var(--muted)" stroke-dasharray="4 3"/><text x="${uloqX+3}" y="30" font-size="9.5" fill="var(--muted)">ULOQ 100</text><path d="${path}" fill="none" stroke="var(--c0)" stroke-width="2"/>${dots}<line x1="56" y1="158" x2="660" y2="158" stroke="var(--border-strong)"/><text x="12" y="161" font-size="9.5" fill="var(--muted)">残差</text>${res}`;
   $('stdSvg').querySelectorAll('[data-pi]').forEach(el=>el.onclick=()=>{stdPts[+el.dataset.pi].ex=!stdPts[+el.dataset.pi].ex;renderStd()});
   const exCnt=stdPts.filter(p=>p.ex).length;
-  $('stdNote').innerHTML=`<span>x=0 递增 4PL 无 NaN · 未知样 OD=2.58 → 反算 <strong>218 µg/mL（超出 ULOQ · 外推）</strong></span><span style="color:var(--muted)">已剔除留痕 ${exCnt} 点</span>`;
+  $('stdNote').innerHTML=`<span class="pill-calm pill-muted">x=0 · 无 NaN</span><span>未知样 OD 2.58 → <strong>218 µg/mL</strong>（超 ULOQ · 外推）</span><span style="color:var(--muted)">剔除留痕 ${exCnt}</span>`;
 }
 $('std4pl').onclick=()=>{stdModel='4pl';$('std4pl').classList.add('active');$('stdOls').classList.remove('active');renderStd()};
 $('stdOls').onclick=()=>{stdModel='ols';$('stdOls').classList.add('active');$('std4pl').classList.remove('active');renderStd()};
@@ -250,7 +250,7 @@ function renderGC(){
   const unest=gcTest==='wilcoxon'&&gcN<5;
   $('gcBlindBadge').textContent=gcBlinded?'盲态显示遮罩':'已审计解盲';
   $('gcUnblindBar').style.display=gcBlinded?'flex':'none';
-  $('gcResult').innerHTML=unest?`<span>Wilcoxon signed-rank · <strong>不可估计</strong>（需至少 5 对样本，当前 ${gcN} 对；小样本正态近似不可靠）</span>`:`<span>${gcTest==='wilcoxon'?'Wilcoxon signed-rank · W = 0.00':'Paired t · DF = '+(gcN-1)+' · p = 0.0002'}</span><span style="color:var(--muted)">独立单位 n=${gcN*2}（配对透传）</span>`;
+  $('gcResult').innerHTML=unest?`<span>Wilcoxon 配对 · <strong>不可估计</strong></span><span style="color:var(--muted)">n=${gcN} &lt; 5 对 · 正态近似不可靠</span>`:`<span>${gcTest==='wilcoxon'?'Wilcoxon 配对 · <strong>W = 0.00</strong>':'Paired t · <strong>DF = '+(gcN-1)+'</strong> · p = 0.0002'}</span><span style="color:var(--muted)">独立单位 n=${gcN*2}</span>`;
   $('gcTbody').innerHTML=[{g:gcBlinded?'Blind-A':'Control',dd:'5.00',fc:'1.00×'},{g:gcBlinded?'Blind-B':'DrugX',dd:'3.00',fc:'4.00×'}].map(r=>`<tr><td><strong>${r.g}</strong></td><td>独立 n=${gcN} (复孔 ${gcN*2})</td><td class="num">${r.dd}</td><td class="num">${r.fc}</td></tr>`).join('');
 }
 $('gcN3').onclick=()=>{gcN=3;$('gcN3').classList.add('active');$('gcN5').classList.remove('active');renderGC()};
@@ -304,7 +304,7 @@ function renderWB(){
   $('wbSvg').innerHTML=`<rect x="88" y="12" width="454" height="158" rx="8" fill="var(--surface)" stroke="var(--border-strong)"/>${bands}<line x1="76" y1="${cy}" x2="554" y2="${cy}" stroke="var(--text)" stroke-width="1.6" stroke-dasharray="6 4"/><text x="315" y="${Math.max(24,cy-6)}" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text)" class="tnum">裁切线 ${cut} kDa</text>`;
   const up=targets.filter(t=>t.kda>=cut).map(t=>t.name).join('、')||'无';
   const dn=targets.filter(t=>t.kda<cut).map(t=>t.name).join('、')||'无';
-  $('wbNote').innerHTML=`<span>上膜（≥ ${cut} kDa）：<strong>${up}</strong> · 下膜：<strong>${dn}</strong></span><span style="color:var(--muted)">动态上界 460 kDa，大蛋白 mTOR/Dystrophin 永不裁丢</span>`;
+  $('wbNote').innerHTML=`<span>上膜 (≥${cut} kDa)：<strong>${up}</strong></span><span>下膜 (&lt;${cut} kDa)：<strong>${dn}</strong></span><span style="color:var(--muted)">上限 460 kDa</span>`;
 }
 $('wbCut').oninput=renderWB;
 

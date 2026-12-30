@@ -187,25 +187,24 @@ function renderMain(){
   $('topModeWrap').style.display=hostView==='doc'?'flex':'none';
   if(hostView==='pantry'){
     $('crumbText').innerHTML='储藏室 › <strong>试剂耗材（速记本钉选后持续悬浮）</strong>';
-    $('appBody').innerHTML=`<div class="doc-col"><h2 style="margin:0;font-size:16px">储藏室视图</h2><div class="calm-card">在实验笔记打开备料速记本并点击「钉选」，切去此处找 <strong>-20°C · A3</strong> 试剂管时速记本保持悬浮，可边找边勾选。</div></div>`;
+    $('appBody').innerHTML=`<div class="doc-col"><h2 style="margin:0;font-size:16px">储藏室视图</h2><div class="calm-card" style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span><strong>-20°C · A3</strong> 胰蛋白酶-EDTA</span><span style="color:var(--muted)">钉选后速记本跨视图常驻</span></div></div>`;
     return;
   }
   if(hostView==='cal'){
     $('crumbText').innerHTML='实验日程 › <strong>今日并行泳道</strong>';
-    $('appBody').innerHTML=`<div class="doc-col"><h2 style="margin:0;font-size:16px">日历视图</h2><div class="calm-card">底栏多路计时坞持续显示 <strong>等待 · 交联</strong> 倒计时与 <strong>等待超时提醒</strong>，不因离开 Run 页面而失联。</div></div>`;
+    $('appBody').innerHTML=`<div class="doc-col"><h2 style="margin:0;font-size:16px">日历视图</h2><div class="calm-card" style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span><strong>等待 · 交联</strong></span><span style="color:var(--muted)">底栏多路计时坞跨页持续守护</span></div></div>`;
     return;
   }
   $('crumbText').innerHTML='GelMA_水凝胶 › <strong>GelMA 全链路实机验证</strong>';
   if(docMode==='design'){
     $('appBody').innerHTML=`<div class="doc-col">
-      <div style="color:var(--muted);font-size:12px">正文工作区冷静规范：零顶部重复标签 · 零刺眼红框 · 零多余菱形/绿勾图标 · 零 <code style="font-size:11px">pantry://</code> URI</div>
       <div class="step-box">
         <div class="step-head"><strong>试剂预算核对</strong><span class="pill-calm">缺货提醒</span></div>
-        <div class="calm-card">胰蛋白酶-EDTA · 当前库存余量不足（缺 12.0 mL） · 已屏蔽内部协议路径</div>
+        <table><thead><tr><th>试剂</th><th class="num">需求</th><th class="num">缺口</th><th class="num">位置</th></tr></thead><tbody class="tnum"><tr><td><strong>胰蛋白酶-EDTA</strong></td><td class="num">20.0 mL</td><td class="num">12.0 mL</td><td class="num" style="color:var(--muted)">-20°C · A3</td></tr></tbody></table>
       </div>
       <div class="step-box">
         <div class="step-head"><strong>STEP 01 · 预聚液溶解</strong><span class="pill-calm tnum">人工操作 15m · 等待 30m</span></div>
-        <div style="color:var(--muted);font-size:12px">50 °C 水浴避光溶解 10% w/v GelMA；按 <strong>Alt+M</strong> 呼出悬浮备料速记本。</div>
+        <div style="color:var(--muted);font-size:12px">50 °C 水浴避光溶解 · 10% w/v GelMA</div>
       </div>
       <div style="height:180px"></div>
     </div>`;
