@@ -8,12 +8,12 @@
 
 ```yaml rfc-status
 module: "实验室资产 LabOps"
-ceo_summary: "统一健康评估与 pantry.jsonl v2 并发合并已过 L1；待 M2 补齐右键快扣撤销与删前引用防呆。"
+ceo_summary: "试剂库空态页面已在 Windows 实机像素验收通过（#152 l2-11，零 URI 泄露）；待 M2 补齐右键快扣撤销与删前引用防呆（L1 仍 partial）。"
 rings:
   outer: partial
   middle: done
   l1: partial
-  l2: pending
+  l2: done
 rigor:
   six_dim: done
   domain: done
@@ -29,7 +29,7 @@ ceo_decisions:
     options:
       - "推荐：软拦截确认提示受影响笔记数 + 5 秒撤销"
       - "允许直接删除"
-verified_commit: "b144983"
+verified_commit: "5785b0f"
 ```
 
 ---

@@ -17,28 +17,18 @@
 
 ```yaml rfc-status
 module: "检索、插件与 AI 壳层"
-ceo_summary: "已完成 AsterNous 协作面深审（7 处缺口）；待拍板只读页回写路由与未保存草稿冲突策略。"
+ceo_summary: "只读目标硬拦截、一键 .md 目标笔记选单与未保存草稿静默 Undo 检查点已过 -race（#137）；仍待桌面端 AsterNous 实时交互 L2 截图签收。"
 rings:
   outer: partial
   middle: done
-  l1: todo
-  l2: todo
+  l1: done
+  l2: pending
 rigor:
   six_dim: done
   domain: done
-open_gaps: 7
-ceo_decisions:
-  - id: "D-023-1"
-    question: "在只读 CSV/PDF 页与 AI 对话后，请求回写结论如何路由？"
-    options:
-      - "推荐：硬禁写原文件，提供 1 键选择器写入同课题 .md 笔记"
-      - "自动在同目录新建独立结论文件"
-  - id: "D-023-2"
-    question: "审批应用 AI 修改时本地编辑器有未保存草稿如何处理？"
-    options:
-      - "推荐：先静默落盘为独立 Undo 检查点，再基于最新哈希应用补丁"
-      - "阻断审批要求用户先手动保存"
-verified_commit: "b144983"
+open_gaps: 1
+ceo_decisions: []
+verified_commit: "7a4fd0b"
 ```
 
 ---

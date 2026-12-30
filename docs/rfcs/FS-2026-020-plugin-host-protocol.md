@@ -13,28 +13,18 @@
 
 ```yaml rfc-status
 module: "检索、插件与 AI 壳层"
-ceo_summary: "已完成插件宿主协议深审（去硬编码与非阻塞健康检查）；待拍板进程外 UI 边界与权限确认。"
+ceo_summary: "插件宿主去硬编码、UI 解耦槽位边界、外部首次启用权限确认与非阻塞健康探针缓存已过 -race 及 Windows 实机验收（#152 l2-16）。"
 rings:
-  outer: partial
+  outer: done
   middle: done
-  l1: todo
-  l2: todo
+  l1: done
+  l2: done
 rigor:
   six_dim: done
   domain: done
-open_gaps: 7
-ceo_decisions:
-  - id: "D-020-1"
-    question: "第三方进程外插件（stdio_rpc）的 UI 渲染边界？"
-    options:
-      - "推荐：优先无 UI 耦合槽位（检索/命令/URI/AI 只读），不暴露原生渲染树"
-      - "开放自定义原生 UI 面板"
-  - id: "D-020-2"
-    question: "第三方外部插件首次启用时的权限确认交互？"
-    options:
-      - "推荐：内置插件一键开关，外部插件首次启用弹克制权限确认框"
-      - "所有插件均无需确认"
-verified_commit: "b144983"
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "5785b0f"
 ```
 
 ---

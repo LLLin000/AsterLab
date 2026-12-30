@@ -12,28 +12,18 @@
 
 ```yaml rfc-status
 module: "检索、插件与 AI 壳层"
-ceo_summary: "已完成零语法检索与异步化源码深审（7 处缺口）；待拍板分区配额后进入实现与 L1 测试。"
+ceo_summary: "分区配额异步检索（Ctrl+O / Ctrl+Shift+F 双入口）、CJK IME 双层守卫与 LayerStack 接通已过 -race 及 Windows 实机像素验收（#152 l2-02）。"
 rings:
-  outer: partial
+  outer: done
   middle: done
-  l1: todo
-  l2: todo
+  l1: done
+  l2: done
 rigor:
   six_dim: done
   domain: na
-open_gaps: 7
-ceo_decisions:
-  - id: "D-018-1"
-    question: "Ctrl+O 全部模式各分区防淹没默认配额？"
-    options:
-      - "推荐：文件≤6、附件≤4、试剂≤4、动物≤3、插件≤3、片段≤3"
-      - "按相关性混排不设分区配额"
-  - id: "D-018-2"
-    question: "Ctrl+O 与 Ctrl+Shift+F 合并还是拆分？"
-    options:
-      - "推荐：维持双入口（Ctrl+O 瞬时跳转，Ctrl+Shift+F 多行全文）"
-      - "合并为单一检索浮窗"
-verified_commit: "b144983"
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "5785b0f"
 ```
 
 ---

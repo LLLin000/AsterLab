@@ -16,23 +16,18 @@
 
 ```yaml rfc-status
 module: "跨模块基础协议"
-ceo_summary: "桌面端 Origin-Wins 手势仲裁器已过 L1；待拍板移动端单指滚屏/全屏 Sheet 策略并完成全链路接线。"
+ceo_summary: "桌面端与移动端 5 类空间画布默认只读预览 + 全屏编辑门控已全部实现并通过 vizui -race（#145，AsterCore@5def244）；仍待真机移动端 402×874 触控 L2 签收。"
 rings:
   outer: partial
   middle: done
-  l1: partial
+  l1: done
   l2: pending
 rigor:
   six_dim: done
   domain: na
-open_gaps: 2
-ceo_decisions:
-  - id: "D-XC005-1"
-    question: "移动端（402×874）内嵌画布/网格的默认单指手势主权？"
-    options:
-      - "推荐：内嵌卡默认只读预览（单指恒滚文档），点开全屏 Sheet 精编"
-      - "内嵌态直接允许单指涂抹"
-verified_commit: "b144983"
+open_gaps: 1
+ceo_decisions: []
+verified_commit: "5def244"
 ```
 
 ---

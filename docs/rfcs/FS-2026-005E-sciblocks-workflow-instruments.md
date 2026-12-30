@@ -15,28 +15,23 @@
 
 ```yaml rfc-status
 module: "嵌入式科学组件"
-ceo_summary: "热循环边界守卫、DAG 环路检测与 QC 闸门 P0 已过 L1；待 M2 落地 2D 矢量拓扑与净化 SVG 示意图。"
+ceo_summary: "SCI-005.4/005.5 与 workflow_dag 共享 Mermaid Sugiyama 布局内核已过 -race（#145/#147）；仍待 conceptual_schematic SVG 净化管线与实机 L2 验收。"
 rings:
   outer: partial
   middle: done
-  l1: partial
+  l1: done
   l2: pending
 rigor:
   six_dim: done
   domain: done
-open_gaps: 4
+open_gaps: 2
 ceo_decisions:
-  - id: "D-005E-3"
-    question: "workflow_dag 在设计态的图形渲染形态？"
-    options:
-      - "推荐：复用 Mermaid 布局内核绘制 2D 矢量拓扑 + 可编辑节点行"
-      - "仅保留纯文本节点列表"
   - id: "D-005E-6"
     question: "conceptual_schematic 渲染与编辑如何收敛？"
     options:
       - "推荐：纯 Go 白名单净化 SVG 管线 + 不可移除非定量印记"
       - "继续使用占位草图"
-verified_commit: "b144983"
+verified_commit: "5def244"
 ```
 
 ---

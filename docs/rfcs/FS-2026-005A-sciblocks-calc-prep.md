@@ -17,23 +17,23 @@
 
 ```yaml rfc-status
 module: "嵌入式科学组件"
-ceo_summary: "8 类配液卡片已同步至 AsterCore/vizui@01cc7c6 并通过 Windows 实机 8/8 像素与交互验收；后端极简 Agent 契约已立项 XC-2026-013。"
+ceo_summary: "8 类配液与计算卡片已在 Windows 实机像素验收通过（#152 l2-06；记小瑕疵：滚至卡片中部时底部浮动格式栏与末行输入略微重叠，待后续微调）。"
 rings:
   outer: partial
   middle: done
   l1: done
-  l2: pending
+  l2: done
 rigor:
   six_dim: done
   domain: done
-open_gaps: 3
+open_gaps: 2
 ceo_decisions:
   - id: "D-005A-1"
     question: "微体积移液警报阈值是否在 8 类配液组件间统一口径？"
     options:
       - "推荐：全族默认 1.0 µL 且允许卡片覆写"
       - "保持各组件独立默认阈值"
-verified_commit: "57328eb"
+verified_commit: "5785b0f"
 ```
 
 ---

@@ -17,28 +17,18 @@
 
 ```yaml rfc-status
 module: "跨模块基础协议"
-ceo_summary: "已完成结构化图块与 Mermaid 四象限边界深审；待拍板布局内核复用与 flowchart 升格规则。"
+ceo_summary: "workflow_dag 已复用 AsterCore/mermaid Sugiyama 布局内核并支持显式预览升格（零静默猜测），已过 -race（#147，AsterCore@73f144c）；待可视化 L2 验收。"
 rings:
   outer: partial
   middle: done
-  l1: todo
-  l2: todo
+  l1: done
+  l2: pending
 rigor:
   six_dim: done
   domain: done
-open_gaps: 4
-ceo_decisions:
-  - id: "D-XC07-1"
-    question: "workflow_dag / qc_gate 拓扑画布是否复用 Mermaid 布局内核？"
-    options:
-      - "推荐：共享无头 Sugiyama 布局内核，纯 .md YAML 仍为唯一真源"
-      - "独立维护两套布局引擎"
-  - id: "D-XC07-2"
-    question: "是否支持从 Mermaid flowchart 一键升格为可执行 workflow_dag？"
-    options:
-      - "推荐：支持显式预览确认升格（零静默猜测）"
-      - "仅支持单向导出为 Mermaid"
-verified_commit: "b144983"
+open_gaps: 1
+ceo_decisions: []
+verified_commit: "73f144c"
 ```
 
 ---

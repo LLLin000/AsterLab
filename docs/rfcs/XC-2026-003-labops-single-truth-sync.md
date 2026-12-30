@@ -12,23 +12,18 @@
 
 ```yaml rfc-status
 module: "跨模块基础协议"
-ceo_summary: "统一健康评估与 pantry.jsonl v2 交换律合并已过 L1；待 M2 收敛全局投影总线与 5s 撤销。"
+ceo_summary: "ProjectionBus 非阻塞广播与 5s 撤销 ReversalLedger（追加冲销流水）已实现并通过 -race（#147，AsterLab@db52f95）；待实机并发操作 L2 验收。"
 rings:
   outer: partial
   middle: done
-  l1: partial
+  l1: done
   l2: pending
 rigor:
   six_dim: done
   domain: done
-open_gaps: 3
-ceo_decisions:
-  - id: "D-XC03-3"
-    question: "LabOps 全局单步 Undo 统一窗口与语义？"
-    options:
-      - "推荐：全部写入统一 5 秒右上角撤销 Toast（扣减追加冲销流水）"
-      - "仅扣减支持撤销，其余操作需手动恢复"
-verified_commit: "b144983"
+open_gaps: 1
+ceo_decisions: []
+verified_commit: "db52f95"
 ```
 
 ---

@@ -16,12 +16,12 @@
 
 ```yaml rfc-status
 module: "工作区与资产归档"
-ceo_summary: "首页库存与效期告警已接入统一 HealthFlags 并过 L1；待 M2 补齐快捷延期与空库冷启动引导。"
+ceo_summary: "主页仪表盘与侧栏已在 Windows 实机像素验收通过（#152 l2-01，零红条）；待 M2 补齐快捷延期与空库冷启动引导（L1 仍 partial）。"
 rings:
   outer: partial
   middle: done
   l1: partial
-  l2: pending
+  l2: done
 rigor:
   six_dim: done
   domain: done
@@ -37,7 +37,7 @@ ceo_decisions:
     options:
       - "推荐：纯净聚焦欢迎态，仅保留单一主 CTA"
       - "展示多张示例模板卡片墙"
-verified_commit: "b144983"
+verified_commit: "5785b0f"
 ```
 
 ---

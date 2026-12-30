@@ -8,12 +8,12 @@
 
 ```yaml rfc-status
 module: "实验室资产 LabOps"
-ceo_summary: "动物房 v2 持久化与时间戳归一化已过 L1；待 M2 落地称重防丢确认、个体 UID 与按组聚合视图。"
+ceo_summary: "动物房空态页面已在 Windows 实机像素验收通过（#152 l2-13）；待 M2 落地称重防丢确认、个体 UID 与按组聚合视图（L1 仍 partial）。"
 rings:
   outer: partial
   middle: done
   l1: partial
-  l2: pending
+  l2: done
 rigor:
   six_dim: done
   domain: done
@@ -29,7 +29,7 @@ ceo_decisions:
     options:
       - "推荐：引入稳定 AnimalUID + 独立性别与状态"
       - "维持按序号数组记录"
-verified_commit: "b144983"
+verified_commit: "5785b0f"
 ```
 
 ---

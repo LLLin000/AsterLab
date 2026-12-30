@@ -17,23 +17,18 @@
 
 ```yaml rfc-status
 module: "跨模块基础协议"
-ceo_summary: "桌面/移动底栏多路计时显示与术语残留已修复并通过 L1；待 M2 落地统一 GlobalTimerBus。"
+ceo_summary: "统一 GlobalTimerBus 四源收敛与底栏主位+磨砂 +N 浮层列表已实现并通过 -race（#147，AsterLab@db52f95）；仍待多路运行态 L2 截图验收。"
 rings:
   outer: partial
   middle: done
-  l1: partial
+  l1: done
   l2: pending
 rigor:
   six_dim: done
   domain: done
-open_gaps: 2
-ceo_decisions:
-  - id: "XC-002:D1"
-    question: "底栏多路计时坞同时运行 ≥3 路计时器时如何收纳？"
-    options:
-      - "推荐：主位显最紧急 1 路 + 右侧 +N 磨砂浮层列表"
-      - "在底栏并排铺开全部计时器"
-verified_commit: "b144983"
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "db52f95"
 ```
 
 ---

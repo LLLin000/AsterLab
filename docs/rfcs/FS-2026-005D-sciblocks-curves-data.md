@@ -15,16 +15,16 @@
 
 ```yaml rfc-status
 module: "嵌入式科学组件"
-ceo_summary: "标准曲线残差对齐/禁拖改、多臂量效与配对 ΔΔCt 已过 L1；待 M2 补齐数据联动与标尺画布。"
+ceo_summary: "standard_curve/dose_response/group_compare/quant_canvas 已完成 SCI-005.4/005.5 收敛并通过 vizui -race（#145，AsterCore@5def244）；待定量曲线 L2 截图签收。"
 rings:
   outer: partial
   middle: done
-  l1: partial
+  l1: done
   l2: pending
 rigor:
   six_dim: done
   domain: done
-open_gaps: 4
+open_gaps: 2
 ceo_decisions:
   - id: "D-005D-1"
     question: "超出定量区间（<LLOQ / >ULOQ）的未知样本反算值如何呈现？"
@@ -36,7 +36,7 @@ ceo_decisions:
     options:
       - "推荐：优先绑定上游数据表/Run 读数 + 折叠就地编辑表"
       - "仅手录本地数据"
-verified_commit: "b144983"
+verified_commit: "5def244"
 ```
 
 ---

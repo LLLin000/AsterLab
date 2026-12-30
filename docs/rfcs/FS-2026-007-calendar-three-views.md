@@ -12,12 +12,12 @@
 
 ```yaml rfc-status
 module: "日程与台面执行"
-ceo_summary: "月视图 3 轨、自适应 24h 折叠带与空白拖选 3 出口浮卡已过 L1；待 M2 补齐月跨度带拖拽与级联步。"
+ceo_summary: "月/周/日视图与右抽屉排期已在 Windows 实机像素验收通过（#152 l2-07/l2-10）；待 M2 补齐月跨度带拖拽与级联步（L1 仍 partial）。"
 rings:
   outer: partial
   middle: done
   l1: partial
-  l2: pending
+  l2: done
 rigor:
   six_dim: done
   domain: done
@@ -28,7 +28,7 @@ ceo_decisions:
     options:
       - "推荐：默认仅改目标步 + 链式自然顺推，按住 Alt 级联显式步"
       - "始终级联平移同天全部后续步骤"
-verified_commit: "b144983"
+verified_commit: "5785b0f"
 ```
 
 ---

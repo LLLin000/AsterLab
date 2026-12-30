@@ -12,28 +12,18 @@
 
 ```yaml rfc-status
 module: "检索、插件与 AI 壳层"
-ceo_summary: "已完成设置中心与 Tern 模型角色深审（6 处缺口）；待拍板偏好分层存储与二级模态栈后落地。"
+ceo_summary: "App+Vault 双层偏好合并、LayerStack 嵌套模态栈（Esc 逐层退栈）与快捷键持久化已过 -race 及 Windows 实机验收（#152 l2-03）。"
 rings:
-  outer: partial
+  outer: done
   middle: done
-  l1: todo
-  l2: todo
+  l1: done
+  l2: done
 rigor:
   six_dim: done
   domain: na
-open_gaps: 6
-ceo_decisions:
-  - id: "D-021-1"
-    question: "设置内点 /login 或 /model 时是否保留设置弹窗在底层？"
-    options:
-      - "推荐：接入 XC-010 分层模态栈，Esc 仅退顶层平滑回到设置页"
-      - "先关闭设置页再打开二级弹窗"
-  - id: "D-021-2"
-    question: "个人偏好（主题/缩放/快捷键/模型密钥）的持久化层级？"
-    options:
-      - "推荐：App 级全局默认 + Vault 级覆写双层合并"
-      - "全部跟随单个 Vault 存储"
-verified_commit: "b144983"
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "5785b0f"
 ```
 
 ---

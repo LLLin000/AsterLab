@@ -12,28 +12,18 @@
 
 ```yaml rfc-status
 module: "检索、插件与 AI 壳层"
-ceo_summary: "已完成标签/大纲/反链源码深审（6 处缺口）；待拍板标签入口与封存重命名策略后进入实现。"
+ceo_summary: "左栏快筛旁 #标签 折叠胶囊已挂载并通过 Windows 实机验收（#159 l2-fix-04），全局重命名跳过已封存文档并过 -race。"
 rings:
-  outer: partial
+  outer: done
   middle: done
-  l1: todo
-  l2: todo
+  l1: done
+  l2: done
 rigor:
   six_dim: done
   domain: na
-open_gaps: 6
-ceo_decisions:
-  - id: "D-019-1"
-    question: "渐进式标签聚合入口放置位置？"
-    options:
-      - "推荐：左栏快筛旁原地折叠胶囊，绝不新增第四栏挤压正文"
-      - "固定右侧抽屉独立标签 Tab"
-  - id: "D-019-2"
-    question: "全局重命名 #tag 遇到已签章封存文档时如何处理？"
-    options:
-      - "推荐：自动跳过已封存文档并在确认框明示跳过数量"
-      - "禁止全局重命名"
-verified_commit: "b144983"
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "5785b0f"
 ```
 
 ---

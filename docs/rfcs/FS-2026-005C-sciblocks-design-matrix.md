@@ -16,28 +16,23 @@
 
 ```yaml rfc-status
 module: "嵌入式科学组件"
-ceo_summary: "随机化尾块洗牌与分离密封盲底已过 L1；待 M2 收敛 group_table 双 UI 与删组防呆。"
+ceo_summary: "group_table 已收敛至单一权威组件 AsterCore/vizui/groups_editor.go 并中文化防 ID 冲突（#145），Windows 实机渲染通过（#152 l2-04）；仍待删组引用防呆决策。"
 rings:
   outer: partial
   middle: done
-  l1: partial
-  l2: pending
+  l1: done
+  l2: done
 rigor:
   six_dim: done
   domain: done
-open_gaps: 3
+open_gaps: 1
 ceo_decisions:
-  - id: "D-005C-3"
-    question: "group_table 两套 UI 如何收敛？"
-    options:
-      - "推荐：收敛至 AsterCore/vizui/groups_editor.go 单一权威组件"
-      - "保留宿主独立表格视图"
   - id: "D-005C-4"
     question: "删除已被孔板引用的分组行时如何防呆？"
     options:
       - "推荐：软拦截三选一模态（同步清空/迁移/取消）"
       - "禁止删除已引用分组"
-verified_commit: "b144983"
+verified_commit: "5def244"
 ```
 
 ---

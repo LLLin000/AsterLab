@@ -14,28 +14,18 @@
 
 ```yaml rfc-status
 module: "跨模块基础协议"
-ceo_summary: "封存硬守卫、Fail-Closed 审计链与 JCS v2 验签已过 L1；待拍板 OS 钥匙串私钥托管与多签链。"
+ceo_summary: "OSKeychain 接缝、PBKDF2+AES-256-GCM 加密信封与 SealSchemaVersionV2 追加式共签链已过 -race（#147，AsterLab@db52f95）；OS 原生钥匙串后端仍待平台接口实现与实机验收。"
 rings:
   outer: partial
   middle: done
-  l1: partial
+  l1: done
   l2: pending
 rigor:
   six_dim: done
   domain: done
-open_gaps: 3
-ceo_decisions:
-  - id: "D-XC12-1"
-    question: "Ed25519 签署私钥如何跨平台离线安全托管？"
-    options:
-      - "推荐：OS 钥匙串优先 + Argon2id 加密信封兜底，绝对禁止同步"
-      - "明文权限 0600 存本地磁盘"
-  - id: "D-XC12-4"
-    question: "是否支持「作者 + PI 复核」追加式多签章链？"
-    options:
-      - "推荐：升 SealSchemaVersion=2 追加 signatures[]，向后兼容 v1"
-      - "保持单签模式"
-verified_commit: "b144983"
+open_gaps: 1
+ceo_decisions: []
+verified_commit: "db52f95"
 ```
 
 ---

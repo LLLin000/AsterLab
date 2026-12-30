@@ -13,12 +13,12 @@
 
 ```yaml rfc-status
 module: "日程与台面执行"
-ceo_summary: "悬浮备料本已提升至 Shell 顶层并接通 Alt+M 与 Esc 退栈；待 M2 补齐本地勾选持久化与倍率快扣。"
+ceo_summary: "Alt+M 悬浮备料本已在 Windows 实机像素验收通过（#152 l2-08）；待 M2 补齐本地勾选持久化与倍率快扣（L1 仍 partial）。"
 rings:
   outer: partial
   middle: done
   l1: partial
-  l2: pending
+  l2: done
 rigor:
   six_dim: done
   domain: done
@@ -29,7 +29,7 @@ ceo_decisions:
     options:
       - "推荐：按文档 RelPath 存入非同步 local_state.json，绝不弄脏 .md"
       - "写入文档 frontmatter"
-verified_commit: "b144983"
+verified_commit: "5785b0f"
 ```
 
 ---

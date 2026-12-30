@@ -11,7 +11,7 @@
 
 ```yaml rfc-status
 module: "跨模块基础协议"
-ceo_summary: "Layer 1 (AsterCore@3d40268) 与 Layer 2 (AsterNous@a6b873a) 已全部合入 main 并过三仓 -race。"
+ceo_summary: "7 类内置 data_table schema_id 已全覆盖（AsterCore@f0fe86e 新增 allocation/factorial/randomization/group_compare/multilayer_stack + fail-closed 校验），协同 AsterNous@a6b873a 通过全量 -race 验证。"
 rings:
   outer: done
   middle: done
@@ -22,7 +22,7 @@ rigor:
   domain: done
 open_gaps: 0
 ceo_decisions: []
-verified_commit: "3d40268"
+verified_commit: "f0fe86e"
 ```
 
 ---

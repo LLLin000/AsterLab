@@ -15,28 +15,18 @@
 
 ```yaml rfc-status
 module: "检索、插件与 AI 壳层"
-ceo_summary: "已完成全端壳层与两级克制反馈深审；待拍板 3.2K 默认密度与顶部红条清零方案后落地。"
+ceo_summary: "顶部 4 处红字横幅已清零，两级克制反馈与舒适密度推荐已过 -race（#152 桌面无红条）；仍待物理 3.2K 高分屏面板实机签收。"
 rings:
   outer: partial
   middle: done
-  l1: todo
-  l2: todo
+  l1: done
+  l2: pending
 rigor:
   six_dim: done
   domain: na
-open_gaps: 6
-ceo_decisions:
-  - id: "D-022-1"
-    question: "3.2K 高分屏首次启动的默认界面密度？"
-    options:
-      - "推荐：大屏自动推荐舒适密度（~1.08×），保留用户手动优先"
-      - "始终默认标准密度"
-  - id: "D-022-3"
-    question: "顶部存盘失败红字条 s.Error 的收敛形态？"
-    options:
-      - "推荐：彻底删除顶部红条，瞬时走右上轻提示、持续阻塞走中性模态"
-      - "保留顶部细横幅"
-verified_commit: "b144983"
+open_gaps: 1
+ceo_decisions: []
+verified_commit: "5785b0f"
 ```
 
 ---

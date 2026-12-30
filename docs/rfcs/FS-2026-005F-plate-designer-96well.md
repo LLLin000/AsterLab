@@ -16,28 +16,18 @@
 
 ```yaml rfc-status
 module: "嵌入式科学组件"
-ceo_summary: "edge_pbs 隔离、缩容防呆与越界拖拽修复已过 L1；待拍板孔板 UI 栈收敛与 384 孔默认密度。"
+ceo_summary: "单一权威 RenderCanonicalPlate 与 384 孔热色微缩卡切换已落地（AsterCore@5def244）；CRLF 96/384 孔板修复后已在 Windows 实机原生渲染（#159 l2-fix-01）。注：AsterLab 内嵌编辑器直出完整 16×24 画布，vizui 独立组件默认微缩卡折叠。"
 rings:
-  outer: partial
+  outer: done
   middle: done
-  l1: partial
-  l2: pending
+  l1: done
+  l2: done
 rigor:
   six_dim: done
   domain: done
-open_gaps: 2
-ceo_decisions:
-  - id: "D-005F-1"
-    question: "三套孔板 UI 栈如何收敛？"
-    options:
-      - "推荐：收敛至 AsterCore/vizui/plate 单一权威组件双端复用"
-      - "继续分端维护"
-  - id: "D-005F-3"
-    question: "384 孔板在内嵌文档流中的默认视觉密度？"
-    options:
-      - "推荐：微缩热色点阵卡 + 统计胶囊 + 一键放大精编"
-      - "直接展开完整 16×24 交互网格"
-verified_commit: "b144983"
+open_gaps: 0
+ceo_decisions: []
+verified_commit: "5785b0f"
 ```
 
 ---
