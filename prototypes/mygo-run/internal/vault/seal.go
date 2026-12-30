@@ -62,10 +62,35 @@ type ExperimentSealPayload struct {
 	Meaning           string              `json:"meaning,omitempty"` // e.g. approval | review | final_lock
 }
 
-// ExperimentSealRecord persists the signed payload and Ed25519 signature.
+// SealSignatureEntry represents one immutable signature inside a v2 append-only
+// multi-sign chain (e.g. author "review" -> PI "approval" -> "final_lock").
+type SealSignatureEntry struct {
+	Seq              int    `json:"seq"`
+	KeyID            string `json:"keyId"`
+	PublicKeyHex     string `json:"publicKeyHex"`
+	Signer           string `json:"signer"`
+	Meaning          string `json:"meaning"` // review | approval | final_lock
+	SignedAt         string `json:"signedAt"`
+	Note             string `json:"note,omitempty"`
+	PrevSignatureHex string `json:"prevSignatureHex,omitempty"`
+	SignatureHex     string `json:"signatureHex"`
+}
+
+// ExperimentSealRecord persists the signed payload, initial Ed25519 signature,
+// and optional v2 append-only co-signature chain (`signatures[]`).
 type ExperimentSealRecord struct {
 	Payload      ExperimentSealPayload `json:"payload"`
 	SignatureHex string                `json:"signatureHex"`
+	Signatures   []SealSignatureEntry  `json:"signatures,omitempty"`
+}
+
+// CoSignOptions configures appending an additional signature (e.g. PI co-sign) to a v2 seal.
+type CoSignOptions struct {
+	KeyID    string
+	Signer   string
+	Meaning  string // review | approval | final_lock
+	Note     string
+	DeviceID string
 }
 
 // SealOptions configures SealExperiment.
@@ -1062,9 +1087,26 @@ func (v *Vault) SealExperiment(expRelPath string, opts SealOptions) (*Experiment
 		return nil, err
 	}
 	sig := ed25519.Sign(priv, payloadBytes)
+	sigHex := hex.EncodeToString(sig)
 	rec := &ExperimentSealRecord{
 		Payload:      payload,
-		SignatureHex: hex.EncodeToString(sig),
+		SignatureHex: sigHex,
+	}
+	if schemaVersion >= SealSchemaVersionV2 {
+		entry := SealSignatureEntry{
+			Seq:          1,
+			KeyID:        keyInfo.KeyID,
+			PublicKeyHex: keyInfo.PublicKeyHex,
+			Signer:       sealedBy,
+			Meaning:      meaning,
+			SignedAt:     payload.SealedAt,
+		}
+		entryBytes, mErr := marshalCoSignPayloadBytes(payload, entry)
+		if mErr != nil {
+			return nil, mErr
+		}
+		entry.SignatureHex = hex.EncodeToString(ed25519.Sign(priv, entryBytes))
+		rec.Signatures = []SealSignatureEntry{entry}
 	}
 
 	if err := os.MkdirAll(v.sealsDir(), 0o755); err != nil {
@@ -1194,9 +1236,163 @@ func (v *Vault) VerifyExperimentSealRecord(rec *ExperimentSealRecord) (*SealVeri
 	if len(res.MismatchedFiles) > 0 {
 		return res, errors.New(res.Reason)
 	}
+
+	// 4. Verify v2 append-only signatures[] chain if present (XC-2026-012 D-XC12-4).
+	if len(rec.Signatures) > 0 {
+		prevSig := ""
+		for i, entry := range rec.Signatures {
+			wantSeq := i + 1
+			if entry.Seq != wantSeq {
+				res.Reason = fmt.Sprintf("co-signature sequence mismatch at index %d: got seq %d want %d", i, entry.Seq, wantSeq)
+				return res, errors.New(res.Reason)
+			}
+			if i > 0 && !strings.EqualFold(entry.PrevSignatureHex, prevSig) {
+				res.Reason = fmt.Sprintf("co-signature prevSignatureHex chain broken at seq %d", entry.Seq)
+				return res, errors.New(res.Reason)
+			}
+			coPub, pErr := decodeEd25519PubHex(entry.PublicKeyHex)
+			if pErr != nil {
+				res.Reason = fmt.Sprintf("invalid public key in co-signature seq %d", entry.Seq)
+				return res, pErr
+			}
+			if storedPub, lErr := v.LoadPublicKey(entry.KeyID); lErr == nil {
+				if !bytes.Equal(storedPub, coPub) {
+					res.Reason = fmt.Sprintf("co-signature seq %d public key mismatch for key %s", entry.Seq, entry.KeyID)
+					return res, errors.New(res.Reason)
+				}
+			}
+			coSig, sErr := hex.DecodeString(strings.TrimSpace(entry.SignatureHex))
+			if sErr != nil || len(coSig) != ed25519.SignatureSize {
+				res.Reason = fmt.Sprintf("invalid signature encoding in co-signature seq %d", entry.Seq)
+				return res, errors.New(res.Reason)
+			}
+			coBytes, mErr := marshalCoSignPayloadBytes(rec.Payload, entry)
+			if mErr != nil {
+				res.Reason = fmt.Sprintf("marshal co-signature seq %d failed", entry.Seq)
+				return res, mErr
+			}
+			if !ed25519.Verify(coPub, coBytes, coSig) {
+				res.Reason = fmt.Sprintf("co-signature seq %d verification failed (seal tampered)", entry.Seq)
+				return res, errors.New(res.Reason)
+			}
+			prevSig = entry.SignatureHex
+		}
+	}
+
 	res.Valid = true
 	res.Reason = "verified"
 	return res, nil
+}
+
+func marshalCoSignPayloadBytes(base ExperimentSealPayload, entry SealSignatureEntry) ([]byte, error) {
+	type coSignInput struct {
+		SchemaVersion     int                 `json:"schemaVersion"`
+		ExperimentRelPath string              `json:"experimentRelPath"`
+		ExperimentSHA256  string              `json:"experimentSha256"`
+		Assets            []SealedAssetDigest `json:"assets,omitempty"`
+		Seq               int                 `json:"seq"`
+		KeyID             string              `json:"keyId"`
+		PublicKeyHex      string              `json:"publicKeyHex"`
+		Signer            string              `json:"signer"`
+		Meaning           string              `json:"meaning"`
+		SignedAt          string              `json:"signedAt"`
+		Note              string              `json:"note,omitempty"`
+		PrevSignatureHex  string              `json:"prevSignatureHex,omitempty"`
+	}
+	return MarshalCanonicalJSON(coSignInput{
+		SchemaVersion:     SealSchemaVersionV2,
+		ExperimentRelPath: base.ExperimentRelPath,
+		ExperimentSHA256:  base.ExperimentSHA256,
+		Assets:            base.Assets,
+		Seq:               entry.Seq,
+		KeyID:             entry.KeyID,
+		PublicKeyHex:      entry.PublicKeyHex,
+		Signer:            entry.Signer,
+		Meaning:           entry.Meaning,
+		SignedAt:          entry.SignedAt,
+		Note:              entry.Note,
+		PrevSignatureHex:  entry.PrevSignatureHex,
+	})
+}
+
+// CoSignExperiment appends an independent Ed25519 signature (e.g. PI approval or final_lock)
+// onto an existing valid seal's v2 `signatures[]` chain without altering the original payload
+// or original author signature. Fails closed if the existing seal or WORM audit append fails.
+func (v *Vault) CoSignExperiment(expRelPath string, opts CoSignOptions) (*ExperimentSealRecord, error) {
+	if v == nil || strings.TrimSpace(v.Root) == "" {
+		return nil, errors.New("vault: uninitialized vault")
+	}
+	signer := strings.TrimSpace(opts.Signer)
+	if signer == "" {
+		return nil, errors.New("vault: co-signer actor is required")
+	}
+	normExp := normalizeVaultRel(expRelPath)
+	sealPath := sealFilePathForExp(v.sealsDir(), normExp)
+	prevSealBytes, err := os.ReadFile(sealPath)
+	if err != nil {
+		return nil, fmt.Errorf("vault: load seal for %s: %w", normExp, err)
+	}
+	var rec ExperimentSealRecord
+	if err := json.Unmarshal(prevSealBytes, &rec); err != nil {
+		return nil, fmt.Errorf("vault: corrupt seal JSON: %w", err)
+	}
+	// Verify existing seal and live files first; never co-sign tampered records.
+	if res, vErr := v.VerifyExperimentSealRecord(&rec); vErr != nil || !res.Valid {
+		return nil, fmt.Errorf("vault: cannot co-sign invalid seal: %v", vErr)
+	}
+
+	priv, keyInfo, err := v.loadPrivateKey(opts.KeyID)
+	if err != nil {
+		return nil, err
+	}
+	meaning := strings.TrimSpace(opts.Meaning)
+	if meaning == "" {
+		meaning = "approval"
+	}
+
+	prevSig := ""
+	if len(rec.Signatures) > 0 {
+		prevSig = rec.Signatures[len(rec.Signatures)-1].SignatureHex
+	}
+	entry := SealSignatureEntry{
+		Seq:              len(rec.Signatures) + 1,
+		KeyID:            keyInfo.KeyID,
+		PublicKeyHex:     keyInfo.PublicKeyHex,
+		Signer:           signer,
+		Meaning:          meaning,
+		SignedAt:         time.Now().UTC().Format(time.RFC3339),
+		Note:             strings.TrimSpace(opts.Note),
+		PrevSignatureHex: prevSig,
+	}
+	coBytes, err := marshalCoSignPayloadBytes(rec.Payload, entry)
+	if err != nil {
+		return nil, err
+	}
+	entry.SignatureHex = hex.EncodeToString(ed25519.Sign(priv, coBytes))
+	rec.Signatures = append(rec.Signatures, entry)
+
+	recBytes, err := json.MarshalIndent(&rec, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := asterdoc.WriteFileAtomic(sealPath, recBytes); err != nil {
+		return nil, err
+	}
+
+	deviceID := strings.TrimSpace(opts.DeviceID)
+	if deviceID == "" {
+		deviceID = defaultSealAuditDeviceID()
+	}
+	if _, err := v.AppendDeviceAuditEvent(deviceID, signer, "experiment_cosigned", normExp, map[string]any{
+		"seq":     entry.Seq,
+		"keyId":   keyInfo.KeyID,
+		"meaning": meaning,
+	}); err != nil {
+		// Fail-closed rollback to previous seal bytes.
+		_ = asterdoc.WriteFileAtomic(sealPath, prevSealBytes)
+		return nil, fmt.Errorf("vault: append co-sign audit event: %w", err)
+	}
+	return &rec, nil
 }
 
 // --- Append-only hash-chained `.asterlab/audit_log.jsonl` ---
