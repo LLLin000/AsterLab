@@ -168,6 +168,13 @@ type AppPrefs struct {
 
 ---
 
+### 3.9 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+- **适用性声明**：**不适用**物理量纲计算、配液算法或统计拟合（本组件为系统设置与模型/角色管理中心）。
+- **治理边界约束**：① 纯文本模型绑定 `@ocr` 等视觉角色时必须返回 `Incompatible=true` 并诚实拦截（防止虚构图像识别结果，`SCI-004.1`）；② 全局外观/密度预设与默认缩放/单位偏好统一通过 `theme.GetTokens` 服务于 `SCI-005.2` 正文工作区冷静克制视觉；③ 配置迁移必须保留未知高版本字段（零静默丢失，`SCI-002.5`）。
+
+---
+
 ## 4. 内环：双层验收门禁（L1 + L2）
 - [ ] **L1**：运行上述 6 项组合矩阵单测 + `AsterNous/ui` 模型角色视觉门禁单测（验证纯文本模型绑定 `@ocr` 必返回 `Incompatible=true`）。
 - [ ] **L1 静态与渲染门禁**：`check_ui_hygiene.py` 0 违规、`check_mygo_vet.py` 0 违规、`MYGO_CHECK_DAMAGE=1` 全绿。

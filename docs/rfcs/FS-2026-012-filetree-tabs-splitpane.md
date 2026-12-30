@@ -182,6 +182,20 @@ func (s *Shell) SyncFileRename(oldRel, newRel, newTitle string)
 
 ---
 
+### 4.3 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+> 定位：文件树/多标签/分屏本身**不承担科学数值计算**；其核心科学职责是保护原始实验资产（`data/`）与已封存记录（Sealed）免遭误改/误删，并确保重命名与双分屏编辑不丢实验记录。
+
+| 约束维度 | 引用公理 | 内核 / 界面契约 |
+|---|---|---|
+| 已封存与原始资产只读保护 | `SCI-004.1`, `SCI-005.3` | 已封存（Sealed）实验显示锁标并禁用重命名/删除/拖拽；`data/` 原始数据目录默认折叠防误改，系统目录（`.asterlab/`、`.sync-conflict-*`）严格隐身 |
+| 重命名与分屏零静默丢失 | `SCI-002.5` | 重命名/移动必须迁移 `ProjectDataDirs`/`gallery_meta.json`/引用路径与 `liveViews`（保留滚动位与 Undo 栈）；同文档双分屏走 `XC-2026-001` 最小补丁，严禁 `Buffer.Reset` 覆写另一侧输入 |
+| 洁净科研命名与克制表达 | `SCI-005.2` | 树内与标签栏不暴露 `.asterml`/内部冲突碎片文件；错误提示转译为中文并说明原文件安全 |
+
+- **验证场景**：重命名含 `data/Fig1/wb.png` 的课题目录后，实验笔记图片路径、`gallery_meta.json` 标注与 `ProjectDataDirs` 全部无损同步；封存实验在文件树与右键菜单内无法被删改。
+
+---
+
 ## 5. 分阶段里程碑
 
 - **M1（正确性止血）**：修复同文档双分屏实时同步（接入 `XC-2026-001`）、重命名保留 `liveViews` 滚动与撤销栈、迁移 `ProjectDataDirs`/`FolderTemplates`/`folderOpen`/`csvPreviewCache`。

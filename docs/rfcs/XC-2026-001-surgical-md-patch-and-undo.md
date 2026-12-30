@@ -261,6 +261,15 @@ sequenceDiagram
 
 ---
 
+### 3.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+| 约束维度 | 引用公理 | 协议契约 |
+|---|---|---|
+| 零静默覆写正文与实验草稿 | `SCI-002.5` | 所有外部表面（日历/侧栏/AI/标签）回写 `.md` 必须经 `SourceBytePatch` + `BaseSHA256` 校验；IME 组合态暂存队列，严禁 `Buffer.Reset` 吞字或砸毁撤销栈 |
+| 历史实测值不可变 | `SCI-004.1` | 级联日期/参数补丁只允许改动计划属性字段，绝不修改已落盘的历史实测记录与 `actual_at` 时间戳 |
+
+---
+
 ## 4. 兄弟调用点清扫与六轴组合交叉矩阵
 
 ### 4.1 水平兄弟清扫表（消除全部 `Buffer.Reset` / `NewBuffer` 误用）

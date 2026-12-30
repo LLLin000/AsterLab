@@ -151,6 +151,32 @@ func ComputeFrontmatterSchedulePatch(source string, patch ScheduleFrontmatterPat
 
 ---
 
+### 4.4 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+1. **引用公理清单**：`SCI-001.1`（显式时间单位与本地时区）、`SCI-001.2`（`15m / 5m` 吸附与紧凑时长修约）、`SCI-002.5`（最小字节补丁零静默覆写正文/IME/Undo）、`SCI-005.2`（平静克制「等待」术语与零内部 ID 暴露）。
+2. **内核 ↔ UI 字段映射矩阵**：
+
+| 内核字段 / 结构 | 来源 | UI 状态 | 约束 |
+|---|---|---|---|
+| `LiveDocCalendarSnapshot`（含草稿预览态） | `SyncLiveDocCalendar` | 主面板露出 | 未设 `date` 必显「草稿预览 · 尚未指定日期」 |
+| `SourceBytePatch {ByteStart, ByteEnd, Replacement, BaseSHA256}` | `asterdoc/step_patch.go` | 后台原子应用（不暴露字节偏移） | SHA 不匹配立即拒写并刷新投影 |
+| `DurationInferred`（正文识别时长） | `steptime_kb.go` | 主面板露出（轻标「正文识别」） | 严禁暴露内部枚举名或误改原文数字 |
+| `ActionKind`（`hands_on` / `wait`） | `<step mode>` | 主面板露出 | 统一文案「人工操作 / 等待」 |
+| `3+` 并行步骤（主轨 `66%` + 伴随 `32%`） | `right_calendar_drawer.go` | 折叠进阶（`+N` 悬停清单） | 严禁第 3 块压死覆盖第 1 块 |
+
+3. **默认模式与台面心智声明**：默认聚焦当前活跃实验笔记，右侧边栏以 `320px–360px` 紧凑呈现当天 `07:00–22:00`（无早/夜步骤时折叠），拖拽改时长走最小字节补丁保住左手编辑器光标、IME 与原生 `Ctrl+Z` 撤销栈。
+4. **单位、仪器修约精度与零静默覆写表**：
+
+| 字段 | 单位 / 控件 | 显示修约规则 | 输入 `0` / 空值 / 非法值行为 |
+|---|---|---|---|
+| 步骤时长 `duration` | `min` / `h`（`tnum`） | 拖拽默认 `15m` 步进、`Shift` `5m` 精调 | 最小拖拽时长 `15m`；正文手写 `0m` 视为检查点刻线 |
+| 开始时间 `at` | `HH:MM`（`tnum`） | 24h 本地时间 | 文档无 `date` 时仅草稿预览，不静默写死今日日期 |
+| IME 组合态补丁 | `pendingPatches` 队列 | 不可见队列 | `Composing()==true` 期间零 `Buffer.Reset`，落字后原子合入 |
+
+5. **真实湿实验台面演练（Bench Walkthrough）**：边写 `<step at="09:00" duration="30m">细胞消化</step>` 边在编辑器第 50 字节输入中文备注，同时在右侧栏将底边拖至 `45m`：补丁仅替换 `30m→45m` 共 3 字节，编辑器光标纹丝不动、中文输入零丢失，按 1 次 `Ctrl+Z` 精准撤回 `45m→30m`。
+
+---
+
 ## 5. 中环 · 前端八维完备契约
 
 ### ① 数据与 `5+N` 有限状态机

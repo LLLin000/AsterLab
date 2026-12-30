@@ -150,6 +150,15 @@ func MergePantryJSONLV2(localData, remoteData []byte, opts PantryMergeV2Options)
 
 ---
 
+### 1.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+| 约束维度 | 引用公理 | 协议契约 |
+|---|---|---|
+| 原始测量与库存零静默覆写 | `SCI-002.5`, `SCI-004.1` | 同步冲突必须弹出克制 Diff 解决模态框由人裁决，严禁 LWW 静默丢弃另一端的实验读数、减员记录或 `pantry.jsonl` v2 `tx` 扣减流水 |
+| 封存完整性与防篡改 | `SCI-005.3` | 同步前后验证 TLS/哈希完整性，已封存实验与 WORM 审计链绝不允许被低版本或篡改副本静默覆盖 |
+
+---
+
 ## 2. 横向兄弟清扫与反重复定义边界表（双向互链）
 
 | 关联 RFC | 职责分工 |

@@ -144,6 +144,13 @@
 
 ---
 
+### 4.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+- **适用性声明**：**不适用**物理量纲计算与统计算法（本组件为跨端壳层、响应式布局与两级反馈系统）。
+- **治理边界约束（`SCI-005.2` 全库视觉总锚点）**：① 正文工作区禁止出现刺眼红色告警标签/底框（统一使用中性 `RecessedWell + BorderSubtle`）及冗余菱形/绿勾装饰图标；② Toast 轻提示严禁直吐裸 `err.Error()`、内部错误码或 `pantry://` URI；③ 阻塞模态框打开时冻结底层科学组件拖拽与 Tooltip，防止误操作修改实验数据。
+
+---
+
 ## 5. 端到端同步与原子 Undo
 - 壳层外观/密度/缩放变更经 [`FE-2026-021`](FE-2026-021-settings-and-model-hub.md) 原子落盘；同步状态与冲突队列由 [`XC-2026-011`](XC-2026-011-offline-sync-and-conflict-resolution.md) 经 `PostUI` 推送至 `Shell` 驱动状态栏微指示与居中解决模态框。
 

@@ -165,6 +165,19 @@
 
 ---
 
+### 4.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+| 约束维度 | 引用公理 | 内核 / 交互契约 |
+|---|---|---|
+| 零编造实测与明确溯源 | `SCI-001.1`, `SCI-004.1` | AI 严禁编造测量值、P 值、IC50 或未实测的活率；AI 推导建议必须携带单位并明确与原始 `.md` 实测观察区分 |
+| 定量图 vs Mermaid 边界 | `SCI-004.2` | 定量曲线/孔板/统计结果必须路由至结构化可执行块（`FS-2026-005A–F`），仅示意/流程图允许走 `mermaid.render`（严格对齐 [`XC-2026-007`](XC-2026-007-structured-diagram-vs-mermaid-boundary.md)） |
+| 不可绕过安全审批 | `SCI-003.3`, `SCI-005.3` | `run.unblind`、`vault.seal` 等操作强制 `ForceApproval` 弹出阻塞审批卡；对 CSV/PDF/模板/封存 `.md` 的写回 100% 硬拦截 |
+| 冷静表达与单步撤销 | `SCI-002.5`, `SCI-005.2` | 隐藏 `.asterml`、`DOOM_LOOP`、`blk-`/`SC-xx` 等内部词；每次 AI `CommitEdit` 压入文档 Undo 环并支持 `Ctrl+Z` 完整撤销 |
+
+- **验证场景**：AI 分析已上传 `.csv` 酶标仪读数后给出计算建议，点击「插入笔记」时若活跃标签为 `.csv`/封存文档则被硬拦截；用户批准写入 `.md` 后按 1 次 `Ctrl+Z` 仅撤回 AI 补丁而完整保留人工未保存草稿。
+
+---
+
 ## 5. 端到端同步与原子 Undo
 - AI 变更 `.md` 经 `HarnessGate` + `XC-2026-001` 原子落盘并触发 `VaultIndex.UpsertSource` 与 `SyncTabsWithVaultFiles`，实时同步分屏、日历与大纲；AI 变更 LabOps 经 `WorkspaceBus` 触发 [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md) 广播刷新储藏室与动物房。
 

@@ -74,6 +74,15 @@
 
 ---
 
+### 3.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+| 约束维度 | 引用公理 | 契约要求 |
+|---|---|---|
+| 科学公式与符号保真 | `SCI-001.1`, `SCI-004.1` | LaTeX 行内 `$...$` / 块级 `$$...$$` 渲染与源码严格 1:1 往返，希腊字母（`µ`、`Δ`、`α`）、上下标 `<sup>`/`<sub>` 与单位不丢失或错位 |
+| 术语与语法修复克制 | `SCI-005.2` | `ActionWait` 全仓统一为「等待」（CI 禁用「等待孵育 / 孵育空档」）；`待语法闭合` 仅在正文工作区左下角以单一冷静胶囊呈现，禁止顶/底双重复与红色警示框 |
+
+---
+
 ## 4. 内环：双层验收门禁（L1 + L2）
 - [x] **L1**：`TestFS006_TerminologyUniformLinesAndMinimalistLatex`、`TestFS006_Full22ItemMarkdownMatrix`、`TestNativeMD_TaskListEmptyAndTightCJKAndEnterContinuation`、`TestNativeMD_StepNativeExitDownArrowOnly`、`TestNativeMD_3ATokenLevelLivePreview`、`TestNativeMD_IMEIsolationAndUTF8Safety`、`TestMD_10KLines_PerfReportAndParity` 全绿（含术语红线 Lint）。
 - [ ] **L2**：构造一份包含全部 22 项语法的「全语法综合检阅笔记」，在 4 主题 × Desktop/Mobile（含本地 Windows 3.2K）下 `@2x` 截图逐项核验（重点检查 `$E=mc^2$` 基线居中无灰框、空行等高、`<step>` 收口线清晰）。

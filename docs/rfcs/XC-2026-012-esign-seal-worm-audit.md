@@ -159,6 +159,15 @@ type SealService interface {
 
 ---
 
+### 3.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+| 约束维度 | 引用公理 | 协议契约 |
+|---|---|---|
+| 不可逆审计与盲底保护 | `SCI-003.3`, `SCI-004.1` | 揭盲（`run.unblind`）与封存（`vault.seal`）强制 `ForceApproval` 留存原因/操作人/时间戳至 WORM 哈希链；封存后全写操作彻底只读 |
+| 可复现签章与私钥隔离 | `SCI-005.3` | 基于 JCS v2 规范化哈希 + Ed25519 签名产出 `.seal.json` + 公钥；严禁在任何导包、日志或反馈中泄漏 `*.key*` 私钥 |
+
+---
+
 ## 4. 前端八维完备契约、兄弟清扫与六轴组合矩阵
 
 ### 4.1 前端八维要点

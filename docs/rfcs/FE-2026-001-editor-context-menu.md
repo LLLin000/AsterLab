@@ -149,6 +149,18 @@ type ContextHit struct {
 
 ---
 
+### 3.7 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+> 定位：上下文菜单本身不承载独立算法内核，但作为 `配液计算` / `转为表格` 的高频触发口，必须遵守以下科学 × UX 约束。
+
+| 约束维度 | 引用公理 | 契约要求 |
+|---|---|---|
+| 作用域诚实（零跨行猜） | `SCI-002.2`, `SCI-002.5` | `配液计算` 仅读取选区优先 → 同行向左扫 `@试剂`，绝不跨行猜测母液浓度或试剂名；缺 `MW` 时明示待填而非隐式赋值 |
+| 精度与显式写回 | `SCI-001.1`, `SCI-001.2` | `InlineCalcCard` 全部输入带显式单位，移液结果走 `formatPipetteUL`；用户点「写回正文」前 **0 字节修改原笔记** |
+| 冷静表达与词汇 | `SCI-005.2` | 菜单项统一「切换 人工操作 / 等待」；零 `pantry://` 或内部错误码透出 |
+
+---
+
 ## 4. 内环：双层验收门禁（L1 + L2）
 - [x] **L1**：`TestContextMenu_NoStepLeakInBottomPadding`（先 hover `<step>` 标题，再移至文末空白右键，断言有 `粘贴/全选/插入` 且**零 `<step>` 项**）。
 - [x] **L1**：`TestContextMenu_DilutionPrimaryPromotionAndScope` + `TestContextMenu_TSVPrimaryPromotion` + `TestContextMenu_InlineCalcNeedsInfoHonestMWInput`（选中 `1:1000 5 mL` 断言 `配液计算` 在一级主菜单；同行左扫补全试剂名；不跨行猜测；点开弹窗不篡改原文直到点「写回正文」）。

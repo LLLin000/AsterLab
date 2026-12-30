@@ -129,6 +129,32 @@ type BackupSecurityPolicy struct {
 
 ---
 
+### 4.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+1. **引用公理清单**：`SCI-001.1`（保留相机锁定 AE/AWB/AF、`AsShotNeutral`、真实 MIME 与曝光元数据）、`SCI-004.1`（原片非破坏采集、紧急草稿恢复绝不静默覆盖磁盘较新正文）、`SCI-005.2`（全量密钥脱敏、禁止露出 `dHash`/`SHA256SUMS.txt`/`watchdog` 黑话）、`SCI-005.3`（更新包 Ed25519 强验签+防降级、封存原片禁经回收站/废片清理删除、备份默认排除私钥）。
+2. **内核 ↔ UI 字段映射矩阵**：
+
+| 内核字段 / 结构 | 来源 | UI 状态 | 约束 |
+|---|---|---|---|
+| `Telemetry`（AE/AWB/AF 锁定、`AsShotNeutral`） | `scicamera.go` | 主面板露出（相机 HUD） | 采集后随元数据归档，保证色度可追溯 |
+| `IsAssetProtected`（删废片守卫） | `stacks.go` / `trash.go` | 自动跳过并回报 | 封存引用照片严禁移入回收站或物理删除 |
+| `TrustedReleasePublicKeys` / `RejectDowngrade` | `updater.go` | 后台强制（失败阻断） | 仅靠 SHA-256 无 `.sig` 一律 Fail-Closed 拒绝 |
+| `BackupSecurityPolicy.IncludeEncryptedKeys` | `recovery/backup.go` | 折叠进阶（默认 `false`） | 分享/网盘备份永不带出 `*.key*` |
+| `crashLogMu` / `SanitizeCrashText` | `crashguard.go` / `upload.go` | 后台强制 | HTTPS + 二次脱敏，0 密钥/token 泄漏 |
+
+3. **默认模式与台面心智声明**：桌面端科学采集不强行用普通 WebCam 冒充科学相机，默认提供「从 SD 卡/文件夹保留原片导入」与「扫码手机直传」；冷启动若发现崩溃紧急草稿，优先于更新提示弹窗展示并默认对比差异而非静默覆写较新文件。
+4. **单位、仪器修约精度与零静默覆写表**：
+
+| 字段 | 单位 / 控件 | 显示修约规则 | 输入 `0` / 空值 / 异常值行为 |
+|---|---|---|---|
+| 相机曝光 / 增益 | `ms` / `ISO`（`tnum`） | 保留仪器原始整数/分数 | 缺失元数据显示 `—`，不伪造默认值 |
+| 紧急草稿时间差 | 本地时间戳 | 显式对比草稿 vs 磁盘修改时间 | 磁盘较新时禁一键覆盖，引导预览 Diff 或另存副本 |
+| 更新版本号 | SemVer | 严禁低于当前版本 | 检测到降级或验签失败直接拒绝安装并留痕 |
+
+5. **真实湿实验台面演练（Bench Walkthrough）**：实验员在手机暗室锁曝光拍摄 6 张 WB 胶图 → 2 张标废片，其中 1 张已被封存报告引用 → 点击「清理废片」仅删除未引用 1 张并提示「已跳过 1 张受签章保护的图像」；应用异常退出后重开，优先弹出紧急草稿 Diff 保护未保存称量数值不丢失。
+
+---
+
 ## 5. 中环 · 前端八维完备契约、兄弟清扫与六轴组合矩阵
 
 1. **5+N 状态机**：每个子域均独立定义终态（更新：`Idle/Checking/UpToDate/Available/Downloading/VerifyingSig/ReadyToRestart/RolledBack/Error`；草稿：`None/Found/Previewing/Restored/Discarded`；相机：`DesktopImport/MobileLive/Capturing/Archiving/PermissionDenied`）。

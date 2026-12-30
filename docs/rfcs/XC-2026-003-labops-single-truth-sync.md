@@ -235,6 +235,15 @@ type LabOpsProjectionBus interface {
 
 ---
 
+### 2.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+| 约束维度 | 引用公理 | 协议契约 |
+|---|---|---|
+| 跨表面单位与健康单真源 | `SCI-001.3`, `SCI-005.2` | `reagent.EvaluateHealth` 与本地时区 `time.Local` 作为试剂/动物房唯一真源；库存合并按 `txId` 交换律并集去重，绝不因并发同步丢失扣减流水 |
+| 墓碑与版本防复活 | `SCI-005.3` | `reagent`/`box`/`vivarium` 记录统一含 `Revision`、`UpdatedAt`（RFC3339）与 `Deleted` 墓碑；用户可见面严禁透出 `pantry://` 或内部修订号 |
+
+---
+
 ## 3. 横向兄弟组件清扫表（Horizontal Sibling Sweep）
 
 | 表面 / 文件 | 现状偏差 | 本次统一对齐动作 |

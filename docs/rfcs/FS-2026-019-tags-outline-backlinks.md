@@ -186,6 +186,13 @@ func (v *Vault) CommitRenameTag(plan TagRenamePlan) (TagRenameResult, error)
 
 ---
 
+### 4.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+- **适用性声明**：**不适用**物理量纲计算、配液算法或统计拟合（本组件为标签、大纲与反向链接知识网络）。
+- **治理边界约束**：① 标签与反链提取严格排除代码块/色值（如 `#ffffff`），避免污染实验分类检索；② 遵守 `SCI-005.2` 冷静无噪音展示，重命名 `#tag` 走 `XC-2026-001` 最小补丁保留编辑器光标且尊重 `SCI-005.3` 封存文档只读边界。
+
+---
+
 ## 5. 端到端同步与原子 Undo
 - 编辑正文保存 → `VaultIndex.UpsertSource`（增量更新标签倒排 + 反向链接边）→ 广播 `OnIndexUpdated(changedRels)` → 所有打开的分屏/右抽屉/标签云按需刷新。
 - 文件重命名/移动由 [`FS-2026-012`](FS-2026-012-filetree-tabs-splitpane.md) 原子重写引用方 `[[...]]` 与相对路径并触发 `VaultIndex` 增量刷新，确保零断链残留。

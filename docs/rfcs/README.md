@@ -25,7 +25,12 @@
 | **合计** | — | **`44`** | **`35`** | **`109`** | **基线共 `144` 项（`35 + 109`）· 0 重复编号 · 0 死链** |
 
 > [!NOTE]
-> `docs/rfcs/` 全量链接校验通过（`44` 份活 RFC + `README.md` + `DECISIONS-ROADMAP.md` 共 `46` 份 Markdown + `5` 份离线自包含交互 HTML 原型）。域 A（`001`–`006`）已合入 `main`；Wave 0–2 + **Wave 2.5/3（`feat/wave25-wave3`）** 已累计完成 `35` 项决策落地（Gate 1–4 含 `MYGO_CHECK_DAMAGE=1`、Gate 5A 双构建+冷启、Gate 6 `assemble_site.py` 全绿；Gate 7 自动化 `@2x` 截图已导出，待 Windows 3.2K 手动实机签收与修复 Windows Temp ACL 冒烟环境 quirk）。
+> `docs/rfcs/` 全量链接校验通过（`44` 份活 RFC + `README.md` + `DECISIONS-ROADMAP.md` 共 `46` 份 Markdown + `5` 份离线自包含交互 HTML 原型）。**科学严谨性 × UX 契约覆盖率：`44/44`（100%）**，对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md`（`v1.0.1`，`SCI-001`–`SCI-005`）：
+> - **完整 5 表上台前契约（`18` 份）**：`005A–005F`（33 科学组件）、`007–010`（日程/执行/备料本）、`013–014`（图库灯箱/CSV）、`015–017`（LabOps）、`024–026`（导出归档/方案指引/相机更新恢复）；
+> - **专项科学对齐契约（`18` 份）**：`001–003`、`005–006`、`011–012`、`023`、`XC-001..004`、`XC-006..009`、`XC-011..012`；
+> - **显式不适用声明 + 治理边界（`8` 份）**：`004`、`018–022`、`XC-005`、`XC-010`。
+>
+> 域 A（`001`–`006`）已合入 `main`；Wave 0–3 与 Waves S1–S5 已合入 `main`（`AsterCore@125467e` / `AsterLab@edf21d3`），待本地 Windows 3.2K L2 人工签收。
 
 ---
 

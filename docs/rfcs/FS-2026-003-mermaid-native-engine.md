@@ -101,6 +101,18 @@
 
 ---
 
+### 4.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+> 定位：Mermaid 为**非定量示意/流程可视化引擎**，严格遵守 [`XC-2026-007`](XC-2026-007-structured-diagram-vs-mermaid-boundary.md) 红线。
+
+| 约束维度 | 引用公理 | 契约要求 |
+|---|---|---|
+| 非定量隔离红线 | `SCI-004.1`, `SCI-004.2` | 严禁把 Mermaid `xychart`/`pie` 冒充为可执行标准曲线、量效 4PL 拟合、误差棒或带 P 值的定量科学图；定量数据必须走 `FS-2026-005D` 结构化科学块 |
+| 零静默误导与 XSS 安全 | `SCI-005.2` | URL/SVG 严格白名单净化；源码语法错误时平静显示单行定位提示，不弹出刺眼红色警告墙或覆盖用户原文 |
+| 跨表面一致性 | `SCI-001.1` | `AutoDirection`（`<540px` 自动 `LR→TD`）仅改变排版方向，不修改节点文本、数值标签或拓扑关系 |
+
+---
+
 ## 5. 分阶段交付里程碑
 - **Phase 1（已完成）**：`AsterCore/mermaid` 核心引擎（6 类高频图 + Sugiyama/Timeline/Tree + `SceneGraph` + LRU + SVG）+ `AsterCore/vizui/mermaidview` GPU 矢量渲染 + `BenchmarkMermaid_*` 门禁。
 - **Phase 2（已完成）**：进阶 6 类图（`class`/`er`/`timeline`/`xychart`/`quadrant`/`gitGraph`）+ `classDef` 暗色对比度自适应 + 回边兄弟避让与边标签碰撞松弛 + P0 SVG 属性 XSS 封堵。

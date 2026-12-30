@@ -183,6 +183,15 @@ func SanitizeSVG(raw string) (clean string, stripped []string, err error)
 
 ---
 
+### 3.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+| 约束维度 | 引用公理 | 协议契约 |
+|---|---|---|
+| 非定量防火墙 | `SCI-004.1`, `SCI-004.2` | 定量曲线/4PL/误差棒/统计显著性/孔板热图/凝胶泳道必须走可执行结构化科学块（`FS-2026-005A–F`）；Mermaid 严格限定于定性流程、结构与示意，禁止伪装为定量结果 |
+| 无损边界与 SVG 安全 | `SCI-005.2`, `SCI-005.3` | 受控互转不得静默丢失实测数据点或误差参数；所有 Mermaid SVG 导出经过双保险 XML/URL 白名单净化 |
+
+---
+
 ## 4. 八维契约与六轴组合交叉矩阵（本 XC-RFC 必签表）
 
 ### 4.1 横向兄弟清扫表

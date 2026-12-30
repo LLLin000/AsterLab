@@ -151,6 +151,34 @@ func (w *Workspace) CommitHarvestAtomic(opts HarvestCommitOptions) ([]vivarium.H
 
 ---
 
+### 3.3 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+1. **引用公理清单**：`SCI-001.1` / `SCI-001.2`（体重 `g` 与灌胃量 `mL` 仪器分度修约、本地时区）、`SCI-003.2`（稳定个体 `AnimalUID` 防止减员后编号错位与伪重复）、`SCI-005.1`（GB 14925-2023 密度硬校验、物种生理体重上限硬拦、人道终点 `≥15% / ≥20%` 预警）、`SCI-005.2` / `SCI-005.3`（ARRIVE 2.0 减员留痕与终末取材两阶段原子事务）。
+2. **内核 ↔ UI 字段映射矩阵**：
+
+| 内核字段 / 结构 | 来源 | UI 状态 | 约束 |
+|---|---|---|---|
+| `Species` / `Strain` / `Genotype` | `VivariumCage` | 主面板露出 | 裸鼠默认 `Foxn1^nu/nu`，严禁标 `WT` |
+| `Group` / `MaleCount` / `FemaleCount` | `VivariumCage` | 主面板露出（台账补 `实验分组` 列） | 混性别合笼显式提示 |
+| `VivariumAnimal`（`uid`, `sex`, `status`, `baselineG`, `currentG`） | `vivarium/engine.go` | 主面板露出（称重叠加层） | 减员个体保留标灰，绝不重排其余 `#N` |
+| `WeightG` / `WeightHistory` / `WelfareReport` | `RecordInlineCageWeight` | 主面板露出（含 `Δ%`） | 台账内联改体重必写历史并重算福利告警 |
+| `Attritions`（`natural/euthanasia/outlier`） | ARRIVE 2.0 | 主面板露出（历史留痕） | 严禁静默删除减员个体 |
+| `HarvestRefs` / `RecordAttritionAndDecrement` | `CommitHarvestAtomic` | 主面板露出（取材确认默认勾选） | 活体采血/尾检可取消勾选；失败全回滚 |
+
+3. **默认模式与台面心智声明**：默认按房间/笼架分组（可切「按实验分组」巡检），终末取材默认勾选「同步登记安乐死减员并扣减存栏」防止已安乐死小鼠仍在养统计出错；称重叠加层在桌面收敛为 `560px` 居中仪器面板、在移动端维持 `≥52px` 手套大按键，未保存关闭必弹三态防丢确认。
+4. **单位、仪器修约精度与零静默覆写表**：
+
+| 字段 | 单位 / 控件 | 显示修约规则 | 输入 `0` / 空值 / 极值行为 |
+|---|---|---|---|
+| 体重 `weightG` | `g`（`tnum`） | 天平精度 `0.1 g`（如 `21.4 g`） | 负值或超 `SpeciesMaxWeightG`（如小鼠 `> 80 g`）硬阻断 |
+| 灌胃给药量 | `mL`（`mL/10g` 切换） | `0.01 mL`（如 `0.20 mL`） | 无合法体重或超上限时显示 `—` |
+| 体重降幅 / 人道终点 | `%`（`tnum`） | `1` 位小数（如 `-20.3%`） | `≥15%` 温和警示、`≥20%` 标示「达人道终点复核」 |
+| 隔离期 / IACUC 日期 | 本地 `YYYY-MM-DD` | 整数周龄 / 天数 | 严禁 UTC 零点 ±8h 偏移 |
+
+5. **真实湿实验台面演练（Bench Walkthrough）**：`C-101` 笼 5 只 `C57BL/6J` 雄鼠（D0 基线 `22.0 g`）：称重叠加层误敲 `215` → 触发小鼠 `>80 g` 硬拦并清空灌胃量；改输 `17.5 g` → 显示较 D0 `-20.5%` 达人道终点提醒、`0.1 mL/10g` 灌胃 `0.18 mL`；记录 `#2` 减员后 `#3–#5` 身份编号不变；终末取材 5 份肝组织入 `-80°C` `A1–A5` 自动扣减存栏至 `0` 并归档保留全链溯源。
+
+---
+
 ## 4. 中环前端八维完备契约
 
 ### 4.1 视觉解剖、Token 绑定与 `5+N` 有限状态机

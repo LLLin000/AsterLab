@@ -99,6 +99,15 @@ func (s *Shell) MarkNousDraftAssetDeleted(rel string)
 
 ---
 
+### 3.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+| 约束维度 | 引用公理 | 协议契约 |
+|---|---|---|
+| 只读溯源移交 | `SCI-001.1`, `SCI-004.1`, `SCI-005.3` | 移交 `vault://` 资产必须保留原文件路径、单位表头、Schema 与 SHA-256 溯源；AI 仅只读读取 `.csv`/`.pdf`/封存文档，严禁静默写回原始观测数据 |
+| 克制入口 | `SCI-005.2` | 全表面统一收敛于右键「发给 AsterNous 分析」（顶栏零 AI 按钮墙），幂等去重芯片 |
+
+---
+
 ## 4. 跨表面不变量与六轴组合防冲突矩阵
 
 | 组合轴 | 明确不变量 | 覆盖回归测试 |

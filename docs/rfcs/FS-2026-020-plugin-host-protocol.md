@@ -170,6 +170,13 @@ type HealthStatus struct {
 
 ---
 
+### 4.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+- **适用性声明**：插件宿主协议本身**不承担**物理计算；但任何声明扩展科学组件或插入实验数据的第三方插件均须遵循本边界。
+- **治理边界约束**：① 第三方科学插件必须满足 `SCI-001`–`SCI-005`（显式单位、仪器修约、零静默篡改用户输入）；② `InsertAtCursor` 在 Run 态、封存文档（`SCI-005.3`）及只读 CSV 预览页（`SCI-004.1`）必须硬阻断并给出中文原因；③ 插件错误与缺失核心提示遵守 `SCI-005.2` 克制表达。
+
+---
+
 ## 5. 端到端同步与原子 Undo
 - 插件配置变更 → `onChanged()` → `Registry.notifyChanged()` → `Shell.syncPluginRegistryChange()` 经 `postNousUI` 切回主线程更新 `pluginRevSig` 与 `DataRevision`，安全驱动全壳层刷新。
 - 插件插入文本至活文档走编辑器事务（对齐 `XC-2026-001`），与人工编辑共用 100 步 Undo/Redo 环。

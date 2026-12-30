@@ -157,6 +157,32 @@ type ExportCoordinator interface {
 
 ---
 
+### 4.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+1. **引用公理清单**：`SCI-001.1` / `SCI-001.2`（数值列存真浮点、单位表头完整、PDF/SVG/PNG 所见即所得）、`SCI-003.1` / `SCI-003.3`（导出孔板严格区分 `edge_pbs` 与光学 `blank`、未揭盲文档禁泄真实分组名）、`SCI-004.1`（Tidy CSV/PZFX 永久保留全部原始观测并显式含 `excluded` 列）、`SCI-005.3`（`.asterbundle`/RO-Crate 1.1 携带 `seal.json`+公钥+SHA-256、严禁打包私钥）。
+2. **内核 ↔ UI 字段映射矩阵**：
+
+| 内核字段 / 结构 | 来源 | UI 状态 | 约束 |
+|---|---|---|---|
+| `Format`（PDF/DOCX/SVG/PNG/CSV/XLSX/PZFX/Bundle） | `ExportRequest` | 主面板露出 | 隐藏 `OOXML`/`RO-Crate @graph`/`BOM` 实现词 |
+| `IncludeSeal`（`.seal.json` + 公钥） | `XC-2026-012` | 主面板露出（默认随封存勾选） | **全链路黑名单硬拒 `*.key*` 私钥** |
+| `Deterministic` | `ExportRequest` / `pdf_sheet.go` | 后台区分 | 回归测试确定性 `2000-01-01`；正式签章写 `SealedAt` |
+| `AllowUnblinded` | 揭盲审计态 | 前置阻断提示 | 未经审计揭盲仅允许输出脱敏码 `Group_A/B` |
+| `excluded` / `value_status` | `ExportTidyCSV` | 默认导出列 | 严禁静默丢弃排除孔或异常观测 |
+
+3. **默认模式与台面心智声明**：PDF/DOCX 导出无论当前界面是否为 OLED 纯黑，默认强制浅色纸面（省墨且符合期刊审稿习惯）；数据导出默认「保留全部原始记录并标注剔除列」，保护科研可复现性与审稿核验链。
+4. **单位、仪器修约精度与零静默覆写表**：
+
+| 字段 | 单位 / 控件 | 显示修约规则 | 输入 `0` / 空值 / 异常值行为 |
+|---|---|---|---|
+| XLSX 数值单元格 | 浮点 + 独立单位列 | 存储真浮点，防文本化 | `=`, `+`, `-`, `@` 开头文本自动防公式注入 |
+| 孔板 SVG/PNG 摘要 | 分类计数 | 调用 `FormatWellSummaryText` | `edge_pbs` 不计入 `blank` 或样本孔 |
+| 缺失资产 / 字体 | 预检清单 | 显式列出缺失文件 | 不静默产出破图，支持跳过或取消并清理 `.tmp` |
+
+5. **真实湿实验台面演练（Bench Walkthrough）**：封存一篇含自定义 `data/实验 图1.tiff`、96 孔板（36 孔 `edge_pbs`）与 2 个排除孔的实验 → 导出 `.asterbundle` + `Tidy CSV` + `A4 PDF`：归档包含中文路径原图与 `.seal.json` 但不含私钥；`Tidy CSV` 完整保留 2 个排除孔并标 `excluded=true`；孔板 SVG 与 PDF 尾页真实记录 `SealedAt` 与 `ExperimentSHA256`。
+
+---
+
 ## 5. 中环 · 前端八维完备契约、兄弟清扫与六轴组合矩阵
 
 1. **5+N 状态机**：`Idle | Precheck | PrecheckBlocked(missingAssets/blinded/noFont) | Running(stage, done, total) | Cancelling | Succeeded | PartialWarning(skipped) | Failed(recoverable)`。

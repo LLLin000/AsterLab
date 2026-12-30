@@ -221,6 +221,16 @@ type VaultBindingProvider interface {
 
 ---
 
+### 3.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+| 约束维度 | 引用公理 | 协议契约 |
+|---|---|---|
+| 量纲冲突保真不覆写 | `SCI-001.3`, `SCI-002.5` | `reagent_budget` 等实时绑定遇到 Pantry 与块内单位不兼容（如 `g` vs `mL`）时，**严禁覆盖原快照数值**，仅递增 `UnitMismatches` 并如实标注单位冲突 |
+| 执行/封存态强制冻结 | `SCI-005.3` | 仅可编辑设计态允许拉取实时 Vault 真源；Run 与 Sealed 态严格读取冻结快照，防止日后库存波动篡改历史实验预算与记录 |
+| 零 URI 泄漏 | `SCI-005.2` | 绑定行库存改为只读展示，UI 文案只显试剂名与数值，禁露 `pantry://` 或 `库存://` |
+
+---
+
 ## 4. 兄弟清扫与六轴组合防冲突矩阵
 
 ### 横向兄弟清扫

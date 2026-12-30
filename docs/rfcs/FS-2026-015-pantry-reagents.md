@@ -198,6 +198,33 @@ func (w *Workspace) UndoDispenseReceipt(rec DispenseReceipt) error
 
 ---
 
+### 3.4 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+1. **引用公理清单**：`SCI-001.1` / `SCI-001.3`（全库 `mL↔µL`/`g↔mg` 显式换算与量纲冲突硬阻断）、`SCI-002.5`（余量扣减钳位留痕、绝不静默清空孔位或删记录）、`SCI-005.2`（跨货架/右抽屉/首页唯一健康真源、零 `[UNIT_MISMATCH]` 与零 `pantry://` URI 泄漏）、`SCI-005.3`（独立 `tx` 流水支持双端并集合并审计）。
+2. **内核 ↔ UI 字段映射矩阵**：
+
+| 内核字段 / 结构 | 来源 | UI 状态 | 约束 |
+|---|---|---|---|
+| `HealthFlags`（`Depleted`/`Expired`/`NearExpiry`/`LowStock`） | `reagent.EvaluateHealth` | 主面板露出（多维布尔计数） | 货架、右抽屉、首页 100% 同源 |
+| `RemainingQty` / `LowStockThreshold` / `QtyUnit` | `PantryItemMeta` | 主面板露出（`tnum`） | 跨量纲扣减硬阻断且返回纯中文说明 |
+| `StockTx`（`type: "tx"`, `txId`, `experimentRef`） | `pantry.jsonl` v2 | 折叠进阶（详情流水）/ 自动写回 | 每次领用强制记录 `experimentRef`；支持反向冲销 |
+| `Vendor` / `CatalogNo` / `LotNo` / `RRID` | `PantryItemMeta` | 主面板露出（详情与 KRT） | COA 粘贴识别绝不覆盖人工已选容器贴纸 |
+| `EffectiveExp` / `DaysRemaining`（`time.Local`） | `reagent.ParseLocalYMD` | 主面板露出 | 严禁落盘时间派生字段；禁止 UTC 偏移 |
+| `[UNIT_MISMATCH]` / `hint:` / `pantry://` | 内部报错与协议 | **明确不暴露** | 一律清洗为试剂名 + 人类可读中文 |
+
+3. **默认模式与台面心智声明**：默认按效期与低库存严重度置顶；扣减至 `0` 时自动标记「已耗尽」但**保留批号与原孔位**（Toast 可选「释放孔位」），防止空瓶批号断链影响 KRT 投稿与溯源。
+4. **单位、仪器修约精度与零静默覆写表**：
+
+| 字段 | 单位 / 控件 | 显示修约规则 | 输入 `0` / 空值 / 极值行为 |
+|---|---|---|---|
+| 余量与扣减量 | `µL / mL / L`、`µg / mg / g`、`管/盒/支` | 液体/质量按有效数字修约，离散件整数 | 超余量扣减钳位至 `0` 并明示「请求 X，按实扣清 Y」 |
+| 未开封/开封效期 | 本地 `YYYY-MM-DD` | 整数天差（东八区零点对齐） | 缺失效期显 `—`，严禁误报过期 |
+| 删除被引用试剂 | 确认弹窗 | 统计引用篇数 | 有 `@试剂` 引用时默认推荐「改为已耗尽」 |
+
+5. **真实湿实验台面演练（Bench Walkthrough）**：一瓶 `DMEM`（余量 `0.25 L`，阈值 `300 mL`，且 20 天后到期）同时命中 `NearExpiry + LowStock`：货架、右抽屉与首页均准确计入临期与偏低；实验员从 `@DMEM` 扣减 `50 mL` 后自动换算为 `200 mL`，记录 `txId` 与 `experimentRef`；若误填扣减 `50 g`，系统以纯中文提示「无法从体积（mL）中扣减质量（g）」并保持库存不变。
+
+---
+
 ## 4. 中环前端八维完备契约
 
 ### 4.1 视觉解剖、Token 绑定与 `5+N` 有限状态机

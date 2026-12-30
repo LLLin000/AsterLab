@@ -105,6 +105,13 @@ OnOpenVaultLinkSplit func(target string) // 分屏打开双链
 
 ---
 
+### 3.5 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+- **适用性声明**：**不适用**物理量纲计算、配液算法、统计拟合或单位修约（本组件为只读双链导航预览卡片）。
+- **治理边界约束**：① 严格只读（`SCI-004.1`），悬停与卡内滚动 0 字节改写目标笔记且不抢焦；② 卡片遵循 `SCI-005.2` 冷静纸面克制视觉，断链提示使用中性操作按钮，不展示内部路径越界细节（仅受限于 `BaseDir`）。
+
+---
+
 ## 4. 内环：双层验收门禁（L1 + L2）
 - [x] **L1**：`TestWikiLinkHoverPreview_TimingAndNoStealFocus`（验证普通划过不弹、`Ctrl+Hover` 220ms 弹出、移入卡片后松开 `Ctrl` 保持打开、打字/`Esc` 立刻关闭且编辑器光标零偏移）。
 - [x] **L1**：`TestWikiLinkHoverPreview_States` + `TestWikiLinkHoverPreview_LRUCacheAndInvalidation` + `TestWikiLinkHoverPreview_FourEdgeFlipAndMobileSheet`（覆盖正常笔记、`#heading` 锚点定位、断链一键创建、空白笔记、超大文件 4KB 截断、LRU 失效与移动端 Sheet）。

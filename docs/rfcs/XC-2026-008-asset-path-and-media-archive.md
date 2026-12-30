@@ -102,6 +102,15 @@ func (v *Vault) RewriteAllVaultReferences(oldRel, newRel string, isDir bool) (Va
 
 ---
 
+### 3.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+| 约束维度 | 引用公理 | 协议契约 |
+|---|---|---|
+| 内容哈希与原件不可变 | `SCI-004.1`, `SCI-005.3` | 原始实验图像与数据按 SHA-256 归档校验，保留真实文件后缀识别 MIME（禁伪装 PNG）与原始像素字节 |
+| 路径规范与零断链 | `SCI-002.5` | 支持自定义可嵌套 `data/` 与 Unicode/空格/括号路径；重命名/移动原子重写全部 `.md`/块引用与 `gallery_meta.json`，严禁留孤儿元数据或静默覆盖同名数据 |
+
+---
+
 ## 4. 跨表面不变量与六轴组合防冲突矩阵
 
 | 组合轴 | 明确不变量 | 覆盖回归测试 |

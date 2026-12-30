@@ -174,6 +174,15 @@ type EntityHoverController interface {
 
 ---
 
+### 2.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+| 约束维度 | 引用公理 | 协议契约 |
+|---|---|---|
+| 零内部协议泄漏 | `SCI-005.2` | `@试剂`/`@cage`/`-80°C` 组织管悬浮预览与告警文案仅展示实体名、批号、物理盒位与可读余量，严禁透出 `pantry://`、`库存://` 或内部 ID |
+| 单位安全领用与双向溯源 | `SCI-001.3`, `SCI-005.3` | 就地领用必经单位量纲校验并写入 `ExperimentRef` 与 `txId`；组织取材管 `@trace` 行保持与动物笼 `HarvestRefs` 双向一致 |
+
+---
+
 ## 3. 横向兄弟组件清扫表（Horizontal Sibling Sweep）
 
 | 表面 / 文件 | 现状偏差 | 本次统一对齐动作 |

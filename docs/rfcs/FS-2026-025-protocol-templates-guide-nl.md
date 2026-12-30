@@ -124,6 +124,32 @@ type WorkflowSourceCodec interface {
 
 ---
 
+### 4.1 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+1. **引用公理清单**：`SCI-001.1`（模板步骤参数必带物理单位，缺密度时明示待确认而非假填 `1.0`）、`SCI-002.1` / `SCI-002.2`（标准方案默认采用台面最稳操作模式如 `equal_volume_discard`）、`SCI-005.1`（`AnnotCritical` 高危化学混配/腐蚀提示不可永久静默屏蔽）、`SCI-005.2`（统一「等待」术语与 `theme.GetTokens`、清除 `Run %s · revision %d` 工程黑话）。
+2. **内核 ↔ UI 字段映射矩阵**：
+
+| 内核字段 / 结构 | 来源 | UI 状态 | 约束 |
+|---|---|---|---|
+| `VersionState`（`frozen`/`preview`/`unresolved`） | `protocol.go` | 主面板露出 | 汉化为「执行快照 / 草稿预览 / 未解析」 |
+| `AnnotLevel`（`AnnotFact`..`AnnotCritical`） | `labguide/annotations.go` | 主面板露出（分级克制） | `AnnotCritical` 仅允许本会话临时折叠 |
+| `InlineDilution` 密度参数 | `labguide/inline_dilution.go` | 主面板露出 | 缺密度提示用户确认，绝不静默假填 `1.0` |
+| `SemanticAdvisor`（`NLEngineStatus`） | `nlengine` | 折叠进阶 / 设置页可见 | 仅作非绑定建议，严禁低置信度自动改写文档 |
+| `ORT` / SHA-256 校验失败 | `nlengine/manifest.go` | 降级提示 | 诚实切换至显式关键词匹配，绝不伪装 ONNX |
+
+3. **默认模式与台面心智声明**：模板实例化永远生成新实验笔记而绝不修改母版；`nlengine` 离线本地运行，默认仅提供候选建议而不越权修改方案参数；`labguide` 遵循「能不打扰就不打扰，真危险单行必明示」的原则。
+4. **单位、仪器修约精度与零静默覆写表**：
+
+| 字段 | 单位 / 控件 | 显示修约规则 | 输入 `0` / 空值 / 极值行为 |
+|---|---|---|---|
+| 行内稀释体积/浓度 | `µL`/`mL`、`mM`/`µM` | `< 10 µL` 2 位、`≥ 10 µL` 1 位 | 总量守恒；数值与单位间严格 1 空格 |
+| 试剂密度 | `g/mL` | 2–3 位小数 | 缺失显「待确认」，禁止隐式填 `1.0` |
+| 危害等级提示 | L0–L3 单行 | 最多 1 条紧邻步骤 | `Tris-HCl` 等缓冲液零误报浓盐酸 |
+
+5. **真实湿实验台面演练（Bench Walkthrough）**：在无 ONNX 动态库的 macOS 环境打开标准方案库实例化「WB 蛋白定量」：系统如实显示「本地轻量匹配」，母版文件保持未改；步骤含无水乙醇（缺密度确认）与浓盐酸（L3 提示）时分别提示补确认密度与通风橱操作，且关闭后重开仍保留 L3 安全底线提示。
+
+---
+
 ## 5. 中环 · 前端八维完备契约、兄弟清扫与六轴组合矩阵
 
 1. **5+N 状态机**：`Ideal | LoadingModel | DegradedNoORT | UnresolvedVersion | FrozenReadOnly | EmptyTemplates | EmptySearch | IntegrityError`。

@@ -92,6 +92,18 @@ type inlineModuleHostState struct {
 
 ---
 
+### 3.6 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+> 定位：本文件为全部 33 个科学组件的生命周期父底座（各组件 5 表详规见 [`FS-2026-005A`](FS-2026-005A-sciblocks-calc-prep.md)–[`FS-2026-005F`](FS-2026-005F-plate-designer-96well.md)）。
+
+| 约束维度 | 引用公理 | 契约要求 |
+|---|---|---|
+| 零静默覆写与草稿保护 | `SCI-002.5` | 逐模块 `RevSig` + `LastSelfHash` 抑制回声重建；用户在输入框输入 `0` 或暂态非法草稿（如 `"0."`）时严禁失焦清草稿或后台回退默认值 |
+| 原子 `Label+Input` 防折行 | `SCI-001.1` | 全部带物理量纲输入框与单位标签必须原子 `NoShrink` 同行绑定，杜绝 `余量(%)` 等标签脱离单位或孤立折行 |
+| 正文工作区冷静克制 | `SCI-005.2` | 全族内嵌卡片严禁刺眼红色警告条（统一中性 `RecessedWell + BorderSubtle`）、严禁多余菱形/绿勾装饰图标、严禁透出 `pantry://` 等内部协议 |
+
+---
+
 ## 4. 内环：双层验收门禁（L1 + L2）
 - [x] **L1 插入与防闪烁与表单稳定**：`TestFS005_InsertRendersImmediatelyZeroYAMLShock`、`TestFS005_SciBlockFormEditPerModuleEchoSuppressionZeroFocusLoss`、`TestFS005_DragSelectAcrossHeightDiffZeroFlicker`（`fs005_fs006_editor_test.go`）与 `TestNativeMD_BottomPaddingDragSelect1To2NoMutationAndPureClickEOF` 全绿。
 - [~] **L1 真人填表全矩阵测试**：核心计算器与 `FS-2026-005` 生命周期已覆盖；其余 33 组件扩展交互矩阵随 `FS-2026-005A..F` 逐族落地。

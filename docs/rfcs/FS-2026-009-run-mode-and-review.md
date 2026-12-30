@@ -168,6 +168,33 @@ type RunTimeDelta struct {
 
 ---
 
+### 4.4 科学 × UX 耦合契约（对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001`–`SCI-005`）
+
+1. **引用公理清单**：`SCI-001.1` / `SCI-001.2`（`ΔV`、`Δt` 显式单位与带符号修约）、`SCI-002.4` / `SCI-002.5`（冻结基线不篡改、临时加步不覆盖原计划）、`SCI-004.1`（实测数据默认不可静默抹除、更正留 ALCOA+ 审计链）、`SCI-005.1`（Run 前机械/试剂安全预检硬阻断）、`SCI-005.2`（统一「等待/人工操作/等待超时提醒」与冷静状态表达）。
+2. **内核 ↔ UI 字段映射矩阵**：
+
+| 内核字段 / 结构 | 来源 | UI 状态 | 约束 |
+|---|---|---|---|
+| `FrozenDesignSource` / `DesignSnapshotSHA` | `StartScientificRun` | 折叠进阶（`⋯ → 溯源与基准快照`） | 默认台面隐藏 64 位哈希；SHA 不匹配硬告警 |
+| `RunTimeDelta {PlannedSec, ActualSec, DeltaSec, DeltaPct, Overtime}` | `run_lifecycle_ui.go` | 主面板露出（复盘对比） | 统一显示 `Δ +12 m (+40%)`，区分提前/超时 |
+| `DeltaVolumeUL` / `DeltaVolumePct` | `RunReviewOpComparison` | 主面板露出 | 走移液器分度修约（`<10 µL` 2 位、`≥10 µL` 1 位） |
+| `AdHocOpInput`（突发临时加步） | `addAdHocRunOperation` | 主面板露出（`+ 临时加步…`） | 绝不修改 `FrozenDesignSource` |
+| `Amendments` / `Excluded: true` | `run_lifecycle.go` | 主面板露出（留痕） | 污染孔只加删除线不删原始读数 |
+| `Run.Status` ↔ `.md stage` ↔ 日历/主页 | `applyRunLifecycleTransition` | 主面板露出（四处同步） | 覆盖 `Start/Pause/Resume/Complete/Reopen/Terminate` |
+
+3. **默认模式与台面心智声明**：默认仅浏览 `执行` 态不提前冻结快照；点击「开始执行」才冻结基准并升格 `in_progress`。计时器严格区分「人工操作」与「等待」，`wait` 绝不计入 `HandsOnMin`；突发离心/补液走 `+ 临时加步…`，确保台面真实过程与计划清晰对照。
+4. **单位、仪器修约精度与零静默覆写表**：
+
+| 字段 | 单位 / 控件 | 显示修约规则 | 输入 `0` / 空值 / 异常值行为 |
+|---|---|---|---|
+| 实测耗时 `ActualSec` / `Δt` | `s` / `min` / `h m`（`tnum`） | 整数分钟（超时 `< 10m` 显 1 位小数） | 休眠唤醒按 `StartedAt + AccumulatedSec` 恢复，零漂移 |
+| 实测体积 `DeltaVolumeUL` | `µL` / `mL`（`tnum`） | `< 10 µL` 2 位小数、`≥ 10 µL` 1 位小数 | 留空显 `—`（未实测），严禁默认填充计划值伪造 `Δ=0` |
+| 跳过原因 | 快捷胶囊 + 文本 | 原文留痕 | 允许备注原因；已执行步骤仅支持带原因「更正记录」 |
+
+5. **真实湿实验台面演练（Bench Walkthrough）**：启动 qPCR 预混 Run（计划 `30m`）→ 开启 `2h` 等待计时并切去日历 → 临时加步「补离心 `12,000 ×g · 2 min`」→ 实际 `42m` 完成主步：复盘表如实输出 `Δ +12 m (+40%)` 与 `+ 临时加步`，冻结基准 SHA-256 1 字节未变；若重开该 Run，`.md` `stage`、日历与主页同步回到 `in_progress`。
+
+---
+
 ## 5. 中环 · 前端八维完备契约
 
 ### ① 数据与 `5+N` 有限状态机
