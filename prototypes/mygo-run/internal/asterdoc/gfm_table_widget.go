@@ -394,28 +394,21 @@ func RenderGFMTableEditor(e ui.Element, tok theme.Tokens, opts GFMTableBlockOpti
 		style.MinWidth(0),
 		style.Padding(float32(tok.Spacing8), 0),
 	)
-	if opts.DragSelSig != nil {
-		ui.Watch(opts.DragSelSig.Get, func(_, _ [3]int) {
-			if e.Valid() {
-				e.Repaint()
-			}
-		})
-		e.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			sel := opts.DragSelSig.Peek() // [0]=active(0/1), [1]=selLo, [2]=selHi
-			if sel[0] == 0 || sel[2] <= sel[1] {
-				return
-			}
-			sess := opts.SessionSig.Peek()
-			if sess == nil {
-				return
-			}
-			if sel[2] > sess.ByteStart && sel[1] <= sess.ByteEnd {
-				rad := float32(tok.ControlRadius)
-				p.Fill(r, tok.Accent.Alpha(0.18), rad)
-				p.Border(r, tok.Accent, 1.5, rad)
-			}
-		})
-	}
+	attachBlockSelectionOverlay(e, tok, opts.DragSelSig, func() (int, int) {
+		sess := opts.SessionSig.Peek()
+		if sess == nil {
+			return 0, 0
+		}
+		end := sess.RawEnd
+		if end <= sess.ByteEnd {
+			end = sess.ByteEnd + 1
+		}
+		return sess.ByteStart, end
+	}, blockSelectionOpts{
+		PadY:       float32(tok.Spacing8),
+		UseCtrlRad: true,
+		Kind:       blockSelectionCard,
+	})
 	e.Children(func() {
 		ui.Dynamic(func() {
 			sess := opts.SessionSig.Get()

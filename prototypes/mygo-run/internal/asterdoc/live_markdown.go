@@ -74,7 +74,19 @@ type liveStepBlockHooks struct {
 	editableDesign bool
 	dragFrozen     bool
 	dragSelSig     *ui.Signal[[3]int]
+	blockSpans     map[string][2]int
 	gfmHub         *GFMTableSessionHub
+}
+
+func liveBlockSpanLookup(spans map[string][2]int, key string, fallbackStart, fallbackEnd int) func() (int, int) {
+	return func() (int, int) {
+		if spans != nil {
+			if sp, ok := spans[key]; ok {
+				return sp[0], sp[1]
+			}
+		}
+		return fallbackStart, fallbackEnd
+	}
 }
 
 func containsStepTagCI(s string) bool {
@@ -241,7 +253,9 @@ type liveEditorEntry struct {
 	pointerDragging          bool
 	pointerDownPt            ui.Point
 	dragSelectedVisualFreeze bool
+	dragBlurred              bool
 	dragSelSig               *ui.Signal[[3]int]
+	blockSpans               map[string][2]int
 	frozenBlockSpans         [][2]int
 	gfmHub                   *GFMTableSessionHub
 	stepID                   string
@@ -811,8 +825,13 @@ func liveEditorTheme(t *ui.Theme, tok theme.Tokens) *editor.Theme {
 	ct.Background = style.Transparent
 	ct.Text = tok.Text
 	ct.Cursor = tok.Accent
-	ct.Selection = tok.Accent.Alpha(0.22)
-	ct.InactiveSelection = tok.Accent.Alpha(0.12)
+	if tok.Dark {
+		ct.Selection = tok.Accent.Alpha(0.22)
+		ct.InactiveSelection = tok.Accent.Alpha(0.12)
+	} else {
+		ct.Selection = tok.Accent.Alpha(0.14)
+		ct.InactiveSelection = tok.Accent.Alpha(0.08)
+	}
 	ct.ActiveLine = style.Transparent
 	ct.MatchingBracket = style.Transparent
 	ct.Occurrence = style.Transparent
@@ -1361,8 +1380,13 @@ func computeLivePreviewDecorationsEx(
 
 	freezeBlocks := stepHooks != nil && stepHooks.dragFrozen
 	var dragSelSig *ui.Signal[[3]int]
+	var blockSpans map[string][2]int
 	if stepHooks != nil {
 		dragSelSig = stepHooks.dragSelSig
+		blockSpans = stepHooks.blockSpans
+	}
+	if blockSpans != nil {
+		clear(blockSpans)
 	}
 	if frameCtx != nil {
 		frameCtx.textBgs = frameCtx.textBgs[:0]
@@ -1429,6 +1453,10 @@ func computeLivePreviewDecorationsEx(
 						estH = float32(tok.Spacing48) * 6
 					}
 					modKey := fmt.Sprintf("mod-blk:%s:%s:%t", modCopy.Kind, modCopy.ID, blockDark)
+					if blockSpans != nil {
+						blockSpans[modKey] = [2]int{openS, closeE}
+					}
+					spanFn := liveBlockSpanLookup(blockSpans, modKey, openS, closeE)
 					blocks = append(blocks, editor.Block{
 						Line:        ms.OpenLine,
 						Above:       false,
@@ -1437,7 +1465,7 @@ func computeLivePreviewDecorationsEx(
 						Label:       firstNonEmpty(textValue(modCopy.Data, "title"), modCopy.Kind),
 						Key:         modKey,
 						Content: func(e ui.Element, _ editor.Block) {
-							vHost.renderInlineModuleBlock(e, tok, modCopy, edDesign, dragSelSig, openS, closeE)
+							vHost.renderInlineModuleBlock(e, tok, modCopy, edDesign, dragSelSig, spanFn)
 						},
 					})
 				}
@@ -1628,6 +1656,10 @@ func computeLivePreviewDecorationsEx(
 					tblCap := tb.Table
 					tblKey := fmt.Sprintf("inline-gfm:%d:%d", docOffset+tb.OpenLineStart, ti)
 					blockKey := GFMTableBlockKey(ti, blockDark)
+					if blockSpans != nil {
+						blockSpans[blockKey] = [2]int{openStartCap, closeEndCap}
+					}
+					spanFn := liveBlockSpanLookup(blockSpans, blockKey, openStartCap, closeEndCap)
 					estH := float32(tok.Spacing32) * float32(len(tblCap.Rows)+2)
 					if estH < float32(tok.Spacing48)*2 {
 						estH = float32(tok.Spacing48) * 2
@@ -1642,12 +1674,13 @@ func computeLivePreviewDecorationsEx(
 						Content: func(e ui.Element, _ editor.Block) {
 							vHost.renderInlineGFMTableBlock(e, tok, tblKey, tblCap, edDesign, func() {
 								if ent := vHost.liveEditors["prose-flow:root:1"]; ent != nil && ent.state != nil {
-									ent.state.Select(openStartCap, openStartCap)
+									s0, _ := spanFn()
+									ent.state.Select(s0, s0)
 									if ent.edEl.Valid() {
 										ent.edEl.Focus(ui.FocusOptions{PreventScroll: true})
 									}
 								}
-							}, dragSelSig, openStartCap, closeEndCap)
+							}, dragSelSig, spanFn)
 						},
 					})
 				}
@@ -1705,6 +1738,10 @@ func computeLivePreviewDecorationsEx(
 				openS, closeE := ms.OpenLineStart, ms.CloseRawEnd
 				stateKey := fmt.Sprintf("mermaid:%d", mi)
 				blkKey := fmt.Sprintf("mermaid-blk:%d:%t", mi, blockDark)
+				if blockSpans != nil {
+					blockSpans[blkKey] = [2]int{openS, closeE}
+				}
+				spanFn := liveBlockSpanLookup(blockSpans, blkKey, openS, closeE)
 				blocks = append(blocks, editor.Block{
 					Line:        ms.OpenLine,
 					Above:       false,
@@ -1715,12 +1752,13 @@ func computeLivePreviewDecorationsEx(
 					Content: func(e ui.Element, _ editor.Block) {
 						vHost.renderInlineMermaidBlock(e, tok, stateKey, mSrc, !edDesign, func() {
 							if ent := vHost.liveEditors["prose-flow:root:1"]; ent != nil && ent.state != nil {
-								ent.state.Select(openS, openS)
+								s0, _ := spanFn()
+								ent.state.Select(s0, s0)
 								if ent.edEl.Valid() {
 									ent.edEl.Focus(ui.FocusOptions{PreventScroll: true})
 								}
 							}
-						}, dragSelSig, openS, closeE)
+						}, dragSelSig, spanFn)
 					},
 				})
 			}
@@ -1785,6 +1823,10 @@ func computeLivePreviewDecorationsEx(
 			}
 			mathSize := float32(tok.TextProse) * 1.15
 			mKey := fmt.Sprintf("math-blk:%d:%x:%t", mi, FastSourceHash("", exprCap), blockDark)
+			if blockSpans != nil {
+				blockSpans[mKey] = [2]int{openS, closeE}
+			}
+			spanFn := liveBlockSpanLookup(blockSpans, mKey, openS, closeE)
 			blocks = append(blocks, editor.Block{
 				Line:   dm.OpenLine,
 				Above:  false,
@@ -1793,7 +1835,10 @@ func computeLivePreviewDecorationsEx(
 				Key:    mKey,
 				Content: func(e ui.Element, _ editor.Block) {
 					e.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0))
-					attachBlockDragSelectionOverlay(e, tok, dragSelSig, openS, closeE)
+					attachBlockSelectionOverlay(e, tok, dragSelSig, spanFn, blockSelectionOpts{
+						PadY: float32(tok.Spacing4),
+						Kind: blockSelectionPill,
+					})
 					e.Children(func() {
 						ui.Column().Style(
 							style.Width(style.Fill),
@@ -1952,6 +1997,10 @@ func computeLivePreviewDecorationsEx(
 				if emb.IsNote {
 					noteRefCap := emb.NoteRef
 					embKey := fmt.Sprintf("note-emb-blk:%d:%s:%t", segCap.Start, noteRefCap, blockDark)
+					if blockSpans != nil {
+						blockSpans[embKey] = [2]int{openS, closeE}
+					}
+					spanFn := liveBlockSpanLookup(blockSpans, embKey, openS, closeE)
 					blocks = append(blocks, editor.Block{
 						Line:        lineIdx,
 						Above:       false,
@@ -1960,11 +2009,15 @@ func computeLivePreviewDecorationsEx(
 						Label:       "引用笔记 " + trimWikiNoteExt(noteRefCap),
 						Key:         embKey,
 						Content: func(e ui.Element, _ editor.Block) {
-							vHost.renderInlineNoteEmbedBlock(e, tok, noteRefCap, dragSelSig, openS, closeE)
+							vHost.renderInlineNoteEmbedBlock(e, tok, noteRefCap, dragSelSig, spanFn)
 						},
 					})
 				} else {
 					embKey := fmt.Sprintf("emb-blk:%d:%s:%t", segCap.Start, segCap.Embed.Asset, blockDark)
+					if blockSpans != nil {
+						blockSpans[embKey] = [2]int{openS, closeE}
+					}
+					spanFn := liveBlockSpanLookup(blockSpans, embKey, openS, closeE)
 					blocks = append(blocks, editor.Block{
 						Line:        lineIdx,
 						Above:       false,
@@ -1973,7 +2026,7 @@ func computeLivePreviewDecorationsEx(
 						Label:       "嵌入图片",
 						Key:         embKey,
 						Content: func(e ui.Element, _ editor.Block) {
-							vHost.renderInlineEmbedBlock(e, tok, segCap, edDesign, dragSelSig, openS, closeE)
+							vHost.renderInlineEmbedBlock(e, tok, segCap, edDesign, dragSelSig, spanFn)
 						},
 					})
 				}
@@ -4479,6 +4532,9 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	if entry.dragSelSig == nil {
 		entry.dragSelSig = ui.NewSignal([3]int{0, 0, 0})
 	}
+	if entry.blockSpans == nil {
+		entry.blockSpans = map[string][2]int{}
+	}
 	clearDragVisualFreeze := func() {
 		entry.dragSelectedVisualFreeze = false
 		if entry.dragSelSig != nil && entry.dragSelSig.Peek()[0] != 0 {
@@ -4490,15 +4546,19 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			return
 		}
 		sel := ui.Untrack(st.Selection)
+		focused := ui.Untrack(st.Focused)
 		lo, hi := sel.Start(), sel.End()
 		if lo > hi {
 			lo, hi = hi, lo
 		}
-		active := 0
-		if (entry.pointerDragging || entry.dragSelectedVisualFreeze) && hi > lo {
-			active = 1
+		var next [3]int
+		if hi > lo {
+			active := 1
+			if !focused && !entry.pointerDragging && (!entry.dragSelectedVisualFreeze || entry.dragBlurred) {
+				active = 2
+			}
+			next = [3]int{active, lo, hi}
 		}
-		next := [3]int{active, lo, hi}
 		if entry.dragSelSig.Peek() != next {
 			entry.dragSelSig.Set(next)
 		}
@@ -4516,6 +4576,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			if entry.pointerDown && (math.Abs(float64(ev.X-entry.pointerDownPt.X)) > 2 || math.Abs(float64(ev.Y-entry.pointerDownPt.Y)) > 2) {
 				entry.pointerDragging = true
 				entry.dragSelectedVisualFreeze = true
+				entry.dragBlurred = false
 				updateDragOverlayFromSelection()
 			}
 			entry.lastPointerPt = ui.Point{X: ev.X, Y: ev.Y}
@@ -4611,6 +4672,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						}
 					}
 					entry.dragSelectedVisualFreeze = true
+					entry.dragBlurred = false
 					updateDragOverlayFromSelection()
 				} else {
 					clearDragVisualFreeze()
@@ -4652,6 +4714,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		if ev.Kind == editor.InputPointerDown && ev.Button == 0 {
 			entry.pointerDown = true
 			entry.pointerDragging = false
+			entry.dragBlurred = false
 			entry.pointerDownPt = ui.Point{X: ev.X, Y: ev.Y}
 			clearDragVisualFreeze()
 		}
@@ -6003,6 +6066,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				editableDesign: v.Mode == ModeDesign && !v.LabMode && !v.ReadOnly && v.Can(PermDocumentEdit),
 				dragFrozen:     entry.pointerDragging || entry.dragSelectedVisualFreeze,
 				dragSelSig:     entry.dragSelSig,
+				blockSpans:     entry.blockSpans,
 				gfmHub:         entry.gfmHub,
 			}
 		}
@@ -6367,11 +6431,16 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 				if foc {
 					entry.wasFocused = true
-				} else if !entry.parkingFocus && entry.wasFocused && onBlur != nil {
-					entry.wasFocused = false
-					onBlur(st.Buffer.String())
+					entry.dragBlurred = false
+				} else if !entry.parkingFocus {
+					entry.dragBlurred = true
+					if entry.wasFocused && onBlur != nil {
+						entry.wasFocused = false
+						onBlur(st.Buffer.String())
+					}
 				}
 				if !entry.parkingFocus && !ui.Untrack(st.Composing) {
+					updateDragOverlayFromSelection()
 					curSel := ui.Untrack(st.Selection)
 					refreshDecorations(entry.syncedText, ui.Untrack(st.CursorPos).Line, curSel.Start(), curSel.End(), foc, false)
 				}
@@ -6520,12 +6589,10 @@ func (v *View) renderLiveMarkdownSegmentFull(
 					}
 				}
 				// Active line, selection, or focus moved within the same segment: update Obsidian Live Preview in-place without Shell rebuild.
-				if entry.pointerDragging || entry.dragSelectedVisualFreeze {
-					if cur.selStart == cur.selEnd && !entry.pointerDragging {
-						clearDragVisualFreeze()
-					} else {
-						updateDragOverlayFromSelection()
-					}
+				if (entry.pointerDragging || entry.dragSelectedVisualFreeze) && cur.selStart == cur.selEnd && !entry.pointerDragging {
+					clearDragVisualFreeze()
+				} else {
+					updateDragOverlayFromSelection()
 				}
 				refreshDecorations(entry.syncedText, cur.activeLn, cur.selStart, cur.selEnd, cur.focused && !readOnly, false)
 			})

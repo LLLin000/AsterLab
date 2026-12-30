@@ -608,11 +608,40 @@ func matchStandaloneInlineEmbedLine(lineText string, rawLine string, lineIdx, li
 	}, true
 }
 
-// attachBlockDragSelectionOverlay paints a soft translucent `tok.Accent.Alpha(0.18)` + `1.5px tok.Accent`
-// selection overlay across a frozen visual block whenever a drag-selection overlaps `[openStart, closeRawEnd)`
-// (FS-2026-005 §3.2) without changing Block.Key or triggering height oscillation.
-func attachBlockDragSelectionOverlay(el ui.Element, tok theme.Tokens, dragSelSig *ui.Signal[[3]int], openStart, closeRawEnd int) {
-	if dragSelSig == nil {
+type blockSelectionKind uint8
+
+const (
+	blockSelectionCard blockSelectionKind = iota // opaque rounded card (module, GFM table, Mermaid, image/note embed)
+	blockSelectionPill                           // transparent block on canvas (display math $$)
+)
+
+type blockSelectionOpts struct {
+	PadY       float32            // vertical outer padding inside editor.Block `e` (inset to actual card rect)
+	Radius     float32            // corner radius matching child card (PanelRadius or ControlRadius); <=0 defaults to PanelRadius
+	UseCtrlRad bool               // when true, resolve ControlRadius dynamically from current theme; else PanelRadius
+	Kind       blockSelectionKind // Card (canvas erase + outer halo + crisp border + whisper veil) vs Pill (canvas erase + soft pill)
+}
+
+func resolveBlockSelectionGeometry(curTok theme.Tokens, r ui.Rect, opts blockSelectionOpts) (cardRect ui.Rect, rad float32) {
+	padY := opts.PadY
+	if padY < 0 || padY*2 >= r.H {
+		padY = 0
+	}
+	cardRect = ui.Rect{X: r.X, Y: r.Y + padY, W: r.W, H: r.H - padY*2}
+	rad = float32(curTok.PanelRadius)
+	if opts.UseCtrlRad {
+		rad = float32(curTok.ControlRadius)
+	} else if opts.Radius > 0 {
+		rad = opts.Radius
+	}
+	return cardRect, rad
+}
+
+// attachBlockSelectionOverlay replaces MyGo's sharp 0px-radius paintStandIn slab
+// with a concentric rounded card halo + crisp border + whisper tint veil (or soft
+// pill for transparent display math blocks) without altering Block.Key or layout height.
+func attachBlockSelectionOverlay(el ui.Element, tok theme.Tokens, dragSelSig *ui.Signal[[3]int], spanFn func() (int, int), opts blockSelectionOpts) {
+	if dragSelSig == nil || spanFn == nil {
 		return
 	}
 	ui.Watch(dragSelSig.Get, func(_, _ [3]int) {
@@ -620,25 +649,114 @@ func attachBlockDragSelectionOverlay(el ui.Element, tok theme.Tokens, dragSelSig
 			el.Repaint()
 		}
 	})
-	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		sel := dragSelSig.Peek() // [0]=active(0/1), [1]=selLo, [2]=selHi
+	isSelected := func(sel [3]int) (selected bool, focused bool) {
 		if sel[0] == 0 || sel[2] <= sel[1] {
-			return
+			return false, false
+		}
+		openStart, closeRawEnd := spanFn()
+		if closeRawEnd <= openStart {
+			return false, false
 		}
 		if sel[2] > openStart && sel[1] < closeRawEnd {
-			rad := float32(tok.ControlRadius)
-			p.Fill(r, tok.Accent.Alpha(0.18), rad)
-			p.Border(r, tok.Accent, 1.5, rad)
+			return true, sel[0] == 1
 		}
+		return false, false
+	}
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		selected, focused := isSelected(dragSelSig.Peek())
+		if !selected {
+			return
+		}
+		curTok := tok
+		if pt := p.Theme(); pt != nil {
+			curTok = theme.GetTokens(pt)
+		}
+		// Erase MyGo's raw 0px-radius paintStandIn grey strip behind this block.
+		eraseRect := ui.Rect{X: r.X - 32, Y: r.Y - 0.5, W: r.W + 64, H: r.H + 1}
+		p.Fill(eraseRect, curTok.Canvas, 0)
+		if opts.Kind != blockSelectionCard {
+			return
+		}
+		cardRect, rad := resolveBlockSelectionGeometry(curTok, r, opts)
+		const haloSpread float32 = 3
+		haloRect := ui.Rect{
+			X: cardRect.X - haloSpread,
+			Y: cardRect.Y - haloSpread,
+			W: cardRect.W + haloSpread*2,
+			H: cardRect.H + haloSpread*2,
+		}
+		haloAlpha := float32(0.07)
+		if curTok.Dark {
+			haloAlpha = 0.13
+		}
+		if !focused {
+			haloAlpha *= 0.45
+		}
+		p.Fill(haloRect, curTok.Accent.Alpha(haloAlpha), rad+haloSpread)
 	})
+	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		selected, focused := isSelected(dragSelSig.Peek())
+		if !selected {
+			return
+		}
+		curTok := tok
+		if pt := p.Theme(); pt != nil {
+			curTok = theme.GetTokens(pt)
+		}
+		cardRect, rad := resolveBlockSelectionGeometry(curTok, r, opts)
+		if opts.Kind == blockSelectionPill {
+			fillA := float32(0.085)
+			borderA := float32(0.42)
+			if curTok.Dark {
+				fillA = 0.15
+				borderA = 0.55
+			}
+			if !focused {
+				fillA *= 0.5
+				borderA *= 0.5
+			}
+			p.Fill(cardRect, curTok.Accent.Alpha(fillA), rad)
+			p.Border(cardRect, curTok.Accent.Alpha(borderA), 1.25, rad)
+			return
+		}
+		fillA := float32(0.04)
+		borderA := float32(0.46)
+		borderW := float32(1.5)
+		if curTok.Dark {
+			fillA = 0.085
+			borderA = 0.56
+		}
+		if !focused {
+			fillA = 0.02
+			if curTok.Dark {
+				fillA = 0.045
+			}
+			borderA = 0.24
+			borderW = 1.25
+		}
+		p.Fill(cardRect, curTok.Accent.Alpha(fillA), rad)
+		p.Border(cardRect, curTok.Accent.Alpha(borderA), borderW, rad)
+	})
+}
+
+// attachBlockDragSelectionOverlay preserves the legacy static-span signature on top of
+// attachBlockSelectionOverlay.
+func attachBlockDragSelectionOverlay(el ui.Element, tok theme.Tokens, dragSelSig *ui.Signal[[3]int], openStart, closeRawEnd int) {
+	attachBlockSelectionOverlay(el, tok, dragSelSig, func() (int, int) {
+		return openStart, closeRawEnd
+	}, blockSelectionOpts{Kind: blockSelectionCard})
 }
 
 // renderInlineModuleBlock renders a scientific module (plate, calculator, data_table,
 // group_table, timer, etc.) natively inside a single-buffer MyGo editor.Block.
 // Uses per-module RevSig + LastSelfHash echo suppression so form editing never loses focus.
-func (v *View) renderInlineModuleBlock(e ui.Element, tok theme.Tokens, fallbackMod Module, editableDesign bool, dragSelSig *ui.Signal[[3]int], openStart, closeRawEnd int) {
+func (v *View) renderInlineModuleBlock(e ui.Element, tok theme.Tokens, fallbackMod Module, editableDesign bool, dragSelSig *ui.Signal[[3]int], spanFn func() (int, int)) {
 	if v == nil {
 		return
+	}
+	openStart, closeRawEnd := 0, 0
+	if spanFn != nil {
+		openStart, closeRawEnd = spanFn()
 	}
 	modID := fallbackMod.ID
 	modSt := v.ensureInlineModuleState(modID)
@@ -651,7 +769,10 @@ func (v *View) renderInlineModuleBlock(e ui.Element, tok theme.Tokens, fallbackM
 		}
 	}
 	e.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0))
-	attachBlockDragSelectionOverlay(e, tok, dragSelSig, openStart, closeRawEnd)
+	attachBlockSelectionOverlay(e, tok, dragSelSig, spanFn, blockSelectionOpts{
+		PadY: float32(tok.Spacing8),
+		Kind: blockSelectionCard,
+	})
 	e.Children(func() {
 		ui.Dynamic(func() {
 			_ = modSt.RevSig.Get()
@@ -750,7 +871,7 @@ func (v *View) renderInlineModuleBlock(e ui.Element, tok theme.Tokens, fallbackM
 
 // renderInlineEmbedBlock renders a standalone image embed card natively inside a
 // single-buffer MyGo editor.Block (Obsidian image Live Preview semantics).
-func (v *View) renderInlineEmbedBlock(e ui.Element, tok theme.Tokens, seg DocSegment, editableDesign bool, dragSelSig *ui.Signal[[3]int], openStart, closeRawEnd int) {
+func (v *View) renderInlineEmbedBlock(e ui.Element, tok theme.Tokens, seg DocSegment, editableDesign bool, dragSelSig *ui.Signal[[3]int], spanFn func() (int, int)) {
 	if v == nil {
 		return
 	}
@@ -758,7 +879,10 @@ func (v *View) renderInlineEmbedBlock(e ui.Element, tok theme.Tokens, seg DocSeg
 		v.inlineEmbedRevSig = ui.NewSignal(0)
 	}
 	e.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0))
-	attachBlockDragSelectionOverlay(e, tok, dragSelSig, openStart, closeRawEnd)
+	attachBlockSelectionOverlay(e, tok, dragSelSig, spanFn, blockSelectionOpts{
+		PadY: float32(tok.Spacing4),
+		Kind: blockSelectionCard,
+	})
 	e.Children(func() {
 		ui.Dynamic(func() {
 			_ = v.inlineEmbedRevSig.Get()
@@ -769,12 +893,16 @@ func (v *View) renderInlineEmbedBlock(e ui.Element, tok theme.Tokens, seg DocSeg
 
 // renderInlineNoteEmbedBlock renders a compact read-only note embed card (`![[note]]`)
 // with cycle/self-reference detection (FS-2026-006 Item #11).
-func (v *View) renderInlineNoteEmbedBlock(e ui.Element, tok theme.Tokens, noteRef string, dragSelSig *ui.Signal[[3]int], openStart, closeRawEnd int) {
+func (v *View) renderInlineNoteEmbedBlock(e ui.Element, tok theme.Tokens, noteRef string, dragSelSig *ui.Signal[[3]int], spanFn func() (int, int)) {
 	if v == nil {
 		return
 	}
 	e.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing4), 0))
-	attachBlockDragSelectionOverlay(e, tok, dragSelSig, openStart, closeRawEnd)
+	attachBlockSelectionOverlay(e, tok, dragSelSig, spanFn, blockSelectionOpts{
+		PadY:       float32(tok.Spacing4),
+		UseCtrlRad: true,
+		Kind:       blockSelectionCard,
+	})
 	target := strings.TrimSpace(noteRef)
 	disp := trimWikiNoteExt(target)
 	isSelfCycle := false
@@ -898,12 +1026,16 @@ func scanInlineGFMTables(text string) []inlineGFMTableSpan {
 // renderInlineGFMTableBlock renders a GFM pipe table natively inside a single-buffer
 // MyGo editor.Block with horizontal scrolling, wrap-first layout, drag selection overlay,
 // and TSV/Markdown context menu.
-func (v *View) renderInlineGFMTableBlock(e ui.Element, tok theme.Tokens, tblKey string, tbl *gfmTableBlock, editable bool, onEditSource func(), dragSelSig *ui.Signal[[3]int], openStart, closeRawEnd int) {
+func (v *View) renderInlineGFMTableBlock(e ui.Element, tok theme.Tokens, tblKey string, tbl *gfmTableBlock, editable bool, onEditSource func(), dragSelSig *ui.Signal[[3]int], spanFn func() (int, int)) {
 	if v == nil || tbl == nil {
 		return
 	}
 	e.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0))
-	attachBlockDragSelectionOverlay(e, tok, dragSelSig, openStart, closeRawEnd)
+	attachBlockSelectionOverlay(e, tok, dragSelSig, spanFn, blockSelectionOpts{
+		PadY:       float32(tok.Spacing8),
+		UseCtrlRad: true,
+		Kind:       blockSelectionCard,
+	})
 	e.Children(func() {
 		v.renderGFMPipeTableWidget(tok, tblKey, tbl, editable, onEditSource)
 	})
@@ -912,7 +1044,7 @@ func (v *View) renderInlineGFMTableBlock(e ui.Element, tok theme.Tokens, tblKey 
 // renderInlineMermaidBlock renders a fenced ```mermaid block natively on GPU via
 // AsterCore/vizui/mermaidview with persistent zoom/pan/hover state per ordinal key,
 // zero-relayout 4-theme switching, drag-select overlay, and source unfold (FS-2026-003).
-func (v *View) renderInlineMermaidBlock(e ui.Element, tok theme.Tokens, stateKey string, src string, readOnly bool, onEditSource func(), dragSelSig *ui.Signal[[3]int], openStart, closeRawEnd int) {
+func (v *View) renderInlineMermaidBlock(e ui.Element, tok theme.Tokens, stateKey string, src string, readOnly bool, onEditSource func(), dragSelSig *ui.Signal[[3]int], spanFn func() (int, int)) {
 	if v == nil {
 		return
 	}
@@ -939,7 +1071,10 @@ func (v *View) renderInlineMermaidBlock(e ui.Element, tok theme.Tokens, stateKey
 		}
 	}
 	e.Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0))
-	attachBlockDragSelectionOverlay(e, tok, dragSelSig, openStart, closeRawEnd)
+	attachBlockSelectionOverlay(e, tok, dragSelSig, spanFn, blockSelectionOpts{
+		PadY: float32(tok.Spacing8),
+		Kind: blockSelectionCard,
+	})
 	e.Children(func() {
 		mermaidview.Render(tok.Tokens, st)
 	})
