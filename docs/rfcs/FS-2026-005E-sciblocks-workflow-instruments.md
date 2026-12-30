@@ -1,6 +1,6 @@
 # [FS-2026-005E] 科学组件族 E：流程、热循环与结构图族（`thermocycler` / `workflow_dag` / `qc_gate` / `schedule_calendar` / `proportional_timeline` / `multilayer_stack` / `conceptual_schematic`）
 
-- **状态**：`Audited · Needs User Decisions`（已完成 `AsterCore` / `AsterLab` / `AsterNous` 全链路真源码深审，待拍板 6 项核心设计决策后交付交互 Prototype 并开工）
+- **状态**：`Partially Implemented (W3 P0/P1 Fixes L1 Verified) · M2 Pending`（Wave 3 已修复 `thermocycler` 警告显现/边界守卫/移除硬编码 `0.65`、`workflow_dag` `"active"` 对齐/中文化/环路与只读守卫、`qc_gate` `OpLabels`/`SetGateOutcome`/中文化、`schedule_calendar` 状态与依赖中文化/只读 `ShiftEvent`；`conceptual_schematic` SVG 渲染与 D-005E-1..6 拍板待续）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 必须先交付交互 Prototype）
 - **归属模块**：
   - **后端模型与科学守卫**：`AsterCore/asterdoc/{thermocycler.go, workflow_dag.go, qc_gate.go, schedule_calendar.go, timeline.go, wave6_structures.go, schedule.go}`
@@ -19,10 +19,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` 已深审待拍板 | 7 组件 6 步回路 + 8 列纯 `.md` Schema 契约 + 消除 Design/Run 分派错位与只读空壳 | 2026-12-29 |
-| **中环 · 逐组件内核与前端八维契约** | `8/8` 已深审 | 收敛 `ScheduleCalendar` 重复渲染回 `vizui`、修复 `Schematic` 零 SVG 渲染与安全净化、补齐 7 组件 Design 编辑与 Run 实测/计时总线接入、清除全部英文枚举/内部 ID 泄漏 | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 7 组件人类真实交互测试矩阵 + 科学铁律对抗单测 + `go test -race` + `check_ui_hygiene.py` / `check_mygo_vet.py` / `MYGO_CHECK_DAMAGE=1` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 7 组件 × 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题在 Design/Run 填表实拍 `@2x` 审验 | — |
+| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` W3 P0/P1 部分落地 | **已做（Wave 3）**：`thermocycler` 非阻断警告可见、循环/温度/时长边界守卫、`-5 循环`、去硬编码 `0.65`、`CancelDrag`；`workflow_dag` `"active"` 状态对齐、中文拓扑与标题反解、环路+只读 `ToggleNodeDone`；`qc_gate` `OpLabels` + 只读 `SetGateOutcome` + 中文化；`schedule_calendar` 状态/依赖名中文化 + 只读 `ShiftEvent`（`AsterCore/vizui`）。**待做（M2）**：`conceptual_schematic` SVG 管线、`multilayer_stack` 编辑与 D-005E-1..6 | 2026-12-30 |
+| **中环 · 逐组件内核与前端八维契约** | `8/8` 已深审 | 收敛 `ScheduleCalendar` 重复渲染回 `vizui`、修复 `Schematic` 零 SVG 渲染与安全净化、补齐 7 组件 Design 编辑与 Run 实测/计时总线接入、清除全部英文枚举/内部 ID 泄漏 | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 局部已通过 | `AsterCore/vizui/spatial_workflow_w3_test.go`（`TestWorkflow005E_ThermocyclerWarningsVisibleAndCycleTempBounds` / `TestWorkflow005E_DAGCycleAndReadOnlyGuardAndChineseLabels` / `TestWorkflow005E_QCGateAndScheduleCalendarLocalized`）`-race` 全绿；*待 M2 补 `Schematic`/`MultilayerStack`/`Timeline` 回归用例* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 7 组件 × 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题在 Design/Run 填表实拍 3.2K `@2x` 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -470,3 +470,4 @@ func DAGStatusChinese(raw string) (label string, tone string)
 | 2026-12-29 / 全量源码审计 | `conceptual_schematic` 卡片只显示标题栏完全不画 SVG，且全仓无 SVG 安全净化 | `widget_figure.go:170` 截胡至 `wave6_editors.go:403` → `vizui/wave6_blocks.go:801` 仅画了 1 行标题占位；`cachedSVG` 未做安全白名单过滤 | 同步纳管普通 `figure@1` SVG 导入、导出与 [`XC-2026-007`](XC-2026-007-structured-diagram-vs-mermaid-boundary.md) | 待落 `TestSciBlockE_Schematic_*` + `FuzzSanitizeSVG` | 本 RFC §0.5 & §3.7 + `XC-2026-007` |
 | 2026-12-29 / 全量源码审计 | `ScheduleCalendar` 在 `wave5_editors.go:219` 重复实现导致 Run 态与 `vizui` 继续泄漏 `planned`/`ev-d0`；`RecurrenceDays` `<=` vs `<` 分裂；`ShiftLog` 序列化丢失 | 修补 UI 时绕过 `AsterCore/vizui` 在 `AsterLab` 另起炉灶；双处重复写复发循环 | 同步清扫 `workflow_dag_block.go` / `qc_gate_block.go` / `wave5_run_lifecycle_ui.go` 同款英文枚举与内部 ID 暴露 | 待落 `TestSciBlockE_ScheduleCalendar_*` & `TestSciBlockE_WorkflowDAG_*` | 本 RFC §0.5 & §3.2–3.4 & §4.3 |
 | 2026-12-29 / 全量源码审计 | `thermocycler` 热盖/采光警告隐身且 Run 态硬编码实测值；`multilayer_stack` 零编辑且静默用计划厚度冒充实测；`proportional_timeline` 残留 `"手操作"`/`"孵育"` 且未接计时总线 | `vizui` 仅渲染 `Blocking: true`；Wave 6 卡片只完成展示骨架未接表单；各波次 Run UI 未统一接入全局计时总线 | 同步清扫 `timer@1` Design/Run 分派顺序冲突与 `wave6Caches` 内存泄漏 | 待落 `TestSciBlockE_Thermocycler_*` / `MultilayerStack_*` / `Timeline_*` | 本 RFC §0.5 & §3.1, §3.5, §3.6 |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 P0/P1 修复落地**：`AsterCore/vizui/{thermocycler_block.go, workflow_dag_block.go, qc_gate_block.go, schedule_calendar_block.go}` 可见化 `lid_temp_too_low`/`missing_plate_read` 警告、循环/温度/时长边界守卫、对齐 `"active"` 状态、中文化拓扑/门控/日程标签并补只读守卫，移除硬编码 `0.65` 进度 | — | `thermocycler_block.go` / `workflow_dag_block.go` / `qc_gate_block.go` / `schedule_calendar_block.go` | `TestWorkflow005E_ThermocyclerWarningsVisibleAndCycleTempBounds`、`TestWorkflow005E_DAGCycleAndReadOnlyGuardAndChineseLabels`、`TestWorkflow005E_QCGateAndScheduleCalendarLocalized` | 标为 `Partially Implemented (W3 P0/P1 Fixes L1 Verified) · M2 Pending` |

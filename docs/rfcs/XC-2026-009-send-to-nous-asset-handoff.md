@@ -1,11 +1,11 @@
 # [XC-2026-009] 全表面右键「发给 AsterNous 分析」与 `vault://` 资产移交契约
 
-- **状态**：`Audited · Ready for Review`（依据 `WORKFLOW_AND_RELEASE.md` §1.5.5 交叉功能自动独立拆分规则立项）
+- **状态**：`Partially Implemented (W3 Unified Handoff L1 Verified) · M2 Pending`（Wave 3 已落地 `internal/nousadapter/asset_handoff.go` 并统一接入 FileTree 文件+目录、Gallery 卡片、Lightbox 右键关闭叠加层与 CSV/PDF 预览；`D-XC09-1` 已按推荐落地，`D-XC09-2/3` 待续）
 - **模板类型**：横切交叉机制（`XC-RFC` · 全产品 AI 入口与移交唯一权威契约，**严禁在任何关联业务 RFC 中重复定义**）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/internal/shell/{asternous.go, file_tree.go, file_preview.go, shell.go, right_drawer.go}`
   - `AsterLab/prototypes/mygo-run/{sci_camera_view.go, vault_host.go}`
-  - `AsterLab/prototypes/mygo-run/internal/nousadapter/`
+  - `AsterLab/prototypes/mygo-run/internal/nousadapter/asset_handoff.go`（Wave 3 统一 `vault://` 移交与重命名同步模块）
 
 ---
 
@@ -13,9 +13,9 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 全表面统一入口与只读守卫** | `[~]` 待审 | 6 大表面统一右键文案 + 规范 `vault://` 芯片 + 幂等去重 + 文件夹/多选扩展 + 防回写只读资产（待拍板 D-XC09-1 ~ D-XC09-3） | 2026-12-29 |
+| **外环 · 全表面统一入口与只读守卫** | `[~]` W3 P0 已落地 | **已做（Wave 3）**：`BuildNousAssetHandoff` / `BuildNousAssetHandoffWithSurface`、`ValidateNousAssetHandoff` 与 `SyncVaultURIOnRename` 已统一接入 FileTree（文件+文件夹，保留 W2 封存守卫）、Gallery 卡片、Lightbox（先收起全屏叠加层再开抽屉，`D-XC09-1`）与 CSV/PDF 预览。**待做（M2）**：目录配额摘要（`D-XC09-2`）与只读回写目标选择 Popover（`D-XC09-3`） | 2026-12-30 |
 | **中环 · 协议与接口契约** | `8/8` 已深审 | 盘清 6 项跨表面真实源码缺口（灯箱缺入口、文件夹右键缺入口、右抽屉 `right_drawer.go:1303` 违规明面放按钮、重命名/删除后已挂草稿芯片变死链、AsterNous 未配置模型时未给诚实引导） | 2026-12-29 |
-| **内环 · L1 跨表面对抗验收** | `[ ]` 待实施 | `go test -race`（6 表面统一入口/幂等去重/只读防回写/重命名芯片同步/无模型降级）+ `check_ui_hygiene.py` | — |
+| **内环 · L1 跨表面对抗验收** | `[x]` W3 核心已通过 | `internal/nousadapter/asset_handoff_test.go`（`TestBuildNousAssetHandoff_CanonicalURIsAndSanitization` / `TestBuildNousAssetHandoff_RejectsTraversalAndSidecar` / `TestSyncVaultURIOnRename`）+ `internal/shell/csv_lightbox_w3_test.go`（`TestFileTree_FolderAndFileUnifiedNousHandoffWithSealGuard` / `TestLightbox_PointerCenteredZoom8xAndLayerStackEsc`）`-race` 全绿 | 2026-12-30 |
 
 ---
 
@@ -38,8 +38,8 @@
 
 ### 1.3 待拍板设计决策（需用户确认）
 
-1. **【决策 D-XC09-1】从全屏灯箱触发「发给 AsterNous 分析」时的窗口编排**
-   - **推荐方案（平滑收起全屏灯箱 → 附带 `vault://` 芯片打开右侧 AsterNous 抽屉并聚焦输入框）**：桌面端打开右抽屉后图库 Tab 仍在左侧可见，用户可随时再点图；移动端自动关闭灯箱并平滑上拉 `MobileNousSheetOpen` 底部对话框，绝不发生灯箱遮挡 AI 抽屉的“假死”。
+1. **【决策 D-XC09-1】`[x]` 已按推荐落地（W3）· 从全屏灯箱触发「发给 AsterNous 分析」时的窗口编排**
+   - **已落地**：全屏灯箱 `OnContextMenu` 触发「发给 AsterNous 分析」时先平滑收起灯箱叠加层，再附带 `vault://` 芯片打开右侧 AsterNous 抽屉并聚焦输入框（见 `internal/shell/lightbox_layer.go`、`sci_camera_view.go` 与 `TestLightbox_PointerCenteredZoom8xAndLayerStackEsc`）。
    - **备选方案**：灯箱保持打开，右侧叠一层浮窗抽屉（窄屏易严重挤压）。
 2. **【决策 D-XC09-2】右键课题文件夹 / `data/` 目录触发「发给 AsterNous 分析」时如何序列化负载？**
    - **推荐方案（目录级 `vault://<dir>/` 芯片 + 自动附带目录结构摘要配额）**：
@@ -124,3 +124,4 @@ func (s *Shell) MarkNousDraftAssetDeleted(rel string)
 | 日期 / 版本 | 发现来源 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / 域 C 交叉审计 | 「发给 AsterNous 分析」横跨 6 表面，存在文件夹与灯箱漏入口、灯箱遮挡抽屉、重命名致草稿芯片断链、只读回写缺目标引导等跨表面问题 | `file_tree.go:1260`、`sci_camera_view.go:3536`、`asternous.go:618,672` | 统一对齐文件树/标签栏/图库/灯箱/预览/编辑器 6 表面 | 待落 `TestXC09_*` 6 项对抗用例 | 依据 §1.5.5 拆出 `XC-2026-009` |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 统一移交落地**：新增 `internal/nousadapter/asset_handoff.go`（`BuildNousAssetHandoff`、`BuildNousAssetHandoffWithSurface`、`ValidateNousAssetHandoff`、`SyncVaultURIOnRename`），打通 `file_tree.go`（文件+文件夹，保留 W2 Seal 守卫）、`file_preview.go`、Gallery 卡片与 Lightbox 右键菜单 | — | `asset_handoff.go` / `file_tree.go` / `file_preview.go` / `sci_camera_view.go` / `lightbox_layer.go` | `TestBuildNousAssetHandoff_CanonicalURIsAndSanitization`、`TestBuildNousAssetHandoff_RejectsTraversalAndSidecar`、`TestSyncVaultURIOnRename`、`TestFileTree_FolderAndFileUnifiedNousHandoffWithSealGuard` | `D-XC09-1` 标 `[x]`；状态升为 `Partially Implemented (W3 Unified Handoff L1 Verified) · M2 Pending` |

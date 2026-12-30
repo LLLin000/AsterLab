@@ -1,6 +1,6 @@
 # [FS-2026-014] CSV / 结构化数据只读预览、大表性能、数值对齐与右键「发给 AsterNous 分析」
 
-- **状态**：`Audited · Ready for Review`（已完成全量真实源码审计，待用户拍板 §1.2 决策项后进入 Prototype 与实施）
+- **状态**：`Partially Implemented (W3 256KB Streaming CSV & Honest TSV L1 Verified) · M2 Pending`（Wave 3 已落地 `CSVPreviewMaxStreamBytes` 256 KiB 流式预览、`MaxCSVPreviewCols = 60` 列守卫、UTF-8/UTF-16 BOM 与 `;` 分隔自动探测、增强数值右对齐及诚实截断文案/TSV 复制标签（`D-014-1`、`D-014-3`）；GB18030/前导信息与 `.xlsx` 预览 `D-014-2/4` 待续）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 须附可交互 Prototype）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/internal/shell/file_preview.go`（`LoadFilePreviewWithLimit` / `parseTabularPreview` / `renderCSVPreviewSurface` / `renderHeavyFileMetadataCard` / 列宽与数值对齐）
@@ -18,10 +18,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯只读边界闭环** | `[~]` 待审 | 6 步预览/复制/系统打开/右键发给 AsterNous 闭环 + 8 列格式兼容表（待拍板 D-014-1 ~ D-014-4） | 2026-12-29 |
-| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 8 项真代码缺口（UI 主线程同步扫全文件致 50MB CSV 卡死、GBK/UTF-16 仪器导出乱码、分号分隔与仪器前导元信息行误解析、点击加载更多后无虚拟化爆节点、复制 TSV 静默截断前 50 行） | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | `go test -race`（50MB/50万行 CSV 异步流式预览/GB18030&UTF-16 转码/分隔符探测/列对齐/TSV 诚实提示/只读拦截）+ Benchmark + `check_ui_hygiene.py` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 × 宽表（30 列）+ 窄表 + 重格式 PDF/XLSX 卡 `@2x` 真实截图审验 | — |
+| **外环 · 业务与纯只读边界闭环** | `[~]` W3 P0 已落地 | **已做（Wave 3）**：`internal/shell/file_preview.go` 限制流式读取 `CSVPreviewMaxStreamBytes`（256 KiB，截断丢弃残缺尾行）+ `MaxCSVPreviewCols = 60`、`UTF-8`/`UTF-16LE`/`UTF-16BE` BOM 解码与 `;` 分隔探测、增强数值识别（`< 0.001`、`12.5 µM`、`37.0 °C`、科学计数法、`±`、比例）、诚实截断元数据与 TSV 复制文案（`D-014-1`、`D-014-3`）+ 右键接 `XC-2026-009`。**待做（M2）**：GB18030/前导行探测与 `.xlsx` 只读预览（`D-014-2/4`） | 2026-12-30 |
+| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 8 项真代码缺口（256 KiB 流式护栏、60 列上限、UTF-16/分号探测、增强数值与诚实 TSV 文案已修；GB18030、仪器前导行、行虚拟化与 `.xlsx` 待续） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 核心已通过 | `internal/shell/csv_lightbox_w3_test.go`（`TestCSVPreview_256KBStreamingLargeFile` / `TestCSVPreview_UTF16SemicolonAndWideColGuard`）+ `TestWorkerF2CSV` `-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 × 宽表（30 列）+ 窄表 + 重格式 PDF/XLSX 卡 3.2K `@2x` 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -41,8 +41,8 @@
 
 > 以下 4 项涉及性能上限、科研数据保真与格式边界，已给出推荐方案，请用户在评审时拍板：
 
-1. **【决策 D-014-1】超大 CSV/TSV（如 > 5MB 或 > 50,000 行）的首屏加载策略**
-   - **推荐方案（首块 256 KB 瞬时解析出前 50 行 + 后台协程流式计总行数）**：
+1. **【决策 D-014-1】`[x]` 已按推荐落地（W3）· 超大 CSV/TSV（> 256 KiB）的首屏加载策略**
+   - **已落地**：`internal/shell/file_preview.go` 实施 `CSVPreviewMaxStreamBytes`（256 KiB 流式读取并丢弃残缺尾行）+ `MaxCSVPreviewCols = 60` 列守卫，底栏诚实显示 `已预览前 N 行 · 共 X MB（只读预览）`（见 `TestCSVPreview_256KBStreamingLargeFile` / `TestCSVPreview_UTF16SemicolonAndWideColGuard`）。
      - 打开文件时主线程绝不阻塞：后台以流式仅读前 `256 KB`（或凑足 51 行），`< 15ms` 内通过 `c.Post` 呈现前 50 行表头与数据，底栏暂显 `前 50 行 · 统计总行数中…`；
      - 同步在后台轻量字节计数（按 `\n` 扫描且支持取消）得出精确总行数后无跳动更新底栏为 `仅展示前 50 行 · 共 128,420 行（只读预览）`；
      - 预览列数单屏上限钳制为 **前 60 列**（超出时右缘底栏明示 `仅展示前 60 / 420 列 · 请用系统软件打开或发给 AsterNous 分析完整矩阵`），物理杜绝超宽矩阵卡爆 UI。
@@ -52,8 +52,8 @@
      - 状态栏诚实展示真实识别编码与分隔符（如 `只读预览 · 120 行 × 8 列 · GB18030` 或 `UTF-8 · 分号分隔`），**绝不修改原文件字节**；
      - 探测到仪器前导元信息行（前若干行仅 1–2 列、后续连续多行稳定 >= 4 列）时，顶部展示极轻单行折叠条 `检测到 N 行仪器前导信息 [展开查看]`，自动对齐真正的表头行。
    - **备选方案**：仅做 UTF-8 + GB18030 转码与 `;` 探测，不做仪器前导行自动跳过（保持第 1 行原样展示）。
-3. **【决策 D-014-3】「复制为 TSV」遇到未加载全表时的行为**
-   - **推荐方案（显式诚实、零静默截断）**：
+3. **【决策 D-014-3】`[x]` 已按推荐落地（W3）· 「复制为 TSV」遇到未加载全表时的行为**
+   - **已落地**：当预览被截断时右键菜单明确标注 **`复制当前预览前 N 行 (TSV)`**，绝不静默截断伪装为全表复制。
      - 若 `len(data.Rows) == data.TotalRows`：右键菜单显示 `复制为 TSV`，复制全部行并提示 `已复制全部 N 行 TSV`；
      - 若 `len(data.Rows) < data.TotalRows`：右键菜单明确写为 **`复制当前预览前 N 行 (TSV)`**，Toast 诚实提示 `已复制前 50 / 1200 行 TSV`，绝不让科研人员误以为复制了全量数据粘贴进 Prism！同时支持点击单元格右键 **`复制单元格`**。
    - **备选方案**：后台读取完整文件复制全部 TSV（但超过 5MB 时可能撑爆系统剪贴板）。
@@ -195,3 +195,4 @@ func LoadFilePreviewAsync(ctx context.Context, relPath, absPath string, backlink
 | 日期 / 版本 | 发现来源 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / 全量源码审计 | ① 50MB CSV 同步扫全文件冻死 UI；② GBK/UTF-16 乱码与 `;` 分隔塌成单列；③ 加载更多后无虚拟化与列上限；④ 复制 TSV 静默截断前 50 行 | `file_preview.go:152,192,313,442,650` | 对齐 `XC-2026-009` 全表面 AI 移交与 `widget_tables.go` 数值对齐 | 待落 `TestCSVPreview_*` 与 50MB Benchmark | 立项本活 RFC `FS-2026-014` 并拆出 `XC-2026-009` |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 256 KiB 流式 CSV 预览与诚实 TSV 落地**：`internal/shell/file_preview.go` 硬限 `CSVPreviewMaxStreamBytes`（256 KiB）与 `MaxCSVPreviewCols = 60`、补 UTF-8/UTF-16LE/BE BOM 解码与 `;` 分隔自动探测、增强带单位/比较符号/科学计数法右对齐检测、诚实截断文案与 TSV 菜单标签，并接入 `XC-2026-009` | — | `internal/shell/file_preview.go` | `TestCSVPreview_256KBStreamingLargeFile`、`TestCSVPreview_UTF16SemicolonAndWideColGuard`、`TestWorkerF2CSV` | `D-014-1`、`D-014-3` 标 `[x]`；状态升为 `Partially Implemented (W3 256KB Streaming CSV & Honest TSV L1 Verified) · M2 Pending` |

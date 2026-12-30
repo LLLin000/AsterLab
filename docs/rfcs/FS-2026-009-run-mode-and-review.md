@@ -1,6 +1,6 @@
 # [FS-2026-009] 台面执行（Run）与就地复盘（计划 vs 实际偏差 Δ、手操/等待计时器、突发加步/跳过与三方状态收敛）
 
-- **状态**：`Audited · Ready for Review`（待用户拍板 §1 决策项后进入 Prototype 与分阶段实施）
+- **状态**：`Partially Implemented (W3 Lifecycle/Ad-hoc/Δt Convergence L1 Verified) · M2 Pending`（Wave 3 已落地 `applyRunLifecycleTransition` 修复 `Reopen`/`Terminate` 三方状态收敛、`addAdHocRunOperation` 突发临时加步（`D3`）、`computeRunTimeDelta` 耗时差值 `Δt`、跳过快捷原因与「等待/人工操作」词汇清扫；顶栏两态收敛 `D1` 与 Run 计时接入 `GlobalTimerBus` `D4` 待 M2）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 须附可交互 Prototype）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/{experiment_page.go, run_lifecycle_ui.go, vault_host.go}`
@@ -17,10 +17,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` 待审 | 6 步执行/复盘闭环 + 顶栏 `设计↔执行` 收敛 + 三方状态（Run / 原 `.md` / 日历主页）同步契约（待拍板 D1–D4） | 2026-12-29 |
-| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 定位 7 项精确源码开环缺口（顶栏三态违背铁律 5、缺突发加步、三套计时器割裂、`Reopen`/`Terminate` 状态断链、缺时间 `Δt` 与一键反哺设计） | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 多 Run 隔离 + 计时器全表面同步 + 突发加步/跳过/终止/重开状态机 + `go test -race` + `check_ui_hygiene.py` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | Desktop + Mobile（戴手套大触控）× 4 主题下台面执行与就地复盘 `@2x` 真实截图审验 | — |
+| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` W3 P0 已落地 | **已做（Wave 3）**：`applyRunLifecycleTransition` 收敛 `ReopenRun`（`→ in_progress`）/`TerminateRun`（`→ terminated`）/`completeRunAndSyncStage` 与日历刷新；`addAdHocRunOperation` 突发临时加步（不篡改冻结快照，`D3`）+ 内联 `+ 临时加步…` 面板；跳过快捷胶囊；复盘 `Δt` 与 KPI 计数；清除「被动等待/操作计时」。**待做（M2）**：顶栏 `设计↔执行` 两态收口（`D1`）与 Run 计时接 `XC-2026-002` 总线（`D4`） | 2026-12-30 |
+| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 定位 7 项精确源码开环缺口（顶栏三态待收口、突发加步已补、三套计时器待接总线、`Reopen`/`Terminate` 断链已修、`Δt` 已补、一键反哺设计待续） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 核心已通过 | `run_convergence_w3_test.go`（`TestRunConvergence_DeviationAdHocAndSnapshotImmutability` / `TestRunConvergence_ThreeWayStageTransitions` / `TestRunConvergence_ZeroBannedWaitTerminology`）+ `TestWave1_Step3_FullRunLifecycle` `-race` 全绿；`check_mygo_vet.py` 0 违规（`adKindSig` 已包 `ui.Dynamic`） | 2026-12-30 |
+| **内环 · L2 像素上限** | `[~]` 自动化截图已过 · 待 3.2K 人工签收 | Gate 7 `@2x` 导出 `evidence-runui-1200x760-light/dark/scale200.png`、`evidence-review-summary.png`（备注：旧暗色 fixture 仍含少量历史英文占位串，待后续清理）；手动 3.2K 真机点击签收待执行 | 2026-12-30 |
 
 ---
 
@@ -52,8 +52,8 @@
      - 每次 Run 生命周期变更（`start / pause / resume / complete / terminate / reopen`）**强制原子同步**原 `.md` 的 frontmatter 状态键（`stage`、`plan_snapshot`、`active_run_id`）并立即刷新主页与日历；
      - 在就地复盘底部提供显式动作 **`将复盘结论写入笔记`**（以标准 `> [!obs]` / 复盘小结段落追加至 `.md` 文末，或一键「修订为新设计」），彻底解决用户「导出纯 `.md` 备份时看不到实测结果」的痛点。
    - **备选方案**：单次执行直接把全部实测字段回写进 `.md` 的 ` ```asterlab ` 块内（缺点：同方案做第 2 次生物重复时必须复制整份 `.md` 文件）。
-3. **【决策 D3】「突发临时加步（Ad-hoc Step）」如何表达？**
-   - **推荐方案**：在 Run 步骤条提供 `+ 临时加步` 入口（支持选插在「当前步之后」或「本天末尾」），创建带 `IsAdHoc: true` 标记的 `RunOperationRecord`（支持填标题、选择「人工操作 / 等待」、挂可选时长计时器、勾选与实测备注）：
+3. **【决策 D3】`[x]` 已按推荐落地（W3）· 「突发临时加步（Ad-hoc Step）」如何表达？**
+   - **已落地**：`run_lifecycle_ui.go` 新增 `isAdHocRunOperation` / `addAdHocRunOperation` 与内联 `+ 临时加步…` 面板（`人工操作 | 等待` 分段包装于 `ui.Dynamic`，0 mygo vet 违规），绝不篡改 `FrozenDesignSource` / `DesignSnapshotSHA`（`verifyRunSnapshotIntact`）；复盘清晰显示 `临时加步`（`未在原计划中`）与 `耗时差值`（`Δt`）（见 `TestRunConvergence_DeviationAdHocAndSnapshotImmutability`）。
      - **绝不静默篡改已冻结的 `plan_snapshot`**；
      - 在复盘对照表中清晰标出 **`+ 临时加步`** 标签（计划列显示 `未在原计划中`）；
      - 复盘中支持一键 **`采纳至原设计方案`**，将该步骤以标准 `<step>` 块回写至原 `.md` 供下次实验复用。
@@ -236,3 +236,4 @@ type RunTimeDelta struct {
 | 日期 / 版本 | 真机现象 / 审计发现 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / `v0.1.20` | ① 顶栏仍是「编辑\|实验\|回顾」三态；② 缺突发临时加步；③ Run 计时器离页后底栏计时坞看不到；④ `ReopenRun`/`TerminateRun` 未同步 `.md` `stage` 导致日历与主页状态撕裂；⑤ 写着「被动等待」 | 早期 Run 与底栏 `VaultTimers`/`BenchTimer` 分开演进，状态同步逻辑散落在各按钮回调中未收口 | 同步清扫 `right_drawer.go`、`home.go`、`calendar_day_view.go`、`adapter_timer_run_vault_ui_cfg.go` | 待落 `TestRun_*` 14 项测试 | 立项 `FS-2026-009` 原子活 RFC |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 Run 生命周期与复盘收敛落地**：`run_lifecycle_ui.go` 新增 `applyRunLifecycleTransition`（修复两处 `ReopenRun` 与 `TerminateRun` 及 `completeRunAndSyncStage` 日历刷新）、`computeRunTimeDelta`、`addAdHocRunOperation`、`verifyRunSnapshotIntact`、`computeRunConvergenceSummary`、内联 `+ 临时加步…` 面板、跳过原因快捷胶囊，并将「被动等待/操作计时」清扫为「等待/人工操作」 | — | `run_lifecycle_ui.go` | `TestRunConvergence_DeviationAdHocAndSnapshotImmutability`、`TestRunConvergence_ThreeWayStageTransitions`、`TestRunConvergence_ZeroBannedWaitTerminology`、`TestWave1_Step3_FullRunLifecycle` | `D3` 标 `[x]`；状态升为 `Partially Implemented (W3 Lifecycle/Ad-hoc/Δt Convergence L1 Verified) · M2 Pending` |

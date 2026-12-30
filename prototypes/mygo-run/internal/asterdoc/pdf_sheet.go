@@ -45,6 +45,8 @@ type DocumentPDFOptions struct {
 	TableCells       map[string]map[string]string
 	LinkedAssets     map[string][]AssetThumb
 	NotebookMarkdown string
+	ExportDate       time.Time
+	Deterministic    bool
 }
 
 type fontPairCandidate struct {
@@ -131,6 +133,60 @@ func loadSafeCJKFont(pdf *gofpdf.Fpdf) (string, error) {
 	return "", fmt.Errorf("cannot export Chinese text: no valid CJK TrueType font found")
 }
 
+func parsePDFDateCandidate(raw string) (time.Time, bool) {
+	s := strings.Trim(strings.TrimSpace(raw), `"'`)
+	if s == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05",
+		"2006-01-02 15:04",
+		"2006-01-02",
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+func resolvePDFExportDate(doc *Document, opts DocumentPDFOptions) time.Time {
+	if !opts.ExportDate.IsZero() {
+		return opts.ExportDate.UTC()
+	}
+	if t, ok := parsePDFDateCandidate(opts.RecordedAt); ok {
+		return t
+	}
+	if doc != nil {
+		norm := strings.ReplaceAll(strings.TrimPrefix(doc.Source, "\xef\xbb\xbf"), "\r\n", "\n")
+		if strings.HasPrefix(norm, "---\n") {
+			if end := strings.Index(norm[4:], "\n---"); end >= 0 {
+				kv := map[string]string{}
+				for _, line := range strings.Split(norm[4:4+end], "\n") {
+					idx := strings.IndexByte(line, ':')
+					if idx <= 0 {
+						continue
+					}
+					k := strings.ToLower(strings.TrimSpace(line[:idx]))
+					v := strings.TrimSpace(line[idx+1:])
+					kv[k] = v
+				}
+				for _, key := range []string{"sealed_at", "recorded_at", "updated_at", "date", "created_at"} {
+					if t, ok := parsePDFDateCandidate(kv[key]); ok {
+						return t
+					}
+				}
+			}
+		}
+	}
+	if opts.Deterministic {
+		return time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	return time.Now().UTC()
+}
+
 // ensurePDFRoom inserts a page break when neededMM vertical space is not
 // available above pageBreakY, preventing headers, tables, and plates from
 // splitting awkwardly across page boundaries.
@@ -166,8 +222,9 @@ func ExportDocumentPDF(w io.Writer, doc *Document, opts DocumentPDFOptions) erro
 
 	pdf := gofpdf.New("P", "mm", "A4", "")
 	pdf.SetCatalogSort(true)
-	pdf.SetCreationDate(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
-	pdf.SetModificationDate(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
+	exportDate := resolvePDFExportDate(doc, opts)
+	pdf.SetCreationDate(exportDate)
+	pdf.SetModificationDate(exportDate)
 	const marginL, marginT, marginR = 15.0, 16.0, 15.0
 	const contentW = 180.0
 	const pageBreakY = 275.0

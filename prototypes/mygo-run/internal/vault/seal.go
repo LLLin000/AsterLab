@@ -10,23 +10,28 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
 )
 
 const (
-	KeysDirName         = "keys"
-	SealsDirName        = "seals"
-	AuditLogFileName    = "audit_log.jsonl"
-	DefaultSigningKeyID = "default"
-	SealSchemaVersion   = 1
+	KeysDirName             = "keys"
+	SealsDirName            = "seals"
+	AuditLogFileName        = "audit_log.jsonl"
+	DefaultSigningKeyID     = "default"
+	SealSchemaVersion       = 1
+	SealSchemaVersionV2     = 2
+	CanonicalizationRFC8785 = "rfc8785"
 )
 
 // SigningKeyInfo describes an Ed25519 signing keypair managed under `.asterlab/keys/`.
@@ -46,6 +51,7 @@ type SealedAssetDigest struct {
 // ExperimentSealPayload is the canonical signed payload for 21 CFR Part 11 sealing.
 type ExperimentSealPayload struct {
 	SchemaVersion     int                 `json:"schemaVersion"`
+	Canonicalization  string              `json:"canonicalization,omitempty"` // "" (v1 json.Marshal) | "rfc8785" (v2 JCS)
 	ExperimentRelPath string              `json:"experimentRelPath"`
 	ExperimentSHA256  string              `json:"experimentSha256"`
 	Assets            []SealedAssetDigest `json:"assets,omitempty"`
@@ -64,11 +70,12 @@ type ExperimentSealRecord struct {
 
 // SealOptions configures SealExperiment.
 type SealOptions struct {
-	KeyID         string
-	SealedBy      string
-	Meaning       string
-	DeviceID      string
-	AssetRelPaths []string
+	KeyID           string
+	SealedBy        string
+	Meaning         string
+	DeviceID        string
+	AssetRelPaths   []string
+	UseCanonicalJCS bool // When true, emits SchemaVersion=2 with RFC 8785 JCS canonicalization.
 }
 
 // SealVerificationResult summarizes cryptographic verification of a sealed experiment.
@@ -751,6 +758,222 @@ func (v *Vault) collectSealAssetRefs(expRel, canonText string, explicit []string
 	return assetRels
 }
 
+// MarshalCanonicalJSON serializes v into RFC 8785 (JSON Canonicalization Scheme) bytes:
+//   - No insignificant whitespace
+//   - Object member keys sorted lexicographically by UTF-16 code units
+//   - Minimal JSON string escaping without HTML escaping (<, >, & emitted literally)
+//   - ECMAScript-compatible number formatting (no -0, NaN/Inf rejected)
+func MarshalCanonicalJSON(v any) ([]byte, error) {
+	var encBuf bytes.Buffer
+	enc := json.NewEncoder(&encBuf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(&encBuf)
+	dec.UseNumber()
+	var generic any
+	if err := dec.Decode(&generic); err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if err := writeCanonicalJSONValue(&out, generic); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func compareUTF16(a, b string) int {
+	if a == b {
+		return 0
+	}
+	ua := utf16.Encode([]rune(a))
+	ub := utf16.Encode([]rune(b))
+	n := len(ua)
+	if len(ub) < n {
+		n = len(ub)
+	}
+	for i := 0; i < n; i++ {
+		if ua[i] < ub[i] {
+			return -1
+		}
+		if ua[i] > ub[i] {
+			return 1
+		}
+	}
+	if len(ua) < len(ub) {
+		return -1
+	}
+	return 1
+}
+
+func writeCanonicalJSONString(buf *bytes.Buffer, s string) {
+	buf.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			buf.WriteString(`\"`)
+		case '\\':
+			buf.WriteString(`\\`)
+		case '\b':
+			buf.WriteString(`\b`)
+		case '\f':
+			buf.WriteString(`\f`)
+		case '\n':
+			buf.WriteString(`\n`)
+		case '\r':
+			buf.WriteString(`\r`)
+		case '\t':
+			buf.WriteString(`\t`)
+		default:
+			if r >= 0 && r < 0x20 {
+				fmt.Fprintf(buf, `\u%04x`, r)
+			} else {
+				buf.WriteRune(r)
+			}
+		}
+	}
+	buf.WriteByte('"')
+}
+
+func formatCanonicalJSONNumber(n json.Number) (string, error) {
+	raw := n.String()
+	// Exact safe integers (within IEEE-754 double precision) preserve canonical integer form.
+	if !strings.ContainsAny(raw, ".eE") {
+		if iv, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			if iv == 0 {
+				return "0", nil
+			}
+			const maxSafeInt = 9007199254740991
+			if iv >= -maxSafeInt && iv <= maxSafeInt {
+				return strconv.FormatInt(iv, 10), nil
+			}
+		}
+	}
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return "", err
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return "", fmt.Errorf("vault: non-finite number %q not allowed in canonical JSON", raw)
+	}
+	if f == 0 {
+		return "0", nil
+	}
+	neg := f < 0
+	if neg {
+		f = -f
+	}
+	// RFC 8785 §3.2.2.3 / ECMAScript Number.prototype.toString(10).
+	expStr := strconv.FormatFloat(f, 'e', -1, 64)
+	eIdx := strings.IndexByte(expStr, 'e')
+	mantissa := expStr[:eIdx]
+	exp, err := strconv.Atoi(expStr[eIdx+1:])
+	if err != nil {
+		return "", err
+	}
+	var digits string
+	if dot := strings.IndexByte(mantissa, '.'); dot >= 0 {
+		digits = mantissa[:dot] + mantissa[dot+1:]
+	} else {
+		digits = mantissa
+	}
+	var res string
+	switch {
+	case exp >= 0 && exp < 21:
+		if len(digits) <= exp+1 {
+			res = digits + strings.Repeat("0", exp+1-len(digits))
+		} else {
+			res = digits[:exp+1] + "." + digits[exp+1:]
+		}
+	case exp < 0 && exp >= -6:
+		res = "0." + strings.Repeat("0", -exp-1) + digits
+	default:
+		if len(digits) == 1 {
+			res = digits
+		} else {
+			res = digits[:1] + "." + digits[1:]
+		}
+		if exp >= 0 {
+			res += "e+" + strconv.Itoa(exp)
+		} else {
+			res += "e" + strconv.Itoa(exp)
+		}
+	}
+	if neg {
+		return "-" + res, nil
+	}
+	return res, nil
+}
+
+func writeCanonicalJSONValue(buf *bytes.Buffer, v any) error {
+	switch val := v.(type) {
+	case nil:
+		buf.WriteString("null")
+	case bool:
+		if val {
+			buf.WriteString("true")
+		} else {
+			buf.WriteString("false")
+		}
+	case json.Number:
+		formatted, err := formatCanonicalJSONNumber(val)
+		if err != nil {
+			return err
+		}
+		buf.WriteString(formatted)
+	case string:
+		writeCanonicalJSONString(buf, val)
+	case []any:
+		buf.WriteByte('[')
+		for i, elem := range val {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			if err := writeCanonicalJSONValue(buf, elem); err != nil {
+				return err
+			}
+		}
+		buf.WriteByte(']')
+	case map[string]any:
+		keys := make([]string, 0, len(val))
+		for k := range val {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			return compareUTF16(keys[i], keys[j]) < 0
+		})
+		buf.WriteByte('{')
+		for i, k := range keys {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			writeCanonicalJSONString(buf, k)
+			buf.WriteByte(':')
+			if err := writeCanonicalJSONValue(buf, val[k]); err != nil {
+				return err
+			}
+		}
+		buf.WriteByte('}')
+	default:
+		return fmt.Errorf("vault: unsupported canonical JSON type %T", v)
+	}
+	return nil
+}
+
+func marshalSealPayloadBytes(payload ExperimentSealPayload) ([]byte, error) {
+	if payload.SchemaVersion >= SealSchemaVersionV2 || strings.EqualFold(strings.TrimSpace(payload.Canonicalization), CanonicalizationRFC8785) {
+		return MarshalCanonicalJSON(payload)
+	}
+	return json.Marshal(payload)
+}
+
+// SealExperimentV2 signs the experiment payload using SchemaVersion=2 and RFC 8785 JCS canonical JSON.
+func (v *Vault) SealExperimentV2(expRelPath string, opts SealOptions) (*ExperimentSealRecord, error) {
+	opts.UseCanonicalJCS = true
+	return v.SealExperiment(expRelPath, opts)
+}
+
 // SealExperiment hashes the canonical `.md` document and all referenced assets,
 // signs the payload with an Ed25519 key under `.asterlab/keys/`, writes the seal to
 // `.asterlab/seals/`, and appends an immutable event to `.asterlab/audit_log.<device>.jsonl`.
@@ -803,8 +1026,16 @@ func (v *Vault) SealExperiment(expRelPath string, opts SealOptions) (*Experiment
 		meaning = "approval"
 	}
 
+	schemaVersion := SealSchemaVersion
+	canonicalization := ""
+	if opts.UseCanonicalJCS {
+		schemaVersion = SealSchemaVersionV2
+		canonicalization = CanonicalizationRFC8785
+	}
+
 	payload := ExperimentSealPayload{
-		SchemaVersion:     SealSchemaVersion,
+		SchemaVersion:     schemaVersion,
+		Canonicalization:  canonicalization,
 		ExperimentRelPath: normExp,
 		ExperimentSHA256:  expSHA,
 		Assets:            assets,
@@ -814,7 +1045,7 @@ func (v *Vault) SealExperiment(expRelPath string, opts SealOptions) (*Experiment
 		SealedAt:          time.Now().UTC().Format(time.RFC3339),
 		Meaning:           meaning,
 	}
-	payloadBytes, err := json.Marshal(payload)
+	payloadBytes, err := marshalSealPayloadBytes(payload)
 	if err != nil {
 		return nil, err
 	}
@@ -905,7 +1136,7 @@ func (v *Vault) VerifyExperimentSealRecord(rec *ExperimentSealRecord) (*SealVeri
 		res.Reason = "invalid ed25519 signature encoding"
 		return res, errors.New(res.Reason)
 	}
-	payloadBytes, err := json.Marshal(rec.Payload)
+	payloadBytes, err := marshalSealPayloadBytes(rec.Payload)
 	if err != nil {
 		res.Reason = "marshal payload failed"
 		return res, err

@@ -1,6 +1,6 @@
 # [FS-2026-011] 主页仪表盘（今日议程、快捷延期、置顶项目与空库冷启动引导）
 
-- **状态**：`Audited · Ready for Review`（已完成全量真实源码审计，待用户拍板 §1.2 决策项后进入 Prototype 与实施）
+- **状态**：`Partially Implemented (W3 Unified Pantry Alerts L1 Verified) · M2 Pending`（Wave 3 已统一 `homeExpiryAlertItems` 接入 `reagent.EvaluateHealth` / `HealthFlags` 纳入低库存与已耗尽并按严重度排序；D-011-1..4 快捷延期/空库冷启动/置顶排序待续）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 须附可交互 Prototype）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/internal/shell/{home.go, vault_launcher.go, tour.go, feedback_welcome.go, tabs.go}`
@@ -20,10 +20,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` 待审 | 6 步议程/延期/置顶/冷启动闭环 + 8 列权威写回表（待拍板 D-011-1 ~ D-011-4） | 2026-12-29 |
-| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 8 项真代码缺口（快捷延期无级联/无撤销、逾期列表丢重复路径、`homeExpiryAlertItems` 漏低库存、冷启动空态割裂、置顶无排序 UI） | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | `go test -race`（议程投影/防假逾期/快捷延期 Undo/置顶同步/空库冷启动）+ `check_ui_hygiene.py` + `MYGO_CHECK_DAMAGE=1` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 × 有数据/全完成/空库 3 态 `@2x` 真实截图审验 | — |
+| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` W3 局部落地 | **已做（Wave 3）**：`internal/shell/home.go` `homeExpiryAlertItems` 接入 `QuickPantryItem.HealthFlags`（纳入低库存/已耗尽并按严重度排序，同步更新 Tooltip 与实验室实况）。**待做（M2）**：快捷延期/级联撤销、空库冷启动态与置顶排序（D-011-1..4） | 2026-12-30 |
+| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 8 项真代码缺口（`homeExpiryAlertItems` 漏低库存已修；快捷延期无级联/无撤销、逾期列表丢重复路径、冷启动空态割裂、置顶无排序 UI 待续） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 告警已通过 | `internal/shell/pantry_health_w3_test.go`（`TestPantryHealthUnifiedAcrossHomeAndRightDrawer`）`-race` 全绿；*待 M2 补 `TestHome_*` 全量用例* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[~]` 自动化截图已过 · 待 3.2K 人工签收 | Gate 7 `@2x` 导出 `evidence-shell-1186x753-light/dark.png`（瓷面双栏清晰无噪）；4 视口×4 主题手动 3.2K 签收待执行 | 2026-12-30 |
 
 ---
 
@@ -217,3 +217,4 @@ type HomeQuickRescheduleReq struct {
 | 日期 / 版本 | 发现来源 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / 全量源码审计 | ① 逾期顺延传 `baseT+1d` 导致多天前逾期项顺延后仍逾期且未级联、无撤销；② `homeDateLoad` 漏多天 `DaySteps`；③ 逾期去重误吞同实验其余步骤；④ 空库多 CTA 竞争 + `tour.go` 文案过时；⑤ `collectHomeProjectSummaries` 时间比较恒真 | `home.go:895, 1255, 1710, 2332` 与 `tour.go:22` 历史演化未闭环 | 联动 `calendar.go`、`right_calendar_drawer.go`、`file_tree.go` 与 `XC-2026-001/002/003` | 待落 `TestHome_*` 6 项矩阵用例 | 立项本活 RFC `FS-2026-011` |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 统一试剂告警落地**：`internal/shell/home.go` 的 `homeExpiryAlertItems` 改经 `QuickPantryItem.HealthFlags`（`reagent.EvaluateHealth`）纳入低库存与已耗尽并按严重度排序，同步更新 Tooltip 与实验室实况 | — | `internal/shell/home.go` / `right_drawer.go` / `tabs.go` | `TestPantryHealthUnifiedAcrossHomeAndRightDrawer` | 标为 `Partially Implemented (W3 Unified Pantry Alerts L1 Verified) · M2 Pending` |

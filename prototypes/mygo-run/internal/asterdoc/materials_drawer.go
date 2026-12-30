@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/LLLin000/AsterUI/icons/lucide"
@@ -24,6 +25,73 @@ var materialScaleOptions = []struct {
 	{1.0, "×1", "2"},
 	{2.0, "×2", "3"},
 	{5.0, "×5", "4"},
+}
+
+// StenoToastHandler routes PrepPad notifications through the host Shell.PushToast
+// so direct c.AddToast calls can be avoided without changing View struct layout.
+type StenoToastHandler func(title, tone, action string, onAction func())
+
+var (
+	stenoMetaMu        sync.Mutex
+	stenoComposingMap  = map[*View]bool{}
+	stenoToastHandlers = map[*View]StenoToastHandler{}
+)
+
+// SetStenoToastHandler registers a host notification handler (e.g. Shell.PushToast) for v.
+func (v *View) SetStenoToastHandler(fn StenoToastHandler) {
+	if v == nil {
+		return
+	}
+	stenoMetaMu.Lock()
+	defer stenoMetaMu.Unlock()
+	if fn == nil {
+		delete(stenoToastHandlers, v)
+		return
+	}
+	stenoToastHandlers[v] = fn
+}
+
+func (v *View) isStenoScratchComposing() bool {
+	if v == nil {
+		return false
+	}
+	stenoMetaMu.Lock()
+	defer stenoMetaMu.Unlock()
+	return stenoComposingMap[v]
+}
+
+func (v *View) setStenoScratchComposing(composing bool) {
+	if v == nil {
+		return
+	}
+	stenoMetaMu.Lock()
+	defer stenoMetaMu.Unlock()
+	if composing {
+		stenoComposingMap[v] = true
+		return
+	}
+	delete(stenoComposingMap, v)
+}
+
+func (v *View) emitStenoToast(c *ui.Context, title, tone, action string, onAction func()) {
+	if v != nil {
+		stenoMetaMu.Lock()
+		handler := stenoToastHandlers[v]
+		stenoMetaMu.Unlock()
+		if handler != nil {
+			handler(title, tone, action, onAction)
+			return
+		}
+	}
+	if c == nil {
+		return
+	}
+	c.AddToast(ui.Toast{
+		Title:    title,
+		Type:     tone,
+		Action:   action,
+		OnAction: onAction,
+	})
 }
 
 // MaterialsRows builds the aggregated experiment Materials Table (BOM) rows from the
@@ -611,7 +679,11 @@ func (v *View) RenderFloatingStenoPad(tok theme.Tokens) {
 		}
 
 		// Register global Esc while Prep Pad is open so Esc dismisses even if focus returned to editor.
+		// Never hijack Esc while an active IME composition is open in the scratchpad input.
 		ui.Shortcut(0, ui.KeyEscape, func() {
+			if v.isStenoScratchComposing() {
+				return
+			}
 			v.HandleStenoKey(ui.KeyEscape, 0)
 		})
 
@@ -624,9 +696,13 @@ func (v *View) RenderFloatingStenoPad(tok theme.Tokens) {
 		if v.stenoFlipped {
 			minH = float32(196)
 		}
+		bottomInset := float32(tok.Spacing48 + tok.Spacing16)
 		if c := ui.Current(); c != nil {
 			if wh := c.Size().Peek().Height; wh > 0 {
-				capH := wh*0.66 - float32(tok.Spacing24)
+				if wh < 560 {
+					bottomInset = float32(tok.Spacing20)
+				}
+				capH := wh*0.66 - bottomInset
 				if capH < minH {
 					capH = minH
 				}
@@ -671,7 +747,7 @@ func (v *View) RenderFloatingStenoPad(tok theme.Tokens) {
 			Style(
 				style.Position(style.Absolute),
 				style.Right(float32(tok.Spacing16)),
-				style.Bottom(float32(tok.Spacing20)),
+				style.Bottom(bottomInset),
 				style.Height(padH),
 				style.MinHeight(minH),
 				style.MaxHeight(maxH),
@@ -1151,13 +1227,16 @@ func formatMaterialCopyInfo(row labguide.MaterialRow, mult float64) string {
 	return strings.Join(parts, " | ")
 }
 
-func materialQuickDeductSpec(row labguide.MaterialRow) (float64, string) {
+func materialQuickDeductSpec(row labguide.MaterialRow, mult float64) (float64, string) {
+	if mult <= 0 {
+		mult = 1
+	}
 	reqUnit := strings.TrimSpace(row.RequiredUnit)
 	remUnit := strings.TrimSpace(row.RemainingUnit)
 	if row.RequiredQty > 0 && (remUnit == "" || reqUnit == "" || strings.EqualFold(reqUnit, remUnit)) {
-		return row.RequiredQty, firstNonEmpty(remUnit, reqUnit, "份")
+		return round4(row.RequiredQty * mult), firstNonEmpty(remUnit, reqUnit, "份")
 	}
-	return 1, firstNonEmpty(remUnit, reqUnit, "份")
+	return round4(mult), firstNonEmpty(remUnit, reqUnit, "份")
 }
 
 func (v *View) attachMaterialRowContextMenu(target ui.Element, row labguide.MaterialRow) {
@@ -1182,26 +1261,30 @@ func (v *View) attachMaterialRowContextMenu(target ui.Element, row labguide.Mate
 			})
 		}
 		if canDeduct {
-			m.Item("快速领用 1 份").OnClick(func() {
-				amt, unit := materialQuickDeductSpec(row)
+			mult := v.materialScale(row.Key)
+			amt, unit := materialQuickDeductSpec(row, mult)
+			deductLabel := "快速领用 1 份"
+			if math.Abs(mult-1.0) > 1e-6 {
+				deductLabel = fmt.Sprintf("快速领用（×%s · %s %s）", formatCleanFloat(mult), formatCleanFloat(amt), unit)
+			}
+			m.Item(deductLabel).OnClick(func() {
 				operator := strings.TrimSpace(v.DefaultOperator)
 				if operator == "" {
 					operator = "实验员"
 				}
 				updated, err := v.OnDeductPantryReagent(pantryID, amt, unit, operator, "备料速记本快速领用")
 				if err != nil {
-					if c != nil {
-						c.AddToast(ui.Toast{Title: "领用失败：" + err.Error(), Type: "error"})
-					}
+					v.emitStenoToast(c, "领用失败："+err.Error(), "error", "", nil)
 					return
 				}
-				if c != nil {
-					remUnit := firstNonEmpty(updated.QtyUnit, unit)
-					c.AddToast(ui.Toast{
-						Title: fmt.Sprintf("已领用 %s %s %s（剩余 %s %s）", name, formatCleanFloat(amt), unit, formatCleanFloat(updated.RemainingQty), remUnit),
-						Type:  "success",
-					})
-				}
+				remUnit := firstNonEmpty(updated.QtyUnit, unit)
+				v.emitStenoToast(
+					c,
+					fmt.Sprintf("已领用 %s %s %s（剩余 %s %s）", name, formatCleanFloat(amt), unit, formatCleanFloat(updated.RemainingQty), remUnit),
+					"success",
+					"",
+					nil,
+				)
 				v.bumpMaterialsRev()
 				v.bumpStenoRev()
 			})
@@ -1215,7 +1298,7 @@ func (v *View) attachMaterialRowContextMenu(target ui.Element, row labguide.Mate
 				return
 			}
 			c.WriteClipboard(txt)
-			c.AddToast(ui.Toast{Title: "已复制用量信息", Type: "success"})
+			v.emitStenoToast(c, "已复制用量信息", "success", "", nil)
 		})
 	})
 }
@@ -1845,12 +1928,20 @@ func (v *View) renderStenoScratchCalc(tok theme.Tokens, pal stenoPalette, mobile
 				return
 			}
 			cCtx.WriteClipboard(strings.Join(copyLines, "\n"))
-			cCtx.AddToast(ui.Toast{Title: "已复制配液草稿", Type: "success"})
+			v.emitStenoToast(cCtx, "已复制配液草稿", "success", "", nil)
 		})
 		m.Item("清空草稿").OnClick(func() {
+			prev := v.stenoScratch
 			v.stenoScratch = ""
 			sig.Set("")
 			v.bumpStenoRev()
+			if strings.TrimSpace(prev) != "" {
+				v.emitStenoToast(cCtx, "已清空草稿", "info", "撤销", func() {
+					v.stenoScratch = prev
+					sig.Set(prev)
+					v.bumpStenoRev()
+				})
+			}
 		})
 	}
 	asterContextMenu(scratchBox, buildDraftMenu)
@@ -1862,7 +1953,8 @@ func (v *View) renderStenoScratchCalc(tok theme.Tokens, pal stenoPalette, mobile
 			style.SingleLine(true),
 		)
 
-		ti := ui.TextInputBase(sig).
+		rawTI := ui.TextInputBase(sig)
+		ti := rawTI.
 			Placeholder("如 50 mM Tris-HCl 100 mL 或 1:1000 5 mL").
 			Label("临时草稿速算输入")
 		asterContextMenu(ti, buildDraftMenu)
@@ -1881,9 +1973,18 @@ func (v *View) renderStenoScratchCalc(tok theme.Tokens, pal stenoPalette, mobile
 			if v.stenoScratchFocused != foc {
 				v.stenoScratchFocused = foc
 			}
+			if !foc {
+				v.setStenoScratchComposing(false)
+			}
 		})
 		ti.OnKey(func(ev ui.KeyEvent) bool {
+			composing := ui.Untrack(rawTI.Composing)
+			v.setStenoScratchComposing(composing)
 			if ev.Key == ui.KeyEscape && ev.Mods == 0 {
+				// Never blur scratchpad while IME candidate selection is active.
+				if composing {
+					return false
+				}
 				v.stenoScratchFocused = false
 				v.stenoNeedFocus = true
 				v.bumpStenoRev()

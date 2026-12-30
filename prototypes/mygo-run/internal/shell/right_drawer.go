@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/reagent"
 	"asterlab-mygo-prototype/internal/schedule"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
@@ -1016,21 +1017,37 @@ func (s *Shell) renderDrawerCalendarSummary(tok theme.Tokens) {
 }
 
 // UI-14: Pantry-specific context panel inside the right companion drawer.
+// Uses unified reagent.EvaluateHealth flags so multi-dimensional alerts (e.g.
+// near-expiry + low-stock) never get dropped by a mutually exclusive switch.
 func (s *Shell) renderDrawerPantrySummary(tok theme.Tokens) {
+	today := s.resolvedToday()
 	var exhaustedItems []QuickPantryItem
 	var lowItems []QuickPantryItem
 	var expItems []QuickPantryItem
-	var okCnt int
+	var lowCnt, expCnt, exhaustedCnt, okCnt int
 	for _, it := range s.PantryItems {
-		switch strings.ToLower(strings.TrimSpace(it.Status)) {
-		case "exhausted", "empty", "out", "depleted":
-			exhaustedItems = append(exhaustedItems, it)
-		case "low", "low_stock":
-			lowItems = append(lowItems, it)
-		case "expired", "near_expiry", "expiring":
-			expItems = append(expItems, it)
-		default:
+		h := it.HealthFlags(today)
+		if !h.Depleted && !h.Expired && !h.ExpiringSoon && !h.LowStock {
 			okCnt++
+			continue
+		}
+		if h.Depleted {
+			exhaustedCnt++
+		}
+		if h.Expired || h.ExpiringSoon {
+			expCnt++
+		}
+		if h.LowStock {
+			lowCnt++
+		}
+		// Deduplicate visual rows by primary severity while preserving secondary tags.
+		switch h.PrimaryStatus {
+		case "exhausted":
+			exhaustedItems = append(exhaustedItems, it)
+		case "expired", "near_expiry":
+			expItems = append(expItems, it)
+		case "low":
+			lowItems = append(lowItems, it)
 		}
 	}
 
@@ -1042,9 +1059,9 @@ func (s *Shell) renderDrawerPantrySummary(tok theme.Tokens) {
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
 			renderDrawerStatTile(tok, "充足", fmt.Sprintf("%d", okCnt), tok.Success)
-			renderDrawerStatTile(tok, "偏低", fmt.Sprintf("%d", len(lowItems)), tok.Warning)
-			renderDrawerStatTile(tok, "已耗尽", fmt.Sprintf("%d", len(exhaustedItems)), tok.Danger)
-			renderDrawerStatTile(tok, "效期预警", fmt.Sprintf("%d", len(expItems)), tok.Danger)
+			renderDrawerStatTile(tok, "偏低", fmt.Sprintf("%d", lowCnt), tok.Warning)
+			renderDrawerStatTile(tok, "已耗尽", fmt.Sprintf("%d", exhaustedCnt), tok.Danger)
+			renderDrawerStatTile(tok, "效期预警", fmt.Sprintf("%d", expCnt), tok.Danger)
 		})
 	})
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
@@ -1104,29 +1121,31 @@ func renderDrawerStatTile(tok theme.Tokens, label, val string, accent style.Colo
 	})
 }
 
-func drawerPantryStatusTag(status string) string {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "exhausted", "empty", "out", "depleted":
+func drawerPantryHealthTags(h reagent.HealthFlags) string {
+	var parts []string
+	if h.Depleted {
 		return "已耗尽"
-	case "low", "low_stock":
-		return "偏低"
-	case "expired":
-		return "已过期"
-	case "near_expiry", "expiring":
-		return "临期"
-	default:
-		return ""
 	}
+	if h.Expired {
+		parts = append(parts, "已过期")
+	} else if h.ExpiringSoon {
+		parts = append(parts, "临期")
+	}
+	if h.LowStock {
+		parts = append(parts, "偏低")
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (s *Shell) renderDrawerPantryAlertRow(tok theme.Tokens, key string, it QuickPantryItem, tone style.Color) {
+	tag := drawerPantryHealthTags(it.HealthFlags(s.resolvedToday()))
 	row := ui.Row().Key(key).Label(it.Name).Style(style.Width(style.Fill), style.Padding(float32(tok.Spacing8), 0), style.Align(style.Center), style.Gap(float32(tok.Spacing8)))
 	row.Children(func() {
 		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(tone), style.NoShrink(true))
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(float32(tok.Spacing4))).Children(func() {
 				ui.Text(it.Name).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Semibold), style.TextColor(tok.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
-				if tag := drawerPantryStatusTag(it.Status); tag != "" {
+				if tag != "" {
 					ui.Text(tag).Style(style.FontSize(float32(tok.TextMeta)), style.FontWeight(style.Medium), style.TextColor(tone), style.SingleLine(true), style.NoShrink(true))
 				}
 			})
@@ -1166,16 +1185,26 @@ func (s *Shell) docLinksItemCount() int {
 }
 
 func (s *Shell) reagentAnomalySummary(tok theme.Tokens) (string, style.Color) {
+	today := s.resolvedToday()
 	var expiredCnt, exhaustedCnt, nearCnt, lowCnt int
 	for _, rg := range s.CurrentMatchedReagents {
-		switch strings.ToLower(strings.TrimSpace(rg.Status)) {
-		case "expired":
+		h := (QuickPantryItem{
+			ID:        rg.ID,
+			Name:      rg.Name,
+			Location:  rg.Location,
+			Status:    rg.Status,
+			ExpiresOn: rg.ExpiresOn,
+		}).HealthFlags(today)
+		if h.Expired {
 			expiredCnt++
-		case "exhausted", "empty", "out", "depleted":
+		}
+		if h.Depleted {
 			exhaustedCnt++
-		case "near_expiry", "expiring":
+		}
+		if h.ExpiringSoon {
 			nearCnt++
-		case "low", "low_stock":
+		}
+		if h.LowStock {
 			lowCnt++
 		}
 	}

@@ -1,8 +1,9 @@
 # [XC-2026-008] 全库科研资产路径规范、自定义 `data/` 目录语义、内容哈希归档与引用重写统一协议
 
-- **状态**：`Audited · Ready for Review`（依据 `WORKFLOW_AND_RELEASE.md` §1.5.5 交叉功能自动独立拆分规则立项）
+- **状态**：`Partially Implemented (W3 Archive Path & Content Store L1 Verified) · M2 Pending`（Wave 3 已落地 `internal/assets/archive.go`：`NormalizeVaultAssetRelPath`、自定义 `data/` 嵌套子目录、流式 SHA-256 `ArchiveToContentStore` 去重与 `VerifyArchivedBlob`；`RewriteAllVaultReferences` 全量重写与 D-XC08-1..3 待续）
 - **模板类型**：横切交叉机制（`XC-RFC` · 全库唯一权威资产协议，**严禁在任何关联业务 RFC 中重复定义**）
 - **归属模块**：
+  - `AsterLab/prototypes/mygo-run/internal/assets/archive.go`（Wave 3 权威归一化与内容寻址归档模块）
   - `AsterLab/prototypes/mygo-run/internal/vault/{vault.go, attachments.go, events.go}`
   - `AsterLab/prototypes/mygo-run/internal/scicamera/gallery_store.go`
   - `AsterLab/prototypes/mygo-run/internal/asterdoc/{attachment_store.go, wave3_run_lifecycle.go}`
@@ -14,9 +15,9 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 资产路径与单真源边界** | `[~]` 待审 | 统一 3 类资产落盘路径 + 自定义 `data/` 归属语义 + 重命名/移动全引用重写矩阵（待拍板 D-XC08-1 ~ D-XC08-3） | 2026-12-29 |
+| **外环 · 资产路径与单真源边界** | `[~]` W3 部分落地 | **已做（Wave 3）**：`NormalizeVaultAssetRelPath`（拦截 `..`/绝对/UNC/盘符/NUL/`.asterphoto.json` sidecar，支持自定义 `data/` 与嵌套 Unicode `Fig1/`/`Fig2/`）、`ParseCustomDataSubpath`、`ContentAddressedBlobRelPath`、流式 SHA-256 `ArchiveToContentStore` 去重原子提交与 `VerifyArchivedBlob`。**待做（M2）**：`RewriteAllVaultReferences` 块路径全量重写与 D-XC08-1..3 拍板 | 2026-12-30 |
 | **中环 · 协议与接口契约** | `8/8` 已深审 | 盘清 6 项跨仓真实源码断链（重命名漏改 ```` ```asterlab ```` 块路径、漏迁 `ProjectDataDirs`、图库漏扫非 `data/` 与根 `data/` 图且渲染幽灵元数据、`gallery_meta.json` 跨课题同文件名 stem 碰撞） | 2026-12-29 |
-| **内环 · L1 跨表面对抗验收** | `[ ]` 待实施 | `go test -race`（资产跨目录移动全链校验 / SHA-256 去重与完整性校验 / 幽灵元数据清理 / 并发读写） | — |
+| **内环 · L1 跨表面对抗验收** | `[x]` W3 核心已通过 | `internal/assets/asset_archive_w3_test.go`（`TestNormalizeVaultAssetRelPath_ValidAndUnicode` / `TestNormalizeVaultAssetRelPath_RejectsTraversalAbsoluteAndSidecar` / `TestParseCustomDataSubpath` / `TestArchiveToContentStore_DedupAndTamperDetection`）`-race` 全绿；*待 M2 补 `TestXC08_*` 重命名/幽灵元数据用例* | 2026-12-30 |
 
 ---
 
@@ -126,3 +127,4 @@ func (v *Vault) RewriteAllVaultReferences(oldRel, newRel string, isDir bool) (Va
 | 日期 / 版本 | 发现来源 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / 域 C 交叉审计 | 资产路径、自定义 `data/`、`assets/blobs/`、`gallery_meta.json` 与重命名重写横跨 4 域，且存在块引用漏改、配置漏迁、图库漏扫与幽灵卡 4 类断链 | `events.go:557`、`vault.go:1488`、`gallery_store.go:643,716` | 全量收敛 7 份关联 RFC 的资产路径事实源至本文件 | 待落 `TestXC08_*` 6 项对抗用例 | 依据 §1.5.5 拆出 `XC-2026-008` |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 路径归一化与内容寻址归档落地**：新增 `internal/assets/archive.go` 实现 `NormalizeVaultAssetRelPath`、`ParseCustomDataSubpath`、`ContentAddressedBlobRelPath`、`ArchiveToContentStore`（流式 SHA-256 去重+原子提交）与 `VerifyArchivedBlob`，严格拒收越权路径与 `.asterphoto.json` sidecar | — | `internal/assets/archive.go`（与 `XC-2026-009`/`internal/labio/bundle.go` 协同） | `TestNormalizeVaultAssetRelPath_ValidAndUnicode`、`TestNormalizeVaultAssetRelPath_RejectsTraversalAbsoluteAndSidecar`、`TestParseCustomDataSubpath`、`TestArchiveToContentStore_DedupAndTamperDetection` | 标为 `Partially Implemented (W3 Archive Path & Content Store L1 Verified) · M2 Pending` |

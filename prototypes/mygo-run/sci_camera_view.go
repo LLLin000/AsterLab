@@ -28,6 +28,7 @@ import (
 	"github.com/LLLin000/AsterUI/icons/lucide"
 
 	"asterlab-mygo-prototype/internal/astercmd"
+	"asterlab-mygo-prototype/internal/nousadapter"
 	"asterlab-mygo-prototype/internal/scicamera"
 	"asterlab-mygo-prototype/internal/shell"
 	"asterlab-mygo-prototype/internal/theme"
@@ -2586,7 +2587,13 @@ func (a *app) attachGalleryTileContextMenu(el ui.Element, tok theme.Tokens, it s
 		})
 		m.Item("发给 AsterNous 分析").Icon(lucide.Sparkles()).Disabled(rel == "" || a.shell == nil).OnClick(func() {
 			if a.shell != nil && rel != "" {
-				a.shell.SendFileToNous(rel)
+				meta := ""
+				if a.labGallery != nil {
+					meta = labPhotoMetaSummary(a.labGallery, it)
+				}
+				if h, err := nousadapter.BuildNousAssetHandoffWithSurface(nousadapter.NousHandoffFile, rel, meta, "gallery"); err == nil {
+					a.shell.SendFileToNous(h.RelPath)
+				}
 			}
 		})
 		m.Separator()
@@ -3936,6 +3943,35 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 			}
 		}
 
+		// Single authoritative Esc unwind (XC-2026-010 TierLightbox + FE-2026-013 §4.1.5):
+		// close role drawer -> exit A/B compare -> close lightbox (zero dual-Esc race).
+		handleLightboxEsc := func() bool {
+			if g.tagDrawerOpen {
+				g.tagDrawerOpen = false
+				a.invalidateUI()
+				return true
+			}
+			if g.compareMode {
+				g.compareMode = false
+				a.invalidateUI()
+				return true
+			}
+			g.lightboxOpen = false
+			g.compareMode = false
+			g.tagDrawerOpen = false
+			g.lightboxState.Zoom = 1.0
+			g.lightboxState.ChromeHidden = false
+			if a.shell != nil {
+				a.shell.RegisterLightboxLayer("lab-gallery-lightbox", false, nil)
+			}
+			a.invalidateUI()
+			return true
+		}
+		if a.shell != nil {
+			a.shell.RegisterLightboxLayer("lab-gallery-lightbox", g.lightboxOpen, handleLightboxEsc)
+		}
+
+		lbRel := a.galleryItemRelPath(it)
 		kit.DarkroomLightbox(darkTok, &g.lightboxOpen, &g.lightboxState, kit.DarkroomLightboxProps{
 			Key:          "lab-gallery-lightbox",
 			Title:        it.LabPhotoID,
@@ -3951,38 +3987,45 @@ func (a *app) renderLabGalleryLightbox(g *labGalleryState) {
 			OnPrev:       onPrev,
 			OnNext:       onNext,
 			OnSpace:      onSpace,
+			OnEscape:     handleLightboxEsc,
+			OnContextMenu: func(m *kit.Menu) {
+				m.Item("发给 AsterNous 分析").Icon(lucide.Sparkles()).Disabled(lbRel == "" || a.shell == nil).OnClick(func() {
+					if a.shell == nil || lbRel == "" {
+						return
+					}
+					meta := fmt.Sprintf("%.1fx · %s", g.lightboxState.Zoom, metaSummary)
+					h, err := nousadapter.BuildNousAssetHandoffWithSurface(nousadapter.NousHandoffFile, lbRel, meta, "lightbox")
+					if err != nil {
+						return
+					}
+					// XC-2026-009 D-XC09-1: smoothly close fullscreen lightbox before opening Nous drawer.
+					g.lightboxOpen = false
+					g.compareMode = false
+					g.tagDrawerOpen = false
+					a.shell.RegisterLightboxLayer("lab-gallery-lightbox", false, nil)
+					a.shell.SendFileToNous(h.RelPath)
+				})
+				m.Item("复制相对路径").Icon(lucide.Copy()).Disabled(lbRel == "").OnClick(func() {
+					if lbRel == "" {
+						return
+					}
+					if cur := ui.Current(); cur != nil {
+						cur.WriteClipboard(lbRel)
+					}
+					a.pushLabGalleryToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制路径", Duration: 3 * time.Second})
+					a.invalidateUI()
+				})
+			},
 			OnClose: func() {
 				g.lightboxOpen = false
 				g.compareMode = false
 				g.tagDrawerOpen = false
+				if a.shell != nil {
+					a.shell.RegisterLightboxLayer("lab-gallery-lightbox", false, nil)
+				}
 				a.invalidateUI()
 			},
 		})
-		if g.lightboxOpen {
-			ui.Overlay(func() {
-				ui.Box().Key("lab-gallery-lb-esc-guard").
-					IgnoreInput(true).
-					Style(style.Position(style.Absolute), style.Width(0), style.Height(0)).
-					OverlayShortcut(0, ui.KeyEscape, func() {
-						if g.tagDrawerOpen {
-							g.tagDrawerOpen = false
-							a.invalidateUI()
-							return
-						}
-						if g.compareMode {
-							g.compareMode = false
-							a.invalidateUI()
-							return
-						}
-						g.lightboxOpen = false
-						g.compareMode = false
-						g.tagDrawerOpen = false
-						g.lightboxState.Zoom = 1.0
-						g.lightboxState.ChromeHidden = false
-						a.invalidateUI()
-					})
-			})
-		}
 	}
 }
 

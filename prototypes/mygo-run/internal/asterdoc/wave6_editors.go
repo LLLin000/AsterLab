@@ -2,10 +2,15 @@ package asterdoc
 
 import (
 	"fmt"
+	"math"
+	"strings"
+	"time"
 
 	"asterlab-mygo-prototype/internal/theme"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
+	"github.com/LLLin000/AsterCore/scimath"
 	"github.com/LLLin000/AsterCore/vizui"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -315,14 +320,225 @@ func (v *View) renderMolarity(tok theme.Tokens, data map[string]any, editableDes
 	}
 }
 
+type reagentBudgetBindingState struct {
+	Mode          string // "local" | "live_synced" | "live_drifted" | "frozen" | "missing"
+	SnapshotAt    string
+	BoundRows     int
+	ResolvedRows  int
+	MissingRows   int
+	DriftedRows   int
+	UnitMismatches int
+}
+
+func parsePantryLookupKey(pantryURI string) string {
+	s := strings.TrimSpace(pantryURI)
+	if s == "" {
+		return ""
+	}
+	low := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(low, "pantry://item/"):
+		s = s[len("pantry://item/"):]
+	case strings.HasPrefix(low, "pantry://"):
+		s = s[len("pantry://"):]
+	}
+	return strings.TrimSpace(s)
+}
+
+func extractSnapshotAt(data map[string]any) string {
+	if data == nil {
+		return ""
+	}
+	if s := strings.TrimSpace(textValue(data, "snapshot_at")); s != "" {
+		return s
+	}
+	if fr, ok := data["snapshot_freeze"].(map[string]any); ok {
+		if s := strings.TrimSpace(textValue(fr, "snapshot_at")); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// FreezeReagentBudgetSnapshot stamps read-only historical snapshot metadata onto a
+// reagent_budget block map so subsequent Vault Pantry deductions never rewrite past runs.
+func FreezeReagentBudgetSnapshot(data map[string]any, now time.Time) map[string]any {
+	out := make(map[string]any, len(data)+2)
+	for k, val := range data {
+		out[k] = val
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	out["binding_mode"] = "frozen"
+	out["snapshot_at"] = now.In(time.Local).Format(time.RFC3339)
+	return out
+}
+
+// resolveReagentBudgetBinding implements XC-2026-006 live-vs-frozen Vault Pantry binding
+// for `reagent_budget` without mutating Pantry inventory or rewriting historical snapshots.
+func resolveReagentBudgetBinding(
+	v *View,
+	data map[string]any,
+	model coreasterdoc.ReagentBudgetModel,
+	editableDesign bool,
+) (coreasterdoc.ReagentBudgetModel, reagentBudgetBindingState) {
+	resolved := model
+	if len(model.Items) > 0 {
+		resolved.Items = make([]coreasterdoc.ReagentBudgetItem, len(model.Items))
+		copy(resolved.Items, model.Items)
+	}
+	state := reagentBudgetBindingState{Mode: "local"}
+	bindingMode := strings.ToLower(strings.TrimSpace(textValue(data, "binding_mode")))
+	snapshotAt := extractSnapshotAt(data)
+	for _, it := range resolved.Items {
+		if strings.TrimSpace(it.PantryURI) != "" {
+			state.BoundRows++
+		}
+	}
+	if state.BoundRows == 0 && snapshotAt == "" && bindingMode != "frozen" {
+		return resolved, state
+	}
+
+	isFrozen := bindingMode == "frozen" || snapshotAt != "" || v == nil || v.ReadOnly || !editableDesign || v.Mode != ModeDesign
+	if isFrozen {
+		state.Mode = "frozen"
+		state.SnapshotAt = snapshotAt
+		return resolved, state
+	}
+
+	// Build fallback lookup slice from MaterialsPantryProvider once if needed.
+	type liveStock struct {
+		qty  float64
+		unit string
+	}
+	lookupLive := func(key, fallbackName string) (liveStock, bool) {
+		if v.LookupPantryReagent != nil {
+			if key != "" {
+				if info, ok := v.LookupPantryReagent(key); ok {
+					return liveStock{qty: info.RemainingQty, unit: info.QtyUnit}, true
+				}
+			}
+			if fallbackName != "" && !strings.EqualFold(fallbackName, key) {
+				if info, ok := v.LookupPantryReagent(fallbackName); ok {
+					return liveStock{qty: info.RemainingQty, unit: info.QtyUnit}, true
+				}
+			}
+		}
+		if v.MaterialsPantryProvider != nil {
+			snaps := v.MaterialsPantryProvider()
+			for _, sn := range snaps {
+				if key != "" && (strings.EqualFold(sn.ID, key) || strings.EqualFold(sn.Name, key)) {
+					return liveStock{qty: sn.RemainingQty, unit: sn.QtyUnit}, true
+				}
+				if fallbackName != "" && strings.EqualFold(sn.Name, fallbackName) {
+					return liveStock{qty: sn.RemainingQty, unit: sn.QtyUnit}, true
+				}
+			}
+		}
+		return liveStock{}, false
+	}
+
+	for i := range resolved.Items {
+		it := &resolved.Items[i]
+		key := parsePantryLookupKey(it.PantryURI)
+		if key == "" {
+			continue
+		}
+		live, ok := lookupLive(key, strings.TrimSpace(it.Name))
+		if !ok {
+			state.MissingRows++
+			continue
+		}
+		state.ResolvedRows++
+		avail := live.qty
+		if strings.TrimSpace(it.Unit) != "" && strings.TrimSpace(live.unit) != "" && !strings.EqualFold(strings.TrimSpace(it.Unit), strings.TrimSpace(live.unit)) {
+			conv, convOK, _ := scimath.Convert(live.qty, live.unit, it.Unit)
+			if !convOK {
+				state.UnitMismatches++
+				continue
+			}
+			avail = conv
+		} else if strings.TrimSpace(it.Unit) == "" && strings.TrimSpace(live.unit) != "" {
+			it.Unit = live.unit
+		}
+		if math.Abs(avail-it.AvailableStock) > 1e-6 {
+			state.DriftedRows++
+		}
+		it.AvailableStock = avail
+	}
+
+	switch {
+	case state.ResolvedRows == 0 && state.MissingRows > 0:
+		state.Mode = "missing"
+	case state.DriftedRows > 0:
+		state.Mode = "live_drifted"
+	default:
+		state.Mode = "live_synced"
+	}
+	return resolved, state
+}
+
+func renderReagentBudgetBindingBadge(tok theme.Tokens, bs reagentBudgetBindingState) {
+	if bs.Mode == "local" {
+		return
+	}
+	var label string
+	col := tok.TextMuted
+	dot := tok.Success
+	switch bs.Mode {
+	case "frozen":
+		if bs.SnapshotAt != "" {
+			ts := bs.SnapshotAt
+			if len(ts) >= 10 {
+				ts = ts[:10]
+			}
+			label = "历史快照 · " + ts
+		} else {
+			label = "历史快照 · 只读"
+		}
+		dot = tok.TextMuted
+	case "live_drifted":
+		label = fmt.Sprintf("实时库存已更新（%d 项变动）", bs.DriftedRows)
+		col = tok.WarningText
+		dot = tok.Warning
+	case "missing":
+		label = "离线快照 · 未在本库找到关联试剂"
+		dot = tok.Warning
+	default:
+		label = "实时库存已同步"
+		dot = tok.Success
+	}
+	if bs.UnitMismatches > 0 {
+		label += fmt.Sprintf(" · %d 项单位待核对", bs.UnitMismatches)
+		col = tok.WarningText
+		dot = tok.Warning
+	}
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.MinHeight(20),
+		style.Padding(0, float32(tok.Spacing4)),
+		style.Align(style.Center),
+		style.Gap(float32(tok.Spacing4)),
+	).Children(func() {
+		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(float32(tok.PillRadius)), style.Background(dot), style.NoShrink(true))
+		ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(col), style.SingleLine(true), style.Ellipsis("…"))
+	})
+}
+
 func (v *View) renderReagentBudget(tok theme.Tokens, data map[string]any, editableDesign bool) {
-	model, ok := coreasterdoc.ParseReagentBudget(data)
+	rawModel, ok := coreasterdoc.ParseReagentBudget(data)
 	if !ok {
 		return
 	}
+	model, bindState := resolveReagentBudgetBinding(v, data, rawModel, editableDesign)
 	moduleID := textValue(data, "id")
 	cache := getWave6Cache(v)
-	sig := fmt.Sprintf("t=%s|r=%d|%v", model.Title, len(model.Items), data["rows"])
+	var stockSig strings.Builder
+	for _, it := range model.Items {
+		fmt.Fprintf(&stockSig, "%s:%.4f:%s;", it.ID, it.AvailableStock, it.Unit)
+	}
+	sig := fmt.Sprintf("t=%s|m=%s|sa=%s|r=%d|s=%s|%v", model.Title, bindState.Mode, bindState.SnapshotAt, len(model.Items), stockSig.String(), data["rows"])
 	cached := cache.reagentBudget[moduleID]
 	if cached == nil {
 		st := &vizui.ReagentBudgetState{ID: moduleID, Model: model, Rev: ui.NewSignal(uint64(1))}
@@ -334,12 +550,23 @@ func (v *View) renderReagentBudget(tok theme.Tokens, data map[string]any, editab
 	}
 	st := cached.state
 	st.ID = moduleID
-	st.ReadOnly = v.ReadOnly || !editableDesign
+	st.ReadOnly = v.ReadOnly || !editableDesign || bindState.Mode == "frozen"
 	st.OnChange = func() {
 		patch := stripModuleMetaKeys(st.Model.ToBlockMap(moduleID))
-		cached.sig = fmt.Sprintf("t=%s|r=%d|%v", st.Model.Title, len(st.Model.Items), patch["rows"])
+		if bm := strings.TrimSpace(textValue(data, "binding_mode")); bm != "" {
+			patch["binding_mode"] = bm
+		}
+		if sa := extractSnapshotAt(data); sa != "" {
+			patch["snapshot_at"] = sa
+		}
+		var nextStock strings.Builder
+		for _, it := range st.Model.Items {
+			fmt.Fprintf(&nextStock, "%s:%.4f:%s;", it.ID, it.AvailableStock, it.Unit)
+		}
+		cached.sig = fmt.Sprintf("t=%s|m=%s|sa=%s|r=%d|s=%s|%v", st.Model.Title, bindState.Mode, bindState.SnapshotAt, len(st.Model.Items), nextStock.String(), patch["rows"])
 		v.emitModuleSelfEdit(moduleID, patch)
 	}
+	renderReagentBudgetBindingBadge(tok, bindState)
 	if v.StepID != "" {
 		vizui.RenderReagentBudgetContent(tok.Tokens, st, isMobileAsterdocViewport(v))
 	} else {

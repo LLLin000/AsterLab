@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/reagent"
 	"asterlab-mygo-prototype/internal/vault"
 )
 
@@ -98,15 +99,65 @@ type NavEntry struct {
 	Mode     ViewMode
 }
 
-// QuickPantryItem is a lightweight projection of a pantry reagent for Quick Switcher & Palette.
+// QuickPantryItem is a lightweight projection of a pantry reagent for Quick Switcher,
+// Home Dashboard, Right Drawer, and Palette, carrying unified multi-dimensional flags.
 type QuickPantryItem struct {
 	ID            string
 	Name          string
 	Location      string
-	Status        string // unopened, opened, near_expiry, expired, exhausted
+	Status        string // primary severity: exhausted | expired | near_expiry | low | in_stock | unopened | opened
+	IsDepleted    bool
+	IsExpired     bool
+	IsNearExpiry  bool
+	IsLowStock    bool
+	DaysRemaining *int
 	ExpiresOn     string
 	LotNumber     string
 	CatalogNumber string
+}
+
+// HealthFlags evaluates the single authoritative reagent.HealthFlags for this item,
+// combining explicit multi-dimensional booleans with reagent.EvaluateHealth.
+func (p QuickPantryItem) HealthFlags(now time.Time) reagent.HealthFlags {
+	h := reagent.EvaluateHealth(reagent.LifecycleInput{
+		ID:            p.ID,
+		Name:          p.Name,
+		Location:      p.Location,
+		ExpiresOn:     p.ExpiresOn,
+		Status:        p.Status,
+		Exhausted:     p.IsDepleted,
+		DaysRemaining: p.DaysRemaining,
+	}, now)
+	if p.IsDepleted || h.Depleted {
+		h.Depleted = true
+		h.Expired = false
+		h.ExpiringSoon = false
+		h.LowStock = false
+		h.PrimaryStatus = "exhausted"
+		return h
+	}
+	if p.IsExpired {
+		h.Expired = true
+		h.ExpiringSoon = false
+	} else if p.IsNearExpiry && !h.Expired {
+		h.ExpiringSoon = true
+	}
+	if p.IsLowStock {
+		h.LowStock = true
+	}
+	switch {
+	case h.Depleted:
+		h.PrimaryStatus = "exhausted"
+	case h.Expired:
+		h.PrimaryStatus = "expired"
+	case h.ExpiringSoon:
+		h.PrimaryStatus = "near_expiry"
+	case h.LowStock:
+		h.PrimaryStatus = "low"
+	default:
+		h.PrimaryStatus = "in_stock"
+	}
+	return h
 }
 
 // OutlineItem represents one chapter heading or executable step inside the focused document.

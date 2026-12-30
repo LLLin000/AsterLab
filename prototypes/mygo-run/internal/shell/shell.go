@@ -747,11 +747,23 @@ type Shell struct {
 	RenderGalleryContent    func()
 	RenderSecondaryContent  func(WorkspaceTab)
 	RenderOverlays          func()
+	RenderPrepPad           func(tok theme.Tokens)
 	RenderRecoverySnapshots func(relPath string)
 	ExternalModalOpen       bool
 	IsExternalModalOpen     func() bool
+	PrepPadOpen             bool
+	PrepPadPage             int // 0 = P.1 备料, 1 = P.2 速算
+	PrepPadPinned           bool
+	PrepPadScratch          string
+	PrepPadBoundRelPath     string
+	OnTogglePrepPad         func(open bool)
 
-	hostCtx               *ui.Context
+	prepPadEl              ui.Element
+	prepPadPrevFocusEl     ui.Element
+	prepPadNeedFocus       bool
+	prepPadScratchFocused  bool
+	prepPadScratchComposing bool
+	hostCtx                *ui.Context
 	host                  *kit.ViewHost
 	pool                  *kit.SignalPool
 	hostActive            bool
@@ -851,6 +863,9 @@ func (s *Shell) AnyModalOpen() bool {
 		return true
 	}
 	if s.weekAllDayPopoverOpen() {
+		return true
+	}
+	if s.layerArbiter().HasBlockingCanvas() {
 		return true
 	}
 	return s.VaultSettingsOpen || s.PaletteOpen || s.MobileMenuSheetOpen ||
@@ -1349,8 +1364,9 @@ func (s *Shell) handleGlobalShortcuts() {
 			s.Invalidate()
 			return
 		}
-		if s.Layers.DismissTop() {
+		if id, ok := s.UnwindTopOnEsc(s.prepPadScratchComposing); ok && id != "" {
 			s.Invalidate()
+			return
 		}
 	})
 	s.bindHotkey("nav.left_sidebar", func() {
@@ -1494,6 +1510,10 @@ func (s *Shell) handleGlobalShortcuts() {
 			s.ToggleActiveNoteMode()
 		}
 	}, parsedHotkey{ui.Cmd, ui.KeyE})
+
+	s.bindHotkey("doc.materials_steno", func() {
+		s.TogglePrepPad()
+	}, parsedHotkey{ui.Alt, ui.KeyM})
 
 	// Let native text editors (Source mode & focused text inputs) handle their own Cmd+Z / Cmd+Y
 	// instead of hijacking and resetting the cursor position.
@@ -1819,6 +1839,7 @@ func (s *Shell) renderPage() {
 	s.SyncThemeLook()
 	s.ensureCommandRegistry()
 	s.registerShellOverlays()
+	s.registerPrepPadLayer()
 	s.handleGlobalShortcuts()
 
 	inSplit := s.inSplitViewRoot
@@ -1866,6 +1887,7 @@ func (s *Shell) renderPage() {
 		if !inSplit {
 			s.renderSpotlightTour(tok)
 			s.renderNousRootOverlays()
+			s.renderShellPrepPad(tok)
 		}
 		if s.RenderOverlays != nil {
 			s.RenderOverlays()
@@ -1885,10 +1907,521 @@ func (s *Shell) hasTooltipBlockingOverlay() bool {
 	if s == nil {
 		return false
 	}
-	return s.openShellMenus > 0 || s.Layers.HasOpen() || s.VaultSettingsOpen || s.PaletteOpen || s.GlobalSearchOpen ||
+	return s.openShellMenus > 0 || s.Layers.HasOpen() || s.layerArbiter().HasBlockingTooltip() ||
+		s.VaultSettingsOpen || s.PaletteOpen || s.GlobalSearchOpen ||
 		s.VaultLauncherOpen || s.FeedbackOpen || s.WelcomeOpen || s.TourOpen || s.DayPopoverOpen ||
 		s.newFolderDialogOpen || s.isDeleteFolderDialogOpen() ||
 		s.MobileMenuSheetOpen || s.MobileTabSwitcherOpen || s.MobileNousSheetOpen || s.MobileMaterialsOpen
+}
+
+// PrepPadLayerID is the canonical LayerStackArbiter identifier for the shell-level floating PrepPad.
+const PrepPadLayerID = "prep-pad"
+
+// TierPrepPad aliases the canonical FE-2026-010 / XC-2026-010 floating tool tier.
+const TierPrepPad = TierFloatingTool
+
+// SetPrepPadPrevFocus records the element that held focus before Alt+M opened the PrepPad.
+func (s *Shell) SetPrepPadPrevFocus(el ui.Element) {
+	if s == nil {
+		return
+	}
+	s.prepPadPrevFocusEl = el
+}
+
+// CapturePrepPadFocus records an explicit FocusAnchor to restore when the PrepPad closes.
+func (s *Shell) CapturePrepPadFocus(anchor FocusAnchor) {
+	if s == nil {
+		return
+	}
+	s.layerArbiter().CaptureFocus(PrepPadLayerID, anchor)
+}
+
+// PrepPadIsOpen reports whether the shell-level floating PrepPad is currently visible.
+func (s *Shell) PrepPadIsOpen() bool {
+	return s != nil && s.PrepPadOpen
+}
+
+// PrepPadActivePage returns the remembered active page index (0 = P.1 备料, 1 = P.2 速算).
+func (s *Shell) PrepPadActivePage() int {
+	if s == nil || s.PrepPadPage <= 0 {
+		return 0
+	}
+	return 1
+}
+
+// SetPrepPadPage switches the floating PrepPad between P.1 备料 (0) and P.2 速算 (1).
+func (s *Shell) SetPrepPadPage(page int) {
+	if s == nil {
+		return
+	}
+	if page <= 0 {
+		page = 0
+	} else {
+		page = 1
+	}
+	if s.PrepPadPage == page {
+		return
+	}
+	s.PrepPadPage = page
+	if page == 0 {
+		s.prepPadScratchFocused = false
+		s.prepPadScratchComposing = false
+	}
+	s.Invalidate()
+}
+
+// SetPrepPadScratchFocused updates whether the P.2 scratchpad input currently holds focus.
+func (s *Shell) SetPrepPadScratchFocused(focused bool) {
+	if s == nil {
+		return
+	}
+	s.prepPadScratchFocused = focused
+	if !focused {
+		s.prepPadScratchComposing = false
+	}
+}
+
+// SetPrepPadOpen opens or closes the shell-level floating PrepPad while remembering
+// the active page (P.1 备料 / P.2 速算) across toggles and workspace tab switches.
+func (s *Shell) SetPrepPadOpen(open bool) {
+	if s == nil || s.PrepPadOpen == open {
+		return
+	}
+	c := kit.SafeCurrentContext()
+	if open {
+		// Remember bound experiment path if opening on a file tab without an explicit pin.
+		if !s.PrepPadPinned {
+			if tab := s.ActiveTab(); tab != nil && tab.Kind == TabFile && tab.FilePath != "" {
+				s.PrepPadBoundRelPath = tab.FilePath
+			}
+		}
+		anchor := FocusAnchor{Element: s.prepPadPrevFocusEl}
+		if !anchor.Element.Valid() && s.fallbackFocusEl.Valid() {
+			anchor.Element = s.fallbackFocusEl
+		}
+		if tab := s.ActiveTab(); tab != nil && tab.Kind == TabFile {
+			anchor.EditorTabID = tab.ID
+		}
+		s.PrepPadOpen = true
+		s.prepPadNeedFocus = true
+		s.layerArbiter().CaptureFocus(PrepPadLayerID, anchor)
+		s.registerPrepPadLayer()
+		if s.OnTogglePrepPad != nil {
+			s.OnTogglePrepPad(true)
+		}
+	} else {
+		s.PrepPadOpen = false
+		s.prepPadNeedFocus = false
+		s.prepPadScratchFocused = false
+		s.prepPadScratchComposing = false
+		s.registerPrepPadLayer()
+		s.layerArbiter().RestoreFocusFor(PrepPadLayerID, c)
+		s.prepPadPrevFocusEl = ui.Element{}
+		if s.OnTogglePrepPad != nil {
+			s.OnTogglePrepPad(false)
+		}
+	}
+	if c != nil {
+		components.SyncTooltipSuppression(s.hasTooltipBlockingOverlay())
+	}
+	s.Invalidate()
+}
+
+// TogglePrepPad toggles the shell-level floating PrepPad (bound to Alt+M / doc.materials_steno).
+func (s *Shell) TogglePrepPad() {
+	if s == nil {
+		return
+	}
+	s.SetPrepPadOpen(!s.PrepPadOpen)
+}
+
+func (s *Shell) dismissPrepPadOnEsc() bool {
+	if s == nil || !s.PrepPadOpen {
+		return false
+	}
+	if s.prepPadScratchFocused {
+		s.prepPadScratchFocused = false
+		s.prepPadScratchComposing = false
+		s.prepPadNeedFocus = true
+		s.Invalidate()
+		return true
+	}
+	if s.PrepPadPage > 0 {
+		s.PrepPadPage = 0
+		s.prepPadNeedFocus = true
+		s.Invalidate()
+		return true
+	}
+	s.SetPrepPadOpen(false)
+	return true
+}
+
+func (s *Shell) registerPrepPadLayer() {
+	if s == nil {
+		return
+	}
+	s.layerArbiter().Register(LayerSpec{
+		ID:            PrepPadLayerID,
+		Tier:          TierPrepPad,
+		BlocksTooltip: true,
+		BlocksCanvas:  false,
+		StillOpen:     func() bool { return s.PrepPadOpen },
+		OnDismiss:     s.dismissPrepPadOnEsc,
+	}, s.PrepPadOpen)
+}
+
+func (s *Shell) renderShellPrepPad(tok theme.Tokens) {
+	if s == nil || !s.PrepPadOpen {
+		return
+	}
+	if s.RenderPrepPad != nil {
+		s.RenderPrepPad(tok)
+		return
+	}
+
+	// Keep the floating paper elevated distinctly in dark/darkroom modes so it never merges with dark canvas.
+	paperBg := tok.Surface
+	borderCol := tok.Line2
+	holeBg := tok.RecessedWell
+	wireCol := tok.TextMuted.Alpha(0.72)
+	if tok.Dark {
+		paperBg = tok.Elevated.Mix(tok.Text, 0.08)
+		borderCol = tok.BorderStrong
+		holeBg = tok.Canvas
+		wireCol = tok.TextMuted.Mix(tok.Text, 0.35)
+	}
+
+	rightInset := float32(tok.Spacing16)
+	if s.RightOpen {
+		if rw := s.RightDrawerWidth(); rw > 0 {
+			rightInset = rw + float32(tok.Spacing16)
+		}
+	}
+	topOffset := float32(64)
+	if c := ui.Current(); c != nil {
+		if wh := c.Size().Peek().Height; wh > 0 {
+			if t := wh * 0.15; t > topOffset {
+				topOffset = t
+			}
+		}
+	}
+
+	scratchSig := s.signalPool().String("shell-preppad-scratch", &s.PrepPadScratch)
+	padEl := ui.Column().Key("shell-prep-pad").
+		Focusable().
+		TabStop(false).
+		Style(
+			style.Position(style.Absolute),
+			style.Right(rightInset),
+			style.Top(topOffset),
+			style.Width(style.Percent(34)),
+			style.MinWidth(296),
+			style.MaxWidth(332),
+			style.MinHeight(208),
+			style.MaxHeight(460),
+			style.ZIndex(50),
+			style.Radius(float32(tok.DialogRadius)),
+			style.Background(paperBg),
+			style.BorderWidth(1),
+			style.BorderColor(borderCol),
+			style.Overflow(style.Clip),
+			style.Shadow(
+				style.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: 0, Color: tok.ShadowColor.Alpha(0.85)},
+				style.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: tok.ShadowColor.Alpha(0.55)},
+			),
+			style.Enter(style.Opacity(0), style.X(float32(tok.Spacing24))),
+			style.Exit(style.Opacity(0), style.X(float32(tok.Spacing24))),
+			ui.Animate(&ui.Transition{Animation: theme.MotionDrawer, Colors: true, Opacity: true, Pose: true}),
+		)
+	s.prepPadEl = padEl
+	padEl.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Key == ui.KeyTab && (ev.Mods == 0 || ev.Mods == ui.Shift) {
+			if s.PrepPadPage == 0 {
+				s.SetPrepPadPage(1)
+			} else {
+				s.SetPrepPadPage(0)
+			}
+			return true
+		}
+		if ev.Key == ui.KeyEscape && ev.Mods == 0 {
+			if s.prepPadScratchComposing {
+				return false
+			}
+			_, ok := s.UnwindTopOnEsc(false)
+			return ok
+		}
+		return false
+	})
+	if s.prepPadNeedFocus {
+		s.prepPadNeedFocus = false
+		if c := ui.Current(); c != nil {
+			c.Post(func() {
+				if s.prepPadEl.Valid() {
+					s.prepPadEl.Focus(ui.FocusOptions{PreventScroll: true})
+				}
+			})
+		}
+	}
+
+	titleText := "备料速记本"
+	pageTag := "P.1/2"
+	flipLabel := "速算页 ›"
+	if s.PrepPadActivePage() == 1 {
+		titleText = "配液速算页"
+		pageTag = "P.2/2"
+		flipLabel = "‹ 备料页"
+	}
+
+	padEl.Children(func() {
+		// 1px architectural top specular rim.
+		ui.Box().Style(
+			style.Position(style.Absolute),
+			style.Top(0),
+			style.Left(0),
+			style.Right(0),
+			style.Height(1),
+			style.Background(tok.SpecularRimTop),
+			style.ZIndex(2),
+		)
+		// Twin-ring architectural binding bar.
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Height(float32(tok.Spacing20)),
+			style.Padding(0, float32(tok.Spacing20)),
+			style.Align(style.End),
+			style.Justify(style.SpaceBetween),
+			style.NoShrink(true),
+		).Children(func() {
+			for i := 0; i < 9; i++ {
+				ui.Box().Style(
+					style.Width(float32(tok.Spacing12)),
+					style.Height(float32(tok.Spacing20)),
+					style.Align(style.Center),
+					style.Justify(style.End),
+					style.Padding(0, 0, float32(tok.Spacing4), 0),
+				).Children(func() {
+					ui.Box().Style(
+						style.Width(6),
+						style.Height(6),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(holeBg),
+						style.BorderWidth(1),
+						style.BorderColor(tok.Line1),
+					)
+					ui.Box().Style(
+						style.Position(style.Absolute),
+						style.Top(0),
+						style.Left(5),
+						style.Width(2),
+						style.Height(float32(tok.Spacing12)),
+						style.Radius(float32(tok.PillRadius)),
+						style.Background(wireCol),
+					)
+				})
+			}
+		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+
+		// Header row.
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+			style.Align(style.Center),
+			style.Justify(style.SpaceBetween),
+			style.Gap(float32(tok.Spacing8)),
+			style.NoShrink(true),
+		).Children(func() {
+			ui.Row().Style(style.Align(style.Baseline), style.Gap(float32(tok.Spacing8)), style.Grow(1), style.MinWidth(0)).Children(func() {
+				ui.Text(titleText).Style(
+					style.FontSize(float32(tok.TextData)),
+					style.FontWeight(style.Semibold),
+					style.TextColor(tok.Text),
+					style.SingleLine(true),
+				)
+				ui.Text(pageTag).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.FontFeatures("tnum"),
+					style.SingleLine(true),
+				)
+			})
+			ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing4)), style.NoShrink(true)).Children(func() {
+				pinLabel := "钉选此实验"
+				pinBg := style.Transparent
+				pinColor := tok.TextMuted
+				if s.PrepPadPinned {
+					pinLabel = "已钉选"
+					pinBg = tok.AccentSoftBg
+					pinColor = tok.Accent
+				}
+				pinBtn := ui.ButtonBase().Key("shell-preppad-pin").Label(pinLabel).Style(
+					style.Width(float32(tok.Spacing24)),
+					style.Height(float32(tok.Spacing24)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(pinBg),
+					style.BorderWidth(0),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Hover(style.Background(tok.GhostHover)),
+				)
+				pinBtn.Children(func() {
+					ui.Icon(lucide.Pin()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(pinColor))
+				})
+				pinBtn.OnClick(func() {
+					s.PrepPadPinned = !s.PrepPadPinned
+					s.Invalidate()
+				})
+
+				flipBtn := ui.ButtonBase().Key("shell-preppad-flip").Label(flipLabel).Style(
+					style.MinHeight(float32(tok.Spacing24)),
+					style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(tok.GhostHover.Alpha(0.5)),
+					style.BorderWidth(1),
+					style.BorderColor(tok.Line1),
+					style.Align(style.Center),
+					style.Hover(style.Background(tok.GhostHover)),
+				)
+				flipBtn.Children(func() {
+					ui.Text(flipLabel).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.FontWeight(style.Medium),
+						style.TextColor(tok.Text),
+						style.SingleLine(true),
+					)
+				})
+				flipBtn.OnClick(func() {
+					if s.PrepPadActivePage() == 0 {
+						s.SetPrepPadPage(1)
+					} else {
+						s.SetPrepPadPage(0)
+					}
+				})
+
+				closeBtn := ui.ButtonBase().Key("shell-preppad-close").Label("关闭速记本").Style(
+					style.Width(float32(tok.Spacing24)),
+					style.Height(float32(tok.Spacing24)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(style.Transparent),
+					style.BorderWidth(0),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Hover(style.Background(tok.GhostHover)),
+				)
+				closeBtn.Children(func() {
+					ui.Icon(lucide.X()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+				})
+				closeBtn.OnClick(func() {
+					s.SetPrepPadOpen(false)
+				})
+			})
+		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+
+		if s.PrepPadActivePage() == 0 {
+			ui.Column().Key("shell-preppad-p1").Style(
+				style.Width(style.Fill),
+				style.Grow(1),
+				style.Padding(float32(tok.Spacing16), float32(tok.Spacing12)),
+				style.Gap(float32(tok.Spacing12)),
+			).Children(func() {
+				boundText := "跨视图常驻 · Alt+M 随时呼出"
+				if strings.TrimSpace(s.PrepPadBoundRelPath) != "" {
+					boundText = "当前关联：" + s.PrepPadBoundRelPath
+				}
+				ui.Text(boundText).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.LineHeight(1.45),
+				)
+				ui.Text("打开实验笔记可汇总材料清单与盒位；切换至储藏室或日历时本窗口保持常驻。").Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+					style.LineHeight(1.5),
+				)
+				gotoScratch := ui.ButtonBase().Key("shell-preppad-goto-p2").Label("打开速算页").Style(
+					style.Padding(float32(tok.Spacing4), float32(tok.Spacing12)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Background(style.Transparent),
+					style.BorderWidth(1),
+					style.BorderColor(tok.Line2),
+					style.AlignSelf(style.Start),
+					style.Hover(style.Background(tok.GhostHover)),
+				)
+				gotoScratch.Children(func() {
+					ui.Text("打开速算页 →").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.SingleLine(true))
+				})
+				gotoScratch.OnClick(func() {
+					s.SetPrepPadPage(1)
+				})
+			})
+		} else {
+			ui.Column().Key("shell-preppad-p2").Style(
+				style.Width(style.Fill),
+				style.Grow(1),
+				style.Padding(float32(tok.Spacing12)),
+				style.Gap(float32(tok.Spacing8)),
+			).Children(func() {
+				ui.Text("临时草稿速算（不写入正文）").Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Medium),
+					style.TextColor(tok.TextMuted),
+					style.SingleLine(true),
+				)
+				rawTI := ui.TextInputBase(scratchSig)
+				ti := rawTI.
+					Key("shell-preppad-scratch-input").
+					Placeholder("如 50 mM Tris-HCl 100 mL").
+					Label("临时草稿速算输入")
+				ti.Style(
+					style.Width(style.Fill),
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.Text),
+					style.Background(tok.RecessedWell),
+					style.BorderWidth(1),
+					style.BorderColor(tok.Line1),
+					style.Focused(style.BorderColor(tok.Line3)),
+					style.Radius(float32(tok.ControlRadius)),
+					style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+				)
+				ti.OnFocus(func(foc bool) {
+					s.SetPrepPadScratchFocused(foc)
+				})
+				ti.OnKey(func(ev ui.KeyEvent) bool {
+					composing := ui.Untrack(rawTI.Composing)
+					s.prepPadScratchComposing = composing
+					if ev.Key == ui.KeyEscape && ev.Mods == 0 {
+						if composing {
+							return false
+						}
+						s.prepPadScratchFocused = false
+						s.prepPadNeedFocus = true
+						s.Invalidate()
+						return true
+					}
+					return false
+				})
+				ti.OnChange(func() {
+					s.PrepPadScratch = scratchSig.Peek()
+				})
+			})
+		}
+
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Padding(float32(tok.Spacing8), float32(tok.Spacing12)),
+			style.Align(style.Center),
+			style.Justify(style.SpaceBetween),
+			style.NoShrink(true),
+		).Children(func() {
+			hint := "Tab 翻页 · Alt+M / Esc 关"
+			if s.PrepPadActivePage() == 1 {
+				hint = "Esc 返回备料页 · Alt+M 关"
+			}
+			ui.Text(hint).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+		})
+	})
 }
 
 func (s *Shell) renderDesktopStatusBar(tok theme.Tokens) {

@@ -1,6 +1,6 @@
 # [XC-2026-011] 跨设备离线同步（局域网 TLS/QR + 云端 Beta）、防篡改拦截与同步冲突解决协议
 
-- **状态**：`Partially Implemented (P0 L1 Verified) · M2 Pending`（Wave 0 + Wave 2 已修复 G-XC11-1/2/3/4/6 与 D-XC11-1/2/3；`pantry_merge` v2 `G-XC11-5` 待 Wave 3 / `XC-2026-003`；原型见 [`prototypes/proto-sync-conflict-diff.html`](prototypes/proto-sync-conflict-diff.html)）
+- **状态**：`Implemented · L1 Verified (Pending L2)`（Wave 0 + Wave 2 已修复 G-XC11-1/2/3/4/6 与 D-XC11-1/2/3；**Wave 3 已补齐 `pantry_merge` v2 `G-XC11-5` 独立 `tx` 行与修订号/墓碑交换律合并**；原型见 [`prototypes/proto-sync-conflict-diff.html`](prototypes/proto-sync-conflict-diff.html)）
 - **模板类型**：横切交叉架构协议（`XC-RFC` · Cross-Cutting）
 - **为何独立拆分（触发全部 3 条拆分条件）**：
   1. **跨 ≥ 5 域共享机制**：同时横跨纯 `.md` 笔记与 `data/` 资产同步（[`FS-2026-012`](FS-2026-012-filetree-tabs-splitpane.md) / [`XC-2026-008`](XC-2026-008-asset-path-and-media-archive.md)）、LabOps JSONL 合并（[`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md) / [`FS-2026-015`](FS-2026-015-pantry-reagents.md) / [`FS-2026-017`](FS-2026-017-vivarium-animals.md)）、设置中心同步配置与配对 UI（[`FE-2026-021`](FE-2026-021-settings-and-model-hub.md)）、全端两级反馈与冲突/安全阻塞模态框（[`FS-2026-022`](FS-2026-022-shell-responsive-feedback.md)）以及 21 CFR Part 11 已封存文档/WORM 审计链保护（[`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md) / [`FS-2026-009`](FS-2026-009-run-mode-and-review.md)）。
@@ -18,10 +18,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 离线同步与冲突解决闭环** | `[~]` P0 已落地 | **已做（W0/W2）**：修复 `Evict` 先于重载（G-XC11-2）、首差异块摘录（G-XC11-3）、网络计费状态刷新（G-XC11-4）、`LayerStack` 注册（G-XC11-6）、覆盖前 `.asterlab/history/conflict-backup/` 备份（D-XC11-3）与桌面/移动状态栏克制 `同步冲突 (N)` 胶囊（D-XC11-1）。**待做（M2/W3）**：`pantry_merge` v2 独立 `tx` 行与墓碑合并（G-XC11-5，协同 `XC-2026-003`） | 2026-12-30 |
+| **外环 · 离线同步与冲突解决闭环** | `[x]` L1 已全闭环 | **已做（W0/W2）**：修复 `Evict` 先于重载（G-XC11-2）、首差异块摘录（G-XC11-3）、网络计费状态刷新（G-XC11-4）、`LayerStack` 注册（G-XC11-6）、覆盖前 `.asterlab/history/conflict-backup/` 备份（D-XC11-3）与桌面/移动状态栏克制 `同步冲突 (N)` 胶囊（D-XC11-1）。**已做（Wave 3）**：完成 `pantry_merge` v2 独立 `tx` 行并集与 `revision`/`updatedAt`/`deleted` 墓碑合并，兼容混部提升 v1 `meta.stockLedger`（G-XC11-5，协同 `XC-2026-003`） | 2026-12-30 |
 | **中环 · 内核与安全/UX 八维契约** | `8/8` 已深审 | 实查发现并修复设计：`Evict` 抢在 `resetLiveDraftCachesForFile` 前导致热重载失效、补齐差异块提取/网络监听/v2 合并接口与六轴矩阵 | 2026-12-30 |
-| **内环 · L1 机器下限** | `[x]` P0 已通过 | `sync_host_p0_test.go`（`TestSyncHost_NetworkMeteredRefreshAndTTL_GXC114` / `TestSyncHost_ResolveConflictRemoteReopensBeforeReset_GXC112` / `TestSyncHost_ConflictBackupBeforeOverwrite_DXC113`）+ `TestSyncConflict_DiffHunkShowsTailChangeWhenHeadMatches` + `TestXC010_SyncModalsLayerStackRegistrationAndBlocking` + `internal/syncengine` `-race` 全绿；*待 W3 补 `TestSyncPantry_V2MergeCommutativeWithLegacyV1`* | 2026-12-30 |
-| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | 桌面并排双卡 / 移动端竖排堆叠冲突面板 + 安全拦截弹窗（含折叠技术详情）4 主题 `@2x` 审验 | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` 已全通过 | `sync_host_p0_test.go` + `TestSyncConflict_DiffHunkShowsTailChangeWhenHeadMatches` + `TestXC010_SyncModalsLayerStackRegistrationAndBlocking` + **Wave 3 `internal/syncengine/pantry_merge_v2_test.go`（`TestMergePantryJSONLV2UnionTxAndRevisionTombstones` / `TestMergePantryJSONLMixedV1AndV2PreservesEmbeddedLedger`）** + `internal/syncengine` `-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 桌面并排双卡 / 移动端竖排堆叠冲突面板 + 安全拦截弹窗（含折叠技术详情）4 主题 3.2K `@2x` 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -178,8 +178,8 @@ func MergePantryJSONLV2(localData, remoteData []byte, opts PantryMergeV2Options)
 ---
 
 ## 4. 内环：双层验收门禁（L1 + L2）
-- [x] **L1（Wave 0 + Wave 2 P0 已通过）**：`internal/syncengine` `-race` 全绿；`sync_host_p0_test.go`（`TestSyncHost_NetworkMeteredRefreshAndTTL_GXC114`、`TestSyncHost_ResolveConflictRemoteReopensBeforeReset_GXC112`、`TestSyncHost_ConflictBackupBeforeOverwrite_DXC113`）、`TestSyncConflict_DiffHunkShowsTailChangeWhenHeadMatches`、`TestXC010_SyncModalsLayerStackRegistrationAndBlocking` 及既有 `TestSyncContinuity`/`TestAppResolveSyncConflictModes` 全绿；*待 Wave 3 落地 `pantry_merge` v2（`G-XC11-5`）并补 `TestSyncPantry_V2MergeCommutativeWithLegacyV1`*。
-- [ ] **L2 实机像素审验**：待 L2 实机像素审验（对照交互原型 [`prototypes/proto-sync-conflict-diff.html`](prototypes/proto-sync-conflict-diff.html)，4 主题 `@2x`）。
+- [x] **L1（Wave 0 + Wave 2 + Wave 3 全绿）**：`internal/syncengine` `-race` 全绿（含 `pantry_merge_v2_test.go` 的 `TestMergePantryJSONLV2UnionTxAndRevisionTombstones` 与 `TestMergePantryJSONLMixedV1AndV2PreservesEmbeddedLedger`，完成 `G-XC11-5`）；`sync_host_p0_test.go`、`TestSyncConflict_DiffHunkShowsTailChangeWhenHeadMatches`、`TestXC010_SyncModalsLayerStackRegistrationAndBlocking` 及既有 `TestSyncContinuity`/`TestAppResolveSyncConflictModes` 全绿。
+- [ ] **L2 实机像素审验**：待 3.2K 真机像素审验（对照交互原型 [`prototypes/proto-sync-conflict-diff.html`](prototypes/proto-sync-conflict-diff.html)，4 主题 `@2x`）。
 
 ---
 
@@ -190,3 +190,4 @@ func MergePantryJSONLV2(localData, remoteData []byte, opts PantryMergeV2Options)
 | 2026-12-29 / 跨域架构审计 | ① 冲突点「稍后处理」缺底栏克制再召回入口；② 冲突预览只截文首看不出文末差异；③ `networkMeteredKnown` 缓存永不刷新；④ 同步弹窗漏接 `LayerStack` | `sync_modals.go:135, 319, 350`、`sync_host.go:63, 1351` | 对齐 LabOps 合并（`XC-2026-003`）、两级反馈（`FS-2026-022`）与 `LayerStack`（`XC-2026-010`） | 待落 `TestSyncConflict_*`、`TestSyncSecurity_*`、`TestSyncNetwork_*` | 按交叉拆分规则独立建档 `XC-2026-011` 并全网双向互链 |
 | 2026-12-30 / 实现级深审 | 实查发现 **`sync_host.go:1058` 先 `Evict` 后调 `resetLiveDraftCachesForFile`（`vault_host.go:3264`）导致热重载失效** | 两个函数对 `docStore.Docs` 存在生命周期假设倒置 | 统一收口 `EditorReloadHandshake`，链接 `XC-2026-001` 与 `XC-2026-012` | 强化 `TestSyncConflict_ResolveRemoteReloadsActiveEditorWithoutClobber` 并新增 `TestSyncPantry_V2MergeCommutativeWithLegacyV1` | 补齐 §1.3 Go 接口、§3 六轴矩阵与原型链接 |
 | 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 0 + Wave 2 落地**：修复 `resolveSyncConflict("remote")` 重载顺序、末尾差异块摘录、网络计费状态刷新/TTL、`LayerStack` 注册、覆盖前 `.asterlab/history/conflict-backup/` 备份，并在 `shell.go` / `mobile.go` 挂接 `RenderSyncConflictStatusPill`（`◐ 同步冲突 (N)`）；`pantry_merge` v2 留 Wave 3 | — | `sync_host.go` / `sync_modals.go` / `shell.go` / `mobile.go` | `TestSyncHost_NetworkMeteredRefreshAndTTL_GXC114`、`TestSyncHost_ResolveConflictRemoteReopensBeforeReset_GXC112`、`TestSyncHost_ConflictBackupBeforeOverwrite_DXC113`、`TestSyncConflict_DiffHunkShowsTailChangeWhenHeadMatches`、`TestXC010_SyncModalsLayerStackRegistrationAndBlocking` | 标为 Partially Implemented · M2 Pending |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 `G-XC11-5` 闭环**：升级 `internal/syncengine/pantry_merge.go` 支持 `pantry.jsonl` v2 独立 `tx` 行按 `txId` 并集去重、混部自动提升 v1 内嵌 `meta.stockLedger`，并按 `revision` → 解析后 RFC3339 `updatedAt` → `deleted` 墓碑 → hash 严格交换律合并 | — | `internal/syncengine/pantry_merge.go` / `prototypes/mygo-run/pantry_store.go` | `TestMergePantryJSONLV2UnionTxAndRevisionTombstones`、`TestMergePantryJSONLMixedV1AndV2PreservesEmbeddedLedger` | 状态升为 `Implemented · L1 Verified (Pending L2)` |

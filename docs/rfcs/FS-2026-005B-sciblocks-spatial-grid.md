@@ -1,6 +1,6 @@
 # [FS-2026-005B] 空间网格与笔刷布局科学组件族（7 组件：`plate` / `slide_rack` / `gel_lanes` / `wb_membrane_cut` / `cryo_box` / `culture_dish` / `animal_cage`）
 
-- **状态**：`Audited · Needs User Decisions`（已完成全族 7 组件逐行真源码审计，待拍板 §0.5 决策项后进入 Prototype 与分阶段实施）
+- **状态**：`Partially Implemented (W3 P0/P1 Fixes L1 Verified) · M2 Pending`（Wave 3 已修复 `slide_rack` 宿主中文化、`gel_lanes` 画布点击命中/agarose 默认 `bp`/中文角色、`wb_membrane_cut` 动态泳道数/`DeleteCutLine`/`CancelDrag` 清理；Wave 6 交互升级与 D-005B-1..3 拍板待续）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 必须先交付交互 Prototype）
 - **归属模块**：
   - 核心数据与校验内核：`AsterCore/asterdoc/{plate_layout.go, plate_target.go, slide_rack.go, gel_lanes.go, wb_membrane.go, wave6_labware.go}`
@@ -19,10 +19,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 7 组件空间建模与纯 `.md` 真源闭环** | `[~]` 已深审待拍板 | 7 组件 100% 映射 `plate@1` / `attachment@1` 权威 Schema；`plate` 升格 `FS-2026-005F`；`cryo_box`/`animal_cage` 绑定协议收口 `XC-2026-006` | 2026-12-29 |
-| **中环 · 内核与前端八维完备契约** | `8/8` 已深审 | 盘清 10 项真源码 P0/P1 缺口（Wave6 三大空间组件竟为 100% 只读平铺列表、`wave6Caches` 内存泄漏 + 弱签名漏更新、`CryoSlot.StoredDate` 往返丢字段、`culture_dish` 硬编码 9.6 cm²、`wb_membrane` 写死 4 泳道且未接 `OnAttachECL`、`gel_lanes` 画布不可点击且泄漏英文枚举） | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 7 组件全覆盖人类真实操作测试矩阵 + 科学铁律守卫回归 + `check_ui_hygiene.py` / `MYGO_CHECK_DAMAGE=1` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题下 7 类空间容器真实填数与交互态 `@2x` 审验 | — |
+| **外环 · 7 组件空间建模与纯 `.md` 真源闭环** | `[~]` W3 P0/P1 部分落地 | **已做（Wave 3）**：`slide_rack` 宿主种属/严重度中文化；`gel_lanes` 画布 `OnPointer` 选泳道/`PointerCancel` 清理/agarose 默认 `500 bp`/中文角色；`wb_membrane_cut` 动态 `SampleLaneCount`、`DeleteCutLine` 与 `CancelDrag`（`AsterCore/vizui`）。**待做（M2）**：Wave 6 三组件交互与 D-005B-1..3 拍板 | 2026-12-30 |
+| **中环 · 内核与前端八维完备契约** | `8/8` 已深审 | 盘清 10 项真源码 P0/P1 缺口（Wave6 三大空间组件只读列表、`wave6Caches` 内存泄漏 + 弱签名、`CryoSlot.StoredDate` 往返丢字段、`culture_dish` 硬编码 9.6 cm²、`wb_membrane` 写死 4 泳道（已修）且未接 `OnAttachECL`、`gel_lanes` 画布不可点（已修）且泄漏英文枚举（已修）） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 局部已通过 | `AsterCore/vizui/spatial_workflow_w3_test.go`（`TestSpatial005B_SlideRackLocalizedHostSpecies` / `TestSpatial005B_GelLanesCanvasClickAndAgaroseAddAndChineseRoles` / `TestSpatial005B_WBMembraneDynamicLanesDeleteCutAndPointerCancel`）`-race` 全绿；*待 M2 补 Wave 6/ECL 回归用例* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题下 7 类空间容器真实填数与交互态 3.2K `@2x` 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -302,3 +302,4 @@
 | 日期 / 版本 | 真机 / 源码审计现象 | 根因 | 兄弟清扫 | 新增回归 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / `v0.1.20` | ① Wave6 `cryo_box`/`culture_dish`/`animal_cage` 竟为纯只读列表且 `wave6Caches` 全局泄漏+弱签名；② `CryoSlot.StoredDate` 往返丢失、`culture_dish` 硬编码 `9.6 cm²`；③ `wb_membrane` 未接 `OnAttachECL` 且写死 4 泳道；④ `gel_lanes` 画布不可点且泄漏英文角色；⑤ `plate` 逾 10k LOC 跨 3 栈分裂 | 早期 Wave6 仅交付 MVP 展示卡未闭环交互与 Vault 绑定；各波次缓存未复用 `fastModuleHash` | 同步清扫全部 9 个 `wave6_editors.go` 组件，并独立拆分 `FS-2026-005F`、`XC-2026-005`、`XC-2026-006` | 立项全 7 组件 L1 真人操作测试矩阵 | 立项本活 RFC `FS-2026-005B` 并建立 3 项双向互链 |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 P0/P1 修复落地**：`AsterCore/vizui/{slide_rack_block.go, gel_lanes_block.go, wb_membrane_block.go}` 修复共享 `localizedHostSpecies` 中文化、`gel_lanes` 画布点击命中/`PointerCancel`/agarose 默认 `500 bp` + 中文角色、`wb_membrane` 动态 `SampleLaneCount` + `DeleteCutLine`（只读守卫）+ `CancelDrag` | — | `slide_rack_block.go` / `gel_lanes_block.go` / `wb_membrane_block.go` | `TestSpatial005B_SlideRackLocalizedHostSpecies`、`TestSpatial005B_GelLanesCanvasClickAndAgaroseAddAndChineseRoles`、`TestSpatial005B_WBMembraneDynamicLanesDeleteCutAndPointerCancel` | 标为 `Partially Implemented (W3 P0/P1 Fixes L1 Verified) · M2 Pending` |

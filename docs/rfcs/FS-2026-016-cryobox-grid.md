@@ -1,6 +1,6 @@
 # [FS-2026-016] 冻存盒（Cryobox）：9×9 网格存取、空位/占位右键菜单、盒子弹窗与样本批次溯源
 
-- **状态**：`Audited · Needs User Decisions`（已完成全链路源码深审，待拍板关键设计决策后交付 Prototype 并开工）
+- **状态**：`Partially Implemented (W3 pantry.jsonl v2 Box Revision/Tombstone L1 Verified) · M2 Pending`（Wave 3 已在 `pantry_store.go` 与 `pantry_merge.go` 为 `box` 记录补齐 `Revision` / RFC3339 `UpdatedAt` / `Deleted` 墓碑与交换律合并；网格交互/右键/键盘/`looseQuery` 与 D-016-1..4 待续）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 必须先交付交互 Prototype）
 - **归属模块**：`AsterLab/prototypes/mygo-run/{pantry_store.go, main.go}` + `internal/tools/{pantry_boxes.go, pantry_shelf.go, vivarium_sprint2.go}` + `internal/nousadapter/adapter_pantry.go` + `internal/uikit/labsticker`
 - **关联交叉 RFC（单一权威，双向互链）**：[XC-2026-003 LabOps 单真源与跨表面投影合并](XC-2026-003-labops-single-truth-sync.md) · [XC-2026-004 跨实体引用与 `-80°C` 双向溯源](XC-2026-004-inline-entity-refs-traceability.md) · 兄弟资产：[FS-2026-015 试剂库](FS-2026-015-pantry-reagents.md) · [FS-2026-017 动物房](FS-2026-017-vivarium-animals.md)
@@ -12,10 +12,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与单真源闭环** | `[~]` 已深审待拍板 | 6 种标准盒型、空/占孔完整存取与右键闭环、跨盒转移与样本/动物溯源、`.asterlab/pantry.jsonl` `box` 契约 | 2026-12-29 |
-| **中环 · 内核与八维完备契约** | `8/8` 已深审 | 修复 `looseQuery` 渲染期重建丢输入 Bug、补齐 `SavePantryBoxes` 同步 Shell、空/占孔右键与方向键导航、孔位交换/跨盒转移/批次聚合、完整兄弟清扫与六轴矩阵 | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 9×9 碰撞/批量顺填/缩容防裁切/右键菜单/方向键/Undo 单测 + `check_ui_hygiene.py` / `check_mygo_vet.py` / `MYGO_CHECK_DAMAGE=1` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 9×9 网格、寻管聚光灯、空/占孔右键、移动端双指缩放 Sheet `@2x` 审验 | — |
+| **外环 · 业务与单真源闭环** | `[~]` W3 持久化已升级 | **已做（Wave 3）**：`prototypes/mygo-run/pantry_store.go` 与 `internal/syncengine/pantry_merge.go` 为 `box` 记录补齐 `Revision`、RFC3339 `UpdatedAt`、`Deleted` 墓碑与交换律合并（对齐 `XC-2026-003`）。**待做（M2）**：`looseQuery` 池化、`SavePantryBoxes` 广播、空/占孔右键、方向键导航与 D-016-1..4 | 2026-12-30 |
+| **中环 · 内核与八维完备契约** | `8/8` 已深审 | 修复 `looseQuery` 渲染期重建丢输入 Bug、补齐 `SavePantryBoxes` 同步 Shell、空/占孔右键与方向键导航、孔位交换/跨盒转移/批次聚合、完整兄弟清扫与六轴矩阵 | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 v2 同步已通过 | `pantry_v2_test.go`（`TestPantryV2TxRecordsRevisionsAndV1Migration`）+ `internal/syncengine/pantry_merge_v2_test.go` `-race` 全绿；*待 M2 补 9×9 网格/缩容/右键单测* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 9×9 网格、寻管聚光灯、空/占孔右键、移动端双指缩放 Sheet 3.2K `@2x` 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -241,3 +241,4 @@ func (w *Workspace) UndoBoxSlotOp(snap BoxSlotUndoSnapshot) error
 | 2026-12-29 / 全量源码审计 | 冻存盒右侧「从货架快速放入」搜索框一重绘就被清空 | `pantry_boxes.go:2337` 在渲染函数内调用 `ui.NewSignal("")` 未进 `w.pool()` | 全查 `internal/tools/` 渲染体内裸 `ui.NewSignal` 调用点 | 待落 `TestCryobox_LooseSearchSurvivesInvalidate` + `check_mygo_vet.py` 规则校验 | 本 RFC §0.5 & §4.4 |
 | 2026-12-29 / 全量源码审计 | 改盒名/液氮罐号后 `Ctrl+O` 与右抽屉仍显示旧位置；`PantryBox` 缺 `revision/updatedAt` | `main.go:5167` `SavePantryBoxes` 漏调 `syncPantryAndVivariumToShell()`；`pantryBoxRecord` 未持久化时间戳/版本号 | 同步检查 `main.go:5177` `SaveVivarium` 同样漏调 | 待落 `TestCryobox_SaveBoxSyncsShellLocations` | 本 RFC §0.5 & §5 |
 | 2026-12-29 / 全量源码审计 | 9×9 空位/占位右键缺少货架放入、移动互换、跨盒转移、Undo 与组织管溯源跳转，且无方向键导航 | `pantry_boxes.go:1937-2007` 早期仅实现最简 1/4 项菜单，未接入 `MoveOrSwap` 与 `TraceAnimalFromPantryItem` | 与 `FS-2026-015` 试剂右键、`FS-2026-017` 动物房右键统一短动词与 Undo 规范 | 待落 `TestCryobox_ContextMenuEmptyOccupiedAndHarvestTrace` | 本 RFC §4.2 & §4.5 |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 `pantry.jsonl` v2 盒记录同步升级**：`pantry_store.go` 与 `internal/syncengine/pantry_merge.go` 为 `box` 记录补齐 `Revision`、RFC3339 `UpdatedAt` 与 `Deleted` 墓碑，消除双端并发改盒名退回 hash 比较与离线删盒复活风险 | — | `prototypes/mygo-run/pantry_store.go` / `internal/syncengine/pantry_merge.go` | `TestPantryV2TxRecordsRevisionsAndV1Migration`、`TestMergePantryJSONLV2UnionTxAndRevisionTombstones` | 标为 `Partially Implemented (W3 pantry.jsonl v2 Box Revision/Tombstone L1 Verified) · M2 Pending` |

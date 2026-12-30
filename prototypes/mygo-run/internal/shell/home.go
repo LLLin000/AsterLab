@@ -878,11 +878,36 @@ func (s *Shell) homeRecentExperiments(limit int) []homeRecentItem {
 }
 
 func (s *Shell) homeExpiryAlertItems() []QuickPantryItem {
-	var out []QuickPantryItem
+	today := s.resolvedToday()
+	type ranked struct {
+		item QuickPantryItem
+		rank int
+	}
+	var list []ranked
 	for _, p := range s.PantryItems {
-		if p.Status == "expired" || p.Status == "near_expiry" {
-			out = append(out, p)
+		h := p.HealthFlags(today)
+		if !h.Depleted && !h.Expired && !h.ExpiringSoon && !h.LowStock {
+			continue
 		}
+		r := 3
+		switch h.PrimaryStatus {
+		case "exhausted":
+			r = 0
+		case "expired":
+			r = 1
+		case "near_expiry":
+			r = 2
+		case "low":
+			r = 3
+		}
+		list = append(list, ranked{item: p, rank: r})
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		return list[i].rank < list[j].rank
+	})
+	out := make([]QuickPantryItem, len(list))
+	for i, it := range list {
+		out[i] = it.item
 	}
 	return out
 }
@@ -1773,23 +1798,40 @@ func (s *Shell) renderHomeAgendaBuckets(tok theme.Tokens, ag vault.DayAgendaProj
 }
 
 func (s *Shell) renderHomeUtilityColumn(tok theme.Tokens, isMobile bool) {
+	today := s.resolvedToday()
 	expiryItems := s.homeExpiryAlertItems()
-	expiredCnt, nearCnt := 0, 0
+	expiredCnt, depletedCnt, nearCnt, lowCnt := 0, 0, 0, 0
 	for _, it := range expiryItems {
-		if it.Status == "expired" {
+		h := it.HealthFlags(today)
+		if h.Depleted {
+			depletedCnt++
+		}
+		if h.Expired {
 			expiredCnt++
-		} else {
+		}
+		if h.ExpiringSoon {
 			nearCnt++
 		}
+		if h.LowStock {
+			lowCnt++
+		}
+	}
+	var tipParts []string
+	if depletedCnt > 0 {
+		tipParts = append(tipParts, fmt.Sprintf("%d 项已耗尽", depletedCnt))
+	}
+	if expiredCnt > 0 {
+		tipParts = append(tipParts, fmt.Sprintf("%d 项已过期", expiredCnt))
+	}
+	if nearCnt > 0 {
+		tipParts = append(tipParts, fmt.Sprintf("%d 项临期", nearCnt))
+	}
+	if lowCnt > 0 {
+		tipParts = append(tipParts, fmt.Sprintf("%d 项偏低", lowCnt))
 	}
 	shelfTip := "打开工作台 · 试剂"
-	switch {
-	case expiredCnt > 0 && nearCnt > 0:
-		shelfTip = fmt.Sprintf("打开工作台 · 试剂（%d 项已过期，%d 项临期）", expiredCnt, nearCnt)
-	case expiredCnt > 0:
-		shelfTip = fmt.Sprintf("打开工作台 · 试剂（%d 项已过期）", expiredCnt)
-	case nearCnt > 0:
-		shelfTip = fmt.Sprintf("打开工作台 · 试剂（%d 项临近效期）", nearCnt)
+	if len(tipParts) > 0 {
+		shelfTip = "打开工作台 · 试剂（" + strings.Join(tipParts, "，") + "）"
 	}
 
 	type benchToolBtn struct {
@@ -2578,11 +2620,19 @@ func (s *Shell) renderHomeLabPulseSection(tok theme.Tokens, isMobile bool) {
 	}
 	reagentCnt := len(s.PantryItems)
 	expiryItems := s.homeExpiryAlertItems()
-	expiryLabel := "效期正常"
+	expiryLabel := "库存与效期正常"
 	expiryCol := tok.TextMuted
 	if len(expiryItems) > 0 {
 		expiryLabel = fmt.Sprintf("%d 项需关注", len(expiryItems))
 		expiryCol = tok.Warning
+		today := s.resolvedToday()
+		for _, it := range expiryItems {
+			h := it.HealthFlags(today)
+			if h.Expired || h.Depleted {
+				expiryCol = tok.Danger
+				break
+			}
+		}
 	}
 
 	ui.Column().Key("home-lab-pulse-sec").Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {

@@ -1,6 +1,6 @@
 # [XC-2026-012] 21 CFR Part 11 电子签章、实验封存（Seal）、Ed25519 签名、WORM 审计哈希链与冻结计划快照统一协议
 
-- **状态**：`Partially Implemented (P0 L1 Verified) · M2 Pending`（Wave 2 已落地自定义 `data/` 与 Unicode 资产封存正则、原子 `0600` 密钥写入、分片审计 Fail-Closed、`recovery/trash` 与 `file_tree` 封存硬守卫及 `(final_lock)` 中文化；OS 钥匙串/Argon2id 私钥托管、RFC 8785 JCS 与追加多签章 `v2` 待 M2）
+- **状态**：`Partially Implemented (W2 P0 + W3 JCS v2 L1 Verified) · M2 Pending`（Wave 2 已落地自定义 `data/` 与 Unicode 资产封存正则、原子 `0600` 密钥写入、分片审计 Fail-Closed、`recovery/trash` 与 `file_tree` 封存硬守卫及 `(final_lock)` 中文化；**Wave 3 已落地 RFC 8785 JCS `MarshalCanonicalJSON`、`SealExperimentV2` 与 v1/v2 向后兼容验签（`D-XC12-5`）**；OS 钥匙串/Argon2id 私钥托管 `D-XC12-1` 与追加式多签 `signatures[]` `D-XC12-4` 待 M2）
 - **模板类型**：横切架构、合规与写保护仲裁协议（`XC-RFC` · 涉及封存确认对话框与篡改告警条，须附轻交互 Prototype）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/internal/vault/seal.go`（Ed25519 密钥、封存记录、WORM 哈希链与分片账本）
@@ -18,10 +18,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 电子签章与 WORM 合规闭环** | `[~]` P0 已落地 | **已做（Wave 2）**：自定义 `data/`+Unicode/空格/括号资产封存、原子 `0600` 写私钥、审计 Fail-Closed 统一分片账本、`trash.go`/`file_tree.go` 封存硬守卫与 `final_lock` 中文化（`D-XC12-2/3` 已落地）。**待做（M2）**：OS 钥匙串/Argon2id（`D-XC12-1`）、追加式多签 `v2`（`D-XC12-4`）、RFC 8785 JCS（`D-XC12-5`）与 `sealschema` 去重 | 2026-12-30 |
+| **外环 · 电子签章与 WORM 合规闭环** | `[~]` W2+W3 核心已落地 | **已做（W2）**：自定义 `data/`+Unicode/空格/括号资产封存、原子 `0600` 写私钥、审计 Fail-Closed 统一分片账本、`trash.go`/`file_tree.go` 封存硬守卫与 `final_lock` 中文化（`D-XC12-2/3`）。**已做（Wave 3）**：RFC 8785 JCS 规范化序列化 `MarshalCanonicalJSON`、`SealSchemaVersionV2 = 2` / `CanonicalizationRFC8785 = "rfc8785"`、`SealExperimentV2` 与 v1/v2 向后兼容验签（`D-XC12-5`）。**待做（M2）**：OS 钥匙串/Argon2id（`D-XC12-1`）、追加式多签 `v2`（`D-XC12-4`）与 `sealschema` 去重 | 2026-12-30 |
 | **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 9 项真代码缺口（明文私钥、审计链双轨分叉、`data/` 资产漏封、文件树/回收站零守卫、重命名撕裂 `.seal.json`） | 2026-12-30 |
-| **内环 · L1 机器下限** | `[x]` P0 已通过 | `internal/vault/seal_p0_test.go`（`TestSealP0_CustomDataDirAndUnicodeAssetRefs` / `TestSealP0_AtomicKeyWriteAndAuditFailClosed`）+ `internal/recovery/trash_seal_test.go`（`TestTrashBlocksSealedDocumentAndAssets`）+ `shift_schedule_w2_test.go`（`TestCalendar_SealMeaningLabelLocalized`）`-race` 全绿；*待 M2 补 JCS/多签/钥匙串测试* | 2026-12-30 |
-| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | 4 视口 × 4 主题下封存弹窗、只读徽章、验真异常横幅 `@2x` 实机截图审验 | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` P0+JCS v2 已通过 | `internal/vault/seal_p0_test.go`（`TestSealP0_CustomDataDirAndUnicodeAssetRefs` / `TestSealP0_AtomicKeyWriteAndAuditFailClosed` / **`TestSealW3_MarshalCanonicalJSONRFC8785`** / **`TestSealW3_V1AndV2BackwardsCompat`**）+ `internal/recovery/trash_seal_test.go` + `shift_schedule_w2_test.go` `-race` 全绿；*待 M2 补多签/钥匙串测试* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 4 视口 × 4 主题下封存弹窗、只读徽章、验真异常横幅 3.2K `@2x` 实机截图审验待执行 | 2026-12-30 |
 
 ---
 
@@ -60,8 +60,8 @@
 4. **【`D-XC12-4`】是否支持「作者 + PI 复核」追加式多签章链？**
    - **推荐方案（向后兼容的追加签名数组 `signatures[]` · 升 `SealSchemaVersion = 2`）**：单次封存仍兼容解析 `schemaVersion: 1` 的单签记录；`v2` 支持在不修改原文哈希的前提下追加 `review` → `approval` → `final_lock` 多条独立 Ed25519 签名（每条绑定各自 `keyId`、`meaning`、`sealedAt` 与可选备注），任意一条验签失败即整体标为 `SealStateTampered`。
    - **备选方案**：仅保留单签记录，多人审核退化为普通 Markdown 注释。
-5. **【`D-XC12-5`】跨语言/长期归档签名载荷是否切换至 RFC 8785 (JCS) 规范化 JSON？**
-   - **推荐方案（新签 `v2` 采用 JCS 规范化，旧签 `v1` 保留 Go `json.Marshal` 兼容验签）**：按 `schemaVersion` 分支验签，零破坏升级；并在 `.seal.json` 内显式写入 `"canonicalization": "rfc8785"`。
+5. **【`D-XC12-5`】`[x]` 已按推荐落地（W3）· 跨语言/长期归档签名载荷切换至 RFC 8785 (JCS) 规范化 JSON**
+   - **已落地**：`internal/vault/seal.go` 新增 `MarshalCanonicalJSON`（UTF-16 键序、禁 HTML 转义、ECMAScript 数字格式化、`-0 -> 0`）、`SealSchemaVersionV2 = 2`、`CanonicalizationRFC8785 = "rfc8785"` 与 `SealExperimentV2`，按 `schemaVersion` 向后兼容验签 `v1` 与 `v2`（见 `TestSealW3_MarshalCanonicalJSONRFC8785`、`TestSealW3_V1AndV2BackwardsCompat`）。
    - **备选方案**：继续依赖 Go struct 字段顺序（跨语言校验工具如 Python/Rust 易因键序差异误报篡改）。
 
 ---
@@ -189,7 +189,7 @@ type SealService interface {
 
 ## 5. 内环 L1/L2 验收门禁
 
-- [x] **L1（Wave 2 P0 已通过）**：`internal/vault`（含 `TestSealP0_CustomDataDirAndUnicodeAssetRefs`、`TestSealP0_AtomicKeyWriteAndAuditFailClosed`）、`internal/recovery`（含 `TestTrashBlocksSealedDocumentAndAssets`）、`internal/shell`（文件树封存锁标与禁用重命名/删除/拖拽）及 `TestCalendar_SealMeaningLabelLocalized` 在 `go test -race` 全绿；*M2 待落地：OS 钥匙串/Argon2id 加密信封、RFC 8785 JCS 规范化、`signatures[]` `v2` 多签链、共享 `sealschema` 与 3 项基准测试*。
+- [x] **L1（Wave 2 P0 + Wave 3 JCS v2 已通过）**：`internal/vault`（含 `TestSealP0_CustomDataDirAndUnicodeAssetRefs`、`TestSealP0_AtomicKeyWriteAndAuditFailClosed`、`TestSealW3_MarshalCanonicalJSONRFC8785`、`TestSealW3_V1AndV2BackwardsCompat`）、`internal/recovery`（含 `TestTrashBlocksSealedDocumentAndAssets`）、`internal/shell`（文件树封存锁标与禁用重命名/删除/拖拽）及 `TestCalendar_SealMeaningLabelLocalized` 在 `go test -race` 全绿；*M2 待落地：OS 钥匙串/Argon2id 加密信封、`signatures[]` `v2` 多签链、共享 `sealschema` 与 3 项基准测试*。
 - [ ] **L2 像素上限**：待 L2 实机像素审验（`3.2K / 1440 / 960 / 402` × 4 主题 `@2x`）。
 
 ---
@@ -200,3 +200,4 @@ type SealService interface {
 |---|---|---|---|---|---|
 | 2026-12-30 / HEAD | ① 私钥明文且非原子落盘；② 建钥写旧单链审计且吞错；③ `sealAssetRefRe` 漏扫 `data/` 与中文路径；④ 文件树/回收站零 Seal 守卫且重命名撕裂 `.seal.json`；⑤ `tamper.go` 复制 `sealRecordView` | 早期安全模块分散在 `vault` / `syncengine` / `recovery` / `vault_host` 各自演进，缺统一 `TrustGuard` 与共享 `sealschema` | 同步清扫 `file_tree.go`、`recovery/trash.go`、`run_lifecycle_ui.go:2083`、`vault_host.go:5466` | 立项 `TestXC012_*` 11 项回归测试 + 3 项基准 | 立项 `XC-2026-012` 唯一合规权威 RFC |
 | 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 2 P0 落地**：升级 `seal.go` 支持自定义 `data/`+Unicode/空格/括号引用与篡改检出、原子 `0600` 写私钥与审计 Fail-Closed 回滚；新增 `recovery/trash.go` `isSealedOrProtectedPath` 与 `file_tree.go` 封存锁标/禁用重命名删除拖拽；`vault_host.go` 去除 `(final_lock)` 裸英文；钥匙串/JCS/多签 `v2` 留 M2 | — | `internal/vault/seal.go` / `internal/recovery/trash.go` / `internal/shell/file_tree.go` / `vault_host.go` | `TestSealP0_CustomDataDirAndUnicodeAssetRefs`、`TestSealP0_AtomicKeyWriteAndAuditFailClosed`、`TestTrashBlocksSealedDocumentAndAssets`、`TestCalendar_SealMeaningLabelLocalized` | 标为 Partially Implemented · M2 Pending |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 RFC 8785 JCS 与 `SealExperimentV2` 落地**：`internal/vault/seal.go` 新增 `MarshalCanonicalJSON`（UTF-16 键序、禁 HTML 转义、ECMAScript 数字格式、`-0 -> 0`）、`SealSchemaVersionV2=2`、`CanonicalizationRFC8785="rfc8785"`、`SealExperimentV2` 与 v1/v2 向后兼容验签 | — | `internal/vault/seal.go` | `TestSealW3_MarshalCanonicalJSONRFC8785`、`TestSealW3_V1AndV2BackwardsCompat` | `D-XC12-5` 标 `[x]`；状态升为 `Partially Implemented (W2 P0 + W3 JCS v2 L1 Verified) · M2 Pending` |

@@ -91,8 +91,8 @@ func TestRenderProtocolStateVocabulary(t *testing.T) {
 		avoid string
 	}{
 		{state: "unresolved", want: "未解析"},
-		{state: "preview", rev: 7, want: "预览 · Design revision 7", avoid: "冻结"},
-		{state: "frozen", runID: "run-abc", rev: 4, want: "已冻结 · Run run-abc · revision 4"},
+		{state: "preview", rev: 7, want: "草稿预览 · 第 7 版", avoid: "冻结"},
+		{state: "frozen", runID: "run-abc", rev: 4, want: "已冻结 · 执行快照 · 第 4 版", avoid: "run-abc"},
 	}
 	for _, test := range tests {
 		tt := ui.NewTester(func() {

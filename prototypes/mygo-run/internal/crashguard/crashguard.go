@@ -15,6 +15,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
@@ -37,9 +38,11 @@ type EmergencyDraft struct {
 }
 
 var (
+	crashLogMu      sync.Mutex
 	bearerTokenRe   = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}`)
 	urlCredsRe      = regexp.MustCompile(`(https?://)([^/\s:@]+):([^/\s@]+)@`)
-	secretKeyValRe  = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|auth[_-]?token|access[_-]?token|kandev[_-]?api[_-]?token|beta[_-]?feedback[_-]?key)\b(\s*[:=]\s*["']?)([^\s"',;}\]]+)`)
+	secretKeyValRe  = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|oauth[_-]?token|client[_-]?secret|private[_-]?key(?:[_-]?hex)?|x[-_]?feedback[-_]?key|feedback[-_]?key|kandev[_-]?api[_-]?token|beta[_-]?feedback[_-]?key|authorization)\b(\s*[:=]\s*["']?)([^\s"',;}\]]+)`)
+	secretPrefixRe  = regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|AKIA[0-9A-Z]{16}|ya29\.[A-Za-z0-9._-]{16,})\b`)
 )
 
 // RecoverAndWriteCrashLog is meant to be called directly with `defer`:
@@ -70,7 +73,6 @@ func WriteCrashReport(logDir string, panicVal any, stack []byte, meta map[string
 		return "", err
 	}
 	logPath := filepath.Join(logDir, CrashLogFileName)
-	rotateCrashLogIfLarge(logPath)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "=== AsterLab Crash Report @ %s ===\n", time.Now().UTC().Format(time.RFC3339))
@@ -97,23 +99,32 @@ func WriteCrashReport(logDir string, panicVal any, stack []byte, meta map[string
 	}
 	b.WriteString("\n")
 
+	crashLogMu.Lock()
+	defer crashLogMu.Unlock()
+	rotateCrashLogIfLarge(logPath)
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	if _, err := f.WriteString(b.String()); err != nil {
-		return "", err
+	_, wErr := f.WriteString(b.String())
+	cErr := f.Close()
+	if wErr != nil {
+		return "", wErr
+	}
+	if cErr != nil {
+		return "", cErr
 	}
 	return logPath, nil
 }
 
-// SanitizeCrashText redacts credentials, bearer/basic tokens, URL passwords, and
-// secret key/value pairs from crash logs so logs never leak sensitive tokens.
+// SanitizeCrashText redacts credentials, bearer/basic tokens, URL passwords,
+// known secret token prefixes (gho_/ghp_/sk-/xox*/AKIA/ya29.), and secret key/value
+// pairs from crash logs so logs never leak sensitive tokens.
 func SanitizeCrashText(raw string) string {
 	s := urlCredsRe.ReplaceAllString(raw, `${1}<redacted>:<redacted>@`)
 	s = bearerTokenRe.ReplaceAllString(s, `${1} <redacted>`)
 	s = secretKeyValRe.ReplaceAllString(s, `${1}${2}<redacted>`)
+	s = secretPrefixRe.ReplaceAllString(s, `<redacted>`)
 	return s
 }
 
@@ -231,7 +242,7 @@ func rotateCrashLogIfLarge(logPath string) {
 
 func isSensitiveMetaKey(key string) bool {
 	lk := strings.ToLower(strings.TrimSpace(key))
-	for _, needle := range []string{"password", "passwd", "secret", "token", "api_key", "apikey", "feedback_key", "auth"} {
+	for _, needle := range []string{"password", "passwd", "secret", "token", "api_key", "apikey", "feedback_key", "feedback-key", "private_key", "privatekey", "oauth", "credential", "auth"} {
 		if strings.Contains(lk, needle) {
 			return true
 		}

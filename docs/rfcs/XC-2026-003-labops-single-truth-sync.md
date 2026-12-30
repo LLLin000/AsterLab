@@ -1,6 +1,6 @@
 # [XC-2026-003] LabOps 单一真源持久化、跨表面投影与双端并发合并协议
 
-- **状态**：`Audited · Needs User Decisions`（按 #200 交叉功能自动拆分规则独立成篇，收口全产品 LabOps 数据真源与多表面同步控制权）
+- **状态**：`Partially Implemented (W3 LabOps v2 L1 Verified) · M2 Pending`（Wave 3 已落地统一 `reagent.EvaluateHealth` / `ParseLocalYMD` 跨 Home·Pantry·RightDrawer 口径、`pantry.jsonl` v2 独立 `tx` 行与修订号/墓碑及 `MergePantryJSONL` 并集合并；`D-XC03-1` 已按推荐落地；`LabOpsProjectionBus` 全写入广播与 `D-XC03-2/3` 待续）
 - **模板类型**：跨表面横切协议（`XC-RFC` · Cross-Cutting Contract）
 - **关联活 RFC（双向互链）**：
   - 域 D 实体资产：[FS-2026-015 试剂库](FS-2026-015-pantry-reagents.md) · [FS-2026-016 冻存盒](FS-2026-016-cryobox-grid.md) · [FS-2026-017 动物房](FS-2026-017-vivarium-animals.md)
@@ -16,10 +16,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 跨表面单一真源与合并契约** | `[~]` 已深审待拍板 | 消灭 5 处真实跨表面分裂（冷启动丢低库存 / 互斥 switch 吞告警 / `SavePantryBoxes`&`SaveVivarium` 漏广播 / UTC 8h 偏移 / 并发扣减 LWW 覆盖） | 2026-12-30 |
-| **中环 · 内核接口与八维/六轴矩阵** | `8/8` 已深审 | 补齐 `pantry.jsonl` v2 `pantryTxRecord` 结构体、`box`/`vivarium` 修订号、`LabOpsProjectionBus` 订阅接口、v1→v2 迁移路径与兄弟清扫表 | 2026-12-30 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 五表面告警一致单测 + 双端并发扣减 `MergePantryJSONL` 交换律测 + v1→v2 迁移幂等测 + 本地时区临界测 + 损坏文件防覆写测 | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 任一表面变更后，主视图/右抽屉/首页/日历/`Ctrl+O` 同帧一致性实机核验 | — |
+| **外环 · 跨表面单一真源与合并契约** | `[~]` W3 P0 已落地 | **已做（Wave 3）**：统一 `reagent.EvaluateHealth` + `ParseLocalYMD` 消除 Home/Pantry/RightDrawer 三端分裂与 UTC ±8h 偏移（`D-XC03-1`）；`pantry.jsonl` v2 独立 `type:"tx"` + `revision`/`deleted` 墓碑 + 幂等带备份 v1→v2 迁移 + `MergePantryJSONL` 并集交换律合并（对齐 `XC-2026-011` G-XC11-5）。**待做（M2）**：全写入入口收敛至 `LabOpsProjectionBus`（含 `SavePantryBoxes`/`SaveVivarium`）与 `D-XC03-2/3` | 2026-12-30 |
+| **中环 · 内核接口与八维/六轴矩阵** | `8/8` 已深审 | 补齐 `pantry.jsonl` v2 `pantryTxRecord` 结构体、`box`/`vivarium` 修订号、`LabOpsProjectionBus` 订阅接口、v1→v2 迁移路径与兄弟清扫表（实际路径：`prototypes/mygo-run/pantry_store.go`、`internal/tools/pantry_shelf.go`） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 已通过 | `internal/reagent/health_flags_w3_test.go`（`TestEvaluateHealthIndependentFlagsAndTimezone`）、`internal/shell/pantry_health_w3_test.go`（`TestPantryHealthUnifiedAcrossHomeAndRightDrawer`）、`pantry_v2_test.go`（`TestPantryV2TxRecordsRevisionsAndV1Migration`）、`internal/syncengine/pantry_merge_v2_test.go`（`TestMergePantryJSONLV2UnionTxAndRevisionTombstones` / `TestMergePantryJSONLMixedV1AndV2PreservesEmbeddedLedger`）`-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 自动化 Gate 7 `@2x` 截图（`evidence-shell-1186x753-light/dark.png`）已过；任一表面变更后主视图/右抽屉/首页/日历/`Ctrl+O` 手动 3.2K 实机核验待执行 | 2026-12-30 |
 
 ---
 
@@ -39,7 +39,7 @@
 
 | 决策编号 | 决策问题 | 候选方案 | 推荐与影响 |
 |---|---|---|---|
-| **D-XC03-1** | **多表面告警口径统一**（关联 `FS-2026-015` D-015-1/2） | **A（推荐）· 唯一 `reagent.EvaluateHealth` 产出 4 独立布尔 + 1 主状态**：所有表面（货架/表格/右抽屉/首页）共享 `QuickPantryItem` 独立布尔字段；统计数按维度如实计数，列表行按主严重度去重展示并附次要微标（如 `临期 · 偏低`）；首页折叠聚合前 3 条（含低库存/已耗尽），0 告警零占位。<br>**B · 全产品改纯互斥单状态**（临期压制低库存显示）。 | **推荐 A**：彻底消除三端数字打架，且不掩盖补货刚需。 |
+| **D-XC03-1** | **多表面告警口径统一**（关联 `FS-2026-015` D-015-1/2） | **A（已按推荐落地 · W3）· 唯一 `reagent.EvaluateHealth` 产出 4 独立布尔 + 1 主状态**：所有表面（货架/表格/右抽屉/首页）共享 `QuickPantryItem.HealthFlags` 独立布尔字段；统计数按维度如实计数，列表行按主严重度去重展示并附次要微标（如 `临期 · 偏低`）；首页纳入低库存/已耗尽并按严重度排序。<br>**B · 全产品改纯互斥单状态**（临期压制低库存显示）。 | **`[x]` 已落地（W3）**：彻底消除三端数字打架；Gate 4 回归同步修复 `internal/shell/tabs.go` 仅设 `Status:"exhausted"` 时右抽屉漏显 `已耗尽待补货` 分组的边界问题。 |
 | **D-XC03-2** | **文档内嵌 `cryo_box` / `animal_cage` / `reagent_budget` 科学块与 LabOps 实体库的写权限边界** | **A（推荐）· 单向投影 + 显式动作写回**：文档内的 ` ```asterlab ` 块保存「实验当下设计快照」，不随库存实时变动而偷偷篡改历史 `.md` 字节；需要同步实库存时由用户显式点击「同步至储藏室 / 登记领用 / 从动物房拉取」完成原子事务。<br>**B · 文档内改块自动双向实时改写 `pantry.jsonl`**。 | **推荐 A**：守住铁律 4（历史实验文档不可被后续库存变化静默污染）与 [`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md) 21 CFR Part 11 审计可复现性。 |
 | **D-XC03-3** | **LabOps 全局单步 Undo 统一窗口与语义** | **A（推荐）· 全部写入操作统一 5 秒右上角 `撤销` Toast**：扣减（追加 `kind:"undo"` 冲销流水，引用 `reversesTxId`）、孔位移动/互换/取出、删试剂/删盒/删笼、称重保存、终末取材、顺延里程碑 100% 一致；已封存实验关联引用不可静默删。<br>**B · 仅删除与拆笼提供撤销，扣减与称重不提供撤销**。 | **推荐 A**：台面高频操作（尤其戴手套移动端）最怕误触，统一 5s Undo 是 Linear 级安全网。 |
 
@@ -276,4 +276,4 @@ type LabOpsProjectionBus interface {
 | 日期 / 版本 | 发现来源 | 根因 | 跨 RFC 影响范围 | 新增门禁 |
 |---|---|---|---|---|
 | 2026-12-29 / 交叉架构拆分 | 审计 `FS-2026-015/016/017` 时发现三者共用同一套 `pantry.jsonl` 广播、告警口径、本地时区与合并协议，且存在 5 处真实跨表面脱节 | 历史上各面板各自拼装投影与持久化回调，缺少统一的广播总线与独立 `type:"tx"` 行 | 收口 `FS-2026-015/016/017`、`FS-2026-007`、`FS-2026-011`、`FS-2026-018`、`FS-2026-005A/B` | 本 `XC-2026-003` 独立成篇 |
-| 2026-12-30 / 实现级细化 | 核对 `pantry_store.go:47-91, 636-675` 与 `vivarium.go:64` 补齐 `pantryTxRecord` / `Revision` / `Deleted` 墓碑及 v1→v2 迁移方案 | 仅说明概念缺少可落盘结构体与 v1 混部过渡语义，实现时易丢账 | 对齐 `XC-2026-011`（`pantry_merge.go` v2）、`XC-2026-006`、`XC-2026-012` | 新增 `TestXC003_MigrateV1ToV2IdempotentAndBackup` |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 LabOps v2 落地**：① `internal/reagent/engine.go` 新增 `ParseLocalYMD`、`HealthFlags`、`EvaluateHealth` 并在 `pantry_shelf.go`/`tabs.go`/`home.go`/`right_drawer.go` 统一接入（修复 `tabs.go` status-only `"exhausted"` → `h.Depleted`）；② `prototypes/mygo-run/pantry_store.go` 升 v2（`pantryTxRecord`、`Revision`/`UpdatedAt`/`Deleted` 墓碑、`appendPantryTxRecord`、带备份幂等 `migratePantryV1ToV2`）；③ `internal/syncengine/pantry_merge.go` 实现 `txId` 并集 + v1 `meta.stockLedger` 混部提升 + `revision`/`updatedAt`/`deleted` 交换律合并 | — | `engine.go` / `pantry_shelf.go` / `tabs.go` / `home.go` / `right_drawer.go` / `pantry_store.go` / `pantry_merge.go` | `TestEvaluateHealthIndependentFlagsAndTimezone`、`TestPantryHealthUnifiedAcrossHomeAndRightDrawer`、`TestPantryV2TxRecordsRevisionsAndV1Migration`、`TestMergePantryJSONLV2UnionTxAndRevisionTombstones`、`TestMergePantryJSONLMixedV1AndV2PreservesEmbeddedLedger` | `D-XC03-1` 标 `[x]`；状态升为 `Partially Implemented (W3 LabOps v2 L1 Verified) · M2 Pending` |

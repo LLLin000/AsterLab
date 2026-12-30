@@ -1,6 +1,6 @@
 # [FS-2026-012] 课题优先文件树、自定义可嵌套 `data/` 目录、多标签页与分屏双向同步
 
-- **状态**：`Audited · Ready for Review`（已完成全量真实源码审计，待用户拍板 §1.2 决策项后进入 Prototype 与实施）
+- **状态**：`Partially Implemented (W2 Seal Guard + W3 Folder/File Nous Handoff L1 Verified) · M2 Pending`（Wave 2 已落文件树封存锁标与禁用重命名/删除/拖拽；Wave 3 已将文件+目录统一接入 `XC-2026-009` `BuildNousAssetHandoff` 并支撑自定义 `data/`；同文档双分屏实时同步、`fsnotify` 与 D-012-1..4 待续）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 须附可交互 Prototype）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/internal/shell/{file_tree.go, file_tree_filter.go, tabs.go, shell.go}`
@@ -19,10 +19,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` 待审 | 6 步文件树/自定义 `data/`/标签分屏/重命名移动闭环 + 8 列权威写回表（待拍板 D-012-1 ~ D-012-4） | 2026-12-29 |
-| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 9 项真代码缺口（自定义 `data/` 零 UI 入口、重命名丢 `ProjectDataDirs`/`FolderTemplates` 且砸毁打开编辑器滚动与撤销栈、同文档双分屏打字不同步、`VaultWatcher` 为 400ms 全树轮询、长树无虚拟化） | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | `go test -race`（同文档双分屏同步/文件夹重命名全链闭环/自定义 `data/` 迁移/外部写入热更新/拖拽防环）+ `check_ui_hygiene.py` + `MYGO_CHECK_DAMAGE=1` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 × 深嵌套课题树 / 左右+上下分屏 / 溢出标签 `@2x` 真实截图审验 | — |
+| **外环 · 业务与纯 `.md` 真源闭环** | `[~]` W2+W3 部分落地 | **已做（Wave 2+3）**：文件树封存锁标与禁用重命名/删除/拖拽（`XC-2026-012`）；文件与文件夹（含自定义 `data/`）统一右键「发给 AsterNous 分析」走 `XC-2026-009` `BuildNousAssetHandoff`。**待做（M2）**：同文档双分屏实时同步、`fsnotify` 热监听、自定义 `data/` UI 配置与 D-012-1..4 | 2026-12-30 |
+| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 9 项真代码缺口（自定义 `data/` 零 UI 入口、重命名丢配置且砸毁滚动/撤销栈、双分屏不同步、`VaultWatcher` 轮询、长树无虚拟化） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 局部已通过 | `internal/shell/csv_lightbox_w3_test.go`（`TestFileTree_FolderAndFileUnifiedNousHandoffWithSealGuard`）+ `internal/assets/asset_archive_w3_test.go` `-race` 全绿；*待 M2 补 `TestTree_*` / `TestSplit_*` / `TestWatcher_*` 用例* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 × 深嵌套课题树 / 左右+上下分屏 / 溢出标签 3.2K `@2x` 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -203,3 +203,4 @@ func (s *Shell) SyncFileRename(oldRel, newRel, newTitle string)
 | 日期 / 版本 | 发现来源 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / 全量源码审计 | ① `SetProjectDataDir` 无 UI 且重命名漏迁 `ProjectDataDirs`/`FolderTemplates`；② 同文档双分屏打字不同步；③ 重命名粗暴 `delete(a.liveViews)` 丢滚动位与撤销栈；④ `VaultWatcher` 为 400ms 全树轮询；⑤ `pill.OnDrop` 不支持跨分屏插序 | `vault.go:496,1488`、`vault_host.go:1685,2753`、`watcher.go:96`、`shell.go:2656` | 同步收敛资产路径至 `XC-2026-008`、AI 移交至 `XC-2026-009`、补丁同步至 `XC-2026-001` | 待落 `TestTree_*` / `TestSplit_*` / `TestWorkspace_*` | 立项本活 RFC `FS-2026-012` 并拆出 `XC-2026-008` |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 文件夹+文件统一 Nous 移交落地**：`internal/shell/file_tree.go` 将文件夹与叶子文件统一接入 `XC-2026-009` `BuildNousAssetHandoff`（保留 W2 封存删除/重命名硬守卫），与 `internal/assets/archive.go` 自定义 `data/` 归一化对齐 | — | `internal/shell/file_tree.go` / `internal/nousadapter/asset_handoff.go` | `TestFileTree_FolderAndFileUnifiedNousHandoffWithSealGuard` | 标为 `Partially Implemented (W2 Seal Guard + W3 Folder/File Nous Handoff L1 Verified) · M2 Pending` |

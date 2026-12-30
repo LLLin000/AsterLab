@@ -2,6 +2,7 @@ package shell
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/csv"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/LLLin000/AsterUI/components"
@@ -18,6 +20,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/nousadapter"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
@@ -27,28 +30,40 @@ import (
 // so large instrument exports render instantaneously with zero spreadsheet editing bloat.
 const MaxCSVPreviewRows = 50
 
+// CSVPreviewMaxStreamBytes bounds CSV/TSV preview disk reads to 256 KiB (FS-2026-014)
+// so multi-MB instrument exports never load wholly into RAM or block the UI.
+const CSVPreviewMaxStreamBytes int64 = 256 * 1024
+
+// MaxCSVPreviewCols caps rendered columns so wide single-cell matrices stay responsive.
+const MaxCSVPreviewCols = 60
+
 const maxTextSnippetBytes = 64 * 1024
 const maxTextSnippetLines = 40
 
 // FilePreviewData holds parsed read-only preview data for a non-note polyglot Vault file
 // (CSV/TSV tabular preview or PDF/XLSX/TXT heavy-file metadata card).
 type FilePreviewData struct {
-	RelPath     string
-	AbsPath     string
-	Name        string
-	FileKind    string // "data" | "doc" | "image"
-	Ext         string // lowercase ext with leading dot, e.g. ".csv", ".pdf"
-	SizeBytes   int64
-	ModTime     time.Time
-	Backlinks   []vault.LinkRef
-	IsTabular   bool
-	Encoding    string // e.g. "UTF-8"
-	Headers     []string
-	Rows        [][]string // strictly capped at MaxCSVPreviewRows (50) data rows
-	TotalRows   int        // total data rows in the file
-	TotalCols   int
-	TextSnippet string // optional read-only snippet for small .txt files
-	ParseErr    string
+	RelPath          string
+	AbsPath          string
+	Name             string
+	FileKind         string // "data" | "doc" | "image"
+	Ext              string // lowercase ext with leading dot, e.g. ".csv", ".pdf"
+	SizeBytes        int64
+	ModTime          time.Time
+	Backlinks        []vault.LinkRef
+	IsTabular        bool
+	Encoding         string // e.g. "UTF-8", "UTF-16LE", "本地编码"
+	Delimiter        rune   // ',', '\t', or ';'
+	Headers          []string
+	Rows             [][]string // strictly capped at MaxCSVPreviewRows (50) data rows
+	TotalRows        int        // exact total rows when TotalRowsKnown is true; sampled rows otherwise
+	TotalRowsKnown   bool       // true when entire file fit inside CSVPreviewMaxStreamBytes
+	TruncatedAtBytes bool       // true when streaming stopped at CSVPreviewMaxStreamBytes
+	StreamedBytes    int64
+	TotalCols        int
+	ColsTruncated    bool
+	TextSnippet      string // optional read-only snippet for small .txt files
+	ParseErr         string
 }
 
 // IsPreviewableAssetPath reports whether relPath is a non-note Vault file rendered via
@@ -69,6 +84,9 @@ func FormatPreviewStatusMeta(data FilePreviewData) string {
 		enc := strings.TrimSpace(data.Encoding)
 		if enc == "" {
 			enc = "UTF-8"
+		}
+		if data.TruncatedAtBytes && !data.TotalRowsKnown {
+			return fmt.Sprintf("只读预览 · 已预览前 %d 行 · 共 %s · %s", len(data.Rows), FormatFileSizeZH(data.SizeBytes), enc)
 		}
 		return fmt.Sprintf("只读预览 · %d 行 × %d 列 · %s", data.TotalRows, data.TotalCols, enc)
 	}
@@ -160,6 +178,36 @@ func LoadFilePreviewWithLimit(relPath, absPath string, backlinks []vault.LinkRef
 	return out
 }
 
+func decodeUTF16Bytes(raw []byte, bigEndian bool) []byte {
+	if len(raw) < 2 {
+		return nil
+	}
+	pairs := len(raw) / 2
+	u16 := make([]uint16, 0, pairs)
+	for i := 0; i+1 < len(raw); i += 2 {
+		if bigEndian {
+			u16 = append(u16, binary.BigEndian.Uint16(raw[i:i+2]))
+		} else {
+			u16 = append(u16, binary.LittleEndian.Uint16(raw[i:i+2]))
+		}
+	}
+	return []byte(string(utf16.Decode(u16)))
+}
+
+func detectCSVDelimiter(sample []byte, fallback rune) rune {
+	if fallback != ',' {
+		return fallback
+	}
+	firstLine := sample
+	if idx := bytes.IndexAny(sample, "\r\n"); idx >= 0 {
+		firstLine = sample[:idx]
+	}
+	if bytes.Count(firstLine, []byte{','}) == 0 && bytes.Count(firstLine, []byte{';'}) >= 2 {
+		return ';'
+	}
+	return fallback
+}
+
 func parseTabularPreview(absPath string, delim rune, maxRows int, out *FilePreviewData) {
 	if maxRows <= 0 {
 		maxRows = MaxCSVPreviewRows
@@ -171,17 +219,43 @@ func parseTabularPreview(absPath string, delim rune, maxRows int, out *FilePrevi
 	}
 	defer f.Close()
 
-	// Strip optional UTF-8 BOM if present at byte 0.
-	var bom [3]byte
-	n, _ := io.ReadFull(f, bom[:])
-	var reader io.Reader = f
-	if n == 3 && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF {
-		reader = f
-	} else if n > 0 {
-		reader = io.MultiReader(bytes.NewReader(bom[:n]), f)
+	// Bounded streaming read: NEVER buffer a multi-MB CSV wholly into RAM (FS-2026-014).
+	chunk := make([]byte, CSVPreviewMaxStreamBytes)
+	nRead, readErr := io.ReadFull(f, chunk)
+	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+		out.ParseErr = fmt.Sprintf("读取表格文件失败：%v", readErr)
+		return
+	}
+	raw := chunk[:nRead]
+	out.StreamedBytes = int64(nRead)
+	truncated := out.SizeBytes > int64(nRead) && nRead >= int(CSVPreviewMaxStreamBytes)
+	out.TruncatedAtBytes = truncated
+	out.TotalRowsKnown = !truncated
+
+	// Clean BOM handling: UTF-8 BOM, UTF-16LE BOM, UTF-16BE BOM.
+	encLabel := "UTF-8"
+	switch {
+	case len(raw) >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF:
+		raw = raw[3:]
+	case len(raw) >= 2 && raw[0] == 0xFF && raw[1] == 0xFE:
+		raw = decodeUTF16Bytes(raw[2:], false)
+		encLabel = "UTF-16LE"
+	case len(raw) >= 2 && raw[0] == 0xFE && raw[1] == 0xFF:
+		raw = decodeUTF16Bytes(raw[2:], true)
+		encLabel = "UTF-16BE"
 	}
 
-	r := csv.NewReader(reader)
+	// If truncated mid-stream, drop any trailing incomplete line so the last preview row is clean.
+	if truncated {
+		if lastNL := bytes.LastIndexByte(raw, '\n'); lastNL >= 0 {
+			raw = raw[:lastNL+1]
+		}
+	}
+
+	delim = detectCSVDelimiter(raw, delim)
+	out.Delimiter = delim
+
+	r := csv.NewReader(bytes.NewReader(raw))
 	r.Comma = delim
 	r.LazyQuotes = true
 	r.FieldsPerRecord = -1
@@ -200,6 +274,10 @@ func parseTabularPreview(absPath string, delim rune, maxRows int, out *FilePrevi
 		}
 		if len(rec) > maxCols {
 			maxCols = len(rec)
+		}
+		if len(rec) > MaxCSVPreviewCols {
+			out.ColsTruncated = true
+			rec = rec[:MaxCSVPreviewCols]
 		}
 		if validUTF8 && rowIdx <= maxRows {
 			for _, cell := range rec {
@@ -220,13 +298,18 @@ func parseTabularPreview(absPath string, delim rune, maxRows int, out *FilePrevi
 		rowIdx++
 	}
 	if validUTF8 {
-		out.Encoding = "UTF-8"
+		out.Encoding = encLabel
 	} else {
 		out.Encoding = "本地编码"
 	}
-	out.TotalCols = maxCols
-	if len(out.Headers) < maxCols {
-		for i := len(out.Headers); i < maxCols; i++ {
+	if maxCols > MaxCSVPreviewCols {
+		out.ColsTruncated = true
+		out.TotalCols = MaxCSVPreviewCols
+	} else {
+		out.TotalCols = maxCols
+	}
+	if len(out.Headers) < out.TotalCols {
+		for i := len(out.Headers); i < out.TotalCols; i++ {
 			out.Headers = append(out.Headers, fmt.Sprintf("列 %d", i+1))
 		}
 	}
@@ -281,14 +364,30 @@ func (s *Shell) triggerOpenSystemFile(relPath string) {
 }
 
 func (s *Shell) triggerSendFileToNous(relPath string) {
+	s.triggerSendHandoffToNous(nousadapter.NousHandoffFile, relPath, "", "file_preview")
+}
+
+// triggerSendHandoffToNous routes FileTree, Preview, and Gallery handoffs through the
+// single canonical XC-2026-009 builder/validator (nousadapter.BuildNousAssetHandoffWithSurface).
+func (s *Shell) triggerSendHandoffToNous(kind nousadapter.NousHandoffKind, relPath, selectionMeta, sourceSurface string) {
 	if s == nil {
 		return
 	}
-	if s.OnSendFileToNous != nil {
-		s.OnSendFileToNous(relPath)
+	h, err := nousadapter.BuildNousAssetHandoffWithSurface(kind, relPath, selectionMeta, sourceSurface)
+	if err != nil {
+		s.PushToast(kit.Toast{Tone: kit.ToastWarning, Message: "无法附加该路径，请检查文件名或目录权限"})
+		s.Invalidate()
 		return
 	}
-	s.SendFileToNous(relPath)
+	if s.OnSendFileToNous != nil {
+		if h.IsDir {
+			s.OnSendFileToNous(h.RelPath + "/")
+		} else {
+			s.OnSendFileToNous(h.RelPath)
+		}
+		return
+	}
+	s.SendFileToNous(h.RelPath)
 }
 
 func (s *Shell) renderFilePreviewActionButtons(tok theme.Tokens, relPath string) {
@@ -350,12 +449,31 @@ func (s *Shell) attachFilePreviewContextMenu(el ui.Element, tok theme.Tokens, da
 	c := ui.Current()
 	kit.ContextMenu(el, tok, func(m *kit.Menu) {
 		m.Item("发给 AsterNous 分析").OnClick(func() {
-			s.triggerSendFileToNous(relPath)
+			meta := ""
+			if data.IsTabular {
+				if data.TruncatedAtBytes && !data.TotalRowsKnown {
+					meta = fmt.Sprintf("已预览前 %d 行 · 共 %s", len(data.Rows), FormatFileSizeZH(data.SizeBytes))
+				} else {
+					meta = fmt.Sprintf("%d 行 × %d 列 · %s", data.TotalRows, data.TotalCols, FormatFileSizeZH(data.SizeBytes))
+				}
+			}
+			s.triggerSendHandoffToNous(nousadapter.NousHandoffFile, relPath, meta, "file_preview")
 		})
 		if data.IsTabular && (len(data.Headers) > 0 || len(data.Rows) > 0) {
-			m.Item("复制为 TSV").OnClick(func() {
+			isTruncated := (data.TotalRowsKnown && len(data.Rows) < data.TotalRows) || (data.TruncatedAtBytes && !data.TotalRowsKnown)
+			copyLabel := "复制为 TSV"
+			toastMsg := "已复制 TSV"
+			if isTruncated {
+				copyLabel = fmt.Sprintf("复制当前预览前 %d 行 (TSV)", len(data.Rows))
+				if data.TotalRowsKnown {
+					toastMsg = fmt.Sprintf("已复制前 %d / %d 行 TSV", len(data.Rows), data.TotalRows)
+				} else {
+					toastMsg = fmt.Sprintf("已复制前 %d 行 TSV（文件共 %s）", len(data.Rows), FormatFileSizeZH(data.SizeBytes))
+				}
+			}
+			m.Item(copyLabel).OnClick(func() {
 				s.writeClipboard(c, formatPreviewAsTSV(data))
-				s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已复制 TSV"})
+				s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: toastMsg})
 				s.Invalidate()
 			})
 		}
@@ -461,6 +579,15 @@ func (s *Shell) resolveCSVPreviewData(data FilePreviewData) (FilePreviewData, in
 func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) {
 	data, currentLimit := s.resolveCSVPreviewData(data)
 	metaSummary := fmt.Sprintf("%d 行 × %d 列 · %s", data.TotalRows, data.TotalCols, FormatFileSizeZH(data.SizeBytes))
+	if data.TruncatedAtBytes && !data.TotalRowsKnown {
+		metaSummary = fmt.Sprintf("已预览前 %d 行 · 共 %s", len(data.Rows), FormatFileSizeZH(data.SizeBytes))
+	}
+	if data.ColsTruncated {
+		metaSummary += fmt.Sprintf(" · 仅显示前 %d 列", MaxCSVPreviewCols)
+	}
+	if data.Delimiter == ';' {
+		metaSummary += " · 分号分隔"
+	}
 	scrollState := s.scrollStateFor("csv-preview:" + data.RelPath)
 
 	csvRoot := ui.Column().Key("csv-preview-root:"+data.RelPath).Style(
@@ -785,8 +912,13 @@ func (s *Shell) renderCSVPreviewSurface(tok theme.Tokens, data FilePreviewData) 
 		// Fixed bottom footer bar OUTSIDE horizontal scroll container so scrolling right never clips it.
 		if data.TotalCols > 0 || len(data.Headers) > 0 {
 			footerNote := fmt.Sprintf("共 %d 行（只读预览）", data.TotalRows)
-			if data.TotalRows > len(data.Rows) {
+			if data.TruncatedAtBytes && !data.TotalRowsKnown {
+				footerNote = fmt.Sprintf("已预览前 %d 行 · 共 %s（只读预览）", len(data.Rows), FormatFileSizeZH(data.SizeBytes))
+			} else if data.TotalRows > len(data.Rows) {
 				footerNote = fmt.Sprintf("仅展示前 %d 行 · 共 %d 行（只读预览）", len(data.Rows), data.TotalRows)
+			}
+			if data.ColsTruncated {
+				footerNote += fmt.Sprintf(" · 已截断前 %d 列", MaxCSVPreviewCols)
 			}
 			normPath := normalizeTabRelPath(data.RelPath)
 			ui.Row().Key("csv-preview-footer-bar").Style(
@@ -873,6 +1005,13 @@ func isPreviewNumericValue(raw string) bool {
 	if s == "" {
 		return false
 	}
+	// Strip scientific comparison prefixes (e.g. "< 0.001", ">= 50", "≤ 0.05").
+	for _, pfx := range []string{"<=", ">=", "≤", "≥", "<", ">", "~"} {
+		if strings.HasPrefix(s, pfx) {
+			s = strings.TrimSpace(strings.TrimPrefix(s, pfx))
+			break
+		}
+	}
 	if parsePreviewFloat(s) {
 		return true
 	}
@@ -882,6 +1021,10 @@ func isPreviewNumericValue(raw string) bool {
 	}
 	if parts := strings.Split(s, ":"); len(parts) == 2 {
 		return parsePreviewFloat(parts[0]) && parsePreviewFloat(parts[1])
+	}
+	// Support numeric measurements with a short unit suffix (e.g. "12.5 µM", "37.0 °C", "1.2e-4 ng/mL").
+	if fields := strings.Fields(s); len(fields) == 2 && parsePreviewFloat(fields[0]) && len([]rune(fields[1])) <= 8 {
+		return true
 	}
 	return false
 }

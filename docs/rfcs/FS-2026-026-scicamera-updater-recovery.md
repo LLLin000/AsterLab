@@ -1,6 +1,6 @@
 # [FS-2026-026] 科学相机（`scicamera`）、R2 静态自动更新与启动看门狗（`updater`）、崩溃防护（`crashguard`）、灾备恢复（`recovery`）与内测反馈（`devfeedback`）
 
-- **状态**：`Audited · Ready for Review`（待用户拍板 §1.2 决策项后进入 Prototype 与分阶段实施）
+- **状态**：`Partially Implemented (W3 Updater Ed25519, CrashGuard & DevFeedback HTTPS L1 Verified) · M2 Pending`（Wave 3 已落地 `updater` Ed25519 验签+密钥轮换+防降级（`D-026-1`）、`crashguard` `crashLogMu` 并发互斥与全量密钥脱敏、`devfeedback` HTTPS 强制与二次脱敏；`stacks.go:187`/`backup.go` 私钥策略与 D-026-2..5 待续）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 须附可交互 Prototype）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/internal/scicamera/{scicamera.go, gallery_store.go, metadata.go, stacks.go}` + `sci_camera_view.go`
@@ -16,10 +16,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 采集 / 更新 / 防护 / 灾备 / 反馈闭环** | `[~]` 待审 | 盘清 5 大端侧运维与采集子系统的 6 步闭环及 8 列落盘契约（待拍板 `D-026-1..5`） | 2026-12-30 |
-| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 7 项真代码缺口（更新包缺 Ed25519 签名、回收站与废片删除无 Seal 守卫、`crash.log` 非原子写与密钥脱敏盲区、备份未排除私钥） | 2026-12-30 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | `TestOps_*` 覆盖更新签名/回滚、崩溃草稿恢复、回收站 Seal 拦截、相机栈去重与反馈脱敏（`-race`） | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口 × 4 主题下相机取景 HUD、更新提示卡、紧急草稿恢复弹窗与内测反馈面板 `@2x` 截图审验 | — |
+| **外环 · 采集 / 更新 / 防护 / 灾备 / 反馈闭环** | `[~]` W3 安全加固已落地 | **已做（Wave 3）**：`internal/updater/updater.go` 新增 `TrustedReleasePublicKeys`、`VerifyManifestSignature`（Ed25519 含密钥轮换）、Fail-Closed `.sig` 验签与 `RejectDowngrade`（`D-026-1`）；`internal/crashguard/crashguard.go` 加 `crashLogMu` 互斥锁并扩展密钥脱敏（`gh[pousr]_`/`github_pat_`/`sk-`/`xox[baprs]-`/`AKIA`/`ya29.`/`X-Feedback-Key`/`privateKeyHex`/`oauth_token`/`refresh_token`/`client_secret`/`authorization`）；`internal/devfeedback/upload.go` 强制 HTTPS 并二次脱敏。**待做（M2）**：`stacks.go` 废片 Seal 拦截、`backup.go` 默认排私钥与 D-026-2..5 | 2026-12-30 |
+| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 7 项真代码缺口（更新包 Ed25519/防降级、`crash.log` 并发互斥+脱敏、`devfeedback` HTTPS+二次脱敏已修；`stacks.go` 废片守卫与备份私钥选项待续） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 安全包已通过 | `internal/updater/updater_security_w3_test.go`（`TestVerifyManifestSignatureAndKeyRotation` / `TestFetchStaticManifestEnforcesEd25519WhenConfigured` / `TestRejectDowngradeAndInstallGuard`）、`internal/crashguard/crashguard_w3_test.go`（`TestCrashGuardW3_ConcurrentWritesDoNotInterleave` / `TestCrashGuardW3_ExpandedSecretRedaction`）、`internal/devfeedback/upload_security_w3_test.go`（`TestUploadBundleW3_EnforcesHTTPSAndSanitizesFields`）`-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 4 视口 × 4 主题下相机取景 HUD、更新提示卡、紧急草稿恢复弹窗与内测反馈面板 3.2K `@2x` 截图审验待执行 | 2026-12-30 |
 
 ---
 
@@ -39,8 +39,8 @@
 
 ### 1.2 待拍板设计决策（`D-026-1..5`）
 
-1. **【`D-026-1`】R2 静态自动更新是否强制启用内置 Ed25519 公钥验签 `manifest.json` + `SHA256SUMS.txt`？**
-   - **推荐方案（强制 Ed25519 验签 + 禁止版本回退）**：在二进制编译期嵌入发布根公钥（支持主/备双公钥轮换），下载后先验证 `manifest.sig` 再校验包体 SHA-256；若远端版本号 `<` 当前正式版且无紧急撤回标记则拒绝更新，并记住「启动失败已回滚版本」跳过自动重装。
+1. **【`D-026-1`】`[x]` 已按推荐落地（W3）· R2 静态自动更新强制 Ed25519 验签与防降级**
+   - **已落地**：`internal/updater/updater.go` 新增 `TrustedReleasePublicKeys`、`VerifyManifestSignature`（Ed25519 raw/hex/base64 + 密钥轮换）、`fetchStaticManifest` 配置信任公钥时 Fail-Closed 校验 `.sig`，并在 `InstallAndScheduleRestartWithState` 强制执行 `RejectDowngrade`（见 `TestVerifyManifestSignatureAndKeyRotation`、`TestFetchStaticManifestEnforcesEd25519WhenConfigured`、`TestRejectDowngradeAndInstallGuard`）。
    - **备选方案**：仅靠 HTTPS + 同源 `SHA256SUMS.txt`（风险：单点 CDN/桶凭据泄露即可供应链投毒）。
 2. **【`D-026-2`】`recovery` 回收站与 `scicamera` 清理被拒废片如何遵循 `XC-012`？**
    - **推荐方案（统一拦截 + 仅可清除未封存项）**：`MoveToTrash` / `PurgeTrashItem` / `RemoveRejectedFromStack` 在删盘前一律调用 `VaultTrustGuard.CanMutate` 与 `IsAssetProtected`；批量删废片时自动跳过被封存引用的照片并在结果中明示 `已跳过 N 张受签章保护的图像`。
@@ -179,3 +179,4 @@ type BackupSecurityPolicy struct {
 | 日期 / 版本 | 真机现象 / 审计发现 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-30 / HEAD | ① 更新包仅 SHA-256 无 Ed25519 验签；② 回收站与 `RemoveRejectedFromStack` 无 Seal 守卫；③ 整库备份未默认排除私钥；④ `crash.log` 无互斥且缺 `sk-`/`privateKeyHex` 脱敏；⑤ Linux 剪贴板静默无提示且缺 HTTPS 拦截 | 端侧基建按单痛点独立迭代，未统一接入 `XC-012` 守卫与供应链签名门禁 | 同步清扫 `updater.go`、`watchdog.go`、`trash.go`、`backup.go`、`stacks.go`、`crashguard.go`、`upload.go` | 立项 `TestOps_*` 10 项测试 + 3 项基准 | 立项 `FS-2026-026` 活 RFC |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 更新验签、崩溃防护与反馈上传安全加固落地**：`updater.go` 新增 Ed25519 验签/密钥轮换/`RejectDowngrade`；`crashguard.go` 加 `crashLogMu` 同步轮转与扩展脱敏正则；`devfeedback/upload.go` 强制 HTTPS（允许 loopback 测试）并在上传前二次调 `SanitizeCrashText` | — | `updater.go` / `crashguard.go` / `devfeedback/upload.go` | `TestVerifyManifestSignatureAndKeyRotation`、`TestFetchStaticManifestEnforcesEd25519WhenConfigured`、`TestRejectDowngradeAndInstallGuard`、`TestCrashGuardW3_ConcurrentWritesDoNotInterleave`、`TestCrashGuardW3_ExpandedSecretRedaction`、`TestUploadBundleW3_EnforcesHTTPSAndSanitizesFields` | `D-026-1` 标 `[x]`；状态升为 `Partially Implemented (W3 Updater Ed25519, CrashGuard & DevFeedback HTTPS L1 Verified) · M2 Pending` |

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	"github.com/LLLin000/AsterCore/docengine"
 	"github.com/LLLin000/AsterUI/components"
 	"github.com/LLLin000/AsterUI/icons/lucide"
@@ -1610,22 +1611,56 @@ func PrunePlateForDimensions(p *Plate, topo string, rows, cols int) map[string]a
 	}
 }
 
+// PlateShrinkImpact re-exports AsterCore's structured plate shrink impact summary (D-005F-2 / G-005F-6).
+type PlateShrinkImpact = coreasterdoc.PlateShrinkImpact
+
+// ComputePlateShrinkImpact computes out-of-bounds affected wells when shrinking p to targetRows×targetCols.
+func ComputePlateShrinkImpact(p *Plate, targetRows, targetCols int) PlateShrinkImpact {
+	return coreasterdoc.ComputePlateShrinkImpact(p, targetRows, targetCols)
+}
+
+// ComputePlateShrinkImpactInDoc computes out-of-bounds affected wells including linked data_table/attachment records.
+func ComputePlateShrinkImpactInDoc(doc *Document, p *Plate, targetRows, targetCols int) PlateShrinkImpact {
+	return coreasterdoc.ComputePlateShrinkImpactInDoc(doc, p, targetRows, targetCols)
+}
+
+// PlateFormatShrinkError is returned by ApplyPlateFormatSwitchChecked when shrinking a plate
+// would prune occupied, pinned, excluded, or recorded-data wells without explicit confirmation.
+type PlateFormatShrinkError struct {
+	Impact PlateShrinkImpact
+}
+
+func (e *PlateFormatShrinkError) Error() string {
+	if e == nil {
+		return "缩容将裁剪已有数据的孔位，默认已取消"
+	}
+	if strings.TrimSpace(e.Impact.Summary) != "" {
+		return fmt.Sprintf("缩容确认：%s，默认已取消；请显式确认后再裁剪", e.Impact.Summary)
+	}
+	return "缩容将裁剪已有孔位数据，默认已取消；请显式确认后再裁剪"
+}
+
+func resolvePlateFormatDims(topo string, nextFmt int) (int, int) {
+	normTopo := normalizePlateTopology(topo)
+	switch normTopo {
+	case "dish":
+		return dishDimsForFormat(nextFmt)
+	case "rack_1d":
+		return 1, nextFmt
+	default:
+		if g, ok := geometryFor(nextFmt); ok {
+			return g.Rows, g.Columns
+		}
+		return 8, 12
+	}
+}
+
 // BuildPlateFormatSwitchPatch builds the complete AsterML patch for switching
 // plate dimensions/format (e.g. 96→24 or 96→384), pruning out-of-bounds wells
 // across all maps/lists and recomputing outer-ring PBS when it was active.
 func BuildPlateFormatSwitchPatch(p *Plate, topo string, nextFmt int) map[string]any {
 	normTopo := normalizePlateTopology(topo)
-	nextRows, nextCols := 8, 12
-	switch normTopo {
-	case "dish":
-		nextRows, nextCols = dishDimsForFormat(nextFmt)
-	case "rack_1d":
-		nextRows, nextCols = 1, nextFmt
-	default:
-		if g, ok := geometryFor(nextFmt); ok {
-			nextRows, nextCols = g.Rows, g.Columns
-		}
-	}
+	nextRows, nextCols := resolvePlateFormatDims(normTopo, nextFmt)
 	patch := PrunePlateForDimensions(p, normTopo, nextRows, nextCols)
 	if patch == nil {
 		patch = map[string]any{}
@@ -1639,8 +1674,34 @@ func BuildPlateFormatSwitchPatch(p *Plate, topo string, nextFmt int) map[string]
 	return patch
 }
 
+// ApplyPlateFormatSwitchChecked safely guards format shrinking (D-005F-2 / G-005F-6):
+// when confirmed is false and shrinking would prune any occupied, sample, pinned, excluded,
+// or recorded-data wells, it returns (nil, &impact, &PlateFormatShrinkError{Impact: impact})
+// without mutating p. Pass confirmed=true only after explicit user confirmation.
+func ApplyPlateFormatSwitchChecked(doc *Document, p *Plate, nextFmt int, confirmed bool) (map[string]any, *PlateShrinkImpact, error) {
+	if p == nil {
+		return nil, nil, fmt.Errorf("未找到目标孔板模块")
+	}
+	nextRows, nextCols := resolvePlateFormatDims(p.Topology, nextFmt)
+	impact := coreasterdoc.ComputePlateShrinkImpactInDoc(doc, p, nextRows, nextCols)
+	if !confirmed && impact.RequiresConfirmation() {
+		return nil, &impact, &PlateFormatShrinkError{Impact: impact}
+	}
+	patch, err := ApplyPlateFormatSwitch(p, nextFmt)
+	if err != nil {
+		return nil, &impact, err
+	}
+	return patch, &impact, nil
+}
+
+// ApplyPlateFormatSwitchConfirmed is a convenience wrapper over ApplyPlateFormatSwitchChecked when doc is nil.
+func ApplyPlateFormatSwitchConfirmed(p *Plate, nextFmt int, confirmed bool) (map[string]any, *PlateShrinkImpact, error) {
+	return ApplyPlateFormatSwitchChecked(nil, p, nextFmt, confirmed)
+}
+
 // ApplyPlateFormatSwitch applies BuildPlateFormatSwitchPatch onto p in-place
-// and returns the emitted patch map.
+// and returns the emitted patch map. For user-initiated format switches where
+// shrinking could discard data, prefer ApplyPlateFormatSwitchChecked.
 func ApplyPlateFormatSwitch(p *Plate, nextFmt int) (map[string]any, error) {
 	if p == nil {
 		return nil, fmt.Errorf("未找到目标孔板模块")

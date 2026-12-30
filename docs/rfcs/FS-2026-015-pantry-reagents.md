@@ -1,6 +1,6 @@
 # [FS-2026-015] 试剂库（Pantry）：货架/表格双视图、入库扣减闭环、跨表面告警真源与 `@试剂` 联动
 
-- **状态**：`Audited · Needs User Decisions`（已完成全链路源码深审，待拍板关键设计决策后交付 Prototype 并开工）
+- **状态**：`Partially Implemented (W3 Unified Health & pantry.jsonl v2 L1 Verified) · M2 Pending`（Wave 3 已落地 `reagent.EvaluateHealth`/`ParseLocalYMD` 跨货架·右抽屉·首页统一口径（`D-015-1`、`D-015-2`）及 `pantry.jsonl` v2 独立 `tx` 流水与并发合并；右键自适应快扣 `D-015-3`、归零释放与删除防呆 `D-015-4/5` 待续）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 必须先交付交互 Prototype）
 - **归属模块**：`AsterLab/prototypes/mygo-run/{pantry_store.go, main.go, vault_host.go, krt_modal.go}` + `internal/reagent/engine.go` + `internal/tools/{pantry_shelf.go, pantry_lookup.go, pantry_export.go, tools.go}` + `internal/shell/{right_drawer.go, home.go}` + `internal/asterdoc/{live_markdown.go, inline_dilution_ui.go, inline_live.go, materials_drawer.go}` + `internal/nousadapter/adapter_pantry.go` + `internal/syncengine/pantry_merge.go`
 - **关联交叉 RFC（单一权威，双向互链）**：[XC-2026-003 LabOps 单真源与跨表面投影合并](XC-2026-003-labops-single-truth-sync.md) · [XC-2026-004 跨实体引用 `@试剂`/`@cage` 与双向反查](XC-2026-004-inline-entity-refs-traceability.md) · 兄弟资产：[FS-2026-016 冻存盒](FS-2026-016-cryobox-grid.md) · [FS-2026-017 动物房](FS-2026-017-vivarium-animals.md)
@@ -12,10 +12,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与单真源闭环** | `[~]` 已深审待拍板 | 货架/表格双视图、入库/扣减/报废/删除 6 步回路、`.asterlab/pantry.jsonl` 8 列 Schema 与纯 `.md` `@试剂` 联动 | 2026-12-29 |
-| **中环 · 内核与八维完备契约** | `8/8` 已深审 | 收敛多表面告警真源、消除 UTC 偏移、补齐按单位快扣/Undo、独立 `tx` 增量行解决双端并发合并丢流水、完整兄弟清扫与六轴矩阵 | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 跨表面告警一致性单测 + 本地时区边界测 + 并发 `tx_id` 合并测 + `check_ui_hygiene.py` / `check_mygo_vet.py` / `MYGO_CHECK_DAMAGE=1` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 货架/表格/右键快扣/右抽屉告警/首页告警 `@2x` 人工审验 | — |
+| **外环 · 业务与单真源闭环** | `[~]` W3 P0 已落地 | **已做（Wave 3）**：`reagent.EvaluateHealth` + `ParseLocalYMD` 收敛货架/表格/右抽屉/首页告警真源（`D-015-1`、`D-015-2`），修复 `tabs.go` status-only `"exhausted"` 边界；`pantry.jsonl` v2 独立 `tx` 行与 `MergePantryJSONL` 并集合并。**待做（M2）**：右键自适应快扣子菜单、5s Undo 与引用防呆（`D-015-3..5`） | 2026-12-30 |
+| **中环 · 内核与八维完备契约** | `8/8` 已深审 | 告警真源分裂（G-015-1）、UTC ±8h 偏移（G-015-2）与多端同步丢扣减（G-015-3）已根治；右键快扣/工程码/双向溯源/表格排序待 M2 | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 核心已通过 | `internal/reagent/health_flags_w3_test.go`、`internal/shell/pantry_health_w3_test.go`、`pantry_v2_test.go`、`internal/syncengine/pantry_merge_v2_test.go` + `TestSprint2StatusFilter|TestClassifyPantry|TestWorkerD` `-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 货架/表格/右键快扣/右抽屉告警/首页告警 3.2K `@2x` 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -37,8 +37,8 @@
 
 | 决策编号 | 决策问题 | 候选方案 | 推荐与影响 |
 |---|---|---|---|
-| **D-015-1** | **跨表面告警口径**：一只试剂**同时临期（≤30 天）且低库存**时，右抽屉与首页如何计数与分组？ | **A（推荐）· 独立布尔标签 + 主严重度分组**：数据层 `QuickPantryItem` 携带 4 个独立布尔（`IsDepleted`/`IsExpired`/`IsNearExpiry`/`IsLowStock`），顶部胶囊统计各维度真实件数（与货架主视图 100% 一致）；列表行展示主严重度色点并附次要小标签（如 `临期 · 偏低`），避免单行重复出现两次。<br>**B · 纯互斥单状态**：所有表面统一按 `已耗尽 > 已过期 > 临期 > 低库存` 互斥归类（货架胶囊也要改互斥，否则主视图和右抽屉数字永远对不上）。 | **推荐 A**：科研人员在补货清单中绝不能因为某试剂“还剩 20 天过期”就看不到它“余量也告急”，同时避免列表中同一条出现两遍造成噪音。 |
-| **D-015-2** | **首页（`TabHome`）是否展示「低库存 / 已耗尽」告警？** | **A（推荐）· 折叠聚合单行**：首页「库存与效期提醒」统一聚合 `已过期 / 临期 / 低库存 / 已耗尽` 四类（默认最多展示前 3 条最高优先级 + `查看全部 N 项 →` 跳转储藏室），0 告警时整块隐藏零噪音。<br>**B · 维持仅展示效期**：首页只看过期/临期，低库存只在储藏室与右抽屉看。 | **推荐 A**：补齐首页 ↔ 右抽屉 ↔ 储藏室三端真源闭环，且 0 告警零占位。 |
+| **D-015-1** | **跨表面告警口径**：一只试剂**同时临期（≤30 天）且低库存**时，右抽屉与首页如何计数与分组？ | **A（已按推荐落地 · W3）· 独立布尔标签 + 主严重度分组**：`QuickPantryItem.HealthFlags` 携带 4 个独立布尔（`Depleted`/`Expired`/`ExpiringSoon`/`LowStock`），顶部独立计数；右抽屉列表行去重并展示组合次标（如 `临期 · 偏低`）。<br>**B · 纯互斥单状态**。 | **`[x]` 已落地（W3）**：彻底消除货架/右抽屉/首页三端数字打架。 |
+| **D-015-2** | **首页（`TabHome`）是否展示「低库存 / 已耗尽」告警？** | **A（已按推荐落地 · W3）· 统一聚合提醒**：`homeExpiryAlertItems` 接入 `HealthFlags` 纳入低库存与已耗尽并按严重度排序，同步更新 Tooltip 与实验室实况。<br>**B · 维持仅展示效期**。 | **`[x]` 已落地（W3）**：补齐首页 ↔ 右抽屉 ↔ 储藏室三端真源闭环。 |
 | **D-015-3** | **右键扣减的交互形态** | **A（推荐）· 自适应次级菜单 + 一步默认快扣**：右键菜单一级直出 `领用 1 <默认单位>`（点击立即扣减 + 3.5s `撤销` Toast），悬停展开子菜单 `快速领用 ▸` 列出 `quickDeductPresetsForUnit(unit)` 的 3 档常用量 + `自定义用量…`。<br>**B · 总是弹窗输入用量**：每次右键领用都先弹窗确认数字。 | **推荐 A**：兼顾台面单手高频 1 次点击和精确按 `µL/mL/mg` 领用，且有单步撤销兜底。 |
 | **D-015-4** | **扣减余量至 `0` 时，是否自动归档/移出冻存盒？** | **A（推荐）· 自动标为 `已耗尽` 但保留原位 + 轻提示询问释放**：余量扣至 `0` 自动将状态置为 `已耗尽`（并登记首次开封日），**绝不静默删记录或静默清孔位**（空瓶/空管常需保留批号核对与 KRT 溯源）；若在冻存盒内，Toast 右侧提供 `释放孔位` 轻动作。<br>**B · 余量归零自动移出冻存盒并归档**。 | **推荐 A**：符合 Benchling 审计留痕原则与铁律 3（零静默猜测）。 |
 | **D-015-5** | **删除已被 `.md` 实验笔记 `@试剂` 引用的试剂记录时如何防呆？** | **A（推荐）· 软拦截确认 + 5 秒撤销**：若 `VaultIndex` 查到有 `≥1` 篇文档引用该 `LabelCode/ID`，弹出克制中性确认框提示「有 N 篇实验笔记引用此试剂，删除后正文 `@试剂` 将转为未解析状态，建议改为标记已耗尽」，提供 `改为已耗尽（推荐）` / `仍要删除`。无引用时直接删除并给 5s `撤销` Toast。<br>**B · 一律直接删除 + Undo Toast**。 | **推荐 A**：保护历史实验溯源与 KRT 合规完整性。 |
@@ -304,3 +304,4 @@ func (w *Workspace) UndoDispenseReceipt(rec DispenseReceipt) error
 | 2026-12-29 / 全量源码审计 | 右抽屉丢失“临期+低库存”的双重低库存告警、冷启动低库存隐身、首页漏报低库存 | `right_drawer.go:1024` 互斥单状态 `switch` + `main.go:3854` 冷启动传空 `PantryItemMeta{}` + `home.go:883` 仅筛效期 | 同步纳入货架/表格/右抽屉/首页/日历五表面真源收敛 | 待落 `TestPantry_HealthTruthAcrossShelfDrawerHome` | 本 RFC §0.5 & §3.1 |
 | 2026-12-29 / 全量源码审计 | 效期日期 `parseYMD` 用 UTC 违背 §4.3 本地时区红线；`pantry.jsonl` 扣减流水未落独立 `tx` 行导致双端并发扣减 LWW 覆盖 | `reagent/engine.go:228` 用 `time.Parse`；`pantry_store.go:79` 仅把 `StockLedger` 内嵌在 `meta` 快照中 | 同步清扫 `vivarium/engine.go:453` 同款 UTC `parseYMD` | 待落 `TestPantry_LocalTimezoneNo8HourDrift` & `TestPantry_ConcurrentTxMergeNoLostDeduction` | 本 RFC §2.2 & §5 |
 | 2026-12-29 / 全量源码审计 | 桌面右键领用硬编码 `1` 且无 Undo；单位不兼容报错直吐 `[UNIT_MISMATCH]`；`@试剂` 扣减未写 `ExperimentRef` | 仅移动端接入 `quickDeductPresetsForUnit`；`pantry_shelf.go:1977` 工程错误直传 Toast；`StockTx.ExperimentRef` 未传参 | 同步清扫冻存盒孔位右键、右抽屉右键、备料速记本与行内执行领用 | 待落 `TestPantry_CrossSurfaceDeductAndUndo` & `TestPantry_UnitMismatchCleanChineseError` | 本 RFC §3.2 & §4.5 |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 LabOps v2 落地**：统一 `reagent.EvaluateHealth` + `ParseLocalYMD` 接入 `pantry_shelf.go`/`tabs.go`/`home.go`/`right_drawer.go`（根治 G-015-1/2，并修复 `tabs.go` status-only `"exhausted"` 边界）；`pantry_store.go` 升 v2 独立 `tx` 行与 `pantry_merge.go` 交换律并集合并（根治 G-015-3） | — | `engine.go` / `pantry_shelf.go` / `tabs.go` / `home.go` / `right_drawer.go` / `pantry_store.go` / `pantry_merge.go` | `TestEvaluateHealthIndependentFlagsAndTimezone`、`TestPantryHealthUnifiedAcrossHomeAndRightDrawer`、`TestPantryV2TxRecordsRevisionsAndV1Migration`、`TestMergePantryJSONLV2UnionTxAndRevisionTombstones` | `D-015-1`、`D-015-2` 标 `[x]`；状态升为 `Partially Implemented (W3 Unified Health & pantry.jsonl v2 L1 Verified) · M2 Pending` |

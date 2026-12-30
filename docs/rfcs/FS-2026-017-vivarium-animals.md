@@ -1,6 +1,6 @@
 # [FS-2026-017] 动物房（Vivarium）：笼位分组、称重小键盘叠加层与批次/性别/实验记录溯源
 
-- **状态**：`Audited · Needs User Decisions`（已完成全链路源码深审，待拍板关键设计决策后交付 Prototype 并开工）
+- **状态**：`Partially Implemented (W3 pantry.jsonl v2 Vivarium Revision/Tombstone L1 Verified) · M2 Pending`（Wave 3 已在 `pantry_store.go` 与 `pantry_merge.go` 为 `vivarium` 记录补齐 `Revision`、旧分钟时间戳本地归一化与 `Deleted` 墓碑交换律合并；`SaveVivarium` 广播、台账 `Group` 列、称重叠加层限宽与 D-017-1..5 待续）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 必须先交付交互 Prototype）
 - **归属模块**：`AsterLab/prototypes/mygo-run/{pantry_store.go, main.go, vault_host.go}` + `internal/vivarium/engine.go` + `internal/tools/{vivarium.go, vivarium_sprint2.go, tools.go}` + `internal/asterdoc/{live_markdown.go, view.go}` + `internal/vault/index.go` + `internal/nousadapter/adapter_vivarium.go`
 - **关联交叉 RFC（单一权威，双向互链）**：[XC-2026-003 LabOps 单真源与跨表面投影合并](XC-2026-003-labops-single-truth-sync.md) · [XC-2026-004 跨实体引用 `@cage` 与双向溯源](XC-2026-004-inline-entity-refs-traceability.md) · 兄弟资产：[FS-2026-015 试剂库](FS-2026-015-pantry-reagents.md) · [FS-2026-016 冻存盒](FS-2026-016-cryobox-grid.md)
@@ -12,10 +12,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务与单真源闭环** | `[~]` 已深审待拍板 | 笼架/台账双视图、GB 14925-2023 自动拆笼与批次入库、连续个体称重小键盘、终末取材入 `-80°C` 与 `@cage` 双向溯源 | 2026-12-29 |
-| **中环 · 内核与八维完备契约** | `8/8` 已深审 | 修复 `SaveVivarium` 漏同步 Shell、补齐台账 `Group` 列与改体重历史/福利校验、称重叠加层桌面限宽与 Numpad/未保存防丢、结构化批次/谱系/个体 ID、完整兄弟清扫与六轴矩阵 | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | GB 14925 密度/人道终点/生理上限/称重草稿/终末取材事务/本地时区单测 + `check_ui_hygiene.py` / `check_mygo_vet.py` / `MYGO_CHECK_DAMAGE=1` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 笼架/台账/称重叠加层/终末取材/笼卡侧滑详情 `@2x` 人工审验 | — |
+| **外环 · 业务与单真源闭环** | `[~]` W3 持久化已升级 | **已做（Wave 3）**：`prototypes/mygo-run/pantry_store.go` 与 `internal/syncengine/pantry_merge.go` 为 `vivarium` 记录补齐 `Revision`、旧本地分钟时间戳归一化（兼容 RFC3339）与 `Deleted` 墓碑交换律合并（对齐 `XC-2026-003`）。**待做（M2）**：`SaveVivarium` 广播、台账 `Group` 列、称重叠加层限宽/防丢与 D-017-1..5 | 2026-12-30 |
+| **中环 · 内核与八维完备契约** | `8/8` 已深审 | 修复 `SaveVivarium` 漏同步 Shell、补齐台账 `Group` 列与改体重历史/福利校验、称重叠加层桌面限宽与 Numpad/未保存防丢、结构化批次/谱系/个体 ID、完整兄弟清扫与六轴矩阵 | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 v2 同步已通过 | `pantry_v2_test.go`（`TestPantryV2TxRecordsRevisionsAndV1Migration`）+ `internal/syncengine/pantry_merge_v2_test.go` `-race` 全绿；*待 M2 补 GB 14925/称重/取材原子单测* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 笼架/台账/称重叠加层/终末取材/笼卡侧滑详情 3.2K `@2x` 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -266,3 +266,4 @@ func (w *Workspace) CommitHarvestAtomic(opts HarvestCommitOptions) ([]vivarium.H
 | 2026-12-29 / 全量源码审计 | 动物房保存后日历里程碑与 `Ctrl+O` 不刷新；`parseYMD` 用 UTC 存在 ±8h 偏移 | `main.go:5177` `SaveVivarium` 漏调 `syncPantryAndVivariumToShell()`；`vivarium/engine.go:453` 用 `time.Parse` | 同步纳入 `FS-2026-015` `reagent/engine.go` 与 `FS-2026-016` `SavePantryBoxes` | 待落 `TestVivarium_SaveSyncsCalendarAndPalette` & `TestVivarium_LocalTimezoneQuarantineAndIACUC` | 本 RFC §0.5 & §3 |
 | 2026-12-29 / 全量源码审计 | 动物台账缺失 `实验分组` 列；表格内联改体重不写 `WeightHistory` 也不触发人道终点复核 | `vivarium.go:1596` 10 列定义漏 `Group`；`vivarium.go:1653` 直接写 `WeightG` 绕过历史与福利函数 | 统一所有体重写入入口走 `RecordInlineCageWeight` / `CommitWeighCageAtomic` | 待落 `TestVivarium_TableScrubWeightLogsHistoryAndWelfare` | 本 RFC §0.5 & §3.1 |
 | 2026-12-29 / 全量源码审计 | 称重叠加层桌面无最大宽度限制、关闭时未保存草稿静默丢、缺 Numpad/Undo；终末取材未联动减员与原子回滚 | `vivarium_sprint2.go:1389` `Width(Fill)` 无 `MaxWidth`；`L1078` 关闭未提示草稿；`L2114` 逐管写入未扣源笼存栏 | 统一对齐 `FS-2026-015`/`016` 全部 LabOps 写入动作 5s Undo 契约 | 待落 `TestVivarium_WeighOverlayCloseDirtyGuardAndUndo` & `TestVivarium_HarvestAtomicRollbackAndDecrement` | 本 RFC §0.5 & §4 |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 `pantry.jsonl` v2 笼卡记录同步升级**：`pantry_store.go` 与 `internal/syncengine/pantry_merge.go` 为 `vivarium` 记录补齐 `Revision`、旧本地分钟时间戳向 RFC3339 归一化与 `Deleted` 墓碑交换律合并 | — | `prototypes/mygo-run/pantry_store.go` / `internal/syncengine/pantry_merge.go` | `TestPantryV2TxRecordsRevisionsAndV1Migration`、`TestMergePantryJSONLV2UnionTxAndRevisionTombstones` | 标为 `Partially Implemented (W3 pantry.jsonl v2 Vivarium Revision/Tombstone L1 Verified) · M2 Pending` |

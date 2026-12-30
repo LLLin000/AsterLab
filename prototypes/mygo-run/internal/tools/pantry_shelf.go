@@ -1560,17 +1560,22 @@ func (w *Workspace) pantryAsOfTime() time.Time {
 	if w != nil {
 		raw := strings.TrimSpace(w.Pantry.AsOf)
 		if len(raw) >= 10 {
-			if t, err := time.Parse("2006-01-02", raw[:10]); err == nil {
+			if t, err := reagent.ParseLocalYMD(raw[:10], time.Local); err == nil {
 				return t
 			}
 		}
 	}
 	now := time.Now()
-	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
 }
 
-func pantryEffectiveLifecycle(item runs.PantryItem, meta PantryItemMeta, asOf time.Time) reagent.LifecycleStatus {
-	return reagent.EvaluateLifecycle(reagent.LifecycleInput{
+func pantryLifecycleInput(item runs.PantryItem, meta PantryItemMeta) reagent.LifecycleInput {
+	var daysRem *int
+	if item.DaysRemaining != nil {
+		d := int(*item.DaysRemaining)
+		daysRem = &d
+	}
+	return reagent.LifecycleInput{
 		ID:                  item.ID,
 		Name:                item.Name,
 		Location:            item.Location,
@@ -1582,10 +1587,16 @@ func pantryEffectiveLifecycle(item runs.PantryItem, meta PantryItemMeta, asOf ti
 		ShelfLifeDays:       item.ShelfLifeDays,
 		OpenedShelfLifeDays: item.OpenedShelfLifeDays,
 		Exhausted:           item.Exhausted,
+		HasQtyTracking:      pantryHasQtyTracking(meta),
 		RemainingQty:        meta.RemainingQty,
 		LowStockThreshold:   meta.LowStockThreshold,
 		QtyUnit:             meta.QtyUnit,
-	}, asOf)
+		DaysRemaining:       daysRem,
+	}
+}
+
+func pantryEffectiveLifecycle(item runs.PantryItem, meta PantryItemMeta, asOf time.Time) reagent.LifecycleStatus {
+	return reagent.EvaluateLifecycle(pantryLifecycleInput(item, meta), asOf)
 }
 
 type pantryHealth struct {
@@ -1611,39 +1622,27 @@ func pantryIsDepleted(item runs.PantryItem, meta PantryItemMeta) bool {
 func evaluatePantryHealth(item runs.PantryItem, meta PantryItemMeta, asOf time.Time) pantryHealth {
 	if asOf.IsZero() {
 		now := time.Now()
-		asOf = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		asOf = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
 	}
-	lc := pantryEffectiveLifecycle(item, meta, asOf)
-	daysRem := lc.DaysRemaining
-	if daysRem == nil && item.DaysRemaining != nil {
-		d := int(*item.DaysRemaining)
-		daysRem = &d
-	}
-	depleted := pantryIsDepleted(item, meta)
-	stLow := strings.ToLower(strings.TrimSpace(item.Status))
-	expired := !depleted && (lc.IsExpired || stLow == "expired" || (daysRem != nil && *daysRem < 0))
-	nearExpiry := !depleted && !expired && (lc.IsNearExpiry || stLow == "near_expiry" || (daysRem != nil && *daysRem >= 0 && *daysRem <= 30))
-	lowStock := !depleted && (lc.IsLowStock || (meta.LowStockThreshold > 0 && meta.RemainingQty <= meta.LowStockThreshold))
-
-	canonical := "in_stock"
-	switch {
-	case depleted:
-		canonical = "exhausted"
-	case expired:
-		canonical = "expired"
-	case nearExpiry:
-		canonical = "near_expiry"
-	case lowStock:
-		canonical = "low"
-	}
+	f := reagent.EvaluateHealth(pantryLifecycleInput(item, meta), asOf)
 	return pantryHealth{
-		Depleted:   depleted,
-		Expired:    expired,
-		NearExpiry: nearExpiry,
-		LowStock:   lowStock,
-		DaysRem:    daysRem,
-		Canonical:  canonical,
+		Depleted:   f.Depleted,
+		Expired:    f.Expired,
+		NearExpiry: f.ExpiringSoon,
+		LowStock:   f.LowStock,
+		DaysRem:    f.DaysRemaining,
+		Canonical:  f.PrimaryStatus,
 	}
+}
+
+// EvaluatePantryHealthFlags exposes the single authoritative reagent.HealthFlags
+// evaluation for host projections (Home, Right Drawer, Calendar, Nous).
+func EvaluatePantryHealthFlags(item runs.PantryItem, meta PantryItemMeta, asOf time.Time) reagent.HealthFlags {
+	if asOf.IsZero() {
+		now := time.Now()
+		asOf = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	}
+	return reagent.EvaluateHealth(pantryLifecycleInput(item, meta), asOf)
 }
 
 // ClassifyPantryItemStatusAt returns the canonical health status
@@ -1656,7 +1655,7 @@ func ClassifyPantryItemStatusAt(item runs.PantryItem, meta PantryItemMeta, asOf 
 // ("exhausted", "expired", "near_expiry", "low", or "in_stock") evaluated as of today.
 func ClassifyPantryItemStatus(item runs.PantryItem, meta PantryItemMeta) string {
 	now := time.Now()
-	asOf := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	asOf := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
 	return ClassifyPantryItemStatusAt(item, meta, asOf)
 }
 

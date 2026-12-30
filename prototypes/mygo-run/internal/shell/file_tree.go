@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/nousadapter"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 	"asterlab-mygo-prototype/internal/vault"
@@ -1368,6 +1369,11 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 				s.startNewFolderPrompt(node.RelPath)
 				s.Invalidate()
 			})
+			if !node.IsSystem {
+				m.Item("发给 AsterNous 分析").OnClick(func() {
+					s.triggerSendHandoffToNous(nousadapter.NousHandoffDir, node.RelPath, "", "file_tree")
+				})
+			}
 			if node.Name != vault.AssetsDirName {
 				if s.isPinnedNote(node.RelPath) {
 					m.Item("取消置顶").OnClick(func() {
@@ -1695,7 +1701,7 @@ func (s *Shell) renderTreeNode(tok theme.Tokens, node *vault.TreeNode, depth int
 			})
 		}
 		m.Item("发给 AsterNous 分析").OnClick(func() {
-			s.triggerSendFileToNous(node.RelPath)
+			s.triggerSendHandoffToNous(nousadapter.NousHandoffFile, node.RelPath, "", "file_tree")
 		})
 
 		if len(s.VaultFolders) > 0 && s.OnVaultMove != nil && !isSealed {

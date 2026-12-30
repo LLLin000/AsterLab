@@ -1,6 +1,6 @@
 # AsterLab 决策总图与拍板路线图（Decisions Roadmap）
 
-> **统计基线（2026-12-30 Wave 0–2 同步实算）**：全库 **`44`** 份活 RFC（域 A `001`–`006` 已合并 `main` 且 L1 绿灯，`0` 项开放决策；其余 `38` 份原共 `144` 项决策中，**`23` 项已按推荐默认方案在 Wave 0–2 落地并通过 L1 验证**，**`121` 项仍开放待 Wave 2.5 / Wave 3 拍板**）。返回总索引见 [`README.md`](README.md)。
+> **统计基线（2026-12-30 Wave 0–3 同步实算）**：全库 **`44`** 份活 RFC（域 A `001`–`006` 已合并 `main` 且 L1 绿灯，`0` 项开放决策；其余 `38` 份原共 `144` 项决策中，**`35` 项已按推荐默认方案在 Wave 0–3 落地并通过 L1 验证**，**`109` 项仍开放待 M2 / 后续拍板**）。返回总索引见 [`README.md`](README.md)。
 
 ---
 
@@ -78,7 +78,7 @@ flowchart LR
 | # | 决策 ID | 所属 RFC | 核心议题 | 推荐方案（Default） | 解锁的下游 RFC | 拍板 |
 |---|---|---|---|---|---|---|
 | 1 | `XC-2026-001:D1` | [`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md) | 外部表面写回纯 `.md` 补丁是否合并进活跃编辑器同一条 `Ctrl+Z` 时间线？ | 统一事务 Undo 时间线（`EndGroup` → `Transact` → `NameStep` → `Edit`/`EditRemote`） | `005A–F`, `007`, `008`, `009`, `010`, `012`, `023`, `025`, `XC-011` | `[x]` W0 |
-| 2 | `XC-2026-003:D-XC03-1` | [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md) | 多表面试剂告警口径（同时临期且低库存时如何计数与分组）？ | 唯一 `reagent.EvaluateHealth` 产出 4 独立布尔 + 1 主状态（列表去重附次标） | `011`, `015`, `016`, `017`, `XC-006`, `XC-011` | `[ ]` W3 |
+| 2 | `XC-2026-003:D-XC03-1` | [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md) | 多表面试剂告警口径（同时临期且低库存时如何计数与分组）？ | 唯一 `reagent.EvaluateHealth` 产出 4 独立布尔 + 1 主状态（列表去重附次标） | `011`, `015`, `016`, `017`, `XC-006`, `XC-011` | `[x]` W3 |
 | 3 | `XC-2026-005:D-XC005-2` | [`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md) | 内嵌科学块边缘空白拖选 vs 内部控件拖拽的主权分界？ | Origin-Wins Lease：按 `PointerPress` 落点锁定主权，期间零高度突变 | `002`, `003`, `005`, `005A–F`, `013`, `XC-010` | `[x]` W0 |
 | 4 | `XC-2026-006:D-XC006-1` | [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md) | 文档内嵌 `cryo_box` / `animal_cage` / `reagent_budget` 与 Vault 实体的权威主权？ | Vault LabOps 为实时态唯一真源，`.md` 存绑定引用 + 只读降级快照 | `005A`, `005B`, `005E`, `015`–`017`, `XC-003` | `[ ]` W3 |
 | 5 | `XC-2026-006:D-XC006-2` | [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md) | 执行完成 / 签章封存后，绑定块如何对待后续库存/盒位变动？ | 自动固化为「历史快照（Frozen Snapshot）」，支持一键对比当前态 | `005A`, `009`, `015`–`017`, `024`, `XC-012` | `[ ]` W3 |
@@ -96,7 +96,7 @@ flowchart LR
 | 17 | `FS-2026-024:D-024-3` | [`FS-2026-024`](FS-2026-024-export-manuscript-archive.md) | `.asterbundle` 与 `RO-Crate 1.1` 是否统一为双清单 ZIP？ | 统一为流式双清单 ZIP（`manifest.json` + `ro-crate-metadata.json` + 可选 `.seal.json`） | `005F`, `009`, `014`, `025`, `026`, `XC-008`, `XC-012` | `[ ]` W3 |
 | 18 | `FS-2026-025:D-025-1` | [`FS-2026-025`](FS-2026-025-protocol-templates-guide-nl.md) | 三套工作流模型（`workflow` / `workflowtree` / `workflow_dag`）的单一真源？ | 以 `AsterCore/asterdoc/workflow_dag` + `<step>` 为持久化唯一真源 | `005E`, `009`, `023`, `024`, `XC-007` | `[ ]` W3 |
 
-> \*`#10 XC-2026-002:D1` 在 Wave 2 已修复桌面 `shell.go` 遮蔽与移动 `mobile.go` 漏源/`+N` 胶囊，但完整统一 `GlobalTimerBus`（含 `ScientificRun` 离页聚合）仍留待 Wave 2.5，故诚实保持 `[ ]`。Top 18 合计：**`6` 项已落地（`[x]`）· `12` 项待 Wave 2.5 / Wave 3（`[ ]`）**。
+> \*`#4/#5 XC-2026-006:D-XC006-1/2` 在 Wave 3 已完成 `reagent_budget` 实时查询与冻结 `snapshot_at` 绑定，`#10 XC-2026-002:D1` 在 Wave 2 已修复桌面/移动底栏显示，`#13 XC-2026-008:D-XC08-2` 已完成 `internal/assets/archive.go` 归一化与内容寻址存储，`#17 FS-2026-024:D-024-3` 已完成 RO-Crate `.seal.json` + 自定义 `data/` 打包与私钥黑名单；但上述 5 项均尚余子域收敛（如 `cryo_box`/`animal_cage` 绑定、`GlobalTimerBus`、流式双清单 ZIP 等），故诚实保持 `[ ]`。Top 18 合计：**`7` 项已落地（`[x]`）· `11` 项待 M2 / 后续收口（`[ ]`）**。
 
 ---
 
@@ -110,9 +110,9 @@ flowchart LR
 
 ---
 
-## 4. 全量决策分组索引（44 份 RFC · 基线共 144 项：23 已落地 / 121 开放）
+## 4. 全量决策分组索引（44 份 RFC · 基线共 144 项：35 已落地 / 109 开放）
 
-> **说明**：域 A（[`FE-2026-001`](FE-2026-001-editor-context-menu.md)–[`FS-2026-006`](FS-2026-006-markdown-syntax-and-latex.md)）已合并至 `main` 且 L1 验证通过，开放决策数为 **`0`**（仅保留本地 Windows 3.2K 真机 L2 视觉签收项）。下列分组索引保留基线 `144` 项完整 ID，并在**已按推荐落地（Wave 0–2）**的 23 项处对应见 §5 计数校验与各源 RFC 状态看板。
+> **说明**：域 A（[`FE-2026-001`](FE-2026-001-editor-context-menu.md)–[`FS-2026-006`](FS-2026-006-markdown-syntax-and-latex.md)）已合并至 `main` 且 L1 验证通过，开放决策数为 **`0`**（仅保留本地 Windows 3.2K 真机 L2 视觉签收项）。下列分组索引保留基线 `144` 项完整 ID，其中已在 Wave 0–3 按推荐落地的 **`35`** 项对应见 §5 计数校验与各源 RFC 状态看板（Wave 2.5/3 新增 `12` 项：`XC-003:D-XC03-1`、`XC-009:D-XC09-1`、`XC-012:D-XC12-5`、`005F:D-005F-2`、`009:D3`、`010:D1`、`013:D-013-2`、`014:D1/D3`、`015:D-015-1/2`、`026:D-026-1`）。
 
 ### Wave 0 · 基础横切协议（Foundation XC，解锁全域）（12 份 RFC · 36 项）
 
@@ -290,34 +290,34 @@ flowchart LR
 
 ## 5. 计数校验摘要（与 `README.md` 及源 RFC 1:1 对账）
 
-| 波次 / 分区 | RFC 数 | Wave 0–2 已按推荐落地 | 仍开放待拍板 | 基线合计 |
+| 波次 / 分区 | RFC 数 | Wave 0–3 已按推荐落地 | 仍开放待拍板 | 基线合计 |
 |---|---|---|---|---|
 | 已合并主干 · 域 A（`001`–`006`） | `6` | `—` | `0` | `0` |
-| Wave 0 · 基础横切协议（`XC-001`–`012`） | `12` | `11` | `25` | `36` |
-| Wave 1 · 科学组件全域（`005A`–`005F`） | `6` | `9` | `21` | `30` |
-| Wave 2 · 时间规划与台面执行（`007`–`010`） | `4` | `3` | `13` | `16` |
-| Wave 3 · LabOps / 工作区 / 检索壳层 / 导出与韧性（16 份） | `16` | `0` | `62` | `62` |
-| **合计（全库）** | **`44`** | **`23`** | **`121`** | **`144`** |
+| Wave 0 · 基础横切协议（`XC-001`–`012`） | `12` | `14` | `22` | `36` |
+| Wave 1 · 科学组件全域（`005A`–`005F`） | `6` | `10` | `20` | `30` |
+| Wave 2 · 时间规划与台面执行（`007`–`010`） | `4` | `5` | `11` | `16` |
+| Wave 3 · LabOps / 工作区 / 检索壳层 / 导出与韧性（16 份） | `16` | `6` | `56` | `62` |
+| **合计（全库）** | **`44`** | **`35`** | **`109`** | **`144`** |
 
 ---
 
-## 6. 下一阶段路线图（Next Phases：L2 Pixel Gate → Wave 2.5 / 3 → Release & L3 PDCA）
+## 6. 下一阶段路线图（Next Phases：L2 Real-Device 3.2K Gate → M2 Convergence → Release & L3 PDCA）
 
 对齐 [`WORKFLOW_AND_RELEASE.md`](../WORKFLOW_AND_RELEASE.md#15-三层嵌套闭环研发模型与需求文档rfc标准模板) §1.5 与 §2 五级验收门禁：
 
-1. **Gate A · L2 实机像素审验（当前阻塞发布项）**：
-   - 在 Windows 3.2K（`200%`）、`1440×900`、`960×640` 与移动端 `402×874` 四档视口 × 四套主题下逐张审验 `@2x` 真实窗口截图，覆盖域 A（`001`–`006`）及 Wave 0–2 全部 12 份改动 RFC（5 类几何配液表单、三级日历全 24h/折叠带/sticky 泳道/拖选浮卡、同步冲突/安全弹窗、底栏计时坞与封存只读锁标）。
-   - 执行 [`WORKFLOW_AND_RELEASE.md`](../WORKFLOW_AND_RELEASE.md#2-五级本地与-ci-验收门禁) 实机冒烟门禁：`python scripts/ci/smoke_real_app.py --release-bin <mygo-run-release> --e2e-bin <mygo-run-e2e>`。
-2. **Wave 2.5 · M2 核心收敛与安全加固（补齐 12 份 RFC 的 Remaining M2）**：
-   - `XC-2026-002`：落地统一 `GlobalTimerBus`（接管 `ScientificRun` 离页计时与单次到点提醒）及 `TestXC002_*` 6 项专项测试 + 零每秒写盘断言；
-   - `FS-2026-005F`：推进三套孔板 UI 栈收敛至 `AsterCore/vizui/plate` 单一权威引擎 + 缩容实测数据拦截确认弹窗 + 384 孔内嵌微缩卡（M3）；
-   - `FS-2026-005A/005C/005D`：补齐 `group_table` 双脑收敛与删组引用软拦截、`allocation_matrix`/`factorial_matrix` 编辑、`plate_heatmap`/`image_compare` `ui.Contain` 比例尺/`quantitative_canvas` 2D 物理标尺画布与 `data_table` 多板选择器；
-   - `FS-2026-007/008`：补齐月视图跨度带拖拽、日视图 `Alt` 级联显式步、右侧窄侧栏空白拖选插步、单缓冲 `ScrollToStepID` 平滑滚动高亮与 3+ 并发重叠主副轨；
-   - `XC-2026-012`：OS 钥匙串 + Argon2id 私钥托管、RFC 8785 JCS 规范化、`signatures[]` `v2` 追加多签链与共享 `sealschema` 去重；
-   - `FS-2026-009`：顶栏 `设计 ↔ 执行` 两态收口。
-3. **Wave 3 · 剩余 62 项开放决策与全域闭环（LabOps / 工作区 / 导出 / 韧性）**：
-   - 先拍板 `XC-2026-003`（`reagent.EvaluateHealth` + `pantry_merge` v2 对齐 `XC-2026-011` `G-XC11-5`）、`XC-2026-006`（`reagent_budget` 等内嵌块实时绑定 Vault）、`XC-2026-004`、`XC-2026-007`、`XC-2026-008`、`XC-2026-009`；
-   - 依序推进域 D（`015`–`017` LabOps）、域 C（`011`–`014`）、域 E（`018`–`023`）与域 F（`024` `.asterbundle`/RO-Crate 双清单、`025` 工作流单真源与 `nlengine`、`026` 相机/R2 验签更新/灾备）。
+1. **Gate A · L2 Windows 3.2K 实机签收 & Smoke Phase B ACL 修复（当前发布前收尾项）**：
+   - `feat/wave25-wave3` 已通过 Gate 1–4（含 `MYGO_CHECK_DAMAGE=1` 与 `legacy_theme_ratchet=99/102`）、Gate 5A 双构建+冷启、Gate 6 `assemble_site.py` 与 Gate 7 14 张自动化 `@2x` 截图导出；
+   - **待闭环**：① 排查 Windows 临时目录 sandbox ACL 对 `smoke_real_app.py` Phase B 创建 `.asterlab` 的限制并重跑完整 E2E 冒烟；② 在 Windows 3.2K（`200%`）、`1440×900`、`960×640` 与 `402×874` 四档视口 × 四主题下完成人工点击签收（覆盖域 A `001`–`006`、5 类几何配液、三级日历、Shell `Alt+M` PrepPad、8× 指针灯箱、256 KiB CSV 预览、统一健康告警、孔板缩容确认与封存只读锁标）；③ 顺手清理旧 `evidence-runui-1200x760-dark.png` fixture 残留串（`任务 b · not_started`、`save: ok`）。
+2. **Wave 3.5 / M2 · 核心架构收敛（剩余 109 项决策中的高杠杆收口）**：
+   - `XC-2026-002`：落地统一 `GlobalTimerBus`（接管 `ScientificRun` 离页计时与单次到点提醒）及零每秒写盘断言；
+   - `XC-2026-003` & `FS-2026-015/016/017`：全写入入口收敛至 `LabOpsProjectionBus`（含 `SavePantryBoxes`/`SaveVivarium`）、冻存盒 `looseQuery` 池化/右键/键盘、动物房台账 `Group` 列/称重叠加层限宽防丢、右键自适应快扣 + 5s Undo；
+   - `XC-2026-006` & `FS-2026-005B/005E`：补齐 `cryo_box` / `animal_cage` / `schedule_calendar` 实时 Vault 绑定与 `conceptual_schematic` 净化 SVG 渲染、Wave 6 表单互动；
+   - `FS-2026-005F/005C/005D`：三套孔板 UI 栈收敛至 `AsterCore/vizui/plate` 与 384 孔微缩卡，`group_table` 双脑收敛与 `quantitative_canvas` 物理标尺；
+   - `FS-2026-007/008/009/010`：月视图跨度带拖拽、日视图 `Alt` 级联步、右窄侧栏拖选插步、`ScrollToStepID` 平滑滚动、Run 顶栏 `设计 ↔ 执行` 两态收口（`009:D1`）与 PrepPad `local_state.json` 持久化（`010:D3`）；
+   - `XC-2026-012` & `FS-2026-024/025/026`：OS 钥匙串 + Argon2id 私钥托管（`D-XC12-1`）、`signatures[]` 追加多签（`D-XC12-4`）、共享 `sealschema`、流式双清单 ZIP + `OOXMLWriter` 去重、`plate_png.go` 收敛、工作流三模型收敛与 `stacks.go`/`backup.go` 私钥/封存策略。
+3. **域 E（`018`–`023` · 18 项开放决策）& 域 C 剩余打磨**：
+   - `FS-2026-011/012/013/014`：主页相对今日级联延期/空库冷启动、同文档双分屏实时同步/`fsnotify`、图库子目录时间筛选与异步缩略图、CSV GB18030/前导行/`.xlsx` 只读预览；
+   - 依序推进检索（`018`）、标签/反向链接（`019`）、插件宿主（`020`）、设置与模型中心（`021`）、响应壳层与两级反馈（`022`）及 AsterNous 界面闭环（`023`）。
 4. **Release 门禁 & L3 PDCA 持续进化**：
    - 五级门禁全绿：`check_ui_hygiene.py`、`check_mygo_vet.py`、`run_go_gate.py`（含 `MYGO_CHECK_DAMAGE=1`）、`smoke_real_app.py`、`verify_release_bundle.py`、`scripts/sdk/check.py` 与 `assemble_site.py`；
    - 正式发版使用 `-tags=mygo_noinspector`；发版后每次内测反馈（`FB-YYYYMMDD-HHMMSS`）严格走原 RFC 底部 4 步 PDCA 台账闭环（修根因 → 扫全仓同类兄弟 → 补永久回归用例 → 回写规范/Lint）。

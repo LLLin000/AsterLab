@@ -128,6 +128,7 @@ func ExportFrozenPDFWithRunRecords(w io.Writer, title string, frozen FrozenAster
 		Plan:             plan,
 		RunRecords:       runRecords,
 		IncludeFootnotes: true,
+		Deterministic:    true,
 	})
 }
 

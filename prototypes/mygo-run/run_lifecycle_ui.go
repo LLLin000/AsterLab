@@ -2035,6 +2035,9 @@ func (a *app) completeRunAndSyncStage(relPath string, run *asterdoc.ScientificRu
 	}
 	// Transition planned or in_progress designs to completed and persist to disk.
 	a.syncDesignStageForRunLifecycle(relPath, "", "completed")
+	if a.vault != nil {
+		a.refreshVaultTreeAndCalendar()
+	}
 	a.setRunError(relPath, "")
 	bumpRunConsoleRev(run.RunID)
 	a.invalidateUI()
@@ -2143,6 +2146,205 @@ func (a *app) saveUpdatedRun(relPath string, run *asterdoc.ScientificRun) bool {
 	bumpRunConsoleRev(run.RunID)
 	a.invalidateUI()
 	return true
+}
+
+// applyRunLifecycleTransition persists run state and atomically converges the linked
+// design document's frontmatter stage + home/calendar projections (FS-2026-009 §3.2).
+func (a *app) applyRunLifecycleTransition(relPath string, run *asterdoc.ScientificRun, toStage string) bool {
+	if !a.saveUpdatedRun(relPath, run) {
+		return false
+	}
+	if strings.TrimSpace(toStage) != "" {
+		a.syncDesignStageForRunLifecycle(relPath, "", toStage)
+		if a.vault != nil {
+			a.refreshVaultTreeAndCalendar()
+		}
+	}
+	return true
+}
+
+// runTimeDelta quantifies planned-vs-actual timer duration deviation (Δt) in Chinese.
+type runTimeDelta struct {
+	PlannedSec int
+	ActualSec  int
+	DeltaSec   int
+	DeltaPct   float64
+	Overtime   bool
+	Label      string
+}
+
+func computeRunTimeDelta(tr *asterdoc.RunTimerRecord) (runTimeDelta, bool) {
+	if tr == nil || tr.PlannedSec <= 0 || tr.ActualSec == nil {
+		return runTimeDelta{}, false
+	}
+	actual := *tr.ActualSec
+	delta := actual - tr.PlannedSec
+	pct := float64(delta) / float64(tr.PlannedSec) * 100.0
+	lbl := "按计划耗时"
+	if delta != 0 {
+		sign := "+"
+		absDelta := delta
+		if delta < 0 {
+			sign = "-"
+			absDelta = -delta
+		}
+		lbl = fmt.Sprintf("Δ %s%s (%+.0f%%)", sign, asterdoc.FormatTimerPlannedLabel(absDelta), pct)
+	}
+	return runTimeDelta{
+		PlannedSec: tr.PlannedSec,
+		ActualSec:  actual,
+		DeltaSec:   delta,
+		DeltaPct:   pct,
+		Overtime:   delta > 0,
+		Label:      lbl,
+	}, true
+}
+
+func isAdHocRunOperation(op asterdoc.RunOperationRecord) bool {
+	if strings.EqualFold(strings.TrimSpace(op.Kind), "adhoc") {
+		return true
+	}
+	if op.ActualInputs != nil {
+		if flag, ok := op.ActualInputs["adHoc"].(bool); ok && flag {
+			return true
+		}
+	}
+	return false
+}
+
+// addAdHocRunOperation inserts a temporary bench step into run without mutating
+// FrozenDesignSource or DesignSnapshotSHA (FS-2026-009 D3).
+func addAdHocRunOperation(run *asterdoc.ScientificRun, afterOpID, title, actionKind string, plannedSec int, now time.Time) (*asterdoc.RunOperationRecord, error) {
+	if run == nil {
+		return nil, fmt.Errorf("执行记录为空")
+	}
+	if run.Status != asterdoc.RunStatusRunning && run.Status != asterdoc.RunStatusPaused {
+		return nil, fmt.Errorf("仅进行中或已暂停的执行可添加临时步骤")
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return nil, fmt.Errorf("请填写临时步骤名称")
+	}
+	if actionKind != "wait" {
+		actionKind = "hands_on"
+	}
+	if plannedSec < 0 {
+		plannedSec = 0
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	adHocIdx := 1
+	var dayOffset *int
+	insertAt := len(run.Operations)
+	for i := range run.Operations {
+		if isAdHocRunOperation(run.Operations[i]) {
+			adHocIdx++
+		}
+		if afterOpID != "" && run.Operations[i].OperationID == afterOpID {
+			insertAt = i + 1
+			if run.Operations[i].DayOffset != nil {
+				d := *run.Operations[i].DayOffset
+				dayOffset = &d
+			}
+		}
+	}
+	opID := fmt.Sprintf("adhoc-%d-%d", now.UnixNano(), adHocIdx)
+	rec := asterdoc.RunOperationRecord{
+		OperationID:  opID,
+		ModuleID:     opID,
+		Title:        title,
+		Kind:         "adhoc",
+		StepNumber:   "+临时",
+		DayOffset:    dayOffset,
+		Status:       asterdoc.RunOpPending,
+		ActualInputs: map[string]any{"adHoc": true},
+	}
+	if actionKind == "wait" || plannedSec > 0 {
+		rec.Timer = &asterdoc.RunTimerRecord{
+			PlannedSec: plannedSec,
+			ActionKind: actionKind,
+			Status:     "idle",
+		}
+	}
+	ops := make([]asterdoc.RunOperationRecord, 0, len(run.Operations)+1)
+	ops = append(ops, run.Operations[:insertAt]...)
+	ops = append(ops, rec)
+	ops = append(ops, run.Operations[insertAt:]...)
+	run.Operations = ops
+	run.Deviations = append(run.Deviations, asterdoc.RunDeviationRecord{
+		ID:          fmt.Sprintf("dev-adhoc-%d", now.UnixNano()),
+		OperationID: opID,
+		Kind:        "adhoc_added",
+		Content:     fmt.Sprintf("临时加步：%s", title),
+		RecordedAt:  now,
+	})
+	run.Revision++
+	run.UpdatedAt = now
+	return &run.Operations[insertAt], nil
+}
+
+func verifyRunSnapshotIntact(run *asterdoc.ScientificRun) bool {
+	if run == nil {
+		return false
+	}
+	if strings.TrimSpace(run.FrozenDesignSource) == "" || strings.TrimSpace(run.DesignSnapshotSHA) == "" {
+		return true
+	}
+	return asterdoc.SourceSHA256Hex(run.FrozenDesignSource) == run.DesignSnapshotSHA
+}
+
+type runConvergenceSummary struct {
+	CompletedCount int
+	SkippedCount   int
+	AdHocCount     int
+	DeviationCount int
+	OvertimeCount  int
+	TotalDeltaSec  int
+	SnapshotIntact bool
+	DesignDiverged bool
+	HeadlineZH     string
+}
+
+func computeRunConvergenceSummary(run *asterdoc.ScientificRun, currentDesignSource string) runConvergenceSummary {
+	if run == nil {
+		return runConvergenceSummary{}
+	}
+	sum := runConvergenceSummary{
+		DeviationCount: len(run.Deviations),
+		SnapshotIntact: verifyRunSnapshotIntact(run),
+		DesignDiverged: asterdoc.DesignSourceDiverged(run, currentDesignSource),
+	}
+	for i := range run.Operations {
+		op := run.Operations[i]
+		if isAdHocRunOperation(op) {
+			sum.AdHocCount++
+		}
+		switch asterdoc.EffectiveRunOperationStatus(op) {
+		case asterdoc.RunOpCompleted:
+			sum.CompletedCount++
+		case asterdoc.RunOpSkipped:
+			sum.SkippedCount++
+		}
+		if td, ok := computeRunTimeDelta(op.Timer); ok {
+			sum.TotalDeltaSec += td.DeltaSec
+			if td.Overtime {
+				sum.OvertimeCount++
+			}
+		}
+	}
+	parts := []string{fmt.Sprintf("已完成 %d", sum.CompletedCount)}
+	if sum.SkippedCount > 0 {
+		parts = append(parts, fmt.Sprintf("跳过 %d", sum.SkippedCount))
+	}
+	if sum.AdHocCount > 0 {
+		parts = append(parts, fmt.Sprintf("临时加步 %d", sum.AdHocCount))
+	}
+	if sum.DeviationCount > 0 {
+		parts = append(parts, fmt.Sprintf("偏离 %d", sum.DeviationCount))
+	}
+	sum.HeadlineZH = strings.Join(parts, " · ")
+	return sum
 }
 
 func (a *app) recordRunDeviation(relPath string, run *asterdoc.ScientificRun, opID, kind string, noteSig *ui.Signal[string], draftKey, feedbackKey string) bool {
@@ -2317,6 +2519,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 
 	provOpenSig := a.runInputSig("prov-open:"+run.RunID, "0")
 	termOpenSig := a.runInputSig("term-open:"+run.RunID, "0")
+	adhocOpenSig := a.runInputSig("adhoc-open:"+run.RunID, "0")
 
 	allOpsFinished := len(run.Operations) > 0
 	for i := range run.Operations {
@@ -2534,7 +2737,7 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 										a.invalidateUI()
 										return
 									}
-									a.saveUpdatedRun(relPath, run)
+									a.applyRunLifecycleTransition(relPath, run, "in_progress")
 								})
 							}
 						}
@@ -2584,6 +2787,18 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 								a.invalidateUI()
 							})
 							if !a.isDocumentSealed(relPath) && (run.Status == asterdoc.RunStatusRunning || run.Status == asterdoc.RunStatusPaused) {
+								adhocLbl := "+ 临时加步…"
+								if adhocOpenSig.Peek() == "1" {
+									adhocLbl = "收起临时加步"
+								}
+								m.Item(adhocLbl).OnClick(func() {
+									if adhocOpenSig.Peek() == "1" {
+										adhocOpenSig.Set("0")
+									} else {
+										adhocOpenSig.Set("1")
+									}
+									a.invalidateUI()
+								})
 								m.Separator()
 								m.Item("提前终止本次执行…").OnClick(func() {
 									if termOpenSig.Peek() == "1" {
@@ -2706,6 +2921,69 @@ func (a *app) renderScientificRunConsoleInner(relPath, currentDesignSource strin
 								a.invalidateUI()
 								return
 							}
+							a.applyRunLifecycleTransition(relPath, run, "terminated")
+						})
+					})
+				})
+
+				ui.Show(func() bool {
+					return (run.Status == asterdoc.RunStatusRunning || run.Status == asterdoc.RunStatusPaused) && adhocOpenSig.Get() == "1"
+				}, func() {
+					adTitleSig := a.runInputSig("adhoc-title:"+run.RunID, "")
+					adKindSig := a.runInputSig("adhoc-kind:"+run.RunID, "hands_on")
+					adMinSig := a.runInputSig("adhoc-min:"+run.RunID, "")
+					ui.Row().Key("run-adhoc-panel:"+run.RunID).Style(
+						style.Width(style.Fill),
+						style.Wrap(true),
+						style.Align(style.End),
+						style.Padding(float32(tok.Spacing12)),
+						style.Radius(float32(tok.PanelRadius)),
+						style.Background(tok.Elevated),
+						style.Gap(float32(tok.Spacing8)),
+						theme.AccordionTransition(),
+					).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.5), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Text("临时步骤名称").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+							ti := ui.TextInputBase(adTitleSig).Placeholder("如 补离心 5 分钟").Key("run-adhoc-title:" + run.RunID).Label("临时步骤名称")
+							styleRunRecessedInput(tok, ti)
+						})
+						ui.Column().Style(style.Width(float32(tok.Spacing48)*2.4), style.Gap(float32(tok.Spacing4))).Children(func() {
+							ui.Text("计划耗时 (分钟)").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+							ti := ui.TextInputBase(adMinSig).Placeholder("可选").Key("run-adhoc-min:" + run.RunID).Label("计划耗时 (分钟)")
+							styleRunRecessedInput(tok, ti)
+						})
+						ui.Dynamic(func() {
+							renderRunSegmentedTrack(tok, "run-adhoc-kind:"+run.RunID, []runSegOption{
+								{ID: "hands_on", Label: "人工操作"},
+								{ID: "wait", Label: "等待"},
+							}, adKindSig.Get(), func(k string) {
+								adKindSig.Set(k)
+							})
+						})
+						components.Button("插入临时步骤", components.ButtonPrimary).OnClick(func() {
+							if a.rejectIfSealedForRun(relPath) {
+								return
+							}
+							plannedSec := 0
+							if raw := strings.TrimSpace(adMinSig.Peek()); raw != "" {
+								if mins, err := strconv.Atoi(raw); err == nil && mins > 0 {
+									plannedSec = mins * 60
+								} else {
+									a.setRunError(relPath, "计划耗时 (分钟) 必须为正整数")
+									a.invalidateUI()
+									return
+								}
+							}
+							added, err := addAdHocRunOperation(run, run.ActiveOperationID, adTitleSig.Peek(), adKindSig.Peek(), plannedSec, time.Now())
+							if err != nil {
+								a.setRunError(relPath, err.Error())
+								a.invalidateUI()
+								return
+							}
+							run.ActiveOperationID = added.OperationID
+							adTitleSig.Set("")
+							adMinSig.Set("")
+							adhocOpenSig.Set("0")
 							a.saveUpdatedRun(relPath, run)
 						})
 					})
@@ -4466,9 +4744,9 @@ func (a *app) renderRunLiveTimerPanel(tok theme.Tokens, relPath string, run *ast
 				)
 			}
 			if tr.ActionKind == "wait" {
-				kit.Badge("被动等待", components.BadgeNeutral)
+				kit.Badge("等待", components.BadgeNeutral)
 			} else if tr.ActionKind == "hands_on" {
-				kit.Badge("操作计时", components.BadgeNeutral)
+				kit.Badge("人工操作", components.BadgeNeutral)
 			}
 
 			ui.Spacer()
@@ -4661,14 +4939,14 @@ func (a *app) renderMobilePrecisionTimerRing(
 			} else if tr.PlannedSec > 0 {
 				plannedLbl := asterdoc.FormatTimerPlannedLabel(tr.PlannedSec)
 				if tr.ActionKind == "wait" {
-					subtitle = "被动等待 · 目标 " + plannedLbl
+					subtitle = "等待 · 目标 " + plannedLbl
 				} else if tr.ActionKind == "hands_on" {
-					subtitle = "操作计时 · 目标 " + plannedLbl
+					subtitle = "人工操作 · 目标 " + plannedLbl
 				} else {
 					subtitle = "目标 " + plannedLbl
 				}
 			} else if tr.ActionKind == "wait" {
-				subtitle = "被动等待 · 自由计时"
+				subtitle = "等待 · 自由计时"
 			}
 
 			statusLbl := "待开始"
@@ -5269,7 +5547,28 @@ func (a *app) renderRunExecutionFooter(relPath string, run *asterdoc.ScientificR
 				})
 			}
 			ui.Column().Style(style.Grow(1), style.MinWidth(float32(tok.Spacing48)*3.5), style.MaxWidth(340), style.Gap(float32(tok.Spacing4))).Children(func() {
-				ui.Text("执行备注 / 偏离说明").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+					ui.Text("执行备注 / 偏离说明").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+					if op.Status != asterdoc.RunOpCompleted && op.Status != asterdoc.RunOpSkipped {
+						for _, reason := range []string{"设备故障", "样本不足", "方案调整"} {
+							rText := reason
+							chip := ui.ButtonBase().Key("skip-reason-chip:" + baseKey + ":" + rText).Label("填入跳过原因 " + rText).Style(
+								style.Padding(1, float32(tok.Spacing4)),
+								style.Radius(float32(tok.PillRadius)),
+								style.Background(tok.Elevated),
+								style.BorderWidth(0),
+								style.Hover(style.Background(tok.GhostHover)),
+							)
+							chip.Children(func() {
+								ui.Text(rText).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.SingleLine(true))
+							})
+							chip.OnClick(func() {
+								noteSig.Set(rText)
+								runNoteDraftByKey[noteDraftKey] = rText
+							})
+						}
+					}
+				})
 				ti := ui.TextInputBase(noteSig).Placeholder("记录实际操作观察或偏离").Key("run-act-note:" + baseKey).Label("执行备注或偏离说明")
 				styleRunRecessedInput(tok, ti)
 				ti.OnChange(func() {
@@ -5666,6 +5965,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 
 	rev := asterdoc.BuildRunReviewSummary(selectedRun, currentDesignSource)
 	kpis := asterdoc.ComputeRunReviewKPIs(rev, selectedRun)
+	convSum := computeRunConvergenceSummary(selectedRun, currentDesignSource)
 	tok := theme.GetTokens(ui.Untrack(ui.Current().Theme))
 	frozenDoc, _ := asterdoc.Parse(selectedRun.FrozenDesignSource)
 	reviewReadOnly := rev.Status == asterdoc.RunStatusCompleted || rev.Status == asterdoc.RunStatusTerminated
@@ -5712,7 +6012,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 								a.invalidateUI()
 								return
 							}
-							a.saveUpdatedRun(relPath, selectedRun)
+							a.applyRunLifecycleTransition(relPath, selectedRun, "in_progress")
 						})
 						theme.ApplyTactilePress(btn)
 					}
@@ -5884,6 +6184,14 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 					renderKPI("已剔除孔", strconv.Itoa(kpis.ExcludedUnitCount), kpis.ExcludedUnitCount > 0)
 					ui.Box().Style(style.Width(1), style.Height(float32(tok.Spacing16)), style.Background(tok.HairlineDivider))
 					renderKPI("更正", strconv.Itoa(kpis.AmendmentCount), kpis.AmendmentCount > 0)
+					if convSum.SkippedCount > 0 {
+						ui.Box().Style(style.Width(1), style.Height(float32(tok.Spacing16)), style.Background(tok.HairlineDivider))
+						renderKPI("跳过", strconv.Itoa(convSum.SkippedCount), true)
+					}
+					if convSum.AdHocCount > 0 {
+						ui.Box().Style(style.Width(1), style.Height(float32(tok.Spacing16)), style.Background(tok.HairlineDivider))
+						renderKPI("临时加步", strconv.Itoa(convSum.AdHocCount), false)
+					}
 				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
@@ -5934,13 +6242,14 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 							actualEmpty := strings.TrimSpace(op.ActualSummary) == "" || strings.TrimSpace(op.ActualSummary) == "—" || strings.TrimSpace(op.ActualSummary) == "未记录实测"
 							hasReadoutRows := op.Kind == "data_table" && rawOp != nil && rawOp.Readout != nil && len(rawOp.Readout.Rows) > 0 && !rawOp.Readout.ManualSummaryOnly
 							isEmptyOp := plannedEmpty && resolvedEmpty && actualEmpty &&
+								!(rawOp != nil && isAdHocRunOperation(*rawOp)) &&
 								strings.TrimSpace(op.DeviationSummary) == "" &&
 								!hasDevForOp[op.OperationID] &&
 								op.AmendmentCount == 0 &&
 								op.ActualVolumeUL == nil &&
 								strings.TrimSpace(op.Note) == "" &&
 								!hasReadoutRows &&
-								(rawOp == nil || rawOp.Timer == nil || rawOp.Timer.OvertimeSec == 0) &&
+								(rawOp == nil || rawOp.Timer == nil || (rawOp.Timer.OvertimeSec == 0 && rawOp.Timer.ActualSec == nil)) &&
 								(rawOp == nil || (rawOp.ImageCapture == nil && rawOp.GelLanes == nil && rawOp.WBMembrane == nil && rawOp.MasterMix == nil && rawOp.Thermocycler == nil && rawOp.Wave5 == nil && rawOp.Wave6 == nil))
 							if isEmptyOp {
 								ui.Row().Style(
@@ -5973,6 +6282,9 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 								ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 									ui.Text(op.Title).Style(style.FontSize(float32(tok.TextSection)), style.FontWeight(style.Semibold), style.TextColor(tok.Text))
 									components.Badge(runOpStatusLabel(op.Status), runOpStatusTone(op.Status))
+									if rawOp != nil && isAdHocRunOperation(*rawOp) {
+										components.Badge("临时加步", components.BadgeNeutral)
+									}
 									if cTitle := strings.TrimSpace(op.ContainerTitle); cTitle != "" && cTitle != strings.TrimSpace(op.Title) {
 										components.Badge(cTitle, components.BadgeNeutral)
 									}
@@ -5994,6 +6306,16 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 										deltaTxt = fmt.Sprintf("%+.1f µL", *op.DeltaVolumeUL)
 									}
 								}
+								var timeDeltaTxt string
+								if rawOp != nil {
+									if td, ok := computeRunTimeDelta(rawOp.Timer); ok {
+										timeDeltaTxt = td.Label
+									}
+								}
+								plannedSummaryTxt := op.PlannedSummary
+								if rawOp != nil && isAdHocRunOperation(*rawOp) {
+									plannedSummaryTxt = "未在原计划中"
+								}
 								if mobileReview {
 									layerList := ui.Column().Style(
 										style.Width(style.Fill),
@@ -6009,7 +6331,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 												ui.Text(val).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(tok.Text))
 											})
 										}
-										renderMobLayer("原计划", op.PlannedSummary)
+										renderMobLayer("原计划", plannedSummaryTxt)
 										renderMobLayer("执行方案", resolvedTxt)
 										renderMobLayer("实际记录", op.ActualSummary)
 										if op.DeviationSummary != "" {
@@ -6017,6 +6339,9 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 										}
 										if deltaTxt != "" {
 											renderMobLayer("用量差值", deltaTxt)
+										}
+										if timeDeltaTxt != "" {
+											renderMobLayer("耗时差值", timeDeltaTxt)
 										}
 									})
 								} else {
@@ -6036,7 +6361,7 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 												ui.Text(val).Style(style.FontSize(float32(tok.TextData)), style.FontWeight(style.Medium), style.FontFeatures("tnum"), style.TextColor(tok.Text))
 											})
 										}
-										renderLayerCol("原计划", op.PlannedSummary)
+										renderLayerCol("原计划", plannedSummaryTxt)
 										renderLayerCol("执行方案", resolvedTxt)
 										renderLayerCol("实际记录", op.ActualSummary)
 										if op.DeviationSummary != "" {
@@ -6044,6 +6369,9 @@ func (a *app) renderScientificRunReviewPanel(relPath, docTitle, currentDesignSou
 										}
 										if deltaTxt != "" {
 											renderLayerCol("用量差值", deltaTxt)
+										}
+										if timeDeltaTxt != "" {
+											renderLayerCol("耗时差值", timeDeltaTxt)
 										}
 									})
 								}

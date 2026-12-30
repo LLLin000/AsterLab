@@ -213,7 +213,7 @@ func TestExportDocumentPDFVisualComponents(t *testing.T) {
 			t.Fatalf("parse %s: %v", tc.file, err)
 		}
 		var first, second bytes.Buffer
-		opts := DocumentPDFOptions{SourceHash: "sha256:test-" + tc.pdfOut}
+		opts := DocumentPDFOptions{SourceHash: "sha256:test-" + tc.pdfOut, Deterministic: true}
 		if err := ExportDocumentPDF(&first, doc, opts); err != nil {
 			t.Fatalf("ExportDocumentPDF(%s): %v", tc.file, err)
 		}

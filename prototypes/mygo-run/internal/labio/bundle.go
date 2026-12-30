@@ -28,7 +28,7 @@ const (
 // BundleFileEntry describes one file inside an `.asterbundle` archive.
 type BundleFileEntry struct {
 	Path      string `json:"path"`
-	Kind      string `json:"kind"` // experiment | asset | plan_snapshot | run | extra
+	Kind      string `json:"kind"` // experiment | asset | plan_snapshot | run | seal | public_key | extra
 	SHA256    string `json:"sha256"`
 	SizeBytes int64  `json:"sizeBytes"`
 }
@@ -63,10 +63,13 @@ type AsterBundleImportResult struct {
 	AssetFiles        []string            `json:"assetFiles"`
 	SnapshotFiles     []string            `json:"snapshotFiles"`
 	RunFiles          []string            `json:"runFiles,omitempty"`
+	SealFiles         []string            `json:"sealFiles,omitempty"`
+	PublicKeyFiles    []string            `json:"publicKeyFiles,omitempty"`
 }
 
 var (
-	reBundleAssetRef    = regexp.MustCompile(`(?:\./)?(assets/[A-Za-z0-9_.\-/]+)`)
+	reBundleAssetRef    = regexp.MustCompile(`(?:\./)?((?:assets|data)/[^\r\n"'<>\]\x60]+)`)
+	reBundleWikiLinkRef = regexp.MustCompile(`(!?\[\[)([^\]\r\n]+)(\]\])`)
 	reBundleSnapshotRef = regexp.MustCompile(`(?:\./)?(\.asterlab/plan-snapshots/[A-Za-z0-9_.\-/]+\.md)`)
 )
 
@@ -111,6 +114,12 @@ func ExportAsterBundle(vaultRoot, expRelPath string, opts ...AsterBundleOptions)
 		if sErr != nil {
 			return sErr
 		}
+		if isDenylistedPrivateKeyPath(norm) {
+			if required {
+				return fmt.Errorf("labio: refusing to bundle private key file %q", norm)
+			}
+			return nil
+		}
 		if seen[norm] {
 			return nil
 		}
@@ -134,17 +143,30 @@ func ExportAsterBundle(vaultRoot, expRelPath string, opts ...AsterBundleOptions)
 		return nil, err
 	}
 
+	dataCfg := loadBundleVaultDataConfig(rootAbs)
 	expText := string(expBytes)
-	for _, m := range reBundleAssetRef.FindAllStringSubmatch(expText, -1) {
-		if len(m) >= 2 {
-			if err := addVaultFile(m[1], "asset", false); err != nil {
-				return nil, err
-			}
+	for _, assetRel := range collectBundleAssetRefs(rootAbs, normExpRel, expText, dataCfg) {
+		if err := addVaultFile(assetRel, "asset", false); err != nil {
+			return nil, err
 		}
 	}
 	for _, m := range reBundleSnapshotRef.FindAllStringSubmatch(expText, -1) {
 		if len(m) >= 2 {
 			if err := addVaultFile(m[1], "plan_snapshot", false); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// Include matching `.asterlab/seals/*.seal.json` and public verification keys (`*.pub.json`),
+	// strictly excluding private keys (`*.key.json`, `*.key.enc.json`, `lan_tls.key.pem`, etc.).
+	for _, sealInfo := range findMatchingSealFiles(rootAbs, normExpRel) {
+		if err := addVaultFile(sealInfo.sealRel, "seal", false); err != nil {
+			return nil, err
+		}
+		if sealInfo.keyID != "" && isSafeBundleKeyID(sealInfo.keyID) {
+			pubRel := ".asterlab/keys/" + sealInfo.keyID + ".pub.json"
+			if err := addVaultFile(pubRel, "public_key", false); err != nil {
 				return nil, err
 			}
 		}
@@ -189,11 +211,9 @@ func ExportAsterBundle(vaultRoot, expRelPath string, opts ...AsterBundleOptions)
 			if err := addVaultFile(runRel, "run", false); err != nil {
 				return nil, err
 			}
-			for _, m := range reBundleAssetRef.FindAllStringSubmatch(string(rawRun), -1) {
-				if len(m) >= 2 {
-					if err := addVaultFile(m[1], "asset", false); err != nil {
-						return nil, err
-					}
+			for _, assetRel := range collectBundleAssetRefs(rootAbs, normExpRel, string(rawRun), dataCfg) {
+				if err := addVaultFile(assetRel, "asset", false); err != nil {
+					return nil, err
 				}
 			}
 		}
@@ -220,13 +240,20 @@ func ExportAsterBundle(vaultRoot, expRelPath string, opts ...AsterBundleOptions)
 		if err != nil {
 			return nil, err
 		}
+		if isDenylistedPrivateKeyPath(norm) {
+			return nil, fmt.Errorf("labio: refusing to bundle private key file %q", norm)
+		}
 		switch {
-		case strings.HasPrefix(norm, "assets/"):
+		case strings.HasPrefix(norm, "assets/") || strings.HasPrefix(norm, "data/"):
 			kind = "asset"
 		case strings.HasPrefix(norm, ".asterlab/plan-snapshots/"):
 			kind = "plan_snapshot"
 		case strings.HasPrefix(norm, ".asterlab/runs/"):
 			kind = "run"
+		case strings.HasPrefix(norm, ".asterlab/seals/") && strings.HasSuffix(strings.ToLower(norm), ".seal.json"):
+			kind = "seal"
+		case strings.HasPrefix(norm, ".asterlab/keys/") && strings.HasSuffix(strings.ToLower(norm), ".pub.json"):
+			kind = "public_key"
 		}
 		if err := addVaultFile(norm, kind, true); err != nil {
 			return nil, err
@@ -321,6 +348,9 @@ func ImportAsterBundle(bundleZip []byte, destVaultRoot string, opts ...AsterBund
 		norm, err := sanitizeBundleRelPath(f.Name)
 		if err != nil {
 			return nil, fmt.Errorf("labio: zip-slip path traversal rejected (%s): %w", f.Name, err)
+		}
+		if isDenylistedPrivateKeyPath(norm) {
+			return nil, fmt.Errorf("labio: private key file rejected in archive: %s", norm)
 		}
 		if _, err := safeJoinUnder(rootAbs, norm); err != nil {
 			return nil, fmt.Errorf("labio: unsafe destination path (%s): %w", f.Name, err)
@@ -421,6 +451,10 @@ func ImportAsterBundle(bundleZip []byte, destVaultRoot string, opts ...AsterBund
 			res.SnapshotFiles = append(res.SnapshotFiles, norm)
 		case "run":
 			res.RunFiles = append(res.RunFiles, norm)
+		case "seal":
+			res.SealFiles = append(res.SealFiles, norm)
+		case "public_key":
+			res.PublicKeyFiles = append(res.PublicKeyFiles, norm)
 		}
 	}
 
@@ -447,14 +481,15 @@ type ELNExportInput struct {
 	ExperimentName string        `json:"experimentName,omitempty"` // defaults to "experiment.md"
 	AsterML        []byte        `json:"-"`
 	ArchiveFiles   []ELNArtifact `json:"archiveFiles,omitempty"` // e.g. plan snapshots, run JSONs, XLSX/CSV exports
+	SealFiles      []ELNArtifact `json:"sealFiles,omitempty"`    // `.seal.json` and `*.pub.json` verification artifacts
 	RawAssets      []ELNArtifact `json:"rawAssets,omitempty"`    // raw instrument/image assets
 }
 
 // ExportELN creates an ELN Consortium / RO-Crate v1.1 compliant `.eln` ZIP archive
 // containing `ro-crate-metadata.json`, the experiment `.md`, `archive/` files,
-// and raw `assets/`.
+// seal/public-key verification files, and raw `assets/`.
 func ExportELN(in ELNExportInput) ([]byte, error) {
-	if len(in.AsterML) == 0 && len(in.ArchiveFiles) == 0 && len(in.RawAssets) == 0 {
+	if len(in.AsterML) == 0 && len(in.ArchiveFiles) == 0 && len(in.SealFiles) == 0 && len(in.RawAssets) == 0 {
 		return nil, errors.New("labio: ELN export requires experiment source or artifacts")
 	}
 	title := strings.TrimSpace(in.Title)
@@ -495,6 +530,9 @@ func ExportELN(in ELNExportInput) ([]byte, error) {
 		if norm == "ro-crate-metadata.json" {
 			return errors.New("labio: artifact cannot overwrite ro-crate-metadata.json")
 		}
+		if isDenylistedPrivateKeyPath(norm) {
+			return fmt.Errorf("labio: refusing to include private key file %q in RO-Crate export", norm)
+		}
 		if seen[norm] {
 			return nil
 		}
@@ -529,6 +567,11 @@ func ExportELN(in ELNExportInput) ([]byte, error) {
 	}
 	for _, af := range in.ArchiveFiles {
 		if err := addCrateFile("archive", af); err != nil {
+			return nil, err
+		}
+	}
+	for _, sf := range in.SealFiles {
+		if err := addCrateFile("seals", sf); err != nil {
 			return nil, err
 		}
 	}
@@ -738,4 +781,541 @@ func extractBundleFrontmatterID(src string) string {
 		}
 	}
 	return ""
+}
+
+// isDenylistedPrivateKeyPath strictly blocks private signing and TLS keys from entering
+// or leaving `.asterbundle` / RO-Crate archives.
+func isDenylistedPrivateKeyPath(rel string) bool {
+	low := strings.ToLower(filepath.ToSlash(strings.TrimSpace(rel)))
+	base := filepath.Base(low)
+	switch {
+	case base == "lan_tls.key.pem":
+		return true
+	case strings.HasSuffix(low, ".key.json"),
+		strings.HasSuffix(low, ".key.enc.json"),
+		strings.HasSuffix(low, ".key.pem"),
+		strings.HasSuffix(low, ".priv.json"),
+		strings.HasSuffix(low, ".key"):
+		return true
+	}
+	return false
+}
+
+func isSafeBundleKeyID(id string) bool {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false
+	}
+	for _, r := range id {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+type bundleSealMatch struct {
+	sealRel string
+	keyID   string
+}
+
+func findMatchingSealFiles(rootAbs, normExpRel string) []bundleSealMatch {
+	sealsDir := filepath.Join(rootAbs, ".asterlab", "seals")
+	entries, err := os.ReadDir(sealsDir)
+	if err != nil {
+		return nil
+	}
+	var out []bundleSealMatch
+	for _, de := range entries {
+		if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".seal.json") {
+			continue
+		}
+		sealRel := ".asterlab/seals/" + de.Name()
+		abs, err := safeJoinUnder(rootAbs, sealRel)
+		if err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(abs)
+		if err != nil {
+			continue
+		}
+		var rec struct {
+			Payload struct {
+				ExperimentRelPath string `json:"experimentRelPath"`
+				KeyID             string `json:"keyId"`
+			} `json:"payload"`
+		}
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			continue
+		}
+		rel, err := sanitizeBundleRelPath(rec.Payload.ExperimentRelPath)
+		if err != nil || rel != normExpRel {
+			continue
+		}
+		out = append(out, bundleSealMatch{
+			sealRel: sealRel,
+			keyID:   strings.TrimSpace(rec.Payload.KeyID),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].sealRel < out[j].sealRel })
+	return out
+}
+
+type bundleVaultDataConfig struct {
+	DefaultDataDir  string
+	ProjectDataDirs map[string]string
+}
+
+func loadBundleVaultDataConfig(rootAbs string) bundleVaultDataConfig {
+	cfgPath := filepath.Join(rootAbs, ".asterlab", "config.json")
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return bundleVaultDataConfig{}
+	}
+	var parsed struct {
+		DataDirName     string            `json:"dataDirName"`
+		ProjectDataDirs map[string]string `json:"projectDataDirs"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return bundleVaultDataConfig{}
+	}
+	return bundleVaultDataConfig{
+		DefaultDataDir:  strings.TrimSpace(parsed.DataDirName),
+		ProjectDataDirs: parsed.ProjectDataDirs,
+	}
+}
+
+func (c bundleVaultDataConfig) dataDirForProject(projDir string) string {
+	normProj := strings.Trim(filepath.ToSlash(strings.TrimSpace(projDir)), "/")
+	if normProj != "" && len(c.ProjectDataDirs) > 0 {
+		if d, ok := c.ProjectDataDirs[normProj]; ok && strings.TrimSpace(d) != "" {
+			return strings.TrimSpace(d)
+		}
+		parts := strings.Split(normProj, "/")
+		for i := len(parts); i >= 1; i-- {
+			pref := strings.Join(parts[:i], "/")
+			if d, ok := c.ProjectDataDirs[pref]; ok && strings.TrimSpace(d) != "" {
+				return strings.TrimSpace(d)
+			}
+		}
+	}
+	if c.DefaultDataDir != "" {
+		return c.DefaultDataDir
+	}
+	return "data"
+}
+
+func (c bundleVaultDataConfig) isKnownAssetOrDataPath(rel string) bool {
+	norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rel)), "./")
+	norm = strings.TrimPrefix(norm, "/")
+	if norm == "" {
+		return false
+	}
+	low := strings.ToLower(norm)
+	if strings.HasPrefix(low, "assets/") || strings.HasPrefix(low, "data/") {
+		return true
+	}
+	if c.DefaultDataDir != "" {
+		defLow := strings.ToLower(c.DefaultDataDir)
+		for _, seg := range strings.Split(low, "/") {
+			if seg == defLow {
+				return true
+			}
+		}
+	}
+	for proj, custom := range c.ProjectDataDirs {
+		cLow := strings.ToLower(strings.TrimSpace(custom))
+		if cLow == "" {
+			continue
+		}
+		pLow := strings.ToLower(strings.Trim(filepath.ToSlash(strings.TrimSpace(proj)), "/"))
+		if pLow != "" && strings.HasPrefix(low, pLow+"/"+cLow+"/") {
+			return true
+		}
+		if strings.Contains(low, "/"+cLow+"/") || strings.HasPrefix(low, cLow+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func stripBundleURLFragmentAndQuery(s string) string {
+	if idx := strings.IndexAny(s, "#?"); idx >= 0 {
+		s = s[:idx]
+	}
+	return strings.TrimSpace(s)
+}
+
+func isBundleExternalRef(ref string) bool {
+	low := strings.ToLower(strings.TrimSpace(ref))
+	return low == "" ||
+		strings.HasPrefix(low, "http://") ||
+		strings.HasPrefix(low, "https://") ||
+		strings.HasPrefix(low, "data:") ||
+		strings.HasPrefix(low, "mailto:") ||
+		strings.HasPrefix(low, "#")
+}
+
+func resolveBundleCandidateAssetRel(rootAbs, expRel, rawTarget string, cfg bundleVaultDataConfig) string {
+	clean := stripBundleURLFragmentAndQuery(rawTarget)
+	clean = strings.TrimSpace(strings.Trim(clean, "<>\"'"))
+	if isBundleExternalRef(clean) {
+		return ""
+	}
+	clean = filepath.ToSlash(clean)
+	if strings.HasPrefix(clean, "/") {
+		norm, err := sanitizeBundleRelPath(clean[1:])
+		if err != nil {
+			return ""
+		}
+		return norm
+	}
+	expDir := filepath.ToSlash(filepath.Dir(expRel))
+	if expDir == "." || expDir == "/" {
+		expDir = ""
+	}
+	if strings.HasPrefix(clean, "./") || strings.HasPrefix(clean, "../") {
+		if expDir != "" {
+			joined := filepath.ToSlash(filepath.Clean(filepath.Join(expDir, clean)))
+			if !strings.HasPrefix(joined, "../") && joined != ".." {
+				if norm, err := sanitizeBundleRelPath(joined); err == nil {
+					if abs, jErr := safeJoinUnder(rootAbs, norm); jErr == nil {
+						if _, sErr := os.Stat(abs); sErr == nil {
+							return norm
+						}
+					}
+					if rootNorm, rErr := sanitizeBundleRelPath(strings.TrimPrefix(clean, "./")); rErr == nil && rootNorm != norm {
+						if abs, jErr := safeJoinUnder(rootAbs, rootNorm); jErr == nil {
+							if _, sErr := os.Stat(abs); sErr == nil {
+								return rootNorm
+							}
+						}
+					}
+					if cfg.isKnownAssetOrDataPath(norm) {
+						return norm
+					}
+				}
+			}
+		}
+		norm, err := sanitizeBundleRelPath(strings.TrimPrefix(clean, "./"))
+		if err != nil {
+			return ""
+		}
+		return norm
+	}
+	normRoot, err := sanitizeBundleRelPath(clean)
+	if err != nil {
+		return ""
+	}
+	if abs, jErr := safeJoinUnder(rootAbs, normRoot); jErr == nil {
+		if _, sErr := os.Stat(abs); sErr == nil {
+			return normRoot
+		}
+	}
+	if expDir != "" {
+		docRel := filepath.ToSlash(filepath.Clean(filepath.Join(expDir, clean)))
+		if !strings.HasPrefix(docRel, "../") && docRel != ".." {
+			if normDoc, nErr := sanitizeBundleRelPath(docRel); nErr == nil {
+				if abs, jErr := safeJoinUnder(rootAbs, normDoc); jErr == nil {
+					if _, sErr := os.Stat(abs); sErr == nil {
+						return normDoc
+					}
+				}
+				if cfg.isKnownAssetOrDataPath(normDoc) && !cfg.isKnownAssetOrDataPath(normRoot) {
+					return normDoc
+				}
+			}
+		}
+	}
+	return normRoot
+}
+
+func extractBundleMarkdownLinkTargets(text string) []string {
+	var out []string
+	n := len(text)
+	for i := 0; i < n-2; i++ {
+		if text[i] != ']' || text[i+1] != '(' {
+			continue
+		}
+		j := i + 2
+		for j < n && (text[j] == ' ' || text[j] == '\t') {
+			j++
+		}
+		if j >= n {
+			break
+		}
+		if text[j] == '<' {
+			end := strings.IndexByte(text[j+1:], '>')
+			if end >= 0 {
+				target := strings.TrimSpace(text[j+1 : j+1+end])
+				if target != "" {
+					out = append(out, target)
+				}
+				i = j + 1 + end
+				continue
+			}
+		}
+		depth := 1
+		start := j
+		for j < n && depth > 0 {
+			ch := text[j]
+			if ch == '\n' || ch == '\r' {
+				depth = -1
+				break
+			}
+			if ch == '(' {
+				depth++
+			} else if ch == ')' {
+				depth--
+				if depth == 0 {
+					break
+				}
+			}
+			j++
+		}
+		if depth == 0 && j > start {
+			raw := strings.TrimSpace(text[start:j])
+			if qIdx := strings.Index(raw, ` "`); qIdx > 0 {
+				raw = strings.TrimSpace(raw[:qIdx])
+			} else if qIdx := strings.Index(raw, ` '`); qIdx > 0 {
+				raw = strings.TrimSpace(raw[:qIdx])
+			}
+			if raw != "" {
+				out = append(out, raw)
+			}
+			i = j
+		}
+	}
+	return out
+}
+
+func trimBundleTrailingAssetPunct(s string) string {
+	s = strings.TrimSpace(s)
+	for len(s) > 0 {
+		last := s[len(s)-1]
+		switch last {
+		case '.', ',', ';', ':', '!', '?', '\'', '"':
+			s = strings.TrimSpace(s[:len(s)-1])
+		case ')':
+			if strings.Count(s, ")") > strings.Count(s, "(") {
+				s = strings.TrimSpace(s[:len(s)-1])
+			} else {
+				return s
+			}
+		default:
+			return s
+		}
+	}
+	return s
+}
+
+func collectBundleAssetRefs(rootAbs, expRel, text string, cfg bundleVaultDataConfig) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		n, err := sanitizeBundleRelPath(p)
+		if err != nil || n == "" || seen[n] {
+			return
+		}
+		if isDenylistedPrivateKeyPath(n) {
+			return
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+
+	fileExists := func(rel string) bool {
+		abs, err := safeJoinUnder(rootAbs, rel)
+		if err != nil {
+			return false
+		}
+		st, sErr := os.Stat(abs)
+		return sErr == nil && !st.IsDir()
+	}
+
+	// 1. Markdown links/images (Unicode, spaces, balanced parens, <...>).
+	for _, raw := range extractBundleMarkdownLinkTargets(text) {
+		resolved := resolveBundleCandidateAssetRel(rootAbs, expRel, raw, cfg)
+		if resolved == "" {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(resolved))
+		if cfg.isKnownAssetOrDataPath(resolved) || (ext != "" && ext != ".md" && fileExists(resolved)) {
+			add(resolved)
+		}
+	}
+
+	// 2. Obsidian wikilinks (`![[...]]` embeds and `[[...]]` pointing to asset/data dirs).
+	for _, m := range reBundleWikiLinkRef.FindAllStringSubmatch(text, -1) {
+		if len(m) < 3 {
+			continue
+		}
+		isEmbed := strings.HasPrefix(m[1], "!")
+		target := m[2]
+		if pipeIdx := strings.IndexByte(target, '|'); pipeIdx >= 0 {
+			target = target[:pipeIdx]
+		}
+		target = stripBundleURLFragmentAndQuery(target)
+		if isBundleExternalRef(target) {
+			continue
+		}
+		resolved := resolveBundleCandidateAssetRel(rootAbs, expRel, target, cfg)
+		if resolved == "" {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(resolved))
+		if !strings.Contains(target, "/") && !fileExists(resolved) {
+			cands := []string{"assets/" + target, "data/" + target}
+			expDir := filepath.ToSlash(filepath.Dir(expRel))
+			if expDir != "" && expDir != "." {
+				projData := cfg.dataDirForProject(expDir)
+				cands = append(cands, filepath.ToSlash(filepath.Join(expDir, projData, target)))
+				cands = append(cands, filepath.ToSlash(filepath.Join(expDir, target)))
+			}
+			for _, cand := range cands {
+				if norm, err := sanitizeBundleRelPath(cand); err == nil && fileExists(norm) {
+					resolved = norm
+					break
+				}
+			}
+		}
+		if cfg.isKnownAssetOrDataPath(resolved) || (isEmbed && ext != "" && ext != ".md") {
+			add(resolved)
+		}
+	}
+
+	// 3. Direct bare references (assets/, data/, and configured custom project data dirs).
+	linePrefixes := []string{"assets/", "data/"}
+	seenPrefix := map[string]bool{"assets/": true, "data/": true}
+	if cfg.DefaultDataDir != "" && !seenPrefix[cfg.DefaultDataDir+"/"] {
+		linePrefixes = append(linePrefixes, cfg.DefaultDataDir+"/")
+		seenPrefix[cfg.DefaultDataDir+"/"] = true
+	}
+	for proj, custom := range cfg.ProjectDataDirs {
+		c := strings.TrimSpace(custom)
+		if c == "" {
+			continue
+		}
+		full := strings.Trim(filepath.ToSlash(strings.TrimSpace(proj)), "/") + "/" + c
+		if full != "/" && !seenPrefix[full+"/"] {
+			linePrefixes = append(linePrefixes, full+"/")
+			seenPrefix[full+"/"] = true
+		}
+		if !seenPrefix[c+"/"] {
+			linePrefixes = append(linePrefixes, c+"/")
+			seenPrefix[c+"/"] = true
+		}
+	}
+
+	for _, line := range strings.Split(text, "\n") {
+		cleaned := reBundleWikiLinkRef.ReplaceAllString(line, " ")
+		for _, pref := range linePrefixes {
+			searchFrom := 0
+			for searchFrom < len(cleaned) {
+				idx := strings.Index(cleaned[searchFrom:], pref)
+				if idx < 0 {
+					break
+				}
+				absIdx := searchFrom + idx
+				searchFrom = absIdx + len(pref)
+				if absIdx > 0 {
+					prev := cleaned[absIdx-1]
+					if prev != ' ' && prev != '\t' && prev != '/' && prev != ':' && prev != '"' && prev != '\'' && prev != '(' && prev != '<' && prev != '=' && prev != '`' {
+						continue
+					}
+				}
+				tokStart := absIdx
+				if absIdx > 0 && cleaned[absIdx-1] == '/' {
+					scan := absIdx - 2
+					for scan >= 0 {
+						ch := cleaned[scan]
+						if ch == ' ' || ch == '\t' || ch == ':' || ch == '"' || ch == '\'' || ch == '(' || ch == '<' || ch == '=' || ch == '`' || ch == '[' {
+							break
+						}
+						scan--
+					}
+					candPrefix := strings.TrimPrefix(cleaned[scan+1:absIdx], "./")
+					if candPrefix != "" && candPrefix != "./" {
+						tokStart = scan + 1
+					}
+				}
+				rest := cleaned[tokStart:]
+				end := len(rest)
+				for k, ch := range rest {
+					if ch == '"' || ch == '\'' || ch == '`' || ch == '<' || ch == '>' || ch == ']' || ch == '\r' || ch == '\n' {
+						end = k
+						break
+					}
+				}
+				cand := trimBundleTrailingAssetPunct(strings.TrimPrefix(rest[:end], "./"))
+				if cand == "" {
+					continue
+				}
+				if norm, err := sanitizeBundleRelPath(cand); err == nil && fileExists(norm) {
+					add(norm)
+					continue
+				}
+				expDir := filepath.ToSlash(filepath.Dir(expRel))
+				if expDir != "" && expDir != "." {
+					docCand := filepath.ToSlash(filepath.Clean(filepath.Join(expDir, cand)))
+					if !strings.HasPrefix(docCand, "../") && docCand != ".." {
+						if normDoc, err := sanitizeBundleRelPath(docCand); err == nil && fileExists(normDoc) {
+							add(normDoc)
+							continue
+						}
+					}
+				}
+				if sp := strings.IndexAny(cand, " \t"); sp > 0 {
+					firstTok := trimBundleTrailingAssetPunct(cand[:sp])
+					if firstTok != "" {
+						add(firstTok)
+						continue
+					}
+				}
+				add(cand)
+			}
+		}
+	}
+
+	// 4. Regex scan fallback for any remaining assets/data tokens.
+	for _, m := range reBundleAssetRef.FindAllStringSubmatch(text, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		raw := trimBundleTrailingAssetPunct(m[1])
+		if raw == "" {
+			continue
+		}
+		alreadyCovered := false
+		for s := range seen {
+			if s == raw || strings.HasPrefix(s, raw+" ") || strings.HasSuffix(s, "/"+raw) {
+				alreadyCovered = true
+				break
+			}
+			if sp := strings.IndexAny(raw, " \t"); sp > 0 && s == trimBundleTrailingAssetPunct(raw[:sp]) {
+				alreadyCovered = true
+				break
+			}
+		}
+		if alreadyCovered {
+			continue
+		}
+		if sp := strings.IndexAny(raw, " \t"); sp > 0 {
+			if norm, err := sanitizeBundleRelPath(raw); err != nil || !fileExists(norm) {
+				firstTok := trimBundleTrailingAssetPunct(raw[:sp])
+				if firstTok != "" {
+					if resolved := resolveBundleCandidateAssetRel(rootAbs, expRel, firstTok, cfg); resolved != "" {
+						add(resolved)
+					}
+				}
+				continue
+			}
+		}
+		if resolved := resolveBundleCandidateAssetRel(rootAbs, expRel, raw, cfg); resolved != "" {
+			add(resolved)
+		}
+	}
+
+	sort.Strings(out)
+	return out
 }

@@ -1,6 +1,6 @@
 # [FS-2026-024] 科学导出、手稿装配（Manuscript）与可复现归档管线（PDF / DOCX / SVG / PNG / Tidy CSV / XLSX / PZFX / `.asterbundle` / RO-Crate）
 
-- **状态**：`Audited · Ready for Review`（待用户拍板 §1.2 决策项后进入 Prototype 与分阶段实施）
+- **状态**：`Partially Implemented (W3 RO-Crate Seal, data/ & Frozen PDF L1 Verified) · M2 Pending`（Wave 3 已修复 `bundle.go` 自定义 `data/`/Unicode/wikilink 采集、`SealFiles`/公钥打包、私钥硬拒黑名单及 `pdf_sheet.go` `resolvePDFExportDate` + 冻结确定性导出；双渲染收敛/OOXML 去重/流式 ZIP 与 D-024-1..5 待续）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 须附可交互 Prototype）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/internal/manuscript/{asterviz_bridge.go, composition.go, focus.go, layout.go, projection.go, view.go}`
@@ -17,10 +17,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 导出与归档业务闭环** | `[~]` 待审 | 统一 9 类格式导出入口、进度/取消与 8 列落盘契约（待拍板 `D-024-1..5`） | 2026-12-30 |
-| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 7 项真代码缺口（双份孔板渲染器、双份 DOCX 生成器、双份 PDF/ZIP 管线、RO-Crate 漏封存、硬编码系统 CJK 字体） | 2026-12-30 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | `TestExp_*` 覆盖确定性归档、OOXML 校验、跨平台无中文字体兜底、大附件流式导出与 `data/` 打包（`-race`） | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口 × 4 主题下统一导出面板 + 实导 A4 PDF/DOCX/SVG/PNG 逐页人工审验 | — |
+| **外环 · 导出与归档业务闭环** | `[~]` W3 安全与封存已落地 | **已做（Wave 3）**：`internal/labio/bundle.go` 修复 `reBundleAssetRef` + `collectBundleAssetRefs`（覆盖自定义 `data/`、Unicode/空格/括号路径与 `![[...]]`）、自动打包匹配 `.seal.json`/`.pub.json`、`ExportELN` RO-Crate v1.1 `SealFiles` 与私钥硬黑名单；`internal/asterdoc/pdf_sheet.go` 替换硬编码 `2000-01-01` 为 `resolvePDFExportDate`（`pdf.go` `ExportFrozenPDFWithRunRecords` 显式设 `Deterministic: true`）。**待做（M2）**：孔板/DOCX/流式 ZIP 收敛与 D-024-1..5 | 2026-12-30 |
+| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 7 项真代码缺口（RO-Crate 漏封存与自定义 `data/` 漏打包、PDF 硬编码时间戳已修；双份孔板渲染器、双份 DOCX 生成器、双份 PDF/ZIP 管线、系统 CJK 字体待续） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 核心已通过 | `internal/labio/bundle_seal_w3_test.go`（`TestBundleW3_CustomDataDirUnicodeSealAndPrivateKeyDenylist`）+ `internal/asterdoc/pdf_test.go`（`TestExportFrozenPDFWithRunRecordsPaginatesDeterministically` 等 `TestExportDocumentPDF*`）+ `internal/manuscript` `-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 4 视口 × 4 主题下统一导出面板 + 实导 A4 PDF/DOCX/SVG/PNG 逐页人工审验待执行 | 2026-12-30 |
 
 ---
 
@@ -207,3 +207,4 @@ type ExportCoordinator interface {
 | 日期 / 版本 | 真机现象 / 审计发现 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-30 / HEAD | ① `plate_png.go` 与 `plate/export.go` 双渲染分裂；② `docx.go` 与 `krt_export.go` 双 OOXML；③ `protocol/archive.go` 与主流管线重复；④ `bundle.go` 漏扫 `data/` 与 `.seal.json` 且全量进内存；⑤ 无预装 CJK 字体的 Linux 导出失败 | 多阶段快速迭代各模块就地自建导出器，缺乏统一 `ExportCoordinator` 与流式归档底座 | 同步清扫 `component_export.go`、`manuscript/view.go`、`experiment_page.go`、`protocol/archive.go` | 立项 `TestExp_*` 13 项测试 + 3 项基准 | 立项 `FS-2026-024` 活 RFC |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 RO-Crate 封存、`data/` 采集与 PDF 时间戳落地**：`internal/labio/bundle.go` 新增 `collectBundleAssetRefs` 支持自定义 `data/`/Unicode/空格/括号/`![[...]]`、打包 `.seal.json`/`.pub.json`、私钥全链路 denylist（导出/导入/RO-Crate）；`internal/asterdoc/pdf_sheet.go` 落地 `resolvePDFExportDate`（`pdf.go` `ExportFrozenPDFWithRunRecords` 设 `Deterministic: true` 修复 Gate 4 回归） | — | `bundle.go` / `pdf_sheet.go` / `pdf.go` | `TestBundleW3_CustomDataDirUnicodeSealAndPrivateKeyDenylist`、`TestExportFrozenPDFWithRunRecordsPaginatesDeterministically` | 标为 `Partially Implemented (W3 RO-Crate Seal, data/ & Frozen PDF L1 Verified) · M2 Pending` |

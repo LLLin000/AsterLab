@@ -3,10 +3,13 @@ package syncengine
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 // PantryMergeResult summarizes a deterministic conflict-free `.asterlab/pantry.jsonl` merge.
@@ -16,6 +19,7 @@ type PantryMergeResult struct {
 	LocalRecords      int `json:"localRecords"`
 	RemoteRecords     int `json:"remoteRecords"`
 	DeduplicatedCount int `json:"deduplicatedCount"`
+	TxCount           int `json:"txCount,omitempty"`
 }
 
 type pantryProbe struct {
@@ -24,11 +28,28 @@ type pantryProbe struct {
 	ID        string `json:"id"`
 	TxID      string `json:"tx_id"`
 	TxIDCamel string `json:"txId"`
+	ItemID    string `json:"itemId"`
+	ItemSnake string `json:"item_id"`
 	Revision  int64  `json:"revision"`
+	Deleted   bool   `json:"deleted"`
 	UpdatedAt string `json:"updatedAt"`
 	Timestamp string `json:"timestamp"`
 	CreatedAt string `json:"createdAt"`
 	DateYMD   string `json:"dateYMD"`
+	Kind      string `json:"kind"`
+	Delta     float64 `json:"delta"`
+	Note      string `json:"note"`
+	Meta      *struct {
+		StockLedger []struct {
+			ID            string  `json:"id"`
+			DateYMD       string  `json:"dateYMD"`
+			Kind          string  `json:"kind"`
+			Delta         float64 `json:"delta"`
+			Unit          string  `json:"unit,omitempty"`
+			ExperimentRef string  `json:"experimentRef,omitempty"`
+			Note          string  `json:"note,omitempty"`
+		} `json:"stockLedger"`
+	} `json:"meta"`
 }
 
 type parsedPantryRecord struct {
@@ -39,7 +60,10 @@ type parsedPantryRecord struct {
 	kind       string
 	entityID   string
 	revision   int64
+	deleted    bool
 	updatedAt  string
+	updatedTS  time.Time
+	hasUpdTS   bool
 	sortTime   string
 	isSchema   bool
 	schemaVer  int
@@ -48,13 +72,17 @@ type parsedPantryRecord struct {
 // MergePantryJSONL performs a deterministic, commutative, append-only deduplicated
 // merge of two `.asterlab/pantry.jsonl` files:
 //   - Any invalid JSON line immediately returns an error (never drops or wipes user data).
-//   - Schema header lines (`type: "schema"`) converge to the highest schema version at line 1.
-//   - Records carrying `tx_id` / `txId` (or append-only log/tx records) are deduplicated
-//     by `tx_id` (and canonical SHA-256 hash) so concurrent additions from desktop & mobile
-//     never overwrite one another.
-//   - Snapshot entity records (`box`, `reagent`, `meta`, `vivarium` without `tx_id`)
-//     deduplicate identical hashes and resolve differing revisions deterministically by
-//     highest `revision`, then newest `updatedAt`, then canonical hash.
+//   - Schema header lines (`type: "schema"`) converge to the highest schema version at line 1
+//     (automatically upgrading to >= 2 when any independent `type: "tx"` line is present).
+//   - Records carrying `tx_id` / `txId` (or `type: "tx"` records) are union-merged by `txId`
+//     so concurrent deductions from desktop & mobile never overwrite or drop a transaction.
+//   - Mixed v1/v2 transition safety: embedded `meta.stockLedger` transactions from v1
+//     snapshots are promoted into the independent `tx` union so zero transactions are lost.
+//   - Snapshot entity records (`box`, `reagent`, `meta`, `vivarium`) deduplicate identical
+//     hashes and resolve differing revisions deterministically by highest `revision`,
+//     then newest parsed `updatedAt` timestamp (RFC3339 or legacy local minute format),
+//     then canonical hash. Tombstones (`deleted: true`) participate identically so offline
+//     deletions never resurrect.
 func MergePantryJSONL(localData, remoteData []byte) ([]byte, PantryMergeResult, error) {
 	localRecs, err := parsePantryLines(localData, "local")
 	if err != nil {
@@ -127,8 +155,13 @@ func MergePantryJSONL(localData, remoteData []byte) ([]byte, PantryMergeResult, 
 		ingest(r)
 	}
 
+	if len(txByID) > 0 && res.SchemaVersion < 2 {
+		res.SchemaVersion = 2
+	}
+	res.TxCount = len(txByID)
+
 	var outLines []string
-	if schemaRec != nil {
+	if schemaRec != nil && schemaRec.schemaVer >= res.SchemaVersion {
 		outLines = append(outLines, schemaRec.canon)
 	} else if totalSeen > 0 {
 		outLines = append(outLines, fmt.Sprintf(`{"type":"schema","version":%d}`, res.SchemaVersion))
@@ -195,6 +228,30 @@ func MergePantryJSONL(localData, remoteData []byte) ([]byte, PantryMergeResult, 
 	return buf.Bytes(), res, nil
 }
 
+func parsePantryTimestamp(raw string) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, true
+	}
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04"} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func deterministicMergeTxID(itemID, dateYMD, kind string, delta float64, note string) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%.6f|%s", itemID, dateYMD, kind, delta, note)))
+	return "rtx-m-" + hex.EncodeToString(h[:8])
+}
+
 func parsePantryLines(data []byte, side string) ([]parsedPantryRecord, error) {
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	if len(bytes.TrimSpace(data)) == 0 {
@@ -220,11 +277,17 @@ func parsePantryLines(data []byte, side string) ([]parsedPantryRecord, error) {
 		}
 		var p pantryProbe
 		_ = json.Unmarshal(canonBytes, &p)
-		txID := strings.TrimSpace(p.TxID)
-		if txID == "" {
-			txID = strings.TrimSpace(p.TxIDCamel)
-		}
 		kind := strings.ToLower(strings.TrimSpace(p.Type))
+		txID := firstNonEmpty(strings.TrimSpace(p.TxID), strings.TrimSpace(p.TxIDCamel))
+		if kind == "tx" && txID == "" {
+			if id := strings.TrimSpace(p.ID); id != "" {
+				txID = id
+			} else {
+				itemID := firstNonEmpty(strings.TrimSpace(p.ItemID), strings.TrimSpace(p.ItemSnake))
+				txID = deterministicMergeTxID(itemID, p.DateYMD, p.Kind, p.Delta, p.Note)
+			}
+		}
+		updTS, hasUpdTS := parsePantryTimestamp(p.UpdatedAt)
 		sortTime := firstNonEmpty(p.Timestamp, p.CreatedAt, p.UpdatedAt, p.DateYMD)
 		rec := parsedPantryRecord{
 			raw:       line,
@@ -234,12 +297,57 @@ func parsePantryLines(data []byte, side string) ([]parsedPantryRecord, error) {
 			kind:      kind,
 			entityID:  strings.TrimSpace(p.ID),
 			revision:  p.Revision,
+			deleted:   p.Deleted,
 			updatedAt: strings.TrimSpace(p.UpdatedAt),
+			updatedTS: updTS,
+			hasUpdTS:  hasUpdTS,
 			sortTime:  strings.TrimSpace(sortTime),
 			isSchema:  kind == "schema",
 			schemaVer: p.Version,
 		}
 		out = append(out, rec)
+
+		// Mixed v1/v2 transition safety: promote embedded meta.stockLedger entries
+		// into independent tx records so concurrent v1 & v2 devices never drop a deduction.
+		if (kind == "reagent" || kind == "item" || kind == "meta") && p.Meta != nil && len(p.Meta.StockLedger) > 0 {
+			for _, stx := range p.Meta.StockLedger {
+				stxID := strings.TrimSpace(stx.ID)
+				if stxID == "" {
+					stxID = deterministicMergeTxID(strings.TrimSpace(p.ID), stx.DateYMD, stx.Kind, stx.Delta, stx.Note)
+				}
+				txObj := map[string]any{
+					"type":    "tx",
+					"txId":    stxID,
+					"id":      stxID,
+					"itemId":  strings.TrimSpace(p.ID),
+					"dateYMD": stx.DateYMD,
+					"kind":    stx.Kind,
+					"delta":   stx.Delta,
+				}
+				if stx.Unit != "" {
+					txObj["unit"] = stx.Unit
+				}
+				if stx.ExperimentRef != "" {
+					txObj["experimentRef"] = stx.ExperimentRef
+				}
+				if stx.Note != "" {
+					txObj["note"] = stx.Note
+				}
+				txBytes, err := json.Marshal(txObj)
+				if err != nil {
+					continue
+				}
+				out = append(out, parsedPantryRecord{
+					raw:      string(txBytes),
+					canon:    string(txBytes),
+					hash:     SHA256Bytes(txBytes),
+					txID:     stxID,
+					kind:     "tx",
+					entityID: stxID,
+					sortTime: strings.TrimSpace(stx.DateYMD),
+				})
+			}
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
@@ -278,8 +386,15 @@ func shouldReplaceEntityRecord(cur, cand parsedPantryRecord) bool {
 	if cand.revision != cur.revision {
 		return cand.revision > cur.revision
 	}
-	if cand.updatedAt != cur.updatedAt {
+	if cand.hasUpdTS && cur.hasUpdTS {
+		if !cand.updatedTS.Equal(cur.updatedTS) {
+			return cand.updatedTS.After(cur.updatedTS)
+		}
+	} else if cand.updatedAt != cur.updatedAt {
 		return cand.updatedAt > cur.updatedAt
+	}
+	if cand.deleted != cur.deleted {
+		return cand.deleted
 	}
 	return cand.hash > cur.hash
 }

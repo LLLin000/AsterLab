@@ -1,6 +1,6 @@
 # [XC-2026-006] 纯 `.md` 内嵌科学块（`cryo_box` / `animal_cage` / `reagent_budget` / `schedule_calendar`）与 Vault 全局真源绑定协议
 
-- **状态**：`Audited · Needs User Decisions`（横切交叉机制独立拆分 RFC，待用户拍板 §0.5 决策项后进入实施）
+- **状态**：`Partially Implemented (W3 reagent_budget Binding L1 Verified) · M2 Pending`（Wave 3 已落地 `reagent_budget` 实时 Vault 查询与 `snapshot_at` / `binding_mode:"frozen"` 历史快照冻结；`cryo_box` / `animal_cage` / `schedule_calendar` 全域绑定及 D-XC006-1..4 拍板待续）
 - **模板类型**：横切交叉架构协议（`XC-RFC` · 跨科学文档 / LabOps 储藏室与动物房 / 主日历三大域）
 - **归属模块**：
   - 科学文档内嵌块模型：`AsterCore/asterdoc/{wave6_labware.go, wave6_calculators.go, schedule_calendar.go, schedule.go}`
@@ -20,10 +20,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 静态快照 vs 实时绑定业务闭环** | `[~]` 已深审待拍板 | 界定 4 类内嵌块与 Vault 真源的权威主权（谁是真源、何时快照冻结、冲突如何消解，待拍板 D-XC006-1..4） | 2026-12-30 |
+| **外环 · 静态快照 vs 实时绑定业务闭环** | `[~]` W3 部分落地 | **已做（Wave 3）**：`internal/asterdoc/wave6_editors.go` 落地 `resolveReagentBudgetBinding`、`FreezeReagentBudgetSnapshot` 与 `renderReagentBudgetBindingBadge`（设计态经 `LookupPantryReagent` / `MaterialsPantryProvider` + `scimath.Convert` 只读拉取实时库存，量纲不兼容显式警示且不污染 Pantry，缺失实体优雅降级；`snapshot_at` / `binding_mode:"frozen"` / Run / 只读态锁死历史快照）。**待做（M2）**：`cryo_box` / `animal_cage` / `schedule_calendar` 绑定与 D-XC006-1..4 全量收口 | 2026-12-30 |
 | **中环 · 桥接接口与防撕裂契约** | `8/8` 已深审 | 校正 `component_browser.go` 路径、补齐 `BindingContract` / `SnapshotFreeze` Go 结构体、live-vs-frozen 状态机、兄弟清扫与六轴矩阵 | 2026-12-30 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | `reagent_budget` 实时余量校验、`cryo_box` 冲突防撞、`animal_cage` 伦理联检、`schedule_calendar` 双向平移、Seal 冻结单测 | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 实时态 / 漂移提醒态 / 历史冻结态 / 离线缺失态 4 态微胶囊在 4 视口×4 主题 `@2x` 审验 | — |
+| **内环 · L1 机器下限** | `[x]` `reagent_budget` 已通过 | `internal/asterdoc/reagent_budget_w3_test.go`（`TestReagentBudgetLiveVsFrozenBinding_XC006`）`-race` 全绿；*待 M2 补 `cryo_box` 碰撞 / `animal_cage` 伦理联检 / `schedule_calendar` 双向平移单测* | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 实时态 / 漂移提醒态 / 历史冻结态 / 离线缺失态 4 态微胶囊在 4 视口×4 主题 3.2K `@2x` 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -255,4 +255,4 @@ type VaultBindingProvider interface {
 | 日期 / 版本 | 发现来源 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / 交叉架构拆分 | 审计 `FS-2026-005A/B/E` 与 `FS-2026-015/016/017` 发现 4 类内嵌块名义关联实则完全孤岛 | `wave6_editors.go:96, 172, 307` 仅读写本地 YAML，`schedule.go:858` 仅单向投影 | 统一 4 类绑定块微胶囊与 `VaultBindingProvider` 注入契约 | 立项 `TestXC006_*` 4 项主测 | 独立拆出 `XC-2026-006` 并双向互链 |
-| 2026-12-30 / 实现级细化 | 核对 `AsterCore/vizui/component_browser.go:89`（修正旧路径）与 `wave6_blocks.go:42, 203, 575`、`wave6_editors.go`、`wave5_editors.go:300-322` | 缺少 `BindingContract` / `SnapshotFreeze` 结构体、精确 `live-vs-frozen` 状态机与 PDCA 台账 | 补齐六轴组合矩阵与兄弟清扫，明确对接 `XC-2026-003` 与 `XC-2026-012` | 新增 `TestXC006_MissingEntityGracefulFallback`、`TestXC006_SelectiveSubscriptionNoFocusLoss` | 补齐 §2 状态机、§3 结构体与 §6 PDCA |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 `reagent_budget` 绑定落地**：`internal/asterdoc/wave6_editors.go` 新增 `resolveReagentBudgetBinding`、`FreezeReagentBudgetSnapshot` 与 `renderReagentBudgetBindingBadge`（设计态实时 `LookupPantryReagent` + `scimath.Convert` 不变异 Pantry、缺失降级、量纲不兼容显式标注；`snapshot_at`/`binding_mode:"frozen"`/Run/只读态严格锁死历史快照）；`cryo_box`/`animal_cage`/`schedule_calendar` 留 M2 | — | `internal/asterdoc/wave6_editors.go` | `TestReagentBudgetLiveVsFrozenBinding_XC006` | 标为 `Partially Implemented (W3 reagent_budget Binding L1 Verified) · M2 Pending`（决策项保持开放待全域收敛） |

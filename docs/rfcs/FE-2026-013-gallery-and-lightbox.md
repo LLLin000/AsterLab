@@ -1,6 +1,6 @@
 # [FE-2026-013] 全局科研图库（Gallery）跨课题聚合筛选与灯箱（Lightbox）物理操控契约
 
-- **状态**：`Audited · Ready for Review`（已完成全量真实源码审计，待用户拍板 §1.2 决策项后进入 Prototype 与实施）
+- **状态**：`Partially Implemented (W3 Lightbox 8x Pointer Zoom & LayerStack L1 Verified) · M2 Pending`（Wave 3 已落地灯箱 `0.5x–8.0x` 指针中心滚轮/捏合缩放、`D-013-2`、6px 拖点防抖、`LayerStack` 单一 `Esc` 退栈与右键关闭叠加层移交 AsterNous；异步缩略图管线与 `D-013-1/3/4` 待续）
 - **模板类型**：纯前端 UI / 交互需求（`FE-RFC` · 须附可交互 Prototype）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/sci_camera_view.go`（`renderLabGalleryContent` / `renderLabGalleryLightbox` / `labGalleryState` / 缩略图与反色缓存）
@@ -19,10 +19,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 业务流闭环** | `[~]` 待审 | 6 步图库浏览/多维筛选/连拍选优/灯箱检视/插回实验闭环（待拍板 D-013-1 ~ D-013-4） | 2026-12-29 |
-| **中环 · 八维完备契约（含六轴矩阵）** | `8/8` 已深审 | 盘清 10 项真代码缺口（灯箱完全缺失鼠标滚轮/双指缩放与指针中心缩放、1x 水平拖拽冲突且无法左右切图、放大上限仅 3x、图库缺失子目录/时间/文件名筛选、主线程同步全尺寸解码卡顿、幽灵元数据空卡） | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | `go test -race`（1x 居中/滚轮缩放锚点/平移钳制/1x 拖拽方向锁/手势不误触单击/异步缩略图取消）+ `check_ui_hygiene.py` + `MYGO_CHECK_DAMAGE=1` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 × 图库纸面网格 & 灯箱 1x/2.5x/A-B 对比 `@2x` 真实截图审验 | — |
+| **外环 · 业务流闭环** | `[~]` W3 灯箱核心已落地 | **已做（Wave 3）**：灯箱 `0.5x–8.0x` 指针中心滚轮/捏合缩放（`ComputeLightboxPointerZoom`/`ClampLightboxPan`，`D-013-2`）、6px 拖点防抖、右键「发给 AsterNous 分析」先收叠加层再开抽屉（`XC-2026-009`）与 `RegisterLightboxLayer` 单一 `TierLightbox` `Esc` 退栈（消除 `lab-gallery-lb-esc-guard` 竞态）。**待做（M2）**：图库子目录/时间筛选与异步缩略图（`D-013-1/3/4`） | 2026-12-30 |
+| **中环 · 八维完备契约（含六轴矩阵）** | `8/8` 已深审 | 盘清 10 项真代码缺口（灯箱滚轮/指针中心缩放、8x 上限与 `Esc` 竞态已修；图库子目录/时间/文件名筛选与异步缩略图管线待续） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 灯箱已通过 | `internal/shell/csv_lightbox_w3_test.go`（`TestLightbox_PointerCenteredZoom8xAndLayerStackEsc`）+ `internal/uikit/kit` + `TestLabGallery|TestScientificCameraLabGallery` `-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题 × 图库纸面网格 & 灯箱 1x/2.5x/A-B 对比 3.2K `@2x` 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -48,8 +48,8 @@
      - 顶栏分段切换为 **`全部 | 暗房 | 随手拍`**（默认 `全部` 一眼看到全库所有课题图片，不丢图；需要严谨科研选优/RAW 管理切 `暗房`，日常随手记录切 `随手拍`）；
      - 顶栏下方单行克制筛选条支持：**课题胶囊 →（选中某课题后自动展开）子目录胶囊（如 `Fig1` / `Fig2`）** + 右侧紧凑 **时间筛选下拉**（全部时间 / 今日 / 近 7 天 / 本月）与 **文件名快筛图标**。
    - **备选方案**：维持 `暗房 | 随手拍` 两段，仅补齐课题下的子目录与时间筛选。
-2. **【决策 D-013-2】桌面端灯箱滚轮默认行为：直接滚轮缩放，还是 `Ctrl+滚轮` 缩放？**
-   - **推荐方案（灯箱全屏模态内直接滚轮即平滑缩放，无需按 `Ctrl`）**：
+2. **【决策 D-013-2】`[x]` 已按推荐落地（W3）· 桌面端灯箱滚轮默认行为：直接滚轮缩放**
+   - **已落地**：`internal/uikit/kit/darkroom_lightbox.go` 接通 `stage.OnScroll` / `stage.OnPinch` 与 `ComputeLightboxPointerZoom` / `ClampLightboxPan`（缩放范围 `0.5x–8.0x`，`+0.5/-0.5` 步进、`0`/`1` 复位 `1.0x`），6px 拖拽守卫防 HUD 闪烁（见 `TestLightbox_PointerCenteredZoom8xAndLayerStackEsc`）。
      - 灯箱是独立全屏看图模态（本身无上下文档滚动流），直接滚轮上下滚动即以**鼠标指针所在像素为锚点**平滑指数缩放（`1.0x → 8.0x`，支持触控板捏合与滚轮惯性衰减）；
      - 在 `1.0x` 缩放态下，横向双指滑动（或水平拖拽超过阈值）顺滑切换上一张/下一张图片，绝不与缩放打架。
    - **备选方案**：普通滚轮切上/下一张，`Ctrl/Cmd + 滚轮` 缩放。
@@ -200,3 +200,4 @@ type GalleryImagePipeline interface {
 | 日期 / 版本 | 发现来源 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / 全量源码审计 | ① 灯箱完全无滚轮/指针中心缩放且上限仅 3x；② 1x 拖拽无轴向锁且易误触单击藏 HUD；③ `Esc` 双处注册抢跑；④ 图库缺子目录/时间/文件名筛选；⑤ 主线程同步解码全尺寸图与反色卡帧 | `darkroom_lightbox.go:20,318,373`、`sci_camera_view.go:308,392,2698,3966`、`gallery_store.go:643,716` | 统一对齐 `OpenNousMediaLightbox` 与正文图片灯箱；资产扫描收敛至 `XC-2026-008` | 待落 `TestLightbox_*` / `TestGallery_*` | 立项本活 RFC `FE-2026-013` |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 Lightbox 8.0x 指针缩放与 `LayerStack` `Esc` 落地**：`internal/uikit/kit/darkroom_lightbox.go` 升至 `0.5x–8.0x`、`ComputeLightboxPointerZoom`/`ClampLightboxPan`、`OnScroll`/`OnPinch`、6px 拖点防抖与 `OnContextMenu` 发给 AsterNous；`internal/shell/lightbox_layer.go` 注册 `TierLightbox` 取代 `lab-gallery-lb-esc-guard` | — | `darkroom_lightbox.go` / `lightbox_layer.go` / `sci_camera_view.go` | `TestLightbox_PointerCenteredZoom8xAndLayerStackEsc`、`TestLabGallery`/`TestScientificCameraLabGallery` | `D-013-2` 标 `[x]`；状态升为 `Partially Implemented (W3 Lightbox 8x Pointer Zoom & LayerStack L1 Verified) · M2 Pending` |

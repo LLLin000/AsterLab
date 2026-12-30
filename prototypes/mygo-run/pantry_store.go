@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"asterlab-mygo-prototype/internal/asterdoc"
+	"asterlab-mygo-prototype/internal/reagent"
 	"asterlab-mygo-prototype/internal/tools"
 	"asterlab-mygo-prototype/modules/runs"
 )
@@ -22,7 +25,7 @@ import (
 const (
 	pantryNearExpiryWindowDays uint32 = 30
 	pantryJSONLFileName               = "pantry.jsonl"
-	pantryJSONLSchemaVersion          = 1
+	pantryJSONLSchemaVersion          = 2
 )
 
 type localPantryDisk struct {
@@ -30,13 +33,54 @@ type localPantryDisk struct {
 	Items   []runs.PantryItem `json:"items"`
 }
 
+// pantryEntityState tracks v2 revision/timestamp/tombstone metadata per entity
+// without forcing unrelated UI packages to alter their struct definitions.
+type pantryEntityState struct {
+	Revision  int64
+	UpdatedAt string
+	Deleted   bool
+}
+
+// pantryTxKind classifies append-only v2 inventory ledger records (XC-2026-003).
+type pantryTxKind string
+
+const (
+	pantryTxIn      pantryTxKind = "in"
+	pantryTxOut     pantryTxKind = "out"
+	pantryTxAliquot pantryTxKind = "aliquot"
+	pantryTxDiscard pantryTxKind = "discard"
+	pantryTxUndo    pantryTxKind = "undo"
+)
+
+// pantryTxRecord is the v2 independent append-only `type: "tx"` line in pantry.jsonl.
+type pantryTxRecord struct {
+	Type          string       `json:"type"`
+	ID            string       `json:"id,omitempty"`
+	TxID          string       `json:"txId"`
+	ItemID        string       `json:"itemId"`
+	DateYMD       string       `json:"dateYMD,omitempty"`
+	Kind          pantryTxKind `json:"kind"`
+	Delta         float64      `json:"delta"`
+	Unit          string       `json:"unit,omitempty"`
+	ReversesTxID  string       `json:"reversesTxId,omitempty"`
+	ExperimentRef string       `json:"experimentRef,omitempty"`
+	Operator      string       `json:"operator,omitempty"`
+	DeviceID      string       `json:"deviceId,omitempty"`
+	Note          string       `json:"note,omitempty"`
+	CreatedAt     string       `json:"createdAt"`
+}
+
 // pantryStore holds the unified Vault-local Pantry state persisted in a single
 // canonical, line-oriented `<Vault>/.asterlab/pantry.jsonl` file.
 type pantryStore struct {
-	Items    []runs.PantryItem
-	Meta     map[string]tools.PantryItemMeta
-	Boxes    []tools.PantryBox
-	Vivarium []tools.VivariumCage
+	Items          []runs.PantryItem
+	Meta           map[string]tools.PantryItemMeta
+	Boxes          []tools.PantryBox
+	Vivarium       []tools.VivariumCage
+	TxLog          []pantryTxRecord
+	BoxStates      map[string]pantryEntityState
+	VivariumStates map[string]pantryEntityState
+	ItemStates     map[string]pantryEntityState
 }
 
 type pantrySchemaRecord struct {
@@ -45,17 +89,20 @@ type pantrySchemaRecord struct {
 }
 
 type pantryBoxRecord struct {
-	Type     string              `json:"type"`
-	ID       string              `json:"id"`
-	Name     string              `json:"name"`
-	Kind     tools.PantryBoxKind `json:"kind"`
-	ZoneKey  string              `json:"zoneKey"`
-	Canister string              `json:"canister,omitempty"`
-	Rack     string              `json:"rack,omitempty"`
-	ShelfPos string              `json:"shelfPos,omitempty"`
-	Rows     int                 `json:"rows"`
-	Cols     int                 `json:"cols"`
-	Notes    string              `json:"notes,omitempty"`
+	Type      string              `json:"type"`
+	ID        string              `json:"id"`
+	Name      string              `json:"name"`
+	Kind      tools.PantryBoxKind `json:"kind"`
+	ZoneKey   string              `json:"zoneKey"`
+	Canister  string              `json:"canister,omitempty"`
+	Rack      string              `json:"rack,omitempty"`
+	ShelfPos  string              `json:"shelfPos,omitempty"`
+	Rows      int                 `json:"rows"`
+	Cols      int                 `json:"cols"`
+	Notes     string              `json:"notes,omitempty"`
+	Revision  int64               `json:"revision,omitempty"`
+	UpdatedAt string              `json:"updatedAt,omitempty"`
+	Deleted   bool                `json:"deleted,omitempty"`
 }
 
 // pantryReagentRecord stores only canonical persisted fields (never volatile
@@ -76,6 +123,7 @@ type pantryReagentRecord struct {
 	Revision            int64                 `json:"revision"`
 	CreatedAt           string                `json:"createdAt,omitempty"`
 	UpdatedAt           string                `json:"updatedAt,omitempty"`
+	Deleted             bool                  `json:"deleted,omitempty"`
 	Meta                *tools.PantryItemMeta `json:"meta,omitempty"`
 }
 
@@ -86,7 +134,10 @@ type pantryMetaOnlyRecord struct {
 }
 
 type pantryVivariumRecord struct {
-	Type string `json:"type"`
+	Type      string `json:"type"`
+	Revision  int64  `json:"revision,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+	Deleted   bool   `json:"deleted,omitempty"`
 	tools.VivariumCage
 }
 
@@ -207,18 +258,56 @@ func pantryAbsPath(dir string) string {
 
 func clonePantryStore(src pantryStore) pantryStore {
 	dst := pantryStore{
-		Items:    make([]runs.PantryItem, len(src.Items)),
-		Meta:     make(map[string]tools.PantryItemMeta, len(src.Meta)),
-		Boxes:    make([]tools.PantryBox, len(src.Boxes)),
-		Vivarium: make([]tools.VivariumCage, len(src.Vivarium)),
+		Items:          make([]runs.PantryItem, len(src.Items)),
+		Meta:           make(map[string]tools.PantryItemMeta, len(src.Meta)),
+		Boxes:          make([]tools.PantryBox, len(src.Boxes)),
+		Vivarium:       make([]tools.VivariumCage, len(src.Vivarium)),
+		TxLog:          make([]pantryTxRecord, len(src.TxLog)),
+		BoxStates:      make(map[string]pantryEntityState, len(src.BoxStates)),
+		VivariumStates: make(map[string]pantryEntityState, len(src.VivariumStates)),
+		ItemStates:     make(map[string]pantryEntityState, len(src.ItemStates)),
 	}
 	copy(dst.Items, src.Items)
 	copy(dst.Boxes, src.Boxes)
 	copy(dst.Vivarium, src.Vivarium)
+	copy(dst.TxLog, src.TxLog)
 	for k, v := range src.Meta {
 		dst.Meta[k] = v
 	}
+	for k, v := range src.BoxStates {
+		dst.BoxStates[k] = v
+	}
+	for k, v := range src.VivariumStates {
+		dst.VivariumStates[k] = v
+	}
+	for k, v := range src.ItemStates {
+		dst.ItemStates[k] = v
+	}
 	return dst
+}
+
+func normalizePantryTimestamp(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.Format(time.RFC3339)
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.Format(time.RFC3339)
+	}
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04"} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return t.Format(time.RFC3339)
+		}
+	}
+	return s
+}
+
+func deterministicPantryTxID(itemID, dateYMD, kind string, delta float64, note string) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%.6f|%s", itemID, dateYMD, kind, delta, note)))
+	return "rtx-m-" + hex.EncodeToString(h[:8])
 }
 
 func buildPantryCacheEntry(store pantryStore, size, modTimeNS int64, deltaLines int, endsWithNL bool) *pantryCacheEntry {
@@ -233,6 +322,18 @@ func buildPantryCacheEntry(store pantryStore, size, modTimeNS int64, deltaLines 
 	}
 	if store.Vivarium == nil {
 		store.Vivarium = []tools.VivariumCage{}
+	}
+	if store.TxLog == nil {
+		store.TxLog = []pantryTxRecord{}
+	}
+	if store.BoxStates == nil {
+		store.BoxStates = map[string]pantryEntityState{}
+	}
+	if store.VivariumStates == nil {
+		store.VivariumStates = map[string]pantryEntityState{}
+	}
+	if store.ItemStates == nil {
+		store.ItemStates = map[string]pantryEntityState{}
 	}
 	itemsByID := make(map[string]int, len(store.Items))
 	maxSeq := len(store.Items)
@@ -385,14 +486,19 @@ func parsePantryJSONL(data []byte) (pantryStore, error) {
 
 func parsePantryJSONLWithStats(data []byte) (pantryStore, int, error) {
 	store := pantryStore{
-		Items:    []runs.PantryItem{},
-		Meta:     map[string]tools.PantryItemMeta{},
-		Boxes:    []tools.PantryBox{},
-		Vivarium: []tools.VivariumCage{},
+		Items:          []runs.PantryItem{},
+		Meta:           map[string]tools.PantryItemMeta{},
+		Boxes:          []tools.PantryBox{},
+		Vivarium:       []tools.VivariumCage{},
+		TxLog:          []pantryTxRecord{},
+		BoxStates:      map[string]pantryEntityState{},
+		VivariumStates: map[string]pantryEntityState{},
+		ItemStates:     map[string]pantryEntityState{},
 	}
 	itemsByID := map[string]runs.PantryItem{}
 	boxesByID := map[string]tools.PantryBox{}
 	vivariumByID := map[string]tools.VivariumCage{}
+	txByID := map[string]pantryTxRecord{}
 	dataLines := 0
 
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
@@ -426,6 +532,16 @@ func parsePantryJSONLWithStats(data []byte) (pantryStore, int, error) {
 			if id == "" {
 				id = fmt.Sprintf("box-line-%d", lineNo)
 			}
+			rev := brec.Revision
+			if rev <= 0 {
+				rev = 1
+			}
+			upd := normalizePantryTimestamp(brec.UpdatedAt)
+			store.BoxStates[id] = pantryEntityState{Revision: rev, UpdatedAt: upd, Deleted: brec.Deleted}
+			if brec.Deleted {
+				delete(boxesByID, id)
+				continue
+			}
 			boxesByID[id] = tools.PantryBox{
 				ID:       id,
 				Name:     strings.TrimSpace(brec.Name),
@@ -452,6 +568,13 @@ func parsePantryJSONLWithStats(data []byte) (pantryStore, int, error) {
 			if rev <= 0 {
 				rev = 1
 			}
+			upd := normalizePantryTimestamp(rrec.UpdatedAt)
+			store.ItemStates[id] = pantryEntityState{Revision: rev, UpdatedAt: upd, Deleted: rrec.Deleted}
+			if rrec.Deleted {
+				delete(itemsByID, id)
+				delete(store.Meta, id)
+				continue
+			}
 			itemsByID[id] = runs.PantryItem{
 				ID:                  id,
 				LabelCode:           strings.TrimSpace(rrec.LabelCode),
@@ -465,7 +588,7 @@ func parsePantryJSONLWithStats(data []byte) (pantryStore, int, error) {
 				Exhausted:           rrec.Exhausted,
 				Revision:            rev,
 				CreatedAt:           strings.TrimSpace(rrec.CreatedAt),
-				UpdatedAt:           strings.TrimSpace(rrec.UpdatedAt),
+				UpdatedAt:           upd,
 			}
 			if rrec.Meta != nil {
 				if !isEmptyPantryMeta(*rrec.Meta) {
@@ -499,7 +622,42 @@ func parsePantryJSONLWithStats(data []byte) (pantryStore, int, error) {
 			if vc.ID == "" {
 				vc.ID = fmt.Sprintf("viv-line-%d", lineNo)
 			}
+			rev := vrec.Revision
+			if rev <= 0 {
+				rev = 1
+			}
+			upd := normalizePantryTimestamp(firstNonEmpty(vrec.UpdatedAt, vc.UpdatedAt))
+			vc.UpdatedAt = upd
+			store.VivariumStates[vc.ID] = pantryEntityState{Revision: rev, UpdatedAt: upd, Deleted: vrec.Deleted}
+			if vrec.Deleted {
+				delete(vivariumByID, vc.ID)
+				continue
+			}
 			vivariumByID[vc.ID] = vc
+		case "tx":
+			dataLines++
+			var rawTx struct {
+				pantryTxRecord
+				TxIDSnake string `json:"tx_id"`
+				ItemSnake string `json:"item_id"`
+				Timestamp string `json:"timestamp"`
+			}
+			if err := json.Unmarshal(line, &rawTx); err != nil {
+				return pantryStore{}, 0, fmt.Errorf("pantry.jsonl 第 %d 行解析失败：%w", lineNo, err)
+			}
+			rec := rawTx.pantryTxRecord
+			rec.Type = "tx"
+			rec.TxID = firstNonEmpty(strings.TrimSpace(rec.TxID), strings.TrimSpace(rawTx.TxIDSnake), strings.TrimSpace(rec.ID))
+			rec.ItemID = firstNonEmpty(strings.TrimSpace(rec.ItemID), strings.TrimSpace(rawTx.ItemSnake))
+			if rec.TxID == "" {
+				rec.TxID = deterministicPantryTxID(rec.ItemID, rec.DateYMD, string(rec.Kind), rec.Delta, rec.Note)
+			}
+			rec.ID = rec.TxID
+			rec.CreatedAt = normalizePantryTimestamp(firstNonEmpty(rec.CreatedAt, rawTx.Timestamp))
+			if rec.DateYMD == "" && len(rec.CreatedAt) >= 10 {
+				rec.DateYMD = rec.CreatedAt[:10]
+			}
+			txByID[rec.TxID] = rec
 		default:
 			var rec pantryJSONLRawLine
 			if err := json.Unmarshal(line, &rec); err != nil {
@@ -625,7 +783,75 @@ func parsePantryJSONLWithStats(data []byte) (pantryStore, int, error) {
 		store.Items = append(store.Items, itemsByID[id])
 	}
 
-	uniqueRecords := len(store.Items) + len(store.Boxes) + len(store.Vivarium)
+	// Migrate any v1 embedded meta.StockLedger entries into txByID (idempotent by TxID)
+	// and reconcile v2 independent tx lines back into meta.StockLedger for UI readers.
+	for itemID, m := range store.Meta {
+		for _, stx := range m.StockLedger {
+			txID := strings.TrimSpace(stx.ID)
+			if txID == "" {
+				txID = deterministicPantryTxID(itemID, stx.DateYMD, string(stx.Kind), stx.Delta, stx.Note)
+			}
+			if _, exists := txByID[txID]; !exists {
+				txByID[txID] = pantryTxRecord{
+					Type:          "tx",
+					ID:            txID,
+					TxID:          txID,
+					ItemID:        itemID,
+					DateYMD:       stx.DateYMD,
+					Kind:          pantryTxKind(stx.Kind),
+					Delta:         stx.Delta,
+					Unit:          stx.Unit,
+					ExperimentRef: stx.ExperimentRef,
+					Note:          stx.Note,
+					CreatedAt:     normalizePantryTimestamp(stx.DateYMD),
+				}
+			}
+		}
+	}
+	store.TxLog = make([]pantryTxRecord, 0, len(txByID))
+	for _, tx := range txByID {
+		store.TxLog = append(store.TxLog, tx)
+	}
+	sort.Slice(store.TxLog, func(i, j int) bool {
+		if store.TxLog[i].CreatedAt != store.TxLog[j].CreatedAt {
+			return store.TxLog[i].CreatedAt < store.TxLog[j].CreatedAt
+		}
+		if store.TxLog[i].DateYMD != store.TxLog[j].DateYMD {
+			return store.TxLog[i].DateYMD < store.TxLog[j].DateYMD
+		}
+		return store.TxLog[i].TxID < store.TxLog[j].TxID
+	})
+	for _, tx := range store.TxLog {
+		if tx.ItemID == "" {
+			continue
+		}
+		m := store.Meta[tx.ItemID]
+		found := false
+		for _, existing := range m.StockLedger {
+			exID := strings.TrimSpace(existing.ID)
+			if exID == "" {
+				exID = deterministicPantryTxID(tx.ItemID, existing.DateYMD, string(existing.Kind), existing.Delta, existing.Note)
+			}
+			if exID == tx.TxID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			m.StockLedger = append(m.StockLedger, reagent.StockTx{
+				ID:            tx.TxID,
+				DateYMD:       tx.DateYMD,
+				Kind:          reagent.TxKind(tx.Kind),
+				Delta:         tx.Delta,
+				Unit:          tx.Unit,
+				ExperimentRef: tx.ExperimentRef,
+				Note:          tx.Note,
+			})
+			store.Meta[tx.ItemID] = m
+		}
+	}
+
+	uniqueRecords := len(store.Items) + len(store.Boxes) + len(store.Vivarium) + len(store.TxLog)
 	deltaLines := dataLines - uniqueRecords
 	if deltaLines < 0 {
 		deltaLines = 0
@@ -649,35 +875,110 @@ func marshalPantryJSONL(store pantryStore) ([]byte, error) {
 		return nil, err
 	}
 
-	boxes := append([]tools.PantryBox(nil), store.Boxes...)
-	sort.Slice(boxes, func(i, j int) bool { return boxes[i].ID < boxes[j].ID })
-	for _, bx := range boxes {
-		if err := writeLine(pantryBoxRecord{
-			Type:     "box",
-			ID:       bx.ID,
-			Name:     bx.Name,
-			Kind:     bx.Kind,
-			ZoneKey:  bx.ZoneKey,
-			Canister: bx.Canister,
-			Rack:     bx.Rack,
-			ShelfPos: bx.ShelfPos,
-			Rows:     bx.Rows,
-			Cols:     bx.Cols,
-			Notes:    bx.Notes,
-		}); err != nil {
-			return nil, err
+	boxByID := map[string]tools.PantryBox{}
+	boxIDs := make([]string, 0, len(store.Boxes)+len(store.BoxStates))
+	seenBox := map[string]bool{}
+	for _, bx := range store.Boxes {
+		boxByID[bx.ID] = bx
+		if !seenBox[bx.ID] {
+			seenBox[bx.ID] = true
+			boxIDs = append(boxIDs, bx.ID)
+		}
+	}
+	for id, st := range store.BoxStates {
+		if st.Deleted && !seenBox[id] {
+			seenBox[id] = true
+			boxIDs = append(boxIDs, id)
+		}
+	}
+	sort.Strings(boxIDs)
+	for _, id := range boxIDs {
+		st := store.BoxStates[id]
+		if st.Revision <= 0 {
+			st.Revision = 1
+		}
+		if bx, ok := boxByID[id]; ok {
+			if err := writeLine(pantryBoxRecord{
+				Type:      "box",
+				ID:        bx.ID,
+				Name:      bx.Name,
+				Kind:      bx.Kind,
+				ZoneKey:   bx.ZoneKey,
+				Canister:  bx.Canister,
+				Rack:      bx.Rack,
+				ShelfPos:  bx.ShelfPos,
+				Rows:      bx.Rows,
+				Cols:      bx.Cols,
+				Notes:     bx.Notes,
+				Revision:  st.Revision,
+				UpdatedAt: st.UpdatedAt,
+			}); err != nil {
+				return nil, err
+			}
+		} else if st.Deleted {
+			if err := writeLine(pantryBoxRecord{
+				Type:      "box",
+				ID:        id,
+				Revision:  st.Revision,
+				UpdatedAt: st.UpdatedAt,
+				Deleted:   true,
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// Collect all tx records (explicit TxLog + any embedded meta.StockLedger) so v2
+	// persists them strictly as independent append-only `type: "tx"` rows.
+	txByID := map[string]pantryTxRecord{}
+	for _, tx := range store.TxLog {
+		id := firstNonEmpty(strings.TrimSpace(tx.TxID), strings.TrimSpace(tx.ID))
+		if id == "" {
+			id = deterministicPantryTxID(tx.ItemID, tx.DateYMD, string(tx.Kind), tx.Delta, tx.Note)
+		}
+		tx.Type = "tx"
+		tx.ID = id
+		tx.TxID = id
+		txByID[id] = tx
+	}
+	for itemID, m := range store.Meta {
+		for _, stx := range m.StockLedger {
+			id := strings.TrimSpace(stx.ID)
+			if id == "" {
+				id = deterministicPantryTxID(itemID, stx.DateYMD, string(stx.Kind), stx.Delta, stx.Note)
+			}
+			if _, ok := txByID[id]; !ok {
+				txByID[id] = pantryTxRecord{
+					Type:          "tx",
+					ID:            id,
+					TxID:          id,
+					ItemID:        itemID,
+					DateYMD:       stx.DateYMD,
+					Kind:          pantryTxKind(stx.Kind),
+					Delta:         stx.Delta,
+					Unit:          stx.Unit,
+					ExperimentRef: stx.ExperimentRef,
+					Note:          stx.Note,
+					CreatedAt:     normalizePantryTimestamp(stx.DateYMD),
+				}
+			}
 		}
 	}
 
 	items := append([]runs.PantryItem(nil), store.Items...)
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 	emittedMeta := map[string]bool{}
+	seenItem := map[string]bool{}
 	for _, it := range items {
+		seenItem[it.ID] = true
 		var metaPtr *tools.PantryItemMeta
 		if store.Meta != nil {
-			if m, ok := store.Meta[it.ID]; ok && !isEmptyPantryMeta(m) {
+			if m, ok := store.Meta[it.ID]; ok {
 				mCopy := m
-				metaPtr = &mCopy
+				mCopy.StockLedger = nil
+				if !isEmptyPantryMeta(mCopy) {
+					metaPtr = &mCopy
+				}
 				emittedMeta[it.ID] = true
 			}
 		}
@@ -701,38 +1002,238 @@ func marshalPantryJSONL(store pantryStore) ([]byte, error) {
 			return nil, err
 		}
 	}
+	var deletedItemIDs []string
+	for id, st := range store.ItemStates {
+		if st.Deleted && !seenItem[id] {
+			deletedItemIDs = append(deletedItemIDs, id)
+		}
+	}
+	sort.Strings(deletedItemIDs)
+	for _, id := range deletedItemIDs {
+		st := store.ItemStates[id]
+		if st.Revision <= 0 {
+			st.Revision = 1
+		}
+		if err := writeLine(pantryReagentRecord{
+			Type:      "reagent",
+			ID:        id,
+			Revision:  st.Revision,
+			UpdatedAt: st.UpdatedAt,
+			Deleted:   true,
+		}); err != nil {
+			return nil, err
+		}
+	}
 
 	if len(store.Meta) > 0 {
 		orphanIDs := make([]string, 0)
 		for id, m := range store.Meta {
-			if !emittedMeta[id] && !isEmptyPantryMeta(m) {
+			mCopy := m
+			mCopy.StockLedger = nil
+			if !emittedMeta[id] && !isEmptyPantryMeta(mCopy) {
 				orphanIDs = append(orphanIDs, id)
 			}
 		}
 		sort.Strings(orphanIDs)
 		for _, id := range orphanIDs {
+			mCopy := store.Meta[id]
+			mCopy.StockLedger = nil
 			if err := writeLine(pantryMetaOnlyRecord{
 				Type: "meta",
 				ID:   id,
-				Meta: store.Meta[id],
+				Meta: mCopy,
 			}); err != nil {
 				return nil, err
 			}
 		}
 	}
 
-	cages := append([]tools.VivariumCage(nil), store.Vivarium...)
-	sort.Slice(cages, func(i, j int) bool { return cages[i].ID < cages[j].ID })
-	for _, vc := range cages {
-		if err := writeLine(pantryVivariumRecord{
-			Type:         "vivarium",
-			VivariumCage: vc,
-		}); err != nil {
+	cageByID := map[string]tools.VivariumCage{}
+	cageIDs := make([]string, 0, len(store.Vivarium)+len(store.VivariumStates))
+	seenCage := map[string]bool{}
+	for _, vc := range store.Vivarium {
+		cageByID[vc.ID] = vc
+		if !seenCage[vc.ID] {
+			seenCage[vc.ID] = true
+			cageIDs = append(cageIDs, vc.ID)
+		}
+	}
+	for id, st := range store.VivariumStates {
+		if st.Deleted && !seenCage[id] {
+			seenCage[id] = true
+			cageIDs = append(cageIDs, id)
+		}
+	}
+	sort.Strings(cageIDs)
+	for _, id := range cageIDs {
+		st := store.VivariumStates[id]
+		if st.Revision <= 0 {
+			st.Revision = 1
+		}
+		if vc, ok := cageByID[id]; ok {
+			upd := firstNonEmpty(st.UpdatedAt, normalizePantryTimestamp(vc.UpdatedAt))
+			if err := writeLine(pantryVivariumRecord{
+				Type:         "vivarium",
+				Revision:     st.Revision,
+				UpdatedAt:    upd,
+				VivariumCage: vc,
+			}); err != nil {
+				return nil, err
+			}
+		} else if st.Deleted {
+			if err := writeLine(pantryVivariumRecord{
+				Type:      "vivarium",
+				Revision:  st.Revision,
+				UpdatedAt: st.UpdatedAt,
+				Deleted:   true,
+				VivariumCage: tools.VivariumCage{
+					ID: id,
+				},
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	txs := make([]pantryTxRecord, 0, len(txByID))
+	for _, tx := range txByID {
+		txs = append(txs, tx)
+	}
+	sort.Slice(txs, func(i, j int) bool {
+		if txs[i].CreatedAt != txs[j].CreatedAt {
+			return txs[i].CreatedAt < txs[j].CreatedAt
+		}
+		if txs[i].DateYMD != txs[j].DateYMD {
+			return txs[i].DateYMD < txs[j].DateYMD
+		}
+		return txs[i].TxID < txs[j].TxID
+	})
+	for _, tx := range txs {
+		if err := writeLine(tx); err != nil {
 			return nil, err
 		}
 	}
 
 	return buf.Bytes(), nil
+}
+
+// appendPantryTxRecord appends a single independent v2 `type: "tx"` line in O(1) time.
+func appendPantryTxRecord(dir string, tx pantryTxRecord) error {
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	tx.Type = "tx"
+	if strings.TrimSpace(tx.TxID) == "" {
+		if strings.TrimSpace(tx.ID) != "" {
+			tx.TxID = strings.TrimSpace(tx.ID)
+		} else {
+			tx.TxID = fmt.Sprintf("rtx-%d", time.Now().UnixNano())
+		}
+	}
+	tx.ID = tx.TxID
+	if strings.TrimSpace(tx.CreatedAt) == "" {
+		tx.CreatedAt = time.Now().Format(time.RFC3339)
+	}
+	if strings.TrimSpace(tx.DateYMD) == "" && len(tx.CreatedAt) >= 10 {
+		tx.DateYMD = tx.CreatedAt[:10]
+	}
+	return appendPantryDelta(dir, tx, func(e *pantryCacheEntry) {
+		e.store.TxLog = append(e.store.TxLog, tx)
+		if tx.ItemID != "" {
+			m := e.store.Meta[tx.ItemID]
+			m.StockLedger = append(m.StockLedger, reagent.StockTx{
+				ID:            tx.TxID,
+				DateYMD:       tx.DateYMD,
+				Kind:          reagent.TxKind(tx.Kind),
+				Delta:         tx.Delta,
+				Unit:          tx.Unit,
+				ExperimentRef: tx.ExperimentRef,
+				Note:          tx.Note,
+			})
+			e.store.Meta[tx.ItemID] = m
+		}
+	})
+}
+
+// migratePantryV1ToV2 performs an idempotent, backed-up migration from schema v1
+// (embedded meta.StockLedger) to schema v2 (independent type:"tx" lines + revision counters).
+func migratePantryV1ToV2(dir string) (backupPath string, migrated bool, err error) {
+	if strings.TrimSpace(dir) == "" {
+		return "", false, nil
+	}
+	absPath := pantryAbsPath(dir)
+	raw, err := os.ReadFile(absPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	schemaVer := 1
+	hasEmbeddedLedger := false
+	sc := bufio.NewScanner(bytes.NewReader(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})))
+	sc.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		tp, ok := peekJSONLType(line)
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(tp) {
+		case "schema":
+			var srec pantrySchemaRecord
+			if jErr := json.Unmarshal(line, &srec); jErr == nil && srec.Version > schemaVer {
+				schemaVer = srec.Version
+			}
+		case "reagent", "item", "meta":
+			if bytes.Contains(line, []byte(`"stockLedger":[{`)) {
+				hasEmbeddedLedger = true
+			}
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return "", false, err
+	}
+	if schemaVer >= pantryJSONLSchemaVersion && !hasEmbeddedLedger {
+		return "", false, nil
+	}
+
+	parsed, _, err := parsePantryJSONLWithStats(raw)
+	if err != nil {
+		return "", false, err
+	}
+	v2Bytes, err := marshalPantryJSONL(parsed)
+	if err != nil {
+		return "", false, err
+	}
+	// Verify round-trip integrity before replacing the original v1 file.
+	verified, _, err := parsePantryJSONLWithStats(v2Bytes)
+	if err != nil {
+		return "", false, fmt.Errorf("pantry v2 migration verify failed: %w", err)
+	}
+	if len(verified.Items) != len(parsed.Items) ||
+		len(verified.Boxes) != len(parsed.Boxes) ||
+		len(verified.Vivarium) != len(parsed.Vivarium) ||
+		len(verified.TxLog) != len(parsed.TxLog) {
+		return "", false, fmt.Errorf("pantry v2 migration count mismatch")
+	}
+
+	histDir := filepath.Join(dir, "history")
+	if err := os.MkdirAll(histDir, 0o755); err != nil {
+		return "", false, err
+	}
+	backupPath = filepath.Join(histDir, fmt.Sprintf("pantry-v1-backup-%s.jsonl", time.Now().Format("20060102-150405")))
+	if err := asterdoc.WriteFileAtomic(backupPath, raw); err != nil {
+		return "", false, err
+	}
+	if err := asterdoc.WriteFileAtomic(absPath, v2Bytes); err != nil {
+		return backupPath, false, err
+	}
+	invalidatePantryCacheForDir(dir)
+	return backupPath, true, nil
 }
 
 func loadLegacyPantryFiles(dir string) (pantryStore, bool, error) {
@@ -789,10 +1290,14 @@ func loadLegacyPantryFiles(dir string) (pantryStore, bool, error) {
 
 func emptyPantryStore() pantryStore {
 	return pantryStore{
-		Items:    []runs.PantryItem{},
-		Meta:     map[string]tools.PantryItemMeta{},
-		Boxes:    []tools.PantryBox{},
-		Vivarium: []tools.VivariumCage{},
+		Items:          []runs.PantryItem{},
+		Meta:           map[string]tools.PantryItemMeta{},
+		Boxes:          []tools.PantryBox{},
+		Vivarium:       []tools.VivariumCage{},
+		TxLog:          []pantryTxRecord{},
+		BoxStates:      map[string]pantryEntityState{},
+		VivariumStates: map[string]pantryEntityState{},
+		ItemStates:     map[string]pantryEntityState{},
 	}
 }
 
@@ -1078,7 +1583,7 @@ func computePantryDerived(it runs.PantryItem, today time.Time) runs.PantryItem {
 	}
 
 	if anchor != "" && shelf > 0 {
-		if baseDate, err := time.Parse("2006-01-02", anchor); err == nil {
+		if baseDate, err := reagent.ParseLocalYMD(anchor, time.Local); err == nil {
 			expDate := baseDate.AddDate(0, 0, int(shelf))
 			it.ExpiresOn = expDate.Format("2006-01-02")
 			rem := int64(expDate.Sub(today).Hours() / 24)

@@ -81,6 +81,154 @@ type InteractionState struct {
 	DosingChecklist     DosingChecklistState
 	DosingModeSig       *ui.Signal[bool]
 	DosingRev           *ui.Signal[int]
+
+	// XC-2026-005 / G-005F-4 pointer sovereignty & OOB release safety
+	Arbiter       *vizui.GestureArbiter
+	dragBlockID   string
+	dragRestoreFn func()
+
+	// D-005F-2 neutral confirmation guard for shrinking occupied plates
+	PendingShrink    *ShrinkConfirmState
+	PendingShrinkSig *ui.Signal[*ShrinkConfirmState]
+}
+
+// ShrinkConfirmState holds a pending neutral confirmation prompt when shrinking a plate
+// format (e.g. 96 → 24) would prune occupied, sample, pinned, excluded, or recorded-data wells.
+type ShrinkConfirmState struct {
+	TargetFormat  int
+	TargetRows    int
+	TargetCols    int
+	Summary       string // e.g. "E1–H12 共 24 孔已有分组/读数"
+	AffectedCount int
+	OnConfirm     func(targetFormat int)
+	OnCancel      func()
+}
+
+// EnsureArbiter returns the GestureArbiter attached to s, lazily creating one if unset.
+func (s *InteractionState) EnsureArbiter() *vizui.GestureArbiter {
+	if s.Arbiter == nil {
+		s.Arbiter = vizui.NewGestureArbiter()
+	}
+	return s.Arbiter
+}
+
+// resetDragState clears active gesture flags and releases any arbiter lease WITHOUT
+// rolling back selection (used before starting a fresh PointerPress).
+func (s *InteractionState) resetDragState() {
+	if s == nil {
+		return
+	}
+	s.dragRestoreFn = nil
+	s.pointerDown = false
+	s.dragging = false
+	s.panDown = false
+	s.panDragging = false
+	s.suppressClick = false
+	s.baseSelected = nil
+	blockID := s.dragBlockID
+	s.dragBlockID = ""
+	if s.Arbiter != nil && (blockID == "" || s.Arbiter.ActiveBlockID() == blockID) {
+		s.Arbiter.Release(blockID)
+	}
+}
+
+// CancelActiveDrag atomically aborts any active brush, marquee, or pan gesture,
+// guaranteeing pointerDown/dragging/panDown/panDragging can never remain stuck.
+func (s *InteractionState) CancelActiveDrag() {
+	if s == nil {
+		return
+	}
+	hadDrag := s.dragging
+	restore := s.dragRestoreFn
+	s.resetDragState()
+	if hadDrag && restore != nil {
+		restore()
+	}
+}
+
+// HandleOutOfBoundsPointer forwards a window-level or outer-container pointer move,
+// release, or cancel event to the active plate gesture lease so dragging outside the
+// plate frame always clamps coordinates and releases pointerDown cleanly (G-005F-4).
+func (s *InteractionState) HandleOutOfBoundsPointer(ev ui.PointerEvent) bool {
+	if s == nil {
+		return false
+	}
+	if ev.Kind == ui.PointerCancel {
+		if s.Arbiter != nil && s.Arbiter.ActiveOwner() == vizui.OwnerInnerGesture {
+			s.Arbiter.CancelAll("pointer_cancel")
+		}
+		s.CancelActiveDrag()
+		return true
+	}
+	if s.Arbiter != nil && s.Arbiter.ActiveOwner() == vizui.OwnerInnerGesture {
+		switch ev.Kind {
+		case ui.PointerMove:
+			_, handled := s.Arbiter.HandleOutOfBoundsMove(ev)
+			return handled
+		case ui.PointerRelease:
+			handled := s.Arbiter.HandleRelease(ev, s.dragBlockID)
+			s.pointerDown = false
+			s.dragging = false
+			s.panDown = false
+			s.panDragging = false
+			s.baseSelected = nil
+			s.dragRestoreFn = nil
+			s.dragBlockID = ""
+			return handled
+		}
+	}
+	if ev.Kind == ui.PointerRelease && (s.pointerDown || s.dragging || s.panDown || s.panDragging) {
+		s.pointerDown = false
+		s.dragging = false
+		s.panDown = false
+		s.panDragging = false
+		s.suppressClick = true
+		s.baseSelected = nil
+		s.dragRestoreFn = nil
+		s.dragBlockID = ""
+		return true
+	}
+	return false
+}
+
+// EnsurePendingShrink returns the reactive signal tracking any pending plate shrink prompt.
+func (s *InteractionState) EnsurePendingShrink() *ui.Signal[*ShrinkConfirmState] {
+	if s.PendingShrinkSig == nil {
+		s.PendingShrinkSig = ui.NewSignal(s.PendingShrink)
+	}
+	return s.PendingShrinkSig
+}
+
+// RequestShrinkConfirm displays a neutral shrink confirmation prompt without modifying the plate.
+func (s *InteractionState) RequestShrinkConfirm(prompt *ShrinkConfirmState) {
+	if s == nil {
+		return
+	}
+	s.PendingShrink = prompt
+	s.EnsurePendingShrink().Set(prompt)
+}
+
+// CancelPendingShrink dismisses the shrink confirmation prompt safely (default no-op).
+func (s *InteractionState) CancelPendingShrink() {
+	if s == nil {
+		return
+	}
+	p := s.PendingShrink
+	if p == nil && s.PendingShrinkSig != nil {
+		p = s.PendingShrinkSig.Peek()
+	}
+	s.PendingShrink = nil
+	if s.PendingShrinkSig != nil {
+		s.PendingShrinkSig.Set(nil)
+	}
+	if p != nil && p.OnCancel != nil {
+		p.OnCancel()
+	}
+}
+
+// IsDragging reports whether a pointer drag or press is currently active.
+func (s *InteractionState) IsDragging() bool {
+	return s != nil && (s.pointerDown || s.dragging)
 }
 
 // SerialDilutionPresetFactors lists the standard serial dilution ratios exposed
@@ -464,13 +612,22 @@ func (s *InteractionState) EnsureSheetOpen() *ui.Signal[bool] {
 	return s.MobileSheetSig
 }
 
-// CountAssignedWellsIncludingPBS counts unique in-bounds wells on a rows×cols grid
-// that are either present in wells or marked as PBS evaporation-barrier wells (via
-// outerRingPBS, roles, or well factors). It never exceeds rows*cols even if callers
-// pass stale out-of-bounds well keys from a prior larger plate format.
-func CountAssignedWellsIncludingPBS(wells map[string]WellState, roles map[string]string, rows, cols int, outerRingPBS bool) (assigned, pbs int) {
+// WellCategoryCounts strictly separates sample wells, optical blank wells, and
+// outer-ring evaporation-barrier edge_pbs wells (D-005F-4 / G-005F-1).
+// Never conflates edge_pbs with optical blank.
+type WellCategoryCounts struct {
+	Assigned int // Sample + Blank + EdgePBS (never > rows*cols)
+	Sample   int // occupied wells excluding blank and edge_pbs
+	Blank    int // optical blank wells ONLY (role == "blank", excluding PBS barrier)
+	EdgePBS  int // outer-ring PBS evaporation-barrier wells ONLY
+}
+
+// CountWellCategories counts unique in-bounds wells strictly split into sample,
+// optical blank, and edge_pbs evaporation barriers.
+func CountWellCategories(wells map[string]WellState, roles map[string]string, rows, cols int, outerRingPBS bool) WellCategoryCounts {
+	var counts WellCategoryCounts
 	if rows <= 0 || cols <= 0 {
-		return 0, 0
+		return counts
 	}
 	for r := 0; r < rows; r++ {
 		for col := 0; col < cols; col++ {
@@ -479,14 +636,132 @@ func CountAssignedWellsIncludingPBS(wells map[string]WellState, roles map[string
 			role := effectiveRole(ws, id, roles)
 			isPBS := (outerRingPBS && IsOuterRingWell(id, rows, cols)) || IsPBSBarrierWell(ws, role)
 			if isPBS {
-				pbs++
-				assigned++
-			} else if inWells {
-				assigned++
+				counts.EdgePBS++
+				counts.Assigned++
+				continue
+			}
+			if role == "blank" {
+				counts.Blank++
+				counts.Assigned++
+				continue
+			}
+			if inWells || role != "" {
+				counts.Sample++
+				counts.Assigned++
 			}
 		}
 	}
-	return assigned, pbs
+	return counts
+}
+
+// FormatWellSummaryText formats a concise researcher-facing summary strictly separating
+// sample wells, optical blank wells, and outer-ring PBS barrier wells.
+func FormatWellSummaryText(c WellCategoryCounts, total int) string {
+	if c.Blank == 0 && c.EdgePBS == 0 {
+		return fmt.Sprintf("%d / %d 孔已分配", c.Assigned, total)
+	}
+	if c.Blank == 0 && c.EdgePBS > 0 {
+		return fmt.Sprintf("%d / %d 孔已分配 · %d 孔 PBS 外圈封闭", c.Assigned, total, c.EdgePBS)
+	}
+	parts := []string{fmt.Sprintf("含样本 %d", c.Sample)}
+	if c.Blank > 0 {
+		parts = append(parts, fmt.Sprintf("空白对照 %d", c.Blank))
+	}
+	if c.EdgePBS > 0 {
+		parts = append(parts, fmt.Sprintf("外圈 PBS %d", c.EdgePBS))
+	}
+	return fmt.Sprintf("%s（共 %d / %d 孔）", strings.Join(parts, " · "), c.Assigned, total)
+}
+
+// EvaluateShrinkPrompt inspects out-of-bounds wells for a proposed plate format shrink
+// and builds a neutral ShrinkConfirmState if any occupied/blank/sample wells would be lost.
+// Pure edge_pbs-only perimeter wells do not trigger the prompt because they recompute cleanly.
+func EvaluateShrinkPrompt(wells map[string]WellState, roles map[string]string, fromRows, fromCols, targetFormat, targetRows, targetCols int, onConfirm func(int), onCancel func()) *ShrinkConfirmState {
+	if targetRows <= 0 || targetCols <= 0 {
+		return nil
+	}
+	if targetRows >= fromRows && targetCols >= fromCols && fromRows*fromCols <= targetRows*targetCols {
+		return nil
+	}
+	affectedMap := map[string]bool{}
+	hasSample := false
+	hasGroup := false
+	collect := func(id string, ws WellState, role string) {
+		r, col, ok := wellPosition(id, fromRows, fromCols)
+		if !ok {
+			return
+		}
+		if r < targetRows && col < targetCols {
+			return
+		}
+		if IsPBSBarrierWell(ws, role) {
+			return
+		}
+		if ws.Group != "" || (role != "" && !IsPBSBarrierWell(ws, role)) {
+			hasGroup = true
+			affectedMap[strings.ToUpper(strings.TrimSpace(id))] = true
+		}
+		if strings.TrimSpace(ws.SampleID) != "" {
+			hasSample = true
+			affectedMap[strings.ToUpper(strings.TrimSpace(id))] = true
+		}
+	}
+	for id, ws := range wells {
+		collect(id, ws, effectiveRole(ws, id, roles))
+	}
+	for id, role := range roles {
+		if _, seen := wells[id]; !seen {
+			collect(id, WellState{}, role)
+		}
+	}
+	if len(affectedMap) == 0 {
+		return nil
+	}
+	affected := make([]string, 0, len(affectedMap))
+	for id := range affectedMap {
+		affected = append(affected, id)
+	}
+	sort.Slice(affected, func(i, j int) bool {
+		r1, c1, ok1 := wellPosition(affected[i], fromRows, fromCols)
+		r2, c2, ok2 := wellPosition(affected[j], fromRows, fromCols)
+		if ok1 && ok2 {
+			if r1 != r2 {
+				return r1 < r2
+			}
+			return c1 < c2
+		}
+		return affected[i] < affected[j]
+	})
+	rangeTxt := affected[0]
+	if len(affected) > 1 {
+		rangeTxt = affected[0] + "–" + affected[len(affected)-1]
+	}
+	cats := "分组/读数"
+	if hasGroup && !hasSample {
+		cats = "分组"
+	} else if !hasGroup && hasSample {
+		cats = "样本"
+	} else if hasGroup && hasSample {
+		cats = "分组/样本"
+	}
+	return &ShrinkConfirmState{
+		TargetFormat:  targetFormat,
+		TargetRows:    targetRows,
+		TargetCols:    targetCols,
+		AffectedCount: len(affected),
+		Summary:       fmt.Sprintf("%s 共 %d 孔已有%s", rangeTxt, len(affected), cats),
+		OnConfirm:     onConfirm,
+		OnCancel:      onCancel,
+	}
+}
+
+// CountAssignedWellsIncludingPBS counts unique in-bounds wells on a rows×cols grid
+// that are either present in wells or marked as PBS evaporation-barrier wells (via
+// outerRingPBS, roles, or well factors). It never exceeds rows*cols even if callers
+// pass stale out-of-bounds well keys from a prior larger plate format.
+func CountAssignedWellsIncludingPBS(wells map[string]WellState, roles map[string]string, rows, cols int, outerRingPBS bool) (assigned, pbs int) {
+	c := CountWellCategories(wells, roles, rows, cols, outerRingPBS)
+	return c.Assigned, c.EdgePBS
 }
 
 type DilutionColumn struct {
@@ -545,6 +820,7 @@ type Props struct {
 	DosedWells             map[string]bool
 	OnDosedChange          func(dosed map[string]bool)
 	OnExcludeWell          func(wellID string)
+	PendingShrink          *ShrinkConfirmState
 }
 
 const (
@@ -1146,6 +1422,85 @@ func View(props Props) {
 				activeMode = *props.TouchMode
 			}
 
+			// D-005F-2: Neutral confirmation guard when shrinking would prune occupied/recorded-data wells.
+			// Defaults to safe cancel (retaining original plate) unless explicitly confirmed.
+			pendingShrinkSig := st.EnsurePendingShrink()
+			ui.Dynamic(func() {
+				pending := props.PendingShrink
+				if pending == nil {
+					pending = pendingShrinkSig.Get()
+				}
+				if pending == nil {
+					return
+				}
+				ui.Column().Key("plate-shrink-confirm-guard").Style(
+					style.Width(style.Fill),
+					style.Padding(float32(t.Spacing12)),
+					style.Radius(float32(t.PanelRadius)),
+					style.Background(t.Elevated),
+					style.BorderWidth(1),
+					style.BorderColor(t.BorderStrong),
+					style.Gap(float32(t.Spacing8)),
+				).Children(func() {
+					ui.Textf("确认缩小规格至 %d 孔？", pending.TargetFormat).Style(
+						style.FontSize(float32(t.TextData)),
+						style.FontWeight(style.Semibold),
+						style.TextColor(t.Text),
+					)
+					summary := strings.TrimSpace(pending.Summary)
+					if summary == "" && pending.AffectedCount > 0 {
+						summary = fmt.Sprintf("共有 %d 个越界孔位已有分组或读数", pending.AffectedCount)
+					}
+					if summary != "" {
+						ui.Text(summary).Style(
+							style.FontSize(float32(t.TextMeta)),
+							style.FontFeatures("tnum"),
+							style.TextColor(t.TextMuted),
+						)
+					}
+					ui.Text("默认保留原孔板不做裁剪；确认后将裁剪越界孔位，可通过撤销恢复").Style(
+						style.FontSize(float32(t.TextMeta)),
+						style.TextColor(t.TextMuted),
+					)
+					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Justify(style.End), style.Gap(float32(t.Spacing8))).Children(func() {
+						cancelBtn := ui.ButtonBase().Key("plate-shrink-cancel").
+							Label("取消（保留原板）").
+							Style(
+								style.Padding(float32(t.Spacing4), float32(t.Spacing12)),
+								style.Radius(float32(t.ControlRadius)),
+								style.Background(t.Accent),
+								style.Cursor(style.CursorPointer),
+							).Children(func() {
+							ui.Text("取消（保留原板）").Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Semibold), style.TextColor(t.Canvas))
+						})
+						cancelBtn.OnClick(func() {
+							st.CancelPendingShrink()
+						})
+						confirmBtn := ui.ButtonBase().Key("plate-shrink-confirm").
+							Label("确认裁剪并切换").
+							Style(
+								style.Padding(float32(t.Spacing4), float32(t.Spacing12)),
+								style.Radius(float32(t.ControlRadius)),
+								style.Background(t.Fill2),
+								style.BorderWidth(1),
+								style.BorderColor(t.Border),
+								style.Cursor(style.CursorPointer),
+							).Children(func() {
+							ui.Text("确认裁剪并切换").Style(style.FontSize(float32(t.TextMeta)), style.FontWeight(style.Medium), style.TextColor(t.Text))
+						})
+						confirmBtn.OnClick(func() {
+							targetFmt := pending.TargetFormat
+							fn := pending.OnConfirm
+							st.PendingShrink = nil
+							pendingShrinkSig.Set(nil)
+							if fn != nil {
+								fn(targetFmt)
+							}
+						})
+					})
+				})
+			})
+
 			// Sprint 2 Geometric Toolbar (compact monochrome Leica 90/10 controls)
 			showGeoBar := props.ShowGeometricToolbar || props.OnToggleOuterRingPBS != nil || props.OnDilutionFactorChange != nil || props.OnToggleExclude != nil
 			if showGeoBar && !props.FullscreenSheet {
@@ -1515,19 +1870,31 @@ func View(props Props) {
 											st.hoverWell = ""
 										}
 									})
+									clampGridPt := func(pt ui.Point) ui.Point {
+										maxX := float32(cols)*cellW + float32(max(0, cols-1))*gap
+										maxY := float32(rows)*cellH + float32(max(0, rows-1))*gap
+										if pt.X < 0 {
+											pt.X = 0
+										} else if pt.X > maxX {
+											pt.X = maxX
+										}
+										if pt.Y < 0 {
+											pt.Y = 0
+										} else if pt.Y > maxY {
+											pt.Y = maxY
+										}
+										return pt
+									}
 									cellPt := func(x, y float32) ui.Point {
-										return ui.Point{
+										return clampGridPt(ui.Point{
 											X: float32(cIdx)*(cellW+gap) + x,
 											Y: float32(rIdx)*(cellH+gap) + y,
-										}
+										})
 									}
 									handleBrushPointer := func(event ui.PointerEvent) {
 										if event.Kind == ui.PointerPress {
+											st.resetDragState()
 											st.suppressClick = false
-											st.dragging = false
-											st.pointerDown = false
-											st.panDragging = false
-											st.panDown = false
 										}
 										mode := activeMode
 										if props.TouchMode != nil {
@@ -1540,9 +1907,14 @@ func View(props Props) {
 											return
 										}
 										brushExclusive := touch && mode == TouchModeBrush
-										if (event.Kind == ui.PointerPress || event.Kind == ui.PointerRelease) && event.Button != 0 {
+										if event.Kind == ui.PointerPress && event.Button != 0 {
 											return
 										}
+										maxX := float32(cols)*cellW + float32(max(0, cols-1))*gap
+										maxY := float32(rows)*cellH + float32(max(0, rows-1))*gap
+										gridBounds := ui.Rect{X: 0, Y: 0, W: maxX, H: maxY}
+										arb := st.EnsureArbiter()
+										dragKey := fmt.Sprintf("uikit-plate-%dx%d", rows, cols)
 										switch event.Kind {
 										case ui.PointerPress:
 											pt := cellPt(event.X, event.Y)
@@ -1553,6 +1925,48 @@ func View(props Props) {
 											st.dragging = false
 											st.additive = touch || event.Mods&(ui.Shift|ui.Cmd) != 0
 											st.baseSelected = append(st.baseSelected[:0], props.SelectedIDs...)
+											savedBase := append([]string(nil), st.baseSelected...)
+											st.dragBlockID = dragKey
+											st.dragRestoreFn = func() {
+												notify(append([]string(nil), savedBase...))
+											}
+											arb.TryAcquireInner(
+												dragKey,
+												vizui.InnerGestureMarquee,
+												pt.X, pt.Y,
+												gridBounds,
+												func() {
+													st.CancelActiveDrag()
+												},
+												func(fwd ui.PointerEvent) {
+													if !st.pointerDown {
+														return
+													}
+													clamped := clampGridPt(ui.Point{X: fwd.X, Y: fwd.Y})
+													switch fwd.Kind {
+													case ui.PointerMove:
+														st.dragging = true
+														st.dragLast = clamped
+														applyMarquee()
+													case ui.PointerRelease:
+														st.pointerDown = false
+														if st.dragging {
+															st.dragLast = clamped
+															applyMarquee()
+															if touch {
+																mygo.Haptics.Selection()
+															}
+															st.suppressClick = true
+														}
+														st.dragging = false
+														st.baseSelected = nil
+														st.dragRestoreFn = nil
+														st.dragBlockID = ""
+													case ui.PointerCancel:
+														st.CancelActiveDrag()
+													}
+												},
+											)
 										case ui.PointerMove:
 											if !st.pointerDown {
 												return
@@ -1564,16 +1978,24 @@ func View(props Props) {
 												}
 												st.dragging = true
 											}
-											st.dragLast = cellPt(event.X, event.Y)
+											pt := cellPt(event.X, event.Y)
+											st.dragLast = pt
+											arb.UpdateMove(ui.PointerEvent{Kind: ui.PointerMove, X: pt.X, Y: pt.Y})
 											applyMarquee()
 										case ui.PointerRelease, ui.PointerCancel:
+											canceled := event.Kind == ui.PointerCancel
 											if !st.pointerDown {
+												if canceled {
+													st.CancelActiveDrag()
+												}
 												return
 											}
 											st.pointerDown = false
-											canceled := event.Kind == ui.PointerCancel
 											if !st.dragging {
 												st.baseSelected = nil
+												st.dragRestoreFn = nil
+												st.dragBlockID = ""
+												arb.Release(dragKey)
 												if brushExclusive && !canceled {
 													mygo.Haptics.Selection()
 													next := nextSelection(selected, id, true)
@@ -1586,17 +2008,29 @@ func View(props Props) {
 												return
 											}
 											if canceled {
-												notify(append([]string(nil), st.baseSelected...))
+												restore := st.dragRestoreFn
+												st.dragging = false
+												st.suppressClick = true
+												st.baseSelected = nil
+												st.dragRestoreFn = nil
+												st.dragBlockID = ""
+												arb.CancelAll("pointer_cancel")
+												if restore != nil {
+													restore()
+												}
 											} else {
 												st.dragLast = cellPt(event.X, event.Y)
 												applyMarquee()
 												if touch {
 													mygo.Haptics.Selection()
 												}
+												st.dragging = false
+												st.suppressClick = true
+												st.baseSelected = nil
+												st.dragRestoreFn = nil
+												st.dragBlockID = ""
+												arb.Release(dragKey)
 											}
-											st.dragging = false
-											st.suppressClick = true
-											st.baseSelected = nil
 										}
 									}
 									btn.OnPointer(handleBrushPointer)
@@ -1673,6 +2107,17 @@ func View(props Props) {
 					p.Border(mr, t.Accent, 1, 2)
 				})
 
+				gridBox.OnPointer(func(ev ui.PointerEvent) {
+					if !st.pointerDown && !st.dragging && ev.Kind != ui.PointerCancel {
+						return
+					}
+					if ev.Kind == ui.PointerMove || ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel {
+						relEv := ev
+						relEv.X = ev.X - (dishPadH + leftLabel + gap)
+						relEv.Y = ev.Y - (dishPadV + topLabel + gap)
+						st.HandleOutOfBoundsPointer(relEv)
+					}
+				})
 				gridBox.OnHover(func(in bool) {
 					if in && st.hoverWell != "" {
 						st.stickyHoverWell = st.hoverWell
@@ -1699,11 +2144,9 @@ func View(props Props) {
 
 			// UI-02: Single concise bottom status/hover bar strictly below the dish rim.
 			if !props.HideFooter {
-				assignedCount, pbsFooterCount := CountAssignedWellsIncludingPBS(props.Wells, props.Roles, rows, cols, props.OuterRingPBS || st.OuterRingPBS)
-				allocText := fmt.Sprintf("%d / %d 孔已分配", assignedCount, rows*cols)
-				if pbsFooterCount > 0 {
-					allocText = fmt.Sprintf("%d / %d 孔已分配 · %d 孔 PBS 外圈封闭", assignedCount, rows*cols, pbsFooterCount)
-				}
+				catCounts := CountWellCategories(props.Wells, props.Roles, rows, cols, props.OuterRingPBS || st.OuterRingPBS)
+				assignedCount := catCounts.Assigned
+				allocText := FormatWellSummaryText(catCounts, rows*cols)
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.MinHeight(float32(t.Spacing24)), style.Padding(0, float32(t.Spacing8)), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
 					ui.Text(allocText).Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true)).ContentTransition(theme.NumericRoll(false))
 					hoverText, hoverColor := "", t.TextMuted
@@ -1994,11 +2437,8 @@ func View(props Props) {
 			})
 		}
 		if !mini && !props.HideFooter {
-			roAssigned, roPBS := CountAssignedWellsIncludingPBS(props.Wells, props.Roles, rows, cols, props.OuterRingPBS)
-			roText := fmt.Sprintf("%d / %d 孔已分配 · 悬停查看分组与样本明细", roAssigned, rows*cols)
-			if roPBS > 0 {
-				roText = fmt.Sprintf("%d / %d 孔已分配 · %d 孔 PBS 外圈封闭 · 悬停查看分组与样本明细", roAssigned, rows*cols, roPBS)
-			}
+			roCounts := CountWellCategories(props.Wells, props.Roles, rows, cols, props.OuterRingPBS)
+			roText := FormatWellSummaryText(roCounts, rows*cols) + " · 悬停查看分组与样本明细"
 			ui.Text(roText).
 				Style(style.FontSize(labelSize), style.TextColor(t.TextMuted), style.FontFeatures("tnum")).
 				ContentTransition(theme.NumericRoll(false))
@@ -2082,25 +2522,29 @@ func effectiveRole(well WellState, id string, roles map[string]string) string {
 	return ""
 }
 
-// RoleLabel returns the researcher-facing Chinese label for a well role.
+// RoleLabel returns the researcher-facing Chinese label for a well role (zero raw English enums).
 func RoleLabel(role string) string {
 	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "sample":
+	case "sample", "treatment":
 		return "常规样本"
 	case "blank":
-		return "空白对照 Blank"
+		return "空白对照"
+	case "edge_pbs", "pbs_barrier", "pbs":
+		return "外圈 PBS"
 	case "ntc":
-		return "无模板阴参 NTC"
+		return "无模板对照"
 	case "standard":
-		return "标准品 Std"
+		return "标准品"
 	case "positive_control":
 		return "阳性对照"
 	case "negative_control":
 		return "阴性对照"
-	case "vehicle":
+	case "vehicle", "control":
 		return "溶剂对照"
+	case "":
+		return ""
 	default:
-		return role
+		return "未指定角色"
 	}
 }
 
@@ -2543,7 +2987,8 @@ func RenderCompactSummaryCard(
 	t := theme.GetTokens(th)
 	dark := th != nil && th.Dark
 	totalWells := rows * cols
-	assignedWells, pbsCount := CountAssignedWellsIncludingPBS(props.Wells, props.Roles, rows, cols, props.OuterRingPBS)
+	catCounts := CountWellCategories(props.Wells, props.Roles, rows, cols, props.OuterRingPBS)
+	assignedWells, pbsCount := catCounts.Assigned, catCounts.EdgePBS
 	geomLabel := plateGeometryLabel(rows, cols, props.Topology)
 
 	outerAttrs := []style.Attr{style.Width(style.Fill), style.Gap(float32(t.Spacing12))}
@@ -2551,24 +2996,37 @@ func RenderCompactSummaryCard(
 		outerAttrs = append(outerAttrs, style.Padding(float32(t.Spacing12)), style.Radius(float32(t.PanelRadius)), style.Background(t.Elevated), style.BorderWidth(1), style.BorderColor(t.Border))
 	}
 	ui.Column().Style(outerAttrs...).Children(func() {
-		if !props.CompactEmbedded || len(selected) > 0 || pbsCount > 0 {
+		if !props.CompactEmbedded || len(selected) > 0 || pbsCount > 0 || catCounts.Blank > 0 {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(float32(t.Spacing8))).Children(func() {
 				if !props.CompactEmbedded {
 					components.Badge(geomLabel, components.BadgeAccent)
-					if pbsCount > 0 {
-						ui.Textf("已排 %d / %d 孔 · %d 孔 PBS 外圈封闭", assignedWells, totalWells, pbsCount).
-							Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
-							ContentTransition(theme.NumericRoll(false))
-					} else {
+					if catCounts.Blank == 0 && pbsCount == 0 {
 						ui.Textf("已排 %d / %d 孔", assignedWells, totalWells).
 							Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
 							ContentTransition(theme.NumericRoll(false))
+					} else if catCounts.Blank == 0 && pbsCount > 0 {
+						ui.Textf("已排 %d / %d 孔 · %d 孔 PBS 外圈封闭", assignedWells, totalWells, pbsCount).
+							Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
+							ContentTransition(theme.NumericRoll(false))
+					} else if catCounts.Blank > 0 && pbsCount == 0 {
+						ui.Textf("已排 %d / %d 孔 · 空白对照 %d", assignedWells, totalWells, catCounts.Blank).
+							Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
+							ContentTransition(theme.NumericRoll(false))
+					} else {
+						ui.Textf("已排 %d / %d 孔 · %s", assignedWells, totalWells, FormatWellSummaryText(catCounts, totalWells)).
+							Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
+							ContentTransition(theme.NumericRoll(false))
 					}
-				} else if pbsCount > 0 {
+				} else if catCounts.Blank == 0 && pbsCount > 0 {
 					ui.Textf("%d 孔 PBS 外圈封闭", pbsCount).
 						Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
 						ContentTransition(theme.NumericRoll(false))
+				} else if pbsCount > 0 || catCounts.Blank > 0 {
+					ui.Text(FormatWellSummaryText(catCounts, totalWells)).
+						Style(style.FontSize(float32(t.TextMeta)), style.FontFeatures("tnum"), style.TextColor(t.TextMuted)).
+						ContentTransition(theme.NumericRoll(false))
 				}
+				_ = assignedWells
 				if len(selected) > 0 {
 					ui.Row().Style(style.Padding(float32(t.Spacing4)*0.5, float32(t.Spacing8)), style.Radius(float32(t.PillRadius)), style.Background(t.AccentSoftBg), style.BorderWidth(1), style.BorderColor(t.BorderSelected), style.Align(style.Center)).Children(func() {
 						ui.Textf("已选 %d 孔", len(selected)).
@@ -3271,7 +3729,14 @@ func renderZoomableStickyPlate(
 							return
 						}
 						if st.TouchMode != TouchModeBrush {
+							if ev.Kind == ui.PointerCancel || ev.Kind == ui.PointerRelease {
+								if st.pointerDown || st.dragging {
+									st.HandleOutOfBoundsPointer(ev)
+								}
+							}
 							handleZoomPanPointer(st, ev)
+						} else if (ev.Kind == ui.PointerMove || ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel) && (st.pointerDown || st.dragging) {
+							st.HandleOutOfBoundsPointer(ev)
 						}
 					})
 					gridViewport.Children(func() {
@@ -3437,11 +3902,8 @@ func renderZoomableStickyPlate(
 										}
 										handleWellPointer := func(event ui.PointerEvent) {
 											if event.Kind == ui.PointerPress {
+												st.resetDragState()
 												st.suppressClick = false
-												st.dragging = false
-												st.pointerDown = false
-												st.panDragging = false
-												st.panDown = false
 											}
 											mode := st.TouchMode
 											if props.TouchMode != nil {
@@ -3451,12 +3913,29 @@ func renderZoomableStickyPlate(
 												handleZoomPanPointer(st, event)
 												return
 											}
-											if (event.Kind == ui.PointerPress || event.Kind == ui.PointerRelease) && event.Button != 0 {
+											if event.Kind == ui.PointerPress && event.Button != 0 {
 												return
+											}
+											dragKey := fmt.Sprintf("uikit-plate-sheet-%dx%d", rows, cols)
+											arb := st.EnsureArbiter()
+											maxX := float32(cols)*cellW + float32(max(0, cols-1))*gap
+											maxY := float32(rows)*cellH + float32(max(0, rows-1))*gap
+											clampPt := func(pt ui.Point) ui.Point {
+												if pt.X < 0 {
+													pt.X = 0
+												} else if pt.X > maxX {
+													pt.X = maxX
+												}
+												if pt.Y < 0 {
+													pt.Y = 0
+												} else if pt.Y > maxY {
+													pt.Y = maxY
+												}
+												return pt
 											}
 											switch event.Kind {
 											case ui.PointerPress:
-												pt := cellPt(event.X, event.Y)
+												pt := clampPt(cellPt(event.X, event.Y))
 												st.suppressClick = false
 												st.pointerDown = true
 												st.pointerStart = ui.Point{X: event.X, Y: event.Y}
@@ -3464,6 +3943,44 @@ func renderZoomableStickyPlate(
 												st.dragging = false
 												st.additive = true
 												st.baseSelected = append(st.baseSelected[:0], props.SelectedIDs...)
+												savedBase := append([]string(nil), st.baseSelected...)
+												st.dragBlockID = dragKey
+												st.dragRestoreFn = func() {
+													notify(append([]string(nil), savedBase...))
+												}
+												arb.TryAcquireInner(
+													dragKey,
+													vizui.InnerGestureMarquee,
+													pt.X, pt.Y,
+													ui.Rect{X: 0, Y: 0, W: maxX, H: maxY},
+													func() { st.CancelActiveDrag() },
+													func(fwd ui.PointerEvent) {
+														if !st.pointerDown {
+															return
+														}
+														clamped := clampPt(ui.Point{X: fwd.X, Y: fwd.Y})
+														switch fwd.Kind {
+														case ui.PointerMove:
+															st.dragging = true
+															st.dragLast = clamped
+															applyMarquee()
+														case ui.PointerRelease:
+															st.pointerDown = false
+															if st.dragging {
+																st.dragLast = clamped
+																applyMarquee()
+																mygo.Haptics.Selection()
+																st.suppressClick = true
+															}
+															st.dragging = false
+															st.baseSelected = nil
+															st.dragRestoreFn = nil
+															st.dragBlockID = ""
+														case ui.PointerCancel:
+															st.CancelActiveDrag()
+														}
+													},
+												)
 											case ui.PointerMove:
 												if !st.pointerDown {
 													return
@@ -3475,16 +3992,24 @@ func renderZoomableStickyPlate(
 													}
 													st.dragging = true
 												}
-												st.dragLast = cellPt(event.X, event.Y)
+												pt := clampPt(cellPt(event.X, event.Y))
+												st.dragLast = pt
+												arb.UpdateMove(ui.PointerEvent{Kind: ui.PointerMove, X: pt.X, Y: pt.Y})
 												applyMarquee()
 											case ui.PointerRelease, ui.PointerCancel:
+												canceled := event.Kind == ui.PointerCancel
 												if !st.pointerDown {
+													if canceled {
+														st.CancelActiveDrag()
+													}
 													return
 												}
 												st.pointerDown = false
-												canceled := event.Kind == ui.PointerCancel
 												if !st.dragging {
 													st.baseSelected = nil
+													st.dragRestoreFn = nil
+													st.dragBlockID = ""
+													arb.Release(dragKey)
 													if !canceled {
 														mygo.Haptics.Selection()
 														next := nextSelection(selected, id, true)
@@ -3497,15 +4022,27 @@ func renderZoomableStickyPlate(
 													return
 												}
 												if canceled {
-													notify(append([]string(nil), st.baseSelected...))
+													restore := st.dragRestoreFn
+													st.dragging = false
+													st.suppressClick = true
+													st.baseSelected = nil
+													st.dragRestoreFn = nil
+													st.dragBlockID = ""
+													arb.CancelAll("pointer_cancel")
+													if restore != nil {
+														restore()
+													}
 												} else {
-													st.dragLast = cellPt(event.X, event.Y)
+													st.dragLast = clampPt(cellPt(event.X, event.Y))
 													applyMarquee()
 													mygo.Haptics.Selection()
+													st.dragging = false
+													st.suppressClick = true
+													st.baseSelected = nil
+													st.dragRestoreFn = nil
+													st.dragBlockID = ""
+													arb.Release(dragKey)
 												}
-												st.dragging = false
-												st.suppressClick = true
-												st.baseSelected = nil
 											}
 										}
 										btn.OnPointer(handleWellPointer)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"asterlab-mygo-prototype/internal/blocks"
+	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/workflow"
 
 	"github.com/egoist/mygo/style"
@@ -59,17 +60,28 @@ func RenderVersions(versions []VersionSummary, selectedID string, selectVersion 
 	})
 }
 
-// RenderVersionState uses the UX contract's state vocabulary. Run identifiers
-// are shown only for the frozen object (UX-STATE); preview never says frozen.
+// RenderVersionState uses calm, jargon-free status labels without exposing raw
+// internal Run or revision identifiers. Preview never claims to be frozen.
 func RenderVersionState(state, runID string, revision uint64) {
 	c := ui.Current()
+	muted := theme.GetTokens(c.Theme()).TextMuted
+	fontSize := style.FontSize(c.Theme().Rem(.75))
+	_ = runID
 	switch state {
 	case "frozen":
-		ui.Textf("已冻结 · Run %s · revision %d", runID, revision).Style(style.FontSize(c.Theme().Rem(.75)), style.TextColor(style.Palette.TextMuted))
+		if revision > 0 {
+			ui.Textf("已冻结 · 执行快照 · 第 %d 版", revision).Style(fontSize, style.TextColor(muted))
+		} else {
+			ui.Text("已冻结 · 执行快照").Style(fontSize, style.TextColor(muted))
+		}
 	case "preview":
-		ui.Textf("预览 · Design revision %d", revision).Style(style.FontSize(c.Theme().Rem(.75)), style.TextColor(style.Palette.TextMuted))
+		if revision > 0 {
+			ui.Textf("草稿预览 · 第 %d 版", revision).Style(fontSize, style.TextColor(muted))
+		} else {
+			ui.Text("草稿预览").Style(fontSize, style.TextColor(muted))
+		}
 	case "unresolved":
-		ui.Text("未解析").Style(style.FontSize(c.Theme().Rem(.75)), style.TextColor(style.Palette.TextMuted))
+		ui.Text("未解析").Style(fontSize, style.TextColor(muted))
 	}
 }
 

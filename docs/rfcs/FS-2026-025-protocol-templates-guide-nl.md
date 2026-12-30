@@ -1,6 +1,6 @@
 # [FS-2026-025] Protocol 模板库、自然语言语义路由（ONNX `nlengine`）、交互式实验指引（`labguide`）与工作流树（`workflow` / `workflowtree`）
 
-- **状态**：`Audited · Ready for Review`（待用户拍板 §1.2 决策项后进入 Prototype 与分阶段实施）
+- **状态**：`Partially Implemented (W3 protocol.go Token & Label Cleanup L1 Verified) · M2 Pending`（Wave 3 已修复 `internal/protocol/protocol.go` 裸 `style.Palette.TextMuted` 为 `theme.GetTokens` 并清理 `Run %s · revision %d` 工程术语；三工作流模型收敛/非 Win ORT 与 D-025-1..4 待续）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 须附可交互 Prototype）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/internal/protocol/{protocol.go, view.go, document.go, document_view.go, archive.go, markdown_theme.go}`
@@ -17,10 +17,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 模板 / NL / 指引 / 流程树闭环** | `[~]` 待审 | 收敛模板只读版本、离线 ONNX 语义路由降级、4 级克制指引与流程树单一真源（待拍板 `D-025-1..4`） | 2026-12-30 |
-| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 6 项真代码缺口（三套工作流模型分裂、`protocol.go` 裸调 `style.Palette` 与工程术语、非 Win ORT 不可用、重复归档器） | 2026-12-30 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | `TestProto_*` 覆盖跨平台降级、安全提示优先级、工作流树与 Undo、版本切换状态（`-race`） | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口 × 4 主题下模板预览、危害克制提示条与工作流画布 `@2x` 截图审验 | — |
+| **外环 · 模板 / NL / 指引 / 流程树闭环** | `[~]` W3 局部落地 | **已做（Wave 3）**：`internal/protocol/protocol.go` 替换裸 `style.Palette.TextMuted` 为 `theme.GetTokens(c.Theme()).TextMuted`，并清理 `Run %s · revision %d` / `Design revision %d` 为克制中文标签（`已冻结 · 执行快照` / `草稿预览` / `未解析`）。**待做（M2）**：工作流三模型收敛、非 Win ORT、`archive.go` 委托与 D-025-1..4 | 2026-12-30 |
+| **中环 · 内核与前端八维（含六轴矩阵）** | `8/8` 已深审 | 盘清 6 项真代码缺口（`protocol.go` 裸调 `style.Palette` 与工程术语已修；三套工作流模型分裂、非 Win ORT 不可用、重复归档器待续） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 `protocol` 已通过 | `internal/protocol/protocol_test.go`（`TestRenderVersionsListsSummariesWithoutRawIDs` / `TestRenderProtocolStateVocabulary`）`-race` 全绿；`check_ui_hygiene.py` 0 违规 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[~]` 自动化截图已过 · 待 3.2K 人工签收 | Gate 7 `@2x` 导出 `evidence-protocol.png`；4 视口 × 4 主题模板预览/危害提示条/工作流画布手动 3.2K 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -174,3 +174,4 @@ type WorkflowSourceCodec interface {
 | 日期 / 版本 | 真机现象 / 审计发现 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-30 / HEAD | ① `workflow`/`workflowtree`/`workflow_dag` 三套模型分裂；② `protocol.go:68` 裸用 `style.Palette` 与工程术语；③ `protocol/archive.go` 重复 PDF/ZIP；④ `ort_other.go:47` 非 Win 端不支持 ORT；⑤ `labguide` 字典不可本地扩展 | 早期模块独立试验期引入，未收口单一真源与跨平台状态接口 | 同步清扫 `protocol.go`、`archive.go`、`ort_other.go`、`hazards.go` | 立项 `TestProto_*` 10 项测试 + 3 项基准 | 立项 `FS-2026-025` 活 RFC |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 `protocol.go` Token 与文案清扫落地**：替换裸 `style.Palette.TextMuted` 为 `theme.GetTokens(c.Theme()).TextMuted`，清除 `Run %s · revision %d` / `Design revision %d` 内部标识，统一为 `已冻结 · 执行快照` / `草稿预览` / `未解析` | — | `internal/protocol/protocol.go` | `TestRenderVersionsListsSummariesWithoutRawIDs`、`TestRenderProtocolStateVocabulary` | 标为 `Partially Implemented (W3 protocol.go Token & Label Cleanup L1 Verified) · M2 Pending` |

@@ -1,6 +1,6 @@
 # [FS-2026-005F] 孔板设计器（`plate` · 6/12/24/48/96/384 孔）：多图层笔刷、保护性自动排布、防伪重复守卫与台面加样闭环
 
-- **状态**：`Partially Implemented (P0 L1 Verified) · M2 Pending`（Wave 1 已落地 `edge_pbs` 与 `blank` 分离、`excluded_wells` 保角色、中文标签与越界/`PointerCancel` 清理；三套 UI 栈收敛至 `AsterCore/vizui/plate`、缩容数据保护弹窗与 384 孔微缩卡待 M2/M3）
+- **状态**：`Partially Implemented (W1 P0 + W3 Shrink Guard & OOB Drag L1 Verified) · M2 Pending`（Wave 1 已落地 `edge_pbs` 与 `blank` 分离、`excluded_wells` 保角色、中文标签与越界/`PointerCancel` 清理；**Wave 3 已落地 `ComputePlateShrinkImpact` / `ApplyPlateFormatSwitchChecked` 缩容防损守卫（`D-005F-2`）及 `internal/uikit/plate` `GestureArbiter` 越界释放/`edge_pbs` 独立统计**；三套 UI 栈收敛 `D-005F-1` 与 384 孔微缩卡 `D-005F-3` 待 M2/M3）
 - **模板类型**：前后端混合全链路需求（`FS-RFC` · 必须先交付交互 Prototype）
 - **归属模块（实查源码体量总计 ~12,286 LOC）**：
   - 核心模型与排布内核：`AsterCore/asterdoc/{plate_layout.go (1,161 LOC), plate_target.go (592 LOC), asterdoc.go, units.go}`、`AsterCore/docengine/{engine.go, drag_session.go (189 LOC), materialize.go}`
@@ -20,10 +20,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 孔板语义与纯 `.md` 单真源闭环** | `[~]` P0 已落地 | **已做（Wave 1）**：`edge_pbs` 脱离 `blank` 统计（G-005F-1 / `D-005F-4`）、修复内嵌与放大两处 `excluded_wells` 改写为 `blank`（G-005F-2）、清除英文枚举（G-005F-5）与 `PointerCancel` 清理（G-005F-4）。**待做（M2/M3）**：三栈收敛（`D-005F-1`）、缩容实测数据拦截（`D-005F-2`）、384 孔微缩卡（`D-005F-3`） | 2026-12-30 |
+| **外环 · 孔板语义与纯 `.md` 单真源闭环** | `[~]` W1+W3 核心已落地 | **已做（Wave 1）**：`edge_pbs` 脱离 `blank` 统计（G-005F-1 / `D-005F-4`）、修复两处 `excluded_wells` 改写为 `blank`（G-005F-2）、清除英文枚举（G-005F-5）与 `PointerCancel` 清理（G-005F-4）。**已做（Wave 3）**：缩容防数据丢失守卫 `ComputePlateShrinkImpact` / `ApplyPlateFormatSwitchChecked` + 默认取消确认横幅（G-005F-6 / `D-005F-2`），以及 `internal/uikit/plate/plate.go` `GestureArbiter` 越界释放与 `CountWellCategories` 分离 `edge_pbs`/`blank`。**待做（M2/M3）**：三栈收敛（`D-005F-1`）、384 孔微缩卡（`D-005F-3`） | 2026-12-30 |
 | **中环 · 内核与前端八维完备契约** | `8/8` 已深审 | 补齐统一 Go 组件 API（`AsterCore/vizui/plate`）、三套 UI 栈精确收敛迁移表、形式化科学不变量、定位到内嵌与放大两处 `excluded_wells -> blank` 篡改点 | 2026-12-30 |
-| **内环 · L1 机器下限** | `[x]` P0 已通过 | `AsterCore/vizui/plate_designer_test.go`（`TestPlateDesigner_EdgePBSNotCountedAsBlank` / `TestPlateDesigner_OutOfBoundsAndPointerCancelDragCleanup` / `TestPlateDesigner_LocalizedChineseLabels`）+ `internal/asterdoc/host_p0_fixes_test.go`（`TestHostP0_ExcludedWellPreservesEmptyRole_G005F2`）`-race` 全绿；*待 M2 补三栈收敛与缩容拦截测试* | 2026-12-30 |
-| **内环 · L2 像素上限** | `[ ]` 待 L2 实机像素审验 | 对照交互原型，在 96/384/24/6 孔板内嵌态、桌面放大模态、移动端全屏 Sheet、Run 加样态的 4 视口×4 主题 `@2x` 审验 | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W1+W3 已通过 | `AsterCore/vizui/plate_designer_test.go` + `internal/asterdoc/host_p0_fixes_test.go` + **Wave 3 `AsterCore/asterdoc/plate_shrink_w3_test.go`（`TestPlateShrinkImpact_EmptyAndPureEdgePBSDoNotBlock` / `TestPlateShrinkImpact_DetectsAssignedPinnedExcludedSamplesAndBlank` / `TestPlateShrinkImpactInDoc_DetectsDataTableReadings`）+ `internal/asterdoc/plate_shrink_guard_test.go`（`TestPlateFormatSwitchChecked_GuardsDataLossWithoutMutation` / `TestPlateUI_EdgePBSBlankSeparationAndLocalizedRoles` / `TestPlateUI_OOBReleaseAndPointerCancelNeverStick` / `TestPlateUI_ShrinkConfirmGuardDefaultsToCancel`）** `-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 对照交互原型，在 96/384/24/6 孔板内嵌态、桌面放大模态、移动端全屏 Sheet、Run 加样态的 4 视口×4 主题 3.2K `@2x` 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -46,7 +46,7 @@
 | 决策编号 | 决策问题 | 候选方案 | 推荐与影响 |
 |---|---|---|---|
 | **D-005F-1** | **三套孔板 UI 栈（`uikit/plate` vs `vizui/plate_designer` vs `MatrixBrush`）如何收敛？** | **A（推荐）· 以 `AsterCore/vizui/plate` 为唯一权威引擎吸收 `uikit/plate` 全部生产能力 + 原生内嵌 `MatrixBrush` 梯度图层**：分阶段沉降收敛（供 `AsterLab` 与 `AsterNous` 100% 同源复用），废除 `docengine_bridge.go` 的双层叠加 hack 与 `plate_designer.go` 的私有 `UndoStack`。<br>**B · 保留 `AsterLab/uikit/plate` 为桌面主实现，仅在 `vizui/plate_designer.go` 补齐 bug**。 | **推荐 A**：一次收敛彻底对齐铁律 4（单一权威内核与人机同源）。 |
-| **D-005F-2** | **96 孔板「缩容改规格」（如 96 → 24 孔）或「已有读数重排」时的防呆策略** | **A（推荐）· 检测受影响孔位后克制中性确认框 + 可选「仅重排未锁定空孔 / 保留原板另建新板」**：调用 `PlateHasRecordedData` 与越界检查，若存在已有读数或将被裁剪的已分配孔，弹出克制中性模态明示受影响孔位范围（如 `E1–H12 共 24 孔已有分组/读数`），默认推荐「取消」或「新建副本板」，仅用户显式确认才裁剪且支持单步 `Ctrl+Z` 恢复。<br>**B · 直接裁剪并在右上角 Toast 给撤销**。 | **推荐 A**：科研孔板一旦录了酶标仪读数，静默裁剪会造成灾难性错位，符合铁律 3。 |
+| **D-005F-2** | **96 孔板「缩容改规格」（如 96 → 24 孔）或「已有读数重排」时的防呆策略** | **A（已按推荐落地 · W3）· 检测受影响孔位后克制中性确认框**：`ComputePlateShrinkImpact` / `ComputePlateShrinkImpactInDoc` 扫描越界已分配/锁定/排除/样本孔及关联 `data_table`/`attachment` 读数（纯 `edge_pbs` 不阻断），`ApplyPlateFormatSwitchChecked` 与 `ShrinkConfirmState` 横幅默认推荐安全 `取消（保留原板）`，仅用户显式确认才裁剪。<br>**B · 直接裁剪并在右上角 Toast 给撤销**。 | **`[x]` 已落地（W3）**：彻底消除缩容导致实测读数孤儿化的风险。 |
 | **D-005F-3** | **384 孔板（16×24）在内嵌文档流中的默认视觉密度** | **A（推荐）· 内嵌态默认展示「高密度微缩热色矩阵卡 + 统计胶囊 + 一键放大精编」**：384 孔在 720px 文档列宽下每孔仅 `22px`；内嵌态展示清晰 16×24 几何点阵与图例（悬停看详情、点击整行/整列快选），单孔精编或梯度拖选一键打开居中放大模态（支持 `60%–200%` 缩放与小地图定位，参见 [`prototypes/proto-plate-384-and-brush.html`](prototypes/proto-plate-384-and-brush.html)）。<br>**B · 内嵌态直接铺开 `ScrollX` 超宽 384 孔板**。 | **推荐 A**：兼顾 3.2K/1440/960/402 四档视口可读性与零横滚疲劳。 |
 | **D-005F-4** | **`edge_pbs` 外圈 PBS 护城河的默认开关与统计展示** | **A（推荐）· 96 孔板新建默认关闭外圈 PBS（仅在用户右键/按钮或语义明确要求时开启），开启后顶栏独立计数 `含样本 X · 空白对照 Y · 外圈 PBS Z`**：三类孔位用三种明确几何语言区分（实心色点 = 样本、空心细圈 = 吸光度 `blank`、灰斜线虚圈 = `edge_pbs` 护城河），绝不混淆。 | **推荐 A**：彻底落实铁律 3（绝不静默假定外圈 PBS，绝不把 `edge_pbs` 混入 `blank`）。 |
 
@@ -284,8 +284,8 @@ func RenderPlate(tok tokens.Tokens, props PlateRenderProps)
 - **M3（384 孔与移动端打磨）**：384 孔微缩内嵌卡 + 放大模态小地图（对齐 [`prototypes/proto-plate-384-and-brush.html`](prototypes/proto-plate-384-and-brush.html)），4 视口×4 主题 `@2x` 像素终审。
 
 ### 内环验收门禁
-- [x] L1（Wave 1 P0 已通过）：`TestPlateDesigner_EdgePBSNotCountedAsBlank`、`TestPlateDesigner_OutOfBoundsAndPointerCancelDragCleanup`、`TestPlateDesigner_LocalizedChineseLabels`、`TestHostP0_ExcludedWellPreservesEmptyRole_G005F2` 在 `go test -race` 全绿；`check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规。*M2/M3 待落三栈收敛、缩容实测数据拦截与 384 孔微缩卡*。
-- [ ] L2：待 L2 实机像素审验（对照交互原型，96/384/24 孔板 4 视口 × 4 主题 `@2x`）。
+- [x] L1（Wave 1 P0 + Wave 3 缩容守卫 & OOB 拖拽已通过）：`TestPlateDesigner_EdgePBSNotCountedAsBlank`、`TestPlateDesigner_OutOfBoundsAndPointerCancelDragCleanup`、`TestPlateDesigner_LocalizedChineseLabels`、`TestHostP0_ExcludedWellPreservesEmptyRole_G005F2`、`TestPlateShrinkImpact_EmptyAndPureEdgePBSDoNotBlock`、`TestPlateShrinkImpact_DetectsAssignedPinnedExcludedSamplesAndBlank`、`TestPlateShrinkImpactInDoc_DetectsDataTableReadings`、`TestPlateFormatSwitchChecked_GuardsDataLossWithoutMutation`、`TestPlateUI_EdgePBSBlankSeparationAndLocalizedRoles`、`TestPlateUI_OOBReleaseAndPointerCancelNeverStick`、`TestPlateUI_ShrinkConfirmGuardDefaultsToCancel` 在 `go test -race` 全绿；`check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规。*M2/M3 待落三栈收敛与 384 孔微缩卡*。
+- [ ] L2：待 3.2K 真机像素审验（对照交互原型，96/384/24 孔板 4 视口 × 4 主题 `@2x`）。
 
 ### PDCA 台账
 | 日期 / 版本 | 真机 / 审计现象 | 根因 | 兄弟清扫 | 新增回归 / 门禁 | 规范更新 |
@@ -293,3 +293,4 @@ func RenderPlate(tok tokens.Tokens, props PlateRenderProps)
 | 2026-12-29 / `v0.1.20` | 审计发现 `plate` 逾 10k LOC 分裂为 3 套 UI 栈、`edge_pbs` 混入 `blank` 计数、放大模态把异常孔变 `blank`、拖出界卡死 | 历史波次分别在 `uikit/plate`、`docengine_bridge`、`vizui` 叠床架屋；缺跨块手势租约 | 同步清扫 `FS-2026-005B` 与 `plate_heatmap` | 立项 §3.4 8 项回归 + `XC-2026-005` | 正式升格独立 `FS-2026-005F` |
 | 2026-12-30 / 实现级深审 | 复核 `view.go` 发现 `excluded_wells -> blank` 篡改同时存在于内嵌（`:4383-4384`）与放大模态（`:5539-5540`）两处；补齐 `AsterCore/vizui/plate` API 与三栈迁移表 | 放大模态代码复制了内嵌渲染转换逻辑导致双份缺陷 | 联动 [`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md) Seal 守卫与交互原型 | 更新 `TestPlateDesigner_ExcludedWellPreservesRoleInInlineAndModal` 与 `TestPlateDesigner_RunModeDosingAndSealedReadOnly` | 校正行号并补齐 §3.1-§3.3 与原型互链 |
 | 2026-12-30 / `feat/wave0-wave1-p0` | **Wave 1 M1 P0 落地**：修复 `plate_designer.go` `edge_pbs` 与 `blank` 分离计数、越界与 `PointerCancel` 清理、中文化标签，并修复 `view.go` 两处 `excluded_wells` 保角色；M2 三栈收敛与缩容拦截、M3 384 孔微缩卡待实施 | — | `AsterCore/vizui/plate_designer.go` + `internal/asterdoc/view.go` | `TestPlateDesigner_EdgePBSNotCountedAsBlank`、`TestPlateDesigner_OutOfBoundsAndPointerCancelDragCleanup`、`TestPlateDesigner_LocalizedChineseLabels`、`TestHostP0_ExcludedWellPreservesEmptyRole_G005F2` | 标为 Partially Implemented · M2 Pending |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 M2 缩容防损守卫 & `uikit/plate` OOB 拖拽落地**：`AsterCore/asterdoc/plate_layout.go` 新增 `ComputePlateShrinkImpact` / `ComputePlateShrinkImpactInDoc`；`internal/asterdoc/plate_ops.go` 新增 `ApplyPlateFormatSwitchChecked` / `ApplyPlateFormatSwitchConfirmed`；`internal/uikit/plate/plate.go` 接通 `vizui.GestureArbiter` 越界释放、`ShrinkConfirmState` 默认取消横幅、`CountWellCategories` 分离 `edge_pbs`/`blank`（并保留 `RenderCompactSummaryCard` `"已排 1 / 96 孔"` 兼容）与中文 `RoleLabel` | — | `plate_layout.go` / `plate_ops.go` / `uikit/plate/plate.go` | `TestPlateShrinkImpact_*`、`TestPlateFormatSwitchChecked_GuardsDataLossWithoutMutation`、`TestPlateUI_EdgePBSBlankSeparationAndLocalizedRoles`、`TestPlateUI_OOBReleaseAndPointerCancelNeverStick`、`TestPlateUI_ShrinkConfirmGuardDefaultsToCancel` | `D-005F-2` 标 `[x]`；状态升为 `Partially Implemented (W1 P0 + W3 Shrink Guard & OOB Drag L1 Verified) · M2 Pending` |

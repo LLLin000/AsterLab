@@ -5,10 +5,13 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,12 +30,103 @@ import (
 
 // Build-time injected metadata (set via -ldflags "-X ...").
 var (
-	Version     = "0.1.0-dev"
-	Commit      = "dev"
-	Repo        = "LLLin000/AsterLab"
-	FeedBaseURL = "https://release.asterlab.party"
-	APIBaseURL  = "https://api.github.com"
+	Version                   = "0.1.0-dev"
+	Commit                    = "dev"
+	Repo                      = "LLLin000/AsterLab"
+	FeedBaseURL               = "https://release.asterlab.party"
+	APIBaseURL                = "https://api.github.com"
+	TrustedManifestPubKeyHex  = ""
+	TrustedManifestPubKeysHex = ""
 )
+
+// TrustedReleasePublicKeys parses configured build-time Ed25519 release signing public keys.
+// Multiple keys may be provided (comma- or whitespace-separated) in TrustedManifestPubKeysHex
+// to support seamless key rotation.
+func TrustedReleasePublicKeys() ([]ed25519.PublicKey, error) {
+	var keys []ed25519.PublicKey
+	addHex := func(raw string) error {
+		h := strings.TrimSpace(raw)
+		if h == "" {
+			return nil
+		}
+		b, err := hex.DecodeString(h)
+		if err != nil || len(b) != ed25519.PublicKeySize {
+			return fmt.Errorf("updater: invalid trusted Ed25519 public key %q", h)
+		}
+		keys = append(keys, ed25519.PublicKey(b))
+		return nil
+	}
+	if err := addHex(TrustedManifestPubKeyHex); err != nil {
+		return nil, err
+	}
+	for _, part := range strings.FieldsFunc(TrustedManifestPubKeysHex, func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	}) {
+		if err := addHex(part); err != nil {
+			return nil, err
+		}
+	}
+	return keys, nil
+}
+
+func decodeEd25519Sig(sigRaw []byte) ([]byte, error) {
+	if len(sigRaw) == ed25519.SignatureSize {
+		return sigRaw, nil
+	}
+	s := strings.TrimSpace(string(sigRaw))
+	if s == "" {
+		return nil, errors.New("updater: empty Ed25519 signature")
+	}
+	if len(s) == ed25519.SignatureSize*2 {
+		if b, err := hex.DecodeString(s); err == nil && len(b) == ed25519.SignatureSize {
+			return b, nil
+		}
+	}
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(s); err == nil && len(b) == ed25519.SignatureSize {
+			return b, nil
+		}
+	}
+	return nil, errors.New("updater: invalid Ed25519 signature encoding")
+}
+
+// VerifyManifestSignature verifies manifestRaw against sigRaw using trustedKeys.
+// At least one trusted Ed25519 public key must verify the signature.
+func VerifyManifestSignature(manifestRaw, sigRaw []byte, trustedKeys []ed25519.PublicKey) error {
+	if len(trustedKeys) == 0 {
+		return errors.New("updater: no trusted Ed25519 public keys configured")
+	}
+	if len(sigRaw) == 0 {
+		return errors.New("updater: missing Ed25519 manifest signature")
+	}
+	sig, err := decodeEd25519Sig(sigRaw)
+	if err != nil {
+		return err
+	}
+	for _, pub := range trustedKeys {
+		if len(pub) == ed25519.PublicKeySize && ed25519.Verify(pub, manifestRaw, sig) {
+			return nil
+		}
+	}
+	return errors.New("updater: manifest Ed25519 signature verification failed")
+}
+
+// RejectDowngrade enforces strict semver anti-downgrade protection: it refuses any
+// targetVersion older than currentVersion unless allowDowngrade is explicitly true.
+func RejectDowngrade(currentVersion, targetVersion string, allowDowngrade bool) error {
+	if allowDowngrade {
+		return nil
+	}
+	tp := parseSemver(targetVersion)
+	if !tp.valid {
+		return fmt.Errorf("updater: invalid target version %q", targetVersion)
+	}
+	cp := parseSemver(currentVersion)
+	if cp.valid && CompareVersions(targetVersion, currentVersion) < 0 {
+		return fmt.Errorf("updater: refusing downgrade from %s to %s without explicit override", currentVersion, targetVersion)
+	}
+	return nil
+}
 
 // Status describes the lifecycle state of in-app update checking and installation.
 type Status string
@@ -351,8 +445,42 @@ func fetchStaticManifest(ctx context.Context, client *http.Client, feedBase, cha
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
+	rawManifest, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	if err != nil {
+		return nil, err
+	}
+
+	trustedKeys, err := TrustedReleasePublicKeys()
+	if err != nil {
+		return nil, err
+	}
+	if len(trustedKeys) > 0 {
+		sigURL := feedURL + ".sig"
+		if err := validateDownloadURL(sigURL); err != nil {
+			return nil, err
+		}
+		sigReq, err := http.NewRequestWithContext(ctx, http.MethodGet, sigURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		sigReq.Header.Set("Cache-Control", "no-cache")
+		sigReq.Header.Set("User-Agent", "AsterLab-Desktop/"+NormalizeVersion(currentVersion))
+		sigResp, err := client.Do(sigReq)
+		if err != nil {
+			return nil, fmt.Errorf("updater: fetch manifest signature %s: %w", sigURL, err)
+		}
+		sigRaw, sErr := io.ReadAll(io.LimitReader(sigResp.Body, 4096))
+		_ = sigResp.Body.Close()
+		if sigResp.StatusCode < 200 || sigResp.StatusCode >= 300 || sErr != nil {
+			return nil, fmt.Errorf("updater: manifest signature unavailable (HTTP %d)", sigResp.StatusCode)
+		}
+		if err := VerifyManifestSignature(rawManifest, sigRaw, trustedKeys); err != nil {
+			return nil, err
+		}
+	}
+
 	var mf ReleaseManifest
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 512<<10)).Decode(&mf); err != nil {
+	if err := json.Unmarshal(rawManifest, &mf); err != nil {
 		return nil, err
 	}
 	tag := strings.TrimSpace(mf.Tag)
@@ -1156,6 +1284,9 @@ func InstallAndScheduleRestart(ctx context.Context, rel *ReleaseInfo, exePath st
 func InstallAndScheduleRestartWithState(ctx context.Context, rel *ReleaseInfo, exePath, dataDir string, pid int) (string, error) {
 	if rel == nil {
 		return "", fmt.Errorf("未选择可更新版本")
+	}
+	if err := RejectDowngrade(Version, rel.TagName, false); err != nil {
+		return "", err
 	}
 	if runtime.GOOS != "windows" {
 		stageDir, err := os.MkdirTemp("", "asterlab-update-*")

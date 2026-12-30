@@ -1,6 +1,6 @@
 # [FE-2026-010] 悬浮备料速记本（`Alt+M` 跨视图浮窗、多页记录、Esc 退栈与焦点归位）
 
-- **状态**：`Audited · Ready for Review`（待用户拍板 §1 决策项后进入 Prototype 与实施）
+- **状态**：`Partially Implemented (W3 Shell PrepPad & Alt+M L1 Verified) · M2 Pending`（Wave 3 已将 PrepPad 提升至 `Shell` 顶层、补齐真实 `Alt+M` 全局热键与 `LayerStack` `TierPrepPad` 退栈/IME/焦点归位（`D1`）；`local_state.json` 跨重启持久化 `D3` 与快速领用 Undo 闭环 `D4` 待 M2）
 - **模板类型**：纯前端 UI / 交互需求（`FE-RFC` · 须附可交互 Prototype）
 - **归属模块**：
   - `AsterLab/prototypes/mygo-run/internal/asterdoc/materials_drawer.go`（2,384 行）
@@ -17,10 +17,10 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 6 步面包板交互流** | `[~]` 待审 | `Alt+M` 跨视图浮窗宿主提升 + 备料勾选/配液缩放/台面便签回路（待拍板 D1–D4） | 2026-12-29 |
-| **中环 · 八维完备契约（含六轴矩阵）** | `8/8` 已深审 | 定位 6 项精确源码缺口（仅限文档页非跨视图、勾选纯内存易失、`Esc` 与外层弹窗竞争、草稿框 `Esc` 未判 IME、绕过 `Shell.PushToast`、快速领用忽略倍率） | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 跨视图 `Alt+M` + 3 层 `Esc` 退栈 + IME 保护 + 焦点精准归位 + `check_ui_hygiene.py` | — |
-| **内环 · L2 像素上限** | `[ ]` 待实施 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题（重点核查 OLED 纯黑线圈与纸面对比度）`@2x` 审验 | — |
+| **外环 · 6 步面包板交互流** | `[~]` W3 P0 已落地 | **已做（Wave 3）**：提升为 `Shell` 顶层跨视图浮窗（`PrepPadOpen`/`PrepPadPage`/`PrepPadPinned`/`PrepPadScratch`/`PrepPadBoundRelPath`）、接通真实 `Alt+M`（`doc.materials_steno`）全局热键、注册 `PrepPadLayerID`（`TierPrepPad = TierFloatingTool`）实现 IME 安全三步 `Esc` 退栈与 `RestoreFocusFor`、倍率缩放快速领用与 `emitStenoToast`（清空草稿带 Undo）、底栏避让（`D1`）。**待做（M2）**：`local_state.json` 持久化（`D3`）与快速领用 5s Undo（`D4`） | 2026-12-30 |
+| **中环 · 八维完备契约（含六轴矩阵）** | `8/8` 已深审 | 定位 6 项精确源码缺口（宿主提升/真 `Alt+M`/`Esc` 竞争/IME 守卫/`Toast` 路由已修；跨重启持久化与快速领用倍率 Undo 待收尾） | 2026-12-30 |
+| **内环 · L1 机器下限** | `[x]` W3 核心已通过 | `internal/shell/preppad_shell_w3_test.go`（`TestPrepPad_AltMToggleAcrossTabsAndRemembersPage` / `TestPrepPad_EscMultiStepUnwindAndFocusRestore` / `TestPrepPad_HigherTierLayerTakesPriorityOverPrepPad`）+ `internal/asterdoc` `TestFloatingStenoPad` `-race` 全绿 | 2026-12-30 |
+| **内环 · L2 像素上限** | `[ ]` 待 3.2K 真机签收 | 4 视口（`3.2K / 1440 / 960 / 402`）× 4 主题（含 OLED 纯黑线圈与纸面对比度）3.2K `@2x` 审验待执行 | 2026-12-30 |
 
 ---
 
@@ -39,8 +39,8 @@
 
 ### 1.2 待拍板设计决策（需用户确认）
 
-1. **【决策 D1】宿主提升：升级为 Shell 级「跨视图悬浮浮窗」（推荐）还是保持文档内局部浮窗？**
-   - **推荐方案（强烈建议）**：将悬浮备料速记本从 `asterdoc.View` 提升至 **`Shell` 顶层全局 Overlay 宿主**（全窗口唯一实例，彻底消除分屏双书签冲突）：
+1. **【决策 D1】`[x]` 已按推荐落地（W3）· 宿主提升：升级为 Shell 级「跨视图悬浮浮窗」**
+   - **已落地**：`internal/shell/shell.go` 接管 `PrepPadOpen`/`PrepPadPage`/`PrepPadPinned`/`PrepPadScratch`/`PrepPadBoundRelPath`/`RenderPrepPad` 与真实 `Alt+M`（`doc.materials_steno`）热键，注册 `PrepPadLayerID` 至 `s.layerArbiter()`（`TierPrepPad = TierFloatingTool`），`Esc` 遵循 IME 优先 → 草稿框失焦 → P.2 → P.1 → 关闭并 `RestoreFocusFor` 归还焦点（见 `TestPrepPad_AltMToggleAcrossTabsAndRemembersPage`、`TestPrepPad_EscMultiStepUnwindAndFocusRestore`、`TestPrepPad_HigherTierLayerTakesPriorityOverPrepPad`）。
      - 始终自动跟踪「最近活跃的实验笔记」并在标题旁提供一枚极轻图钉（`钉选此实验`），钉选后无论切去**储藏室 `-80°C` 找管、主日历核对时间、还是主页**，速记本都保持悬浮不关闭，可边找试剂边勾选「已备」；
      - **`Alt+M` 在全应用任意表面 100% 生效**（无活跃实验笔记时默认直接打开草稿速算/便签页）。
    - **备选方案**：保留仅在文档页内可见，仅在跳转「盒位聚光灯」时以迷你只读悬浮条承接。
@@ -176,3 +176,4 @@
 | 日期 / 版本 | 真机现象 / 审计发现 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
 | 2026-12-29 / `v0.1.20` | ① 切去储藏室/日历速记本消失且 `Alt+M` 失灵；② 重启后备料勾选全丢；③ 全局 `Esc` 与 `Ctrl+P` 竞争、草稿框 `Esc` 未判 IME；④ 绕过 `Shell.PushToast`；⑤ 分屏出双书签；⑥ 快速领用无视倍率 | 速记本挂在单文档 `asterdoc.View` 内部而非 `Shell` 全局层；状态全存 View 内存；独立注册 `ui.Shortcut(Esc)` | 同步清理 `experiment_page.go`、`shell.go`、`mobile.go` 及 `RenderMaterialsSection` 死代码 | 待落 `TestPrepPad_*` 6 项组合矩阵测试 | 立项 `FE-2026-010` 原子活 RFC |
+| 2026-12-30 / `feat/wave25-wave3` | **Wave 3 Shell 级 PrepPad 与 `Alt+M` 落地**：`internal/shell/shell.go` 接管宿主状态、绑定真实 `Alt+M` 全局热键（关闭 `XC-2026-010` 缺口）、注册 `PrepPadLayerID` 至 `layerArbiter()` 并路由全局 `Esc` / `AnyModalOpen()`；`internal/asterdoc/materials_drawer.go` 补 `rawTI.Composing` IME 守卫、`materialQuickDeductSpec(row, mult)`、`SetStenoToastHandler`/`emitStenoToast` 与底部工具栏避让（`Spacing48+Spacing16`） | — | `internal/shell/shell.go` / `internal/asterdoc/materials_drawer.go` | `TestPrepPad_AltMToggleAcrossTabsAndRemembersPage`、`TestPrepPad_EscMultiStepUnwindAndFocusRestore`、`TestPrepPad_HigherTierLayerTakesPriorityOverPrepPad`、`TestFloatingStenoPad` | `D1` 标 `[x]`；状态升为 `Partially Implemented (W3 Shell PrepPad & Alt+M L1 Verified) · M2 Pending` |

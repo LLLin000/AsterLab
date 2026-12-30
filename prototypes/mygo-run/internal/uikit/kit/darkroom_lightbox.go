@@ -15,10 +15,44 @@ import (
 
 const (
 	lightboxDefaultDismissY = float32(110)
-	lightboxMinZoom         = float32(1.0)
+	lightboxMinZoom         = float32(0.5)
+	lightboxDefaultZoom     = float32(1.0)
 	lightboxDoubleZoom      = float32(2.0)
-	lightboxMaxZoom         = float32(3.0)
+	lightboxMaxZoom         = float32(8.0)
+	lightboxDragClickGuard  = float32(6.0)
 )
+
+// ComputeLightboxPointerZoom computes pointer-centered focal-point zoom pan adjustment
+// using the exact invariant:
+//
+//	panX' = cursorX - (cursorX - panX) * (nextScale / prevScale)
+//	panY' = cursorY - (cursorY - panY) * (nextScale / prevScale)
+//
+// cursorX and cursorY are coordinates relative to the viewport/stage center.
+// Scales are clamped strictly to [0.5, 8.0].
+func ComputeLightboxPointerZoom(cursorX, cursorY float32, pan ui.Point, prevScale, nextScale float32) (ui.Point, float32) {
+	if prevScale <= 0 {
+		prevScale = lightboxDefaultZoom
+	}
+	if nextScale < lightboxMinZoom {
+		nextScale = lightboxMinZoom
+	} else if nextScale > lightboxMaxZoom {
+		nextScale = lightboxMaxZoom
+	}
+	if nextScale <= lightboxDefaultZoom+0.01 {
+		return ui.Point{}, nextScale
+	}
+	ratio := nextScale / prevScale
+	return ui.Point{
+		X: cursorX - (cursorX-pan.X)*ratio,
+		Y: cursorY - (cursorY-pan.Y)*ratio,
+	}, nextScale
+}
+
+// ClampLightboxPan clamps a pan offset so the zoomed image never detaches past viewport edges.
+func ClampLightboxPan(pt ui.Point, zoom, vw, vh, contentW, contentH float32, allowSmallFallback bool) ui.Point {
+	return clampLightboxPan(pt, zoom, vw, vh, contentW, contentH, allowSmallFallback)
+}
 
 // DarkroomLightboxAction describes one quiet footer action pill inside DarkroomLightbox.
 type DarkroomLightboxAction struct {
@@ -54,10 +88,12 @@ type DarkroomLightboxProps struct {
 	Actions      []DarkroomLightboxAction
 	Tools        []DarkroomLightboxAction
 	Drawer       func()
-	OnPrev       func()
-	OnNext       func()
-	OnSpace      func()
-	OnClose      func()
+	OnPrev        func()
+	OnNext        func()
+	OnSpace       func()
+	OnEscape      func() bool // Single authoritative Esc unwind callback; return true when host consumed Esc.
+	OnContextMenu func(m *Menu)
+	OnClose       func()
 }
 
 func computeLightboxDismissMetrics(dragY, winH float32) (dismissThreshold, scrimAlpha, dragScale float32) {
@@ -175,7 +211,7 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 			st.PanOffset = ui.Point{}
 			st.draggingPrev = false
 			st.ChromeHidden = false
-			st.Zoom = lightboxMinZoom
+			st.Zoom = lightboxDefaultZoom
 			st.lastImageKey = nil
 		}
 		return
@@ -189,9 +225,11 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 	ui.Overlay(func() {
 		root := ui.Themed(theme.DarkTheme()).Key(rootKey).Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent), s.Overflow(s.Clip)).Modal()
 		if st == nil {
-			st = &DarkroomLightboxState{Zoom: lightboxMinZoom}
+			st = &DarkroomLightboxState{Zoom: lightboxDefaultZoom}
 		}
-		if st.Zoom < lightboxMinZoom {
+		if st.Zoom == 0 {
+			st.Zoom = lightboxDefaultZoom
+		} else if st.Zoom < lightboxMinZoom {
 			st.Zoom = lightboxMinZoom
 		} else if st.Zoom > lightboxMaxZoom {
 			st.Zoom = lightboxMaxZoom
@@ -267,15 +305,25 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 			st.PanOffset = cur
 		})
 
-		setZoom := func(next float32, resetPan bool) {
-			if next < lightboxMinZoom {
-				next = lightboxMinZoom
-			} else if next > lightboxMaxZoom {
-				next = lightboxMaxZoom
+		setZoomAt := func(next, cursorX, cursorY float32, resetPan bool) {
+			prev := zoomSig.Peek()
+			if prev <= 0 {
+				prev = lightboxDefaultZoom
+			}
+			var nextPan ui.Point
+			if resetPan {
+				if next < lightboxMinZoom {
+					next = lightboxMinZoom
+				} else if next > lightboxMaxZoom {
+					next = lightboxMaxZoom
+				}
+				nextPan = ui.Point{}
+			} else {
+				nextPan, next = ComputeLightboxPointerZoom(cursorX, cursorY, panSig.Peek(), prev, next)
 			}
 			st.Zoom = next
 			zoomSig.Set(next)
-			if resetPan || next <= 1.01 {
+			if resetPan || next <= lightboxDefaultZoom+0.01 {
 				st.PanOffset = ui.Point{}
 				st.DragOffset = ui.Point{}
 				panSig.Set(ui.Point{})
@@ -283,7 +331,7 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 				dragShownSig.Set(ui.Point{})
 			} else {
 				cw, ch, fb := scaledContentSize(next)
-				clamped := clampLightboxPan(panSig.Peek(), next, vw, vh, cw, ch, fb)
+				clamped := clampLightboxPan(nextPan, next, vw, vh, cw, ch, fb)
 				st.PanOffset = clamped
 				st.DragOffset = clamped
 				panSig.Set(clamped)
@@ -291,10 +339,13 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 				dragShownSig.Set(clamped)
 			}
 		}
+		setZoom := func(next float32, resetPan bool) {
+			setZoomAt(next, 0, 0, resetPan)
+		}
 
 		zoomIn := func() { setZoom(zoomSig.Peek()+0.5, false) }
 		zoomOut := func() { setZoom(zoomSig.Peek()-0.5, false) }
-		zoomReset := func() { setZoom(lightboxMinZoom, true) }
+		zoomReset := func() { setZoom(lightboxDefaultZoom, true) }
 
 		closeLightbox := func() {
 			closing = true
@@ -307,19 +358,25 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 			st.draggingPrev = false
 			st.ChromeHidden = false
 			chromeHiddenSig.Set(false)
-			st.Zoom = lightboxMinZoom
-			zoomSig.Set(lightboxMinZoom)
+			st.Zoom = lightboxDefaultZoom
+			zoomSig.Set(lightboxDefaultZoom)
 			st.lastImageKey = nil
 			if props.OnClose != nil {
 				props.OnClose()
 			}
 		}
 
-		ui.Shortcut(0, ui.KeyEscape, closeLightbox)
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			if props.OnEscape != nil && props.OnEscape() {
+				return
+			}
+			closeLightbox()
+		})
 		ui.Shortcut(0, ui.KeyEqual, zoomIn)
 		ui.Shortcut(ui.Shift, ui.KeyEqual, zoomIn)
 		ui.Shortcut(0, ui.KeyMinus, zoomOut)
 		ui.Shortcut(0, ui.Key0, zoomReset)
+		ui.Shortcut(0, ui.Key1, zoomReset)
 		if props.OnPrev != nil {
 			ui.Shortcut(0, ui.KeyLeft, func() {
 				st.PanOffset = ui.Point{}
@@ -346,6 +403,8 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 
 		var lastTapAt time.Time
 		var suppressNextClick bool
+		var pointerDownAt ui.Point
+		var pointerActive bool
 
 		root.Children(func() {
 			ui.Box().Key("lb-scrim").Style(
@@ -393,23 +452,75 @@ func DarkroomLightbox(tok theme.Tokens, open *bool, st *DarkroomLightboxState, p
 				Animation: theme.MotionLightbox,
 			})
 
+			if props.OnContextMenu != nil {
+				ContextMenu(stage, tok, props.OnContextMenu)
+			}
+
+			// Pointer-centered wheel zoom (0.5x–8.0x) and trackpad pinch zoom (FE-2026-013).
+			stage.OnScroll(func(ev ui.ScrollEvent) bool {
+				if ev.DY == 0 {
+					return false
+				}
+				curZoom := zoomSig.Peek()
+				factor := float32(math.Exp(float64(-ev.DY) * 0.0028))
+				nextZoom := curZoom * factor
+				cx := ev.X - vw*0.5
+				cy := ev.Y - vh*0.5
+				setZoomAt(nextZoom, cx, cy, false)
+				return true
+			})
+			stage.OnPinch(func(p ui.Pinch) {
+				if p.Scale <= 0 {
+					return
+				}
+				curZoom := zoomSig.Peek()
+				nextZoom := curZoom * p.Scale
+				cx := p.X - vw*0.5
+				cy := p.Y - vh*0.5
+				setZoomAt(nextZoom, cx, cy, false)
+			})
+
 			stage.OnPointer(func(ev ui.PointerEvent) {
-				if ev.Kind == ui.PointerPress && ev.Button == 0 {
-					now := ui.Current().Now()
-					isDbl := ev.Clicks >= 2 || (!lastTapAt.IsZero() && now.Sub(lastTapAt) <= 120*time.Millisecond)
-					if isDbl {
-						lastTapAt = time.Time{}
-						suppressNextClick = true
-						st.ChromeHidden = false
-						chromeHiddenSig.Set(false)
-						if zoomSig.Peek() > 1.05 {
-							setZoom(lightboxMinZoom, true)
-						} else {
-							setZoom(lightboxDoubleZoom, false)
+				switch ev.Kind {
+				case ui.PointerPress:
+					if ev.Button == 0 {
+						pointerDownAt = ui.Point{X: ev.X, Y: ev.Y}
+						pointerActive = true
+						now := ui.Current().Now()
+						isDbl := ev.Clicks >= 2 || (!lastTapAt.IsZero() && now.Sub(lastTapAt) <= 220*time.Millisecond)
+						if isDbl {
+							lastTapAt = time.Time{}
+							suppressNextClick = true
+							st.ChromeHidden = false
+							chromeHiddenSig.Set(false)
+							if zoomSig.Peek() > lightboxDefaultZoom+0.05 {
+								setZoom(lightboxDefaultZoom, true)
+							} else {
+								cx := ev.X - vw*0.5
+								cy := ev.Y - vh*0.5
+								setZoomAt(lightboxDoubleZoom, cx, cy, false)
+							}
+							return
 						}
-						return
+						lastTapAt = now
 					}
-					lastTapAt = now
+				case ui.PointerMove:
+					if pointerActive {
+						dx := ev.X - pointerDownAt.X
+						dy := ev.Y - pointerDownAt.Y
+						if dx*dx+dy*dy >= lightboxDragClickGuard*lightboxDragClickGuard {
+							suppressNextClick = true
+						}
+					}
+				case ui.PointerRelease, ui.PointerCancel:
+					if pointerActive {
+						dx := ev.X - pointerDownAt.X
+						dy := ev.Y - pointerDownAt.Y
+						if dx*dx+dy*dy >= lightboxDragClickGuard*lightboxDragClickGuard {
+							suppressNextClick = true
+						}
+					}
+					pointerActive = false
 				}
 			})
 			stage.OnClick(func() {
