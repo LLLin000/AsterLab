@@ -709,10 +709,11 @@ func (s *Shell) activeEditableNoteRelPath() string {
 }
 
 func (s *Shell) validateActiveNoteForInsert() error {
-	if s.activeEditableNoteRelPath() == "" {
+	rel := s.activeEditableNoteRelPath()
+	if rel == "" {
 		return ErrNousInsertReadOnlyTarget
 	}
-	return nil
+	return s.validateTargetMarkdownNote(rel)
 }
 
 // CloseNous flushes unsent composer drafts and cleanly closes all managed
@@ -819,6 +820,9 @@ func (s *Shell) nousDocProvider() nousadapter.DocProvider {
 			}
 			return fn()
 		},
+		IsTemplate: s.isTemplateRelPath,
+		IsSealed:   s.IsDocumentSealed,
+		FlushDraft: s.flushActiveNousDraftCheckpoint,
 		OnCommitted: func(newSource string) {
 			if s.OnNousCommitted != nil {
 				s.OnNousCommitted(newSource)
@@ -2197,12 +2201,20 @@ func (s *Shell) nousChatCallbacksForSession(ms *nousui.ManagedSession, allowExpa
 		OnOpenSettings:    s.openNousSettings,
 		OnInsertAsterML: func(aml string) {
 			if err := s.validateActiveNoteForInsert(); err != nil {
+				if errors.Is(err, ErrNousInsertReadOnlyTarget) && s.openNousTargetNoteSelector(s.activeAssetRelPath(), aml) {
+					return
+				}
 				s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: err.Error()})
 				return
 			}
 			if err := s.ensureNous().InsertAsterML(aml); err != nil {
+				if errors.Is(err, ErrNousInsertReadOnlyTarget) || errors.Is(err, nousadapter.ErrReadOnlyNonNoteTarget) {
+					if s.openNousTargetNoteSelector(s.activeAssetRelPath(), aml) {
+						return
+					}
+				}
 				tone := kit.ToastDanger
-				if errors.Is(err, ErrInsertPendingApproval) || errors.Is(err, ErrNousInsertReadOnlyTarget) || errors.Is(err, nousadapter.ErrReadOnlyNonNoteTarget) {
+				if errors.Is(err, ErrInsertPendingApproval) || errors.Is(err, ErrNousInsertReadOnlyTarget) || errors.Is(err, nousadapter.ErrReadOnlyNonNoteTarget) || errors.Is(err, nousadapter.ErrReadOnlyTemplateTarget) || errors.Is(err, nousadapter.ErrSealedDocumentTarget) {
 					tone = kit.ToastInfo
 				}
 				s.PushToast(kit.Toast{Tone: tone, Message: err.Error()})
@@ -2210,12 +2222,20 @@ func (s *Shell) nousChatCallbacksForSession(ms *nousui.ManagedSession, allowExpa
 		},
 		OnInsertAsterMLChecked: func(aml string) bool {
 			if err := s.validateActiveNoteForInsert(); err != nil {
+				if errors.Is(err, ErrNousInsertReadOnlyTarget) && s.openNousTargetNoteSelector(s.activeAssetRelPath(), aml) {
+					return false
+				}
 				s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: err.Error()})
 				return false
 			}
 			if err := s.ensureNous().InsertAsterML(aml); err != nil {
+				if errors.Is(err, ErrNousInsertReadOnlyTarget) || errors.Is(err, nousadapter.ErrReadOnlyNonNoteTarget) {
+					if s.openNousTargetNoteSelector(s.activeAssetRelPath(), aml) {
+						return false
+					}
+				}
 				tone := kit.ToastDanger
-				if errors.Is(err, ErrInsertPendingApproval) || errors.Is(err, ErrNousInsertReadOnlyTarget) || errors.Is(err, nousadapter.ErrReadOnlyNonNoteTarget) {
+				if errors.Is(err, ErrInsertPendingApproval) || errors.Is(err, ErrNousInsertReadOnlyTarget) || errors.Is(err, nousadapter.ErrReadOnlyNonNoteTarget) || errors.Is(err, nousadapter.ErrReadOnlyTemplateTarget) || errors.Is(err, nousadapter.ErrSealedDocumentTarget) {
 					tone = kit.ToastInfo
 				}
 				s.PushToast(kit.Toast{Tone: tone, Message: err.Error()})

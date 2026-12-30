@@ -291,6 +291,29 @@ func (s *Shell) renderGlobalSearchModal() {
 	openSig := s.signalPool().Bool("global-search-open", &s.GlobalSearchOpen)
 	qSig := s.signalPool().String("global-search-query", &s.GlobalSearchQuery)
 
+	const globalSearchLayerID = "global-search-modal"
+	arb := s.layerArbiter()
+	closeGlobalSearch := func() {
+		s.GlobalSearchOpen = false
+		openSig.Set(false)
+		arb.Register(LayerSpec{ID: globalSearchLayerID}, false)
+		arb.RestoreFocusFor(globalSearchLayerID, c)
+		s.Invalidate()
+	}
+	if s.GlobalSearchOpen {
+		arb.CaptureFocus(globalSearchLayerID, FocusAnchor{Element: s.fallbackFocusEl})
+	}
+	arb.Register(LayerSpec{
+		ID:            globalSearchLayerID,
+		Tier:          TierModalMain,
+		BlocksTooltip: true,
+		BlocksCanvas:  true,
+		OnDismiss: func() bool {
+			closeGlobalSearch()
+			return true
+		},
+	}, s.GlobalSearchOpen)
+
 	if s.GlobalSearchOpen && s.GlobalSearchQuery != s.GlobalSearchLastQuery {
 		s.refreshGlobalSearch()
 	}
@@ -405,14 +428,10 @@ func (s *Shell) renderGlobalSearchModal() {
 					idx = 0
 				}
 				s.openGlobalSearchHit(hits[idx])
-				s.GlobalSearchOpen = false
-				openSig.Set(false)
-				s.Invalidate()
+				closeGlobalSearch()
 			})
 			panel.OnShortcut(0, ui.KeyEscape, func() {
-				s.GlobalSearchOpen = false
-				openSig.Set(false)
-				s.Invalidate()
+				closeGlobalSearch()
 			})
 			switchToPalette := func(mode string) {
 				s.GlobalSearchOpen = false
@@ -452,7 +471,14 @@ func (s *Shell) renderGlobalSearchModal() {
 						s.refreshGlobalSearch()
 						syncCursor(shownRowsMemo.Get(), false)
 					})
+					// Dual-layer CJK IME guard (FS-2026-018 G-018-5): never intercept keys while composing.
+					inp.OnKey(func(_ ui.KeyEvent) bool {
+						return inp.Composing()
+					})
 					inp.OnTextKey(func(k ui.TextKey) bool {
+						if inp.Composing() {
+							return false
+						}
 						hits := s.GlobalSearchHits
 						if len(hits) == 0 {
 							return false
@@ -476,9 +502,7 @@ func (s *Shell) renderGlobalSearchModal() {
 								idx = 0
 							}
 							s.openGlobalSearchHit(hits[idx])
-							s.GlobalSearchOpen = false
-							openSig.Set(false)
-							s.Invalidate()
+							closeGlobalSearch()
 							return true
 						}
 						return false
@@ -538,9 +562,7 @@ func (s *Shell) renderGlobalSearchModal() {
 							firstHit := r.hit
 							row.Element().OnClick(func() {
 								s.openGlobalSearchHit(firstHit)
-								s.GlobalSearchOpen = false
-								openSig.Set(false)
-								s.Invalidate()
+								closeGlobalSearch()
 							})
 							row.Element().Style(
 								style.Width(style.Fill),
@@ -571,9 +593,7 @@ func (s *Shell) renderGlobalSearchModal() {
 						hit := r.hit
 						row.Element().OnClick(func() {
 							s.openGlobalSearchHit(hit)
-							s.GlobalSearchOpen = false
-							openSig.Set(false)
-							s.Invalidate()
+							closeGlobalSearch()
 						})
 						row.Element().Style(
 							style.Width(style.Fill),
@@ -654,7 +674,13 @@ func (s *Shell) renderMobileGlobalSearchPage(tok theme.Tokens, _ []vault.SearchH
 					})
 					inp.Key("mb-gsearch-inp").Style(style.Grow(1), style.MinWidth(0), style.FontSize(float32(tok.TextBody)), style.TextColor(tok.Text))
 					inp.AutoFocus()
+					inp.OnKey(func(_ ui.KeyEvent) bool {
+						return inp.Composing()
+					})
 					inp.OnShortcut(0, ui.KeyEnter, func() {
+						if inp.Composing() {
+							return
+						}
 						hits := s.GlobalSearchHits
 						if len(hits) == 0 {
 							return

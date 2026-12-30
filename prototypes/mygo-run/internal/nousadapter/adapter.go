@@ -91,6 +91,9 @@ type DocProvider struct {
 	ModeLab            func() bool
 	VaultRoot          func() string
 	LiveDoc            func() *vault.LiveDocument
+	IsTemplate         func(relPath string) bool
+	IsSealed           func(relPath string) bool
+	FlushDraft         func() error
 	AlwaysAskEdit      func() bool
 	OnCommitted        func(newSource string)
 	OnInsertAsterML    func(asterml string) error
@@ -400,6 +403,12 @@ func (a *adapter) Inspect(uri string) (string, error) {
 // non-Markdown file (e.g. .csv/.tsv/.pdf/.png) or when no editable .md note is active.
 var ErrReadOnlyNonNoteTarget = fmt.Errorf("当前页为只读文件，请先切换到实验笔记再插入")
 
+// ErrReadOnlyTemplateTarget is returned when an AI edit targets a read-only template note.
+var ErrReadOnlyTemplateTarget = fmt.Errorf("模板文件为只读，请基于模板新建实验笔记后再写入")
+
+// ErrSealedDocumentTarget is returned when an AI edit targets a sealed (21 CFR Part 11) note.
+var ErrSealedDocumentTarget = fmt.Errorf("当前实验笔记已封存锁定，无法由 AI 修改")
+
 // isEditableMarkdownNotePath reports whether path points to an editable .md note.
 func isEditableMarkdownNotePath(path string) bool {
 	p := strings.TrimSpace(path)
@@ -409,9 +418,63 @@ func isEditableMarkdownNotePath(path string) bool {
 	return strings.EqualFold(filepath.Ext(p), ".md")
 }
 
+func (a *adapter) relPathForGuard(path string) string {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return ""
+	}
+	if root := strings.TrimSpace(a.p.vaultRoot()); root != "" && root != "." && filepath.IsAbs(p) {
+		if rel, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(rel, "..") {
+			return normSlashRel(rel)
+		}
+	}
+	return normSlashRel(p)
+}
+
+func (a *adapter) checkWriteGuards(path string) error {
+	if !isEditableMarkdownNotePath(path) {
+		return fmt.Errorf("%w (%s)", ErrReadOnlyNonNoteTarget, filepath.Base(path))
+	}
+	rel := a.relPathForGuard(path)
+	if a.p.IsTemplate != nil && a.p.IsTemplate(rel) {
+		return fmt.Errorf("%w (%s)", ErrReadOnlyTemplateTarget, filepath.Base(path))
+	}
+	if a.p.IsTemplate == nil && isDefaultTemplatePath(rel) {
+		return fmt.Errorf("%w (%s)", ErrReadOnlyTemplateTarget, filepath.Base(path))
+	}
+	if a.p.IsSealed != nil && a.p.IsSealed(rel) {
+		return fmt.Errorf("%w (%s)", ErrSealedDocumentTarget, filepath.Base(path))
+	}
+	return nil
+}
+
+// checkpointUnsavedDraft silently flushes an unsaved editor draft via DocProvider.FlushDraft
+// (preserving the draft as its own Undo step) and returns the refreshed disk hash.
+// If expectedHash already diverged from the pre-flush disk hash, ErrConflict is returned
+// so external modifications are never clobbered.
+func (a *adapter) checkpointUnsavedDraft(expectedHash string) (string, error) {
+	if !a.hasUnsavedDraft() || a.p.FlushDraft == nil {
+		return expectedHash, nil
+	}
+	_, preFlushHash, _ := a.diskBytesAndHash()
+	if expectedHash != "" && tx.NormalizeHash(preFlushHash) != tx.NormalizeHash(expectedHash) {
+		return "", fmt.Errorf("%w: disk=%s expected=%s", tx.ErrConflict, shortHashLen(preFlushHash, 8), shortHashLen(expectedHash, 8))
+	}
+	if err := a.p.FlushDraft(); err != nil {
+		return "", fmt.Errorf("checkpoint unsaved draft: %w", err)
+	}
+	_, freshHash, _ := a.diskBytesAndHash()
+	if expectedHash != "" {
+		return freshHash, nil
+	}
+	return freshHash, nil
+}
+
 func (a *adapter) PreviewEdit(expectedHash string, ops []tx.EditOp) (string, error) {
-	if path := a.p.path(); path != "" && !isEditableMarkdownNotePath(path) {
-		return "", fmt.Errorf("%w (%s)", ErrReadOnlyNonNoteTarget, filepath.Base(path))
+	if path := a.p.path(); path != "" {
+		if err := a.checkWriteGuards(path); err != nil {
+			return "", err
+		}
 	}
 	diskBytes, curHash, hasDisk := a.diskBytesAndHash()
 	if expectedHash != "" {
@@ -433,16 +496,27 @@ func (a *adapter) PreviewEdit(expectedHash string, ops []tx.EditOp) (string, err
 // CommitEdit applies ops through tx.HarnessGate against the on-disk file,
 // preserving LastCommittedHash, syncing *vault.LiveDocument's undo stack
 // without redundant disk writes, and firing OnCommitted only when writes occur.
+// When FlushDraft is wired and the editor has an unsaved draft, it silently
+// checkpoints the draft as an independent Undo step before re-hashing and committing.
 func (a *adapter) CommitEdit(expectedHash, idempotencyKey string, ops []tx.EditOp) (tx.CommitResult, error) {
 	path := a.p.path()
 	if path == "" {
 		return tx.CommitResult{}, fmt.Errorf("nousadapter: no document path")
 	}
-	if !isEditableMarkdownNotePath(path) {
-		return tx.CommitResult{}, fmt.Errorf("%w (%s)", ErrReadOnlyNonNoteTarget, filepath.Base(path))
+	if err := a.checkWriteGuards(path); err != nil {
+		return tx.CommitResult{}, err
 	}
 	if a.hasUnsavedDraft() {
-		return tx.CommitResult{}, fmt.Errorf("%w: save editor buffer before AI commit", tx.ErrUnsavedDraft)
+		if a.p.FlushDraft != nil {
+			var err error
+			expectedHash, err = a.checkpointUnsavedDraft(expectedHash)
+			if err != nil {
+				return tx.CommitResult{}, err
+			}
+		}
+		if a.hasUnsavedDraft() {
+			return tx.CommitResult{}, fmt.Errorf("%w: save editor buffer before AI commit", tx.ErrUnsavedDraft)
+		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

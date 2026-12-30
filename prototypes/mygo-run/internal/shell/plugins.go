@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/LLLin000/AsterLab/pluginsdk"
@@ -15,9 +16,238 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"asterlab-mygo-prototype/internal/pluginhost"
 	"asterlab-mygo-prototype/internal/theme"
 	"asterlab-mygo-prototype/internal/uikit/kit"
 )
+
+type shellPluginHostState struct {
+	mu               sync.Mutex
+	healthCache      *pluginhost.HealthProbeCache
+	permGate         *pluginhost.PermissionConfirmGate
+	pendingConfirmID string
+	origins          map[string]pluginhost.Origin
+	lastRegRev       uint64
+}
+
+var (
+	shellPluginHostMu    sync.Mutex
+	shellPluginHostStore = map[*Shell]*shellPluginHostState{}
+)
+
+func (s *Shell) pluginHostState() *shellPluginHostState {
+	shellPluginHostMu.Lock()
+	defer shellPluginHostMu.Unlock()
+	st, ok := shellPluginHostStore[s]
+	if !ok || st == nil {
+		st = &shellPluginHostState{
+			healthCache: pluginhost.NewHealthProbeCache(pluginhost.DefaultHealthTimeout),
+			permGate:    pluginhost.NewPermissionConfirmGate(),
+			origins:     map[string]pluginhost.Origin{},
+		}
+		shellPluginHostStore[s] = st
+	}
+	return st
+}
+
+// cachedPluginHealth returns the latest cached HealthStatus without blocking the UI on
+// slow/hung plugins (FS-2026-020 G-020-2). On a cold cache miss it starts a bounded async
+// probe and waits at most 10ms so fast local os.Stat probes render immediately with zero
+// flicker while slow/hung plugins return a non-blocking checking state and finish in background.
+func (s *Shell) cachedPluginHealth(pluginID string) pluginsdk.HealthStatus {
+	if s == nil || s.PluginRegistry == nil {
+		return pluginsdk.HealthStatus{State: pluginsdk.HealthDormant, Summary: "未注册"}
+	}
+	st := s.pluginHostState()
+	curRev := s.PluginRegistry.Revision()
+	st.mu.Lock()
+	if st.lastRegRev != curRev {
+		st.lastRegRev = curRev
+		st.healthCache.Invalidate(pluginID)
+	}
+	st.mu.Unlock()
+	if snap, ok := st.healthCache.Cached(pluginID); ok {
+		return snap.Status
+	}
+	done := make(chan pluginsdk.HealthStatus, 1)
+	s.refreshPluginHealthAsync(pluginID, func(h pluginsdk.HealthStatus) {
+		select {
+		case done <- h:
+		default:
+		}
+	})
+	select {
+	case h := <-done:
+		return h
+	case <-time.After(10 * time.Millisecond):
+		return pluginsdk.HealthStatus{
+			State:   pluginsdk.HealthDormant,
+			Summary: "正在检测核心状态…",
+		}
+	}
+}
+
+func (s *Shell) refreshPluginHealthAsync(pluginID string, onDone func(pluginsdk.HealthStatus)) {
+	if s == nil || s.PluginRegistry == nil {
+		return
+	}
+	reg := s.PluginRegistry
+	st := s.pluginHostState()
+	// Capture UI context on the calling thread; never call ui.Current() from background goroutines.
+	uiCtx := currentUIContext()
+	if uiCtx == nil {
+		uiCtx = s.hostCtx
+	}
+	st.healthCache.RefreshAsync(context.Background(), pluginID, func(ctx context.Context) pluginsdk.HealthStatus {
+		return reg.SafeHealth(ctx, pluginID)
+	}, func(snap pluginhost.HealthSnapshot) {
+		if onDone != nil {
+			onDone(snap.Status)
+		}
+		if uiCtx != nil {
+			uiCtx.Post(func() {
+				s.bumpPluginSettingsUI()
+			})
+		}
+	})
+}
+
+func (s *Shell) pluginOrigin(m pluginsdk.Manifest) pluginhost.Origin {
+	st := s.pluginHostState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if o, ok := st.origins[m.ID]; ok {
+		return o
+	}
+	return pluginhost.ClassifyOrigin(m, "")
+}
+
+// SetPluginOrigin overrides the origin classification for pluginID (e.g. external stdio_rpc).
+func (s *Shell) SetPluginOrigin(pluginID string, origin pluginhost.Origin) {
+	if s == nil {
+		return
+	}
+	st := s.pluginHostState()
+	st.mu.Lock()
+	st.origins[strings.TrimSpace(pluginID)] = origin
+	st.mu.Unlock()
+}
+
+// RequestEnablePlugin enables built-in plugins directly, or requires restrained first-enable
+// permission confirmation for external plugins (FS-2026-020 D-020-2).
+func (s *Shell) RequestEnablePlugin(m pluginsdk.Manifest, enable bool) (needsConfirm bool, err error) {
+	if s == nil || s.PluginRegistry == nil {
+		return false, pluginsdk.ErrPluginNotFound
+	}
+	if !enable {
+		st := s.pluginHostState()
+		st.mu.Lock()
+		if st.pendingConfirmID == m.ID {
+			st.pendingConfirmID = ""
+		}
+		st.mu.Unlock()
+		return false, s.PluginRegistry.SetEnabled(m.ID, false)
+	}
+	origin := s.pluginOrigin(m)
+	st := s.pluginHostState()
+	if st.permGate.NeedsConfirmation(m.ID, origin) {
+		st.mu.Lock()
+		st.pendingConfirmID = m.ID
+		st.mu.Unlock()
+		s.bumpPluginSettingsUI()
+		return true, pluginhost.ErrPermissionConfirmRequired
+	}
+	return false, s.PluginRegistry.SetEnabled(m.ID, true)
+}
+
+// ConfirmAndEnablePlugin records user permission approval and enables the plugin.
+func (s *Shell) ConfirmAndEnablePlugin(pluginID string) error {
+	if s == nil || s.PluginRegistry == nil {
+		return pluginsdk.ErrPluginNotFound
+	}
+	st := s.pluginHostState()
+	st.permGate.Confirm(pluginID)
+	st.mu.Lock()
+	if st.pendingConfirmID == pluginID {
+		st.pendingConfirmID = ""
+	}
+	st.mu.Unlock()
+	err := s.PluginRegistry.SetEnabled(pluginID, true)
+	s.bumpPluginSettingsUI()
+	return err
+}
+
+// CancelPluginPermissionConfirm dismisses a pending external permission confirmation prompt.
+func (s *Shell) CancelPluginPermissionConfirm(pluginID string) {
+	if s == nil {
+		return
+	}
+	st := s.pluginHostState()
+	st.mu.Lock()
+	if st.pendingConfirmID == pluginID || pluginID == "" {
+		st.pendingConfirmID = ""
+	}
+	st.mu.Unlock()
+	s.bumpPluginSettingsUI()
+}
+
+// PendingPluginConfirmID returns the external plugin ID awaiting first-enable confirmation.
+func (s *Shell) PendingPluginConfirmID() string {
+	if s == nil {
+		return ""
+	}
+	st := s.pluginHostState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.pendingConfirmID
+}
+
+func (s *Shell) renderPluginPermissionConfirmBar(tok theme.Tokens, m pluginsdk.Manifest) {
+	if s.PendingPluginConfirmID() != m.ID {
+		return
+	}
+	ui.Column().Key("plugin-confirm-bar-"+m.ID).Style(
+		style.Width(style.Fill),
+		style.Padding(float32(tok.Spacing12)),
+		style.Gap(float32(tok.Spacing8)),
+		style.Radius(float32(tok.ControlRadius)),
+		style.Background(tok.RecessedWell),
+		style.BorderWidth(1),
+		style.BorderColor(tok.Border),
+	).Children(func() {
+		ui.Text("首次启用外部插件「"+m.Name+"」，请确认其请求的权限：").Style(
+			style.FontSize(float32(tok.TextMeta)),
+			style.FontWeight(style.Semibold),
+			style.TextColor(tok.Text),
+			style.Wrap(true),
+		)
+		if len(m.Permissions) > 0 {
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(float32(tok.Spacing4))).Children(func() {
+				for _, perm := range m.Permissions {
+					ui.Text(pluginPermissionLabel(perm)).Style(
+						style.FontSize(float32(tok.TextMeta)),
+						style.TextColor(tok.TextMuted),
+						style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+						style.Radius(float32(tok.ControlRadius)),
+						style.Background(tok.Surface),
+					)
+				}
+			})
+		} else {
+			ui.Text("该插件未声明额外敏感权限。").Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted))
+		}
+		ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
+			components.Button("确认并启用", components.ButtonPrimary).Key("plugin-confirm-enable-"+m.ID).OnClick(func() {
+				if err := s.ConfirmAndEnablePlugin(m.ID); err != nil {
+					s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: err.Error()})
+				}
+			})
+			components.Button("取消", components.ButtonGhost).Key("plugin-confirm-cancel-"+m.ID).OnClick(func() {
+				s.CancelPluginPermissionConfirm(m.ID)
+			})
+		})
+	})
+}
 
 // RightTabPlugin is the right-drawer tab index reserved for enabled
 // pluginsdk.SidebarProvider panels (selected by Shell.ActiveRightPluginID).
@@ -75,6 +305,14 @@ func (s *Shell) syncPluginRegistryChange() {
 		}
 		s.ensurePluginRevSig().Set(rev)
 		s.DataRevision++
+		// Invalidate cached health snapshots whenever plugin enablement or state changes
+		// so Settings -> 插件 reflects live core readiness immediately.
+		if s.PluginRegistry != nil {
+			st := s.pluginHostState()
+			for _, p := range s.PluginRegistry.Plugins() {
+				st.healthCache.Invalidate(p.Manifest().ID)
+			}
+		}
 		// If the active right-drawer plugin was just disabled, cleanly close or fall back.
 		if s.RightTab == RightTabPlugin {
 			if _, ok := s.activePluginSidebar(); !ok {
@@ -473,10 +711,13 @@ func (s *Shell) renderPluginsListView(tok theme.Tokens, list []pluginsdk.Plugin,
 				})
 				components.Button("重新检测", components.ButtonGhost).Key("plugins-list-redetect").OnClick(func() {
 					if s.PluginRegistry != nil {
+						for _, p := range list {
+							s.refreshPluginHealthAsync(p.Manifest().ID, nil)
+						}
 						s.syncPluginRegistryChange()
 					}
 					s.bumpPluginSettingsUI()
-					s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已重新检测本地插件核心状态"})
+					s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已在后台重新检测本地插件核心状态"})
 				})
 			})
 
@@ -484,7 +725,7 @@ func (s *Shell) renderPluginsListView(tok theme.Tokens, list []pluginsdk.Plugin,
 				p := p
 				pm := p.Manifest()
 				enabled := p.Enabled()
-				health := s.PluginRegistry.SafeHealth(context.Background(), pm.ID)
+				health := s.cachedPluginHealth(pm.ID)
 				missingCore := health.State == pluginsdk.HealthMissingBinary
 				desc := strings.ReplaceAll(strings.TrimSpace(pm.Description), "⌘O", pluginPlatformShortcut("O"))
 				desc = strings.ReplaceAll(desc, "Ctrl+O", pluginPlatformShortcut("O"))
@@ -563,7 +804,12 @@ func (s *Shell) renderPluginsListView(tok theme.Tokens, list []pluginsdk.Plugin,
 								enSig := ui.NewSignal(enabled)
 								components.Switch(enSig, "").Key("plugin-list-switch-"+pm.ID).Label("启用 " + pm.Name).OnChange(func() {
 									next := enSig.Peek()
-									if err := s.PluginRegistry.SetEnabled(pm.ID, next); err != nil {
+									needsConfirm, err := s.RequestEnablePlugin(pm, next)
+									if needsConfirm {
+										enSig.Set(false)
+										return
+									}
+									if err != nil {
 										enSig.Set(p.Enabled())
 										s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: err.Error()})
 									}
@@ -586,6 +832,7 @@ func (s *Shell) renderPluginsListView(tok theme.Tokens, list []pluginsdk.Plugin,
 							})
 						})
 					})
+					s.renderPluginPermissionConfirmBar(tok, pm)
 				})
 			}
 		})
@@ -595,7 +842,7 @@ func (s *Shell) renderPluginsListView(tok theme.Tokens, list []pluginsdk.Plugin,
 func (s *Shell) renderPluginDetailView(tok theme.Tokens, selected pluginsdk.Plugin, padH float32, isMobile bool) {
 	m := selected.Manifest()
 	enabled := selected.Enabled()
-	health := s.PluginRegistry.SafeHealth(context.Background(), m.ID)
+	health := s.cachedPluginHealth(m.ID)
 	missingCore := health.State == pluginsdk.HealthMissingBinary
 
 	// Detail header bar with explicit `← 返回插件列表` navigation.
@@ -714,7 +961,12 @@ func (s *Shell) renderPluginDetailView(tok theme.Tokens, selected pluginsdk.Plug
 					enSig := ui.NewSignal(enabled)
 					components.Switch(enSig, "").Key("plugin-detail-switch-"+m.ID).Label("启用 " + m.Name).OnChange(func() {
 						next := enSig.Peek()
-						if err := s.PluginRegistry.SetEnabled(m.ID, next); err != nil {
+						needsConfirm, err := s.RequestEnablePlugin(m, next)
+						if needsConfirm {
+							enSig.Set(false)
+							return
+						}
+						if err != nil {
 							enSig.Set(selected.Enabled())
 							s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: err.Error()})
 						}
@@ -745,6 +997,7 @@ func (s *Shell) renderPluginDetailView(tok theme.Tokens, selected pluginsdk.Plug
 				}
 			})
 		}
+		s.renderPluginPermissionConfirmBar(tok, m)
 	})
 
 	// Honest Missing-Core Gate: never render a broken "安装并启用" CTA or squeezed Zotero rows
@@ -789,13 +1042,7 @@ func (s *Shell) renderPluginDetailView(tok theme.Tokens, selected pluginsdk.Plug
 }
 
 func (s *Shell) renderPluginMissingCoreCard(tok theme.Tokens, m pluginsdk.Manifest, health pluginsdk.HealthStatus, padH float32) {
-	binName := "paperforge-core"
-	installPathHint := "~/.paperforge/bin/paperforge-core"
-	if runtime.GOOS == "windows" {
-		binName = "paperforge-core.exe"
-		installPathHint = "%USERPROFILE%\\.paperforge\\bin\\paperforge-core.exe"
-	}
-	quickShortcut := pluginPlatformShortcut("O")
+	info := pluginhost.BuildMissingCoreInfo(m, health)
 	ui.ScrollView().Key("plugin-missing-core-scroll-"+m.ID).Style(
 		style.Width(style.Fill),
 		style.Grow(1),
@@ -824,12 +1071,12 @@ func (s *Shell) renderPluginMissingCoreCard(tok theme.Tokens, m pluginsdk.Manife
 						style.TextColor(tok.Text),
 					)
 				})
-				ui.Text("当前系统未检测到本地 "+binName+" 核心进程，因此无法启用 "+m.Name+"。安装后即可使用文献库管理、Zotero 只读同步、独立 PDF 批注以及全局 "+quickShortcut+" 文献分区检索。").Style(
+				ui.Text("当前系统未检测到 "+info.BinaryName+"，因此无法启用 "+m.Name+"。"+info.Summary).Style(
 					style.FontSize(float32(tok.TextData)),
 					style.TextColor(tok.TextMuted),
 					style.Wrap(true),
 				)
-				if strings.TrimSpace(health.Detail) != "" {
+				if len(info.InstallHints) > 0 {
 					ui.Column().Style(
 						style.Width(style.Fill),
 						style.Padding(float32(tok.Spacing12)),
@@ -837,39 +1084,45 @@ func (s *Shell) renderPluginMissingCoreCard(tok theme.Tokens, m pluginsdk.Manife
 						style.Radius(float32(tok.ControlRadius)),
 						style.Background(tok.RecessedWell),
 					).Children(func() {
-						ui.Text("放置路径（二选一）").Style(
+						ui.Text("安装指引").Style(
 							style.FontSize(float32(tok.TextMeta)),
 							style.FontWeight(style.Semibold),
 							style.TextColor(tok.Text),
 						)
-						ui.Text("1. 将 "+binName+" 放入："+installPathHint).Style(
-							style.FontSize(float32(tok.TextMeta)),
-							style.TextColor(tok.TextMuted),
-							style.Wrap(true),
-						)
-						ui.Text("2. 或设置环境变量 PAPERFORGE_CORE_BIN 指向 "+binName+" 可执行文件路径。").Style(
-							style.FontSize(float32(tok.TextMeta)),
-							style.TextColor(tok.TextMuted),
-							style.Wrap(true),
-						)
+						for _, hint := range info.InstallHints {
+							ui.Text(hint).Style(
+								style.FontSize(float32(tok.TextMeta)),
+								style.TextColor(tok.TextMuted),
+								style.Wrap(true),
+							)
+						}
 					})
 				}
 				ui.Row().Style(style.Align(style.Center), style.Gap(float32(tok.Spacing8)), style.Wrap(true)).Children(func() {
 					components.Button("重新检测核心", components.ButtonPrimary).Key("plugin-redetect-core-"+m.ID).OnClick(func() {
 						if s.PluginRegistry != nil {
-							s.syncPluginRegistryChange()
-							s.bumpPluginSettingsUI()
-							h := s.PluginRegistry.SafeHealth(context.Background(), m.ID)
-							if h.State == pluginsdk.HealthMissingBinary {
-								s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "仍未检测到 " + binName + "，请确认文件路径后重试"})
-							} else {
-								s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已检测到 " + binName + "，现在可以启用插件"})
+							uiCtx := currentUIContext()
+							if uiCtx == nil {
+								uiCtx = s.hostCtx
 							}
+							s.refreshPluginHealthAsync(m.ID, func(h pluginsdk.HealthStatus) {
+								if uiCtx == nil {
+									return
+								}
+								uiCtx.Post(func() {
+									if h.State == pluginsdk.HealthMissingBinary {
+										s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "仍未检测到 " + info.BinaryName + "，请确认安装路径后重试"})
+									} else {
+										s.PushToast(kit.Toast{Tone: kit.ToastInfo, Message: "已检测到 " + info.BinaryName + "，现在可以启用插件"})
+									}
+								})
+							})
+							s.bumpPluginSettingsUI()
 						}
 					})
-					if m.Homepage != "" && s.OnOpenSystemFile != nil {
+					if info.DownloadURL != "" && s.OnOpenSystemFile != nil {
 						components.Button("前往发布页下载", components.ButtonOutline).Key("plugin-download-core-"+m.ID).OnClick(func() {
-							s.OnOpenSystemFile(m.Homepage + "/releases")
+							s.OnOpenSystemFile(info.DownloadURL)
 						})
 					}
 				})
@@ -998,76 +1251,11 @@ func (s *Shell) pluginPlaceholderForMode(mode string) string {
 	return ""
 }
 
-// buildPluginPaletteEntries queries enabled SearchProvider plugins cleanly and
-// enforces AllModeLimit (default 3) in `全部` tab so experiments always stay first.
+// buildPluginPaletteEntries returns cached async SearchProvider entries without
+// blocking the UI thread and dispatches a generation-guarded background search
+// enforcing AllModeLimit (default 3) in `全部` mode (FS-2026-018 G-018-2).
 func (s *Shell) buildPluginPaletteEntries(mode, rawQ string) []paletteEntry {
-	if s == nil || s.PluginRegistry == nil {
-		return nil
-	}
-	providers := s.PluginRegistry.EnabledSearchProviders()
-	if len(providers) == 0 {
-		return nil
-	}
-
-	isAllMode := mode == ""
-	var out []paletteEntry
-	for _, ent := range providers {
-		if !isAllMode && ent.Tab.Key != mode {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-		limit := 30
-		if isAllMode {
-			limit = 12
-		}
-		resp, err := s.PluginRegistry.SafeSearch(ctx, ent.ID, pluginsdk.SearchRequest{
-			Query: rawQ,
-			Tab:   mode,
-			Limit: limit,
-		})
-		cancel()
-		if err != nil {
-			continue
-		}
-
-		// 1. Priority items (e.g. detected DOI fast capture).
-		for _, it := range resp.PriorityItems {
-			out = append(out, pluginResultToPaletteEntry(ent.ID, "快速识别", it))
-		}
-
-		// 2. Partitioned sections (e.g. "文献" capped to 3 in All tab, then "正文与批注片段").
-		for _, sec := range resp.Sections {
-			items := sec.Items
-			capN := sec.AllLimit
-			if capN <= 0 {
-				capN = ent.Tab.AllModeLimit
-			}
-			if capN <= 0 {
-				capN = 3
-			}
-			truncated := false
-			if isAllMode && len(items) > capN {
-				items = items[:capN]
-				truncated = true
-			}
-			hdr := strings.TrimSpace(sec.Title)
-			if hdr == "" {
-				hdr = ent.Tab.Label
-			}
-			for _, it := range items {
-				out = append(out, pluginResultToPaletteEntry(ent.ID, hdr, it))
-			}
-			if truncated && sec.OverflowRow != nil {
-				out = append(out, pluginResultToPaletteEntry(ent.ID, hdr, *sec.OverflowRow))
-			}
-		}
-
-		// 3. Footer items (e.g. online academic lookup).
-		for _, it := range resp.FooterItems {
-			out = append(out, pluginResultToPaletteEntry(ent.ID, "在线学术检索", it))
-		}
-	}
-	return out
+	return s.buildPluginPaletteEntriesNonBlocking(mode, rawQ)
 }
 
 func pluginResultToPaletteEntry(pluginID, groupHeader string, it pluginsdk.SearchResultItem) paletteEntry {

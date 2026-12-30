@@ -86,7 +86,7 @@ func TestWave6_BlankComponentInsertion_NoFakeDataE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, needle := range []string{"cryo_box", "culture_dish", "animal_cage", "randomization_blinding", "calc_preset: centrifuge", "calc_preset: molarity", "reagent_budget", "multilayer_stack", "quantitative_canvas", "概念示意"} {
+	for _, needle := range []string{"cryo_box", "culture_dish", "animal_cage", "randomization_blinding", "mode: centrifuge", "mode: molarity", "reagent_budget", "multilayer_stack", "quantitative_canvas", "概念示意"} {
 		if !strings.Contains(ld.Source, needle) {
 			t.Fatalf("blank insertion missing Wave 6 block marker %q:\n%s", needle, ld.Source)
 		}

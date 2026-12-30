@@ -38,6 +38,10 @@ func (s *Shell) CloseSettings() {
 	if s.nousDockedSettings != nil {
 		s.nousDockedSettings.Set(false)
 	}
+	arb := s.layerArbiter()
+	arb.Register(LayerSpec{ID: ModelHubLoginLayerID}, false)
+	arb.Register(LayerSpec{ID: ModelHubModelLayerID}, false)
+	arb.Register(LayerSpec{ID: SettingsLayerID}, false)
 	s.Invalidate()
 }
 
@@ -658,9 +662,21 @@ func (s *Shell) renderObsidianSettingsDialog() {
 			return
 		}
 		if !dk.open {
+			s.layerArbiter().Register(LayerSpec{ID: SettingsLayerID}, false)
 			return
 		}
 		s.ensureSettingsDefaults()
+		s.layerArbiter().CaptureFocus(SettingsLayerID, FocusAnchor{Element: s.fallbackFocusEl})
+		s.layerArbiter().Register(LayerSpec{
+			ID:            SettingsLayerID,
+			Tier:          TierModalMain,
+			BlocksTooltip: true,
+			BlocksCanvas:  true,
+			OnDismiss: func() bool {
+				s.handleSettingsEscape()
+				return true
+			},
+		}, true)
 		openSig := s.signalPool().Bool("vault-settings-open", &s.VaultSettingsOpen)
 		panelW := func() float32 {
 			w, _, _ := calcSize(c.Theme(), c.Size().Get())
@@ -683,9 +699,7 @@ func (s *Shell) renderObsidianSettingsDialog() {
 					theme.LiquidDialogTransition(),
 				)
 				panel.OnShortcut(0, ui.KeyEscape, func() {
-					s.VaultSettingsOpen = false
-					openSig.Set(false)
-					s.Invalidate()
+					s.handleSettingsEscape()
 				})
 				if !dk.narrow {
 					theme.ApplyPanelGlass(panel, tok, 0.35)
@@ -2337,9 +2351,9 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 							ksSig = ui.NewSignal(curKS)
 						}
 						s.hotkeySigs[spec.ID] = ksSig
-					} else if !unrenderable && ksSig.Peek() != curKS {
-						ksSig.Set(curKS)
 					}
+					// Avoid mutating ksSig during render (MyGo OwnedWrites, FE-2026-021 G-021-1);
+					// hotkey reset/overwrite callbacks clear s.hotkeySigs directly.
 					findConflict := func(acc string) (string, string) {
 						want := strings.ToLower(strings.TrimSpace(acc))
 						if want == "" {
@@ -2382,7 +2396,7 @@ func (s *Shell) obsidianSettingsCategories() []settingsCategory {
 							s.Invalidate()
 							return
 						}
-						acc := strings.TrimSpace(next.Accelerator())
+						acc := strings.TrimSpace(formatKeyShortcutAccelerator(next))
 						if acc == "" {
 							return
 						}

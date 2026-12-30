@@ -115,10 +115,17 @@ var (
 
 func writeFileAtomicPerm(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+	if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
 	}
 	f, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil && errors.Is(err, os.ErrPermission) {
+		// Some Windows endpoint DLP / antivirus rules block hidden dot-prefixed temp
+		// creation under AppData; retry with a visible temp name while preserving perm.
+		f, err = os.CreateTemp(dir, "asterlab-save-*.tmp")
+	}
 	if err != nil {
 		return err
 	}
@@ -145,11 +152,16 @@ func writeFileAtomicPerm(path string, data []byte, perm os.FileMode) error {
 		cleanup()
 		return err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		cleanup()
-		return err
+	var renameErr error
+	for attempt := 0; attempt < 8; attempt++ {
+		renameErr = os.Rename(tmpPath, path)
+		if renameErr == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(attempt+1) * 15 * time.Millisecond)
 	}
-	return nil
+	cleanup()
+	return renameErr
 }
 
 func defaultSealAuditDeviceID() string {

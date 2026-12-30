@@ -353,8 +353,19 @@ type Shell struct {
 	Experiments []ExperimentItem
 	Selected    string
 	Page        Page
-	Loading     bool
-	Error       string
+	Loading                     bool
+	Error                       string
+	OnRetryError                func()
+	lastRoutedError             string
+	blockingErrorOpen           bool
+	blockingErrorSummary        string
+	blockingErrorDetail         string
+	blockingErrorDetailExpanded bool
+	toastInsetSig               *ui.Signal[float32]
+	nousTargetPickerOpen        bool
+	nousTargetPickerAsset       string
+	nousTargetPickerPayload     string
+	nousTargetPickerCandidates  []nousadapter.TargetNoteCandidate
 
 	ActiveTimers   []runs.ActiveTimer
 	TimersExpanded bool
@@ -525,6 +536,9 @@ type Shell struct {
 	ThemeSource               string // system | light | dark
 	TextScale                 float32
 	Density                   string // comfortable | compact
+	DensityUserOverride       bool
+	densityAutoApplied        bool
+	recommendedWideZoom       float32
 	ReduceMotion              bool
 	DefaultOpenMode           string // edit | read
 	DefaultProjectDir         string
@@ -871,6 +885,7 @@ func (s *Shell) AnyModalOpen() bool {
 	}
 	return s.VaultSettingsOpen || s.PaletteOpen || s.MobileMenuSheetOpen ||
 		s.MobileNousSheetOpen || s.MobileMaterialsOpen || s.DayPopoverOpen || s.VaultLauncherOpen ||
+		s.SyncConflictModalOpen || s.SyncAlertModalOpen || s.blockingErrorOpen || s.nousTargetPickerOpen ||
 		s.newFolderDialogOpen || s.isDeleteFolderDialogOpen() || s.FeedbackOpen || s.WelcomeOpen || s.GlobalSearchOpen
 }
 
@@ -1280,12 +1295,6 @@ func (s *Shell) topChromeBar() {
 
 		if s.Loading {
 			ui.Text("加载中…").Style(style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Shrink(0))
-		}
-		if s.Error != "" {
-			ui.Text(s.Error).Style(
-				style.TextColor(tok.Danger), style.FontSize(float32(tok.TextMeta)),
-				style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(float32(tok.Spacing48)*5),
-			)
 		}
 
 		rdBtn := components.IconButton(lucide.PanelRight(), "大纲与速算抽屉", components.ButtonGhost)
@@ -1704,19 +1713,13 @@ func (s *Shell) SyncThemeLook() theme.Tokens {
 		s.cachedTheme = nil
 		s.cachedThemeKey = ""
 	}
+	s.applyInitialViewportDensityFromContext(c)
 	theme.SetActiveLook(s.ThemePreset, s.LiquidGlass)
 	theme.SetActiveDensity(s.Density)
 	if c != nil {
-		if s.TextScale > 0 {
-			z := s.TextScale
-			if z < 0.85 {
-				z = 0.85
-			}
-			if z > 1.50 {
-				z = 1.50
-			}
-			if ui.Untrack(c.Zoom) != z {
-				c.SetZoom(z)
+		if effZoom := s.EffectiveZoom(); s.TextScale > 0 || s.recommendedWideZoom > 0 {
+			if ui.Untrack(c.Zoom) != effZoom {
+				c.SetZoom(effZoom)
 			}
 			// Native GPU vector zoom handles user scale cleanly without double-scaling tokens.
 			theme.SetAccessibilityPrefs(1.0, s.ReduceMotion)
@@ -1867,12 +1870,7 @@ func (s *Shell) renderPage() {
 		rootCol.Children(func() {
 			s.renderCrashOrWatchdogBanner(tok)
 			s.timerStrip()
-			if s.Error != "" {
-				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(1), t.Space(2)), style.Gap(t.Space(.5)), style.Background(tok.Surface)).Children(func() {
-					ui.Text("未保存 · "+s.Error).Style(style.FontSize(float32(tok.TextData)), style.TextColor(tok.Danger))
-					ui.Text("检查目标目录权限后，返回当前操作并重试保存。").Style(style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)))
-				})
-			}
+			s.SyncPendingShellError()
 			ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 				s.renderPaneNode(tok, s.RootPane)
 			})
@@ -1883,6 +1881,8 @@ func (s *Shell) renderPage() {
 		s.renderGlobalSearchModal()
 		s.renderVaultDialogs()
 		s.renderSyncModals(tok)
+		s.renderBlockingErrorDialog(tok)
+		s.renderNousTargetPickerDialog(tok)
 		s.renderFeedbackDialog()
 		s.renderWelcomeDialog()
 		if !inSplit {
@@ -1893,14 +1893,12 @@ func (s *Shell) renderPage() {
 		if s.RenderOverlays != nil {
 			s.RenderOverlays()
 		}
-		var extraRight float32
-		if s.RightOpen {
-			if rw := s.RightDrawerWidth(); rw > 0 {
-				extraRight = rw + float32(tok.Spacing8)
-			}
-		}
+		s.SyncToastRightInset()
 		components.SyncTooltipSuppression(s.hasTooltipBlockingOverlay())
-		components.ToastsWithRightInset(extraRight)
+		insetSig := s.ensureToastInsetSig()
+		ui.DynamicOn(insetSig.Get, func(extraRight float32) {
+			components.ToastsWithRightInset(extraRight)
+		})
 	})
 }
 
@@ -1910,6 +1908,7 @@ func (s *Shell) hasTooltipBlockingOverlay() bool {
 	}
 	return s.openShellMenus > 0 || s.Layers.HasOpen() || s.layerArbiter().HasBlockingTooltip() ||
 		s.VaultSettingsOpen || s.PaletteOpen || s.GlobalSearchOpen ||
+		s.SyncConflictModalOpen || s.SyncAlertModalOpen || s.blockingErrorOpen || s.nousTargetPickerOpen ||
 		s.VaultLauncherOpen || s.FeedbackOpen || s.WelcomeOpen || s.TourOpen || s.DayPopoverOpen ||
 		s.newFolderDialogOpen || s.isDeleteFolderDialogOpen() ||
 		s.MobileMenuSheetOpen || s.MobileTabSwitcherOpen || s.MobileNousSheetOpen || s.MobileMaterialsOpen
@@ -2025,6 +2024,7 @@ func (s *Shell) SetPrepPadOpen(open bool) {
 	if c != nil {
 		components.SyncTooltipSuppression(s.hasTooltipBlockingOverlay())
 	}
+	s.SyncToastRightInset()
 	s.Invalidate()
 }
 
@@ -2900,12 +2900,6 @@ func (s *Shell) renderDesktopTitleBar(tok theme.Tokens) {
 		if s.Loading {
 			ui.Text("加载中…").Style(style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Shrink(0))
 		}
-		if s.Error != "" {
-			ui.Text(s.Error).Style(
-				style.TextColor(tok.Danger), style.FontSize(float32(tok.TextMeta)),
-				style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(float32(tok.Spacing48)*4),
-			)
-		}
 		rdBtn := components.IconButton(lucide.PanelRight(), "大纲与速算抽屉", components.ButtonGhost)
 		rdBtn.Style(style.NoShrink(true))
 		components.Tooltip(rdBtn, "大纲与速算抽屉")
@@ -3355,12 +3349,6 @@ func (s *Shell) renderPaneTabBar(tok theme.Tokens, pane *PaneNode) {
 			if showLocalChrome && isLastPane {
 				if s.Loading {
 					ui.Text("加载中…").Style(style.TextColor(tok.TextMuted), style.FontSize(float32(tok.TextMeta)), style.Shrink(0))
-				}
-				if s.Error != "" {
-					ui.Text(s.Error).Style(
-						style.TextColor(tok.Danger), style.FontSize(float32(tok.TextMeta)),
-						style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(float32(tok.Spacing48)*4),
-					)
 				}
 				rdBtn := components.IconButton(lucide.PanelRight(), "大纲与速算抽屉", components.ButtonGhost)
 				components.Tooltip(rdBtn, "大纲与速算抽屉")

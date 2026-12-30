@@ -431,8 +431,8 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	insertFromComponentBrowser("插入 细胞计数与接种")
 	clickBelowAnchor("细胞计数与接种", "96 孔板布局 (21孔)")
 	clickBelowAnchor("细胞计数与接种", "含细胞孔")
-	if !tt.HasText("99,000") || !tt.HasText("1.980 mL") {
-		t.Fatalf("expected Plate 1 18-well pre-count seeding target (99,000 / 1.980 mL), texts=%v", tt.Texts())
+	if !tt.HasText("99,000") || !tt.HasText("1.98 mL") {
+		t.Fatalf("expected Plate 1 18-well pre-count seeding target (99,000 / 1.98 mL), texts=%v", tt.Texts())
 	}
 
 	insertFromComponentBrowser("插入 实验步骤节")
@@ -441,15 +441,15 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	clickBelowAnchor("工作液比例配制", "96 孔板布局 (21孔)")
 	clickBelowAnchor("工作液比例配制", "全部占用孔")
 	replaceInputText("50", "50", false)
-	if !tt.HasText("46.2 µL") || !tt.HasText("2.310 mL") {
-		t.Fatalf("expected 1:50 ratio outputs (46.2 uL / 2.310 mL), texts=%v", tt.Texts())
+	if !tt.HasText("46.2 µL") || !tt.HasText("2.31 mL") {
+		t.Fatalf("expected 1:50 ratio outputs (46.2 uL / 2.31 mL), texts=%v", tt.Texts())
 	}
 
 	// 3. Verify UI editing + persistence + Undo/Redo for `explicit_wells` ("手动孔位" -> "B2,B3,B4")
 	clickBelowAnchor("工作液比例配制", "手动孔位")
 	replaceInputText("如 B2, B3, C4", "B2,B3,B4", false)
-	if !tt.HasText("6.6 µL") || !tt.HasText("330.0 µL") {
-		t.Fatalf("expected 3-well explicit outputs (6.6 uL / 330.0 uL) for 1:50, texts=%v", tt.Texts())
+	if !tt.HasText("6.6 µL") || !tt.HasText("330 µL") {
+		t.Fatalf("expected 3-well explicit outputs (6.6 uL / 330 uL) for 1:50, texts=%v", tt.Texts())
 	}
 	ldExp, _ := a.docStore.Open(relPath)
 	if !strings.Contains(ldExp.Source, "explicit_wells:") || !strings.Contains(ldExp.Source, "B4") {
@@ -465,7 +465,7 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	}
 	// Restore Ratio Prep scope to "全部占用孔" (21 wells) for Run #1.
 	clickBelowAnchor("工作液比例配制", "全部占用孔")
-	if !tt.HasText("46.2 µL") || !tt.HasText("2.310 mL") {
+	if !tt.HasText("46.2 µL") || !tt.HasText("2.31 mL") {
 		t.Fatalf("expected restored 21-well ratio outputs, texts=%v", tt.Texts())
 	}
 

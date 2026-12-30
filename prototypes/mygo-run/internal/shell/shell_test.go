@@ -357,10 +357,20 @@ func TestCoreWriteErrorOffersRecoveryAction(t *testing.T) {
 	s := &Shell{Error: "permission denied: asset root is read-only"}
 	tt := render(s.page, 900, 600)
 	tt.Frame()
-	for _, text := range []string{"未保存", "permission denied: asset root is read-only", "检查目标目录权限", "重试保存"} {
+	for _, text := range []string{"未保存", "检查目标目录权限", "重试保存", "当前内存草稿完好未丢失", "技术详情 ▸"} {
 		if !tt.HasText(text) {
 			t.Fatalf("failed-write state missing %q: %q", text, tt.Texts())
 		}
+	}
+	if tt.HasText("permission denied: asset root is read-only") {
+		t.Fatalf("raw technical error must be collapsed inside 技术详情 ▸ by default: %q", tt.Texts())
+	}
+	if err := tt.Click("技术详情 ▸"); err != nil {
+		t.Fatalf("expand 技术详情 ▸: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("permission denied: asset root is read-only") {
+		t.Fatalf("expanded 技术详情 ▾ missing raw error detail: %q", tt.Texts())
 	}
 }
 

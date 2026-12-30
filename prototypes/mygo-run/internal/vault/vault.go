@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -248,6 +249,16 @@ func DefaultVaultDir() string {
 	)
 }
 
+// formatVaultDirInitErr wraps directory initialization failures while preserving
+// %w for errors.Is checks and adding an actionable hint when Windows Mandatory
+// Integrity Control prevents a Low-IL executable from writing to Medium-IL paths.
+func formatVaultDirInitErr(sub string, err error, isLowIL bool) error {
+	if isLowIL && errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("init vault dir %s: %w (current process runs at Low Mandatory Level; restore integrity with 'icacls <exe> /setintegritylevel Medium' or build outside Low-IL directories)", sub, err)
+	}
+	return fmt.Errorf("init vault dir %s: %w", sub, err)
+}
+
 // Open initializes (or opens) an AsterLab vault at rootDir.
 func Open(rootDir string) (*Vault, error) {
 	if strings.TrimSpace(rootDir) == "" {
@@ -266,8 +277,11 @@ func Open(rootDir string) (*Vault, error) {
 		filepath.Join(abs, AssetsDirName),
 		filepath.Join(abs, TemplatesDirName),
 	} {
+		if info, statErr := os.Stat(sub); statErr == nil && info.IsDir() {
+			continue
+		}
 		if err := os.MkdirAll(sub, 0o755); err != nil {
-			return nil, fmt.Errorf("init vault dir %s: %w", sub, err)
+			return nil, formatVaultDirInitErr(sub, err, detectProcessLowIntegrity())
 		}
 	}
 	v := &Vault{
