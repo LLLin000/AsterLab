@@ -153,6 +153,12 @@
   .stepper{display:inline-flex;align-items:center;gap:4px}
   .step-btn{appearance:none;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);width:20px;height:20px;border-radius:6px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;line-height:1}
   .step-btn:hover{background:var(--elevated)}
+  .rotor-bar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;border:1px solid var(--border);border-radius:10px;background:var(--surface);overflow:hidden}
+  .rotor-pick{display:flex;align-items:center;gap:8px;padding:0 11px;height:36px;min-width:0}
+  .rotor-pick label{font-size:10.5px;color:var(--muted);font-weight:600;white-space:nowrap;flex-shrink:0}
+  .rotor-pick select{border:none;outline:none;background:transparent;color:var(--text);font:inherit;font-size:12.5px;font-weight:600;width:100%;min-width:0;cursor:pointer}
+  .rotor-adv-btn{appearance:none;border:none;border-left:1px solid var(--border-subtle);background:transparent;color:var(--muted);font:inherit;font-size:11.5px;font-weight:550;padding:0 12px;cursor:pointer;white-space:nowrap}
+  .rotor-adv-btn:hover,.rotor-adv-btn.on{background:var(--elevated);color:var(--text)}
   .geo-svg-box{width:100%;display:block;overflow:visible}
   .cent-layout{display:grid;grid-template-columns:236px minmax(0,1fr);gap:14px;align-items:center}
   [data-viewport="402"] .cent-layout{grid-template-columns:1fr;justify-items:center}
@@ -367,12 +373,18 @@
         <div class="cent-layout">
           <div class="dial-wrap"><svg id="centSvg" viewBox="0 0 236 164" width="236" height="164"></svg></div>
           <div style="display:flex;flex-direction:column;gap:9px;width:100%">
-            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-              <button class="btn on" data-rotor="F45" data-r="85" data-rpm="15000" data-rcf="21300">F45 · 85mm</button>
-              <button class="btn" data-rotor="A-4-62" data-r="180" data-rpm="4000" data-rcf="3220">A-4-62 · 180mm</button>
-              <button class="btn" data-rotor="FA-45" data-r="95" data-rpm="14000" data-rcf="20800">FA-45 · 95mm</button>
-              <button class="btn" data-rotor="A-2-MTP" data-r="146" data-rpm="4000" data-rcf="2610">A-2-MTP · 146mm</button>
-              <button class="btn" id="centAdvBtn" style="height:24px;font-size:11px">规格 · r=85mm · ≤15,000 RPM</button>
+            <div class="rotor-bar">
+              <div class="rotor-pick">
+                <label for="centRotorSel">转子</label>
+                <select id="centRotorSel">
+                  <option value="F45" selected>1.5/2 mL EP 管 · 台式高速角转（F45 · r=85 mm）</option>
+                  <option value="A-4-62">15/50 mL 离心管 · 水平吊篮（A-4-62 · r=180 mm）</option>
+                  <option value="FA-45">1.5/2 mL 大容量 · 角转（FA-45 · r=95 mm）</option>
+                  <option value="A-2-MTP">96 孔板 · 水平板转子（A-2-MTP · r=146 mm）</option>
+                  <option value="custom">自定义转子…</option>
+                </select>
+              </div>
+              <button class="rotor-adv-btn" id="centAdvBtn" type="button">自定义</button>
             </div>
             <div class="param-strip">
               <div class="strip-cell"><label id="centValLbl">目标离心力</label><div class="param-row"><input id="centVal" class="tnum" type="number" value="12000"><span class="param-unit" id="centValUnit">×g</span></div></div>
@@ -674,16 +686,26 @@ document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{
 });
 ['molMW','molVal','molValUnit','molVol','molVolUnit','molPurity','molDensity'].forEach(id=>$(id).addEventListener(id.endsWith('Unit')?'change':'input',renderMol));
 
-// 6. centrifuge_calc (3-core param strip + collapsible rotor spec drawer)
+// 6. centrifuge_calc (single-line vessel-first rotor dropdown + r_cm formula fix)
+const CENT_ROTORS={
+  'F45':{r:85,rpm:15000,rcf:21300},
+  'A-4-62':{r:180,rpm:4000,rcf:3220},
+  'FA-45':{r:95,rpm:14000,rcf:20800},
+  'A-2-MTP':{r:146,rpm:4000,rcf:2610}
+};
 let centMode='rcf';
+function setCentAdvOpen(open){
+  $('centAdvDrawer').classList.toggle('hidden',!open);
+  $('centAdvBtn').classList.toggle('on',open);
+  $('centAdvBtn').textContent=open?'收起规格':'自定义';
+}
 function renderCent(){
-  const r=Math.max(1,+$('centR').value||85),val=Math.max(0,+$('centVal').value||0),maxRpm=Math.max(1,+$('centMaxRpm').value||15000),maxRcf=Math.max(1,+$('centMaxRcf').value||21300);
+  const r=Math.max(1,+$('centR').value||85),rcm=r/10,val=Math.max(0,+$('centVal').value||0),maxRpm=Math.max(1,+$('centMaxRpm').value||15000),maxRcf=Math.max(1,+$('centMaxRcf').value||21300);
   const rawTemp=$('centTemp').value.trim(),hasTemp=rawTemp!=='',temp=hasTemp?+rawTemp:NaN;
-  const rpm=centMode==='rcf'?Math.sqrt(val/(1.118e-5*r)):val,rcf=centMode==='rcf'?val:1.118e-5*r*val*val;
+  const rpm=centMode==='rcf'?Math.sqrt(val/(1.118e-5*rcm)):val,rcf=centMode==='rcf'?val:1.118e-5*rcm*val*val;
   const over=rpm>maxRpm||rcf>maxRcf,loadPct=Math.round(rpm/maxRpm*100);
   $('centSafety').textContent=over?'超转子上限':(hasTemp&&(temp<-20||temp>45)?'温度超范围':'安全');
   $('centTempUnit').textContent=hasTemp?'°C':'室温';
-  $('centAdvBtn').textContent=`规格 · r=${r}mm · ≤${maxRpm.toLocaleString()} RPM`;
   const frac=Math.min(1,rpm/maxRpm),ang=-Math.PI*0.8+frac*Math.PI*1.6,cx=118,cy=98,R=66,px=cx+R*Math.cos(ang),py=cy+R*Math.sin(ang);
   const dialP1=centMode==='rcf'?Math.round(rpm).toLocaleString()+' RPM':Math.round(rcf).toLocaleString()+' ×g';
   const dialP2=(centMode==='rcf'?'目标 '+Math.round(rcf).toLocaleString()+' ×g':'转速 '+Math.round(rpm).toLocaleString()+' RPM')+' · 负荷 '+loadPct+'%';
@@ -691,9 +713,20 @@ function renderCent(){
 }
 $('centModeRcf').onclick=()=>{centMode='rcf';$('centValLbl').textContent='目标离心力';$('centValUnit').textContent='×g';$('centModeRcf').classList.add('active');$('centModeRpm').classList.remove('active');renderCent()};
 $('centModeRpm').onclick=()=>{centMode='rpm';$('centValLbl').textContent='目标转速';$('centValUnit').textContent='RPM';$('centModeRpm').classList.add('active');$('centModeRcf').classList.remove('active');renderCent()};
-$('centAdvBtn').onclick=()=>{const h=$('centAdvDrawer').classList.toggle('hidden');$('centAdvBtn').classList.toggle('on',!h)};
-document.querySelectorAll('[data-rotor]').forEach(b=>b.onclick=()=>{$('centR').value=b.dataset.r;$('centMaxRpm').value=b.dataset.rpm;$('centMaxRcf').value=b.dataset.rcf;document.querySelectorAll('[data-rotor]').forEach(x=>x.classList.toggle('on',x===b));renderCent()});
-['centR','centVal','centMaxRpm','centMaxRcf','centTemp','centDur'].forEach(id=>$(id).addEventListener('input',renderCent));
+$('centAdvBtn').onclick=()=>setCentAdvOpen($('centAdvDrawer').classList.contains('hidden'));
+$('centRotorSel').addEventListener('change',()=>{
+  const spec=CENT_ROTORS[$('centRotorSel').value];
+  if(spec){
+    $('centR').value=spec.r;$('centMaxRpm').value=spec.rpm;$('centMaxRcf').value=spec.rcf;
+    setCentAdvOpen(false);
+    renderCent();
+  }else{
+    setCentAdvOpen(true);
+    $('centR').focus();
+  }
+});
+['centR','centMaxRpm','centMaxRcf'].forEach(id=>$(id).addEventListener('input',()=>{$('centRotorSel').value='custom';renderCent()}));
+['centVal','centTemp','centDur'].forEach(id=>$(id).addEventListener('input',renderCent));
 
 // 7. reagent_budget (4-col table with merged .combo-cell)
 let budItems=[{name:'缓冲液 PBS',req:50,unit:'mL',stock:0.25,sunit:'L'},{name:'胰蛋白酶-EDTA',req:20,unit:'mL',stock:8,sunit:'mL'},{name:'关键一抗 COL1A1',req:10,unit:'µL',stock:2,sunit:'µL'}];
