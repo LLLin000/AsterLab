@@ -20,6 +20,23 @@ import (
 type TagsCapsuleState struct {
 	Expanded  bool
 	ActiveTag string
+	revSig    *ui.Signal[int]
+}
+
+func (c *TagsCapsuleState) ensureRev() *ui.Signal[int] {
+	if c.revSig == nil {
+		c.revSig = ui.NewSignal(0)
+	}
+	return c.revSig
+}
+
+func (c *TagsCapsuleState) bumpRev() {
+	if c == nil {
+		return
+	}
+	if c.revSig != nil {
+		c.revSig.Set(c.revSig.Peek() + 1)
+	}
 }
 
 // Toggle flips the expanded state of the progressive tag capsule.
@@ -127,89 +144,95 @@ func (s *Shell) RenderTagsCapsule(tok theme.Tokens, state *TagsCapsuleState, onS
 	if state == nil {
 		return
 	}
-	stats := AggregateTagCounts(s.VaultTagsByPath)
-	label := "标签"
-	if len(stats) > 0 {
-		label = fmt.Sprintf("标签 %d", len(stats))
-	}
-	chevron := lucide.ChevronRight()
-	if state.Expanded {
-		chevron = lucide.ChevronDown()
-	}
-
-	btn := ui.ButtonBase().Key("sidebar-tags-capsule").Label(label).Style(
-		style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-		style.Radius(float32(tok.PillRadius)),
-		style.Background(func() style.Color {
-			if state.Expanded || state.ActiveTag != "" {
-				return tok.SelectedRow
-			}
-			return tok.RecessedWell
-		}()),
-		style.Hover(style.Background(tok.GhostHover)),
-		style.Align(style.Center),
-		style.Gap(float32(tok.Spacing4)),
-		style.NoShrink(true),
-	).OnClick(func() {
-		state.Toggle()
-		if s != nil {
-			s.Invalidate()
+	rev := state.ensureRev()
+	ui.Dynamic(func() {
+		_ = rev.Get()
+		stats := AggregateTagCounts(s.VaultTagsByPath)
+		label := "标签"
+		if len(stats) > 0 {
+			label = fmt.Sprintf("标签 %d", len(stats))
 		}
-	})
-	btn.Children(func() {
-		ui.Icon(lucide.Hash()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
-		ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
-		ui.Icon(chevron).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
-	})
+		chevron := lucide.ChevronRight()
+		if state.Expanded {
+			chevron = lucide.ChevronDown()
+		}
 
-	if !state.Expanded {
-		return
-	}
-	ui.Row().Key("sidebar-tags-capsule-drawer").Style(
-		style.Width(style.Fill),
-		style.Wrap(true),
-		style.Gap(float32(tok.Spacing4)),
-		style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
-	).Children(func() {
-		if len(stats) == 0 {
-			ui.Text("在笔记中输入 #标签 即可聚合").Style(
-				style.FontSize(float32(tok.TextMeta)),
-				style.TextColor(tok.TextMuted),
-			)
+		btn := ui.ButtonBase().Key("sidebar-tags-capsule").Label(label).Style(
+			style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+			style.Radius(float32(tok.PillRadius)),
+			style.Background(func() style.Color {
+				if state.Expanded || state.ActiveTag != "" {
+					return tok.SelectedRow
+				}
+				return tok.RecessedWell
+			}()),
+			style.Hover(style.Background(tok.GhostHover)),
+			style.Align(style.Center),
+			style.Gap(float32(tok.Spacing4)),
+			style.NoShrink(true),
+		).OnClick(func() {
+			state.Toggle()
+			state.bumpRev()
+			if s != nil {
+				s.Invalidate()
+			}
+		})
+		btn.Children(func() {
+			ui.Icon(lucide.Hash()).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+			ui.Text(label).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.FontFeatures("tnum"), style.SingleLine(true))
+			ui.Icon(chevron).Style(style.Width(float32(tok.IconSm)), style.Height(float32(tok.IconSm)), style.TextColor(tok.TextMuted))
+		})
+
+		if !state.Expanded {
 			return
 		}
-		for _, st := range stats {
-			st := st
-			active := strings.EqualFold(state.ActiveTag, st.Tag)
-			bg := tok.RecessedWell
-			if active {
-				bg = tok.SelectedRow
+		ui.Row().Key("sidebar-tags-capsule-drawer").Style(
+			style.Width(style.Fill),
+			style.Wrap(true),
+			style.Gap(float32(tok.Spacing4)),
+			style.Padding(float32(tok.Spacing4), float32(tok.Spacing8)),
+		).Children(func() {
+			if len(stats) == 0 {
+				ui.Text("在笔记中输入 #标签 即可聚合").Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.TextColor(tok.TextMuted),
+				)
+				return
 			}
-			chip := ui.ButtonBase().Key("sidebar-tag-chip-"+st.Tag).Label("#"+st.Tag).Style(
-				style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
-				style.Radius(float32(tok.PillRadius)),
-				style.Background(bg),
-				style.Hover(style.Background(tok.GhostHover)),
-				style.Align(style.Center),
-				style.Gap(float32(tok.Spacing4)),
-			).OnClick(func() {
+			for _, st := range stats {
+				st := st
+				active := strings.EqualFold(state.ActiveTag, st.Tag)
+				bg := tok.RecessedWell
 				if active {
-					state.ActiveTag = ""
-				} else {
-					state.ActiveTag = st.Tag
+					bg = tok.SelectedRow
 				}
-				if onSelectTag != nil {
-					onSelectTag(state.ActiveTag)
-				}
-				if s != nil {
-					s.Invalidate()
-				}
-			})
-			chip.Children(func() {
-				ui.Text("#"+st.Tag).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.SingleLine(true))
-				ui.Text(fmt.Sprintf("%d", st.Count)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
-			})
-		}
+				chip := ui.ButtonBase().Key("sidebar-tag-chip-"+st.Tag).Label("#"+st.Tag).Style(
+					style.Padding(float32(tok.Spacing4)*0.5, float32(tok.Spacing8)),
+					style.Radius(float32(tok.PillRadius)),
+					style.Background(bg),
+					style.Hover(style.Background(tok.GhostHover)),
+					style.Align(style.Center),
+					style.Gap(float32(tok.Spacing4)),
+				).OnClick(func() {
+					if active {
+						state.ActiveTag = ""
+					} else {
+						state.ActiveTag = st.Tag
+					}
+					if onSelectTag != nil {
+						onSelectTag(state.ActiveTag)
+					}
+					state.bumpRev()
+					if s != nil {
+						s.Invalidate()
+					}
+				})
+				chip.Children(func() {
+					ui.Text("#"+st.Tag).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.Text), style.SingleLine(true))
+					ui.Text(fmt.Sprintf("%d", st.Count)).Style(style.FontSize(float32(tok.TextMeta)), style.TextColor(tok.TextMuted), style.FontFeatures("tnum"), style.SingleLine(true))
+				})
+			}
+		})
 	})
 }
 

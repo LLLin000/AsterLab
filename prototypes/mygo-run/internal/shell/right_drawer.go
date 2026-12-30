@@ -895,7 +895,7 @@ func (s *Shell) renderDrawerCalendarSummary(tok theme.Tokens) {
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing8))).Children(func() {
 			renderDrawerStatTile(tok, "进行中", fmt.Sprintf("%d", activeCnt), tok.Accent)
-			renderDrawerStatTile(tok, "待执行", fmt.Sprintf("%d", readyCnt+draftCnt), tok.Warning)
+			renderDrawerStatTile(tok, "待执行", fmt.Sprintf("%d", readyCnt+draftCnt), tok.TextMuted)
 			renderDrawerStatTile(tok, "已完成", fmt.Sprintf("%d", doneCnt), tok.Success)
 		})
 	})

@@ -3867,7 +3867,7 @@ func (a *app) renderVaultTabContent(pane *shell.PaneNode, tab shell.WorkspaceTab
 			if !mobileLayout {
 				v.RenderFloatingStenoPad(tok)
 			}
-			if ld.ParseErr != nil && tab.Mode != shell.ModeSource {
+			if hasBlockSyntaxError(ld) && tab.Mode != shell.ModeSource {
 				var fixTooltip string
 				if len(ld.BlockErrors) > 0 {
 					var blkSummary []string
@@ -9091,6 +9091,24 @@ func (a *app) renderTemplatePreviewStrip(tok theme.Tokens, filePath string, read
 		})
 	})
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.HairlineDivider))
+}
+
+// hasBlockSyntaxError reports whether ld has a real block/fence syntax or schema
+// parse error rather than cross-reference-only warnings (Index == -1, e.g. a
+// standalone plate block referencing a group ID defined elsewhere).
+func hasBlockSyntaxError(ld *vault.LiveDocument) bool {
+	if ld == nil || ld.ParseErr == nil {
+		return false
+	}
+	if len(ld.BlockErrors) == 0 {
+		return true
+	}
+	for _, be := range ld.BlockErrors {
+		if be.Index >= 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func localizedSyntaxBlockKind(kind string) string {

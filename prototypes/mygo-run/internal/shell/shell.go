@@ -671,6 +671,7 @@ type Shell struct {
 	PinnedNotes              []string
 	TreeFilterQuery          string
 	VaultTagsByPath          map[string][]string
+	TagsCapsule              TagsCapsuleState
 	OnTogglePinFile          func(relPath string)
 	OnRefreshVault           func()
 	OnCloseOtherTabs         func(paneID, keepTabID string)

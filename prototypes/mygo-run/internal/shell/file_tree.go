@@ -585,10 +585,32 @@ func (s *Shell) renderFileTreePane(tok theme.Tokens) {
 		ui.Show(func() bool { return strings.TrimSpace(filterSig.Get()) != "" }, func() {
 			components.IconButton(lucide.X(), "清除筛选", components.ButtonGhost).Key("tree-filter-clear").Style(style.NoShrink(true)).OnClick(func() {
 				s.TreeFilterQuery = ""
+				s.TagsCapsule.ActiveTag = ""
+				s.TagsCapsule.bumpRev()
 				filterSig.Set("")
 			})
 		})
 	})
+
+	if len(s.VaultTagsByPath) > 0 {
+		ui.Column().Key("tree-tags-capsule-row").Style(
+			style.Width(style.Fill),
+			style.Padding(0, float32(tok.Spacing8), float32(tok.Spacing4), float32(tok.Spacing8)),
+			style.Align(style.Start),
+			style.Gap(float32(tok.Spacing4)),
+		).Children(func() {
+			s.RenderTagsCapsule(tok, &s.TagsCapsule, func(tag string) {
+				if tag == "" {
+					s.TreeFilterQuery = ""
+					filterSig.Set("")
+					return
+				}
+				q := "#" + tag
+				s.TreeFilterQuery = q
+				filterSig.Set(q)
+			})
+		})
+	}
 
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.BorderSubtle))
 	s.renderFileTreeScrollBody(tok)

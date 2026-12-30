@@ -382,6 +382,33 @@ func EnsureBlockTrailingNewline(src string, insertedID string, insertHint int) (
 	return nextSrc, closeRawEnd
 }
 
+// lfOffsetForSource maps a byte offset in src to its LF-normalized byte offset
+// so CRLF documents on Windows align cleanly with editor.Buffer offsets.
+func lfOffsetForSource(src string, byteOff int) int {
+	if byteOff <= 0 || len(src) == 0 || !strings.ContainsRune(src, '\r') {
+		return byteOff
+	}
+	if byteOff > len(src) {
+		byteOff = len(src)
+	}
+	cr := 0
+	for i := 0; i < byteOff; i++ {
+		if src[i] == '\r' && i+1 < len(src) && src[i+1] == '\n' {
+			cr++
+		}
+	}
+	return byteOff - cr
+}
+
+func hasBlockLevelParseError(errs []BlockParseError) bool {
+	for _, be := range errs {
+		if be.Index >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // scanInlineAsterlabModules scans a single prose buffer for fenced ```asterlab blocks
 // and matches each to its parsed *Module in doc (or parses a lightweight fallback when
 // freshly typed). Zero regex overhead; returns nil immediately when no "```" is present.
@@ -400,13 +427,22 @@ func scanInlineAsterlabModules(text string, doc *Document, docOffset int) []inli
 	openLineStart := 0
 	openRawEnd := 0
 
+	baseDocOff := docOffset
+	docSrc := ""
+	if doc != nil {
+		docSrc = doc.Source
+		baseDocOff = lfOffsetForSource(docSrc, docOffset)
+	}
+
 	matchDocModule := func(absBodyStart, absBodyEnd int) *Module {
 		if doc == nil {
 			return nil
 		}
 		for i := range doc.Modules {
 			m := &doc.Modules[i]
-			if m.Start >= absBodyStart-2 && m.End <= absBodyEnd+2 && m.Start < absBodyEnd && m.End > absBodyStart {
+			mStart := lfOffsetForSource(docSrc, m.Start)
+			mEnd := lfOffsetForSource(docSrc, m.End)
+			if mStart >= absBodyStart-2 && mEnd <= absBodyEnd+2 && mStart < absBodyEnd && mEnd > absBodyStart {
 				return m
 			}
 		}
@@ -442,15 +478,17 @@ func scanInlineAsterlabModules(text string, doc *Document, docOffset int) []inli
 		} else {
 			if len(trimmed) >= 3 && trimmed[0] == '`' && isClosingBacktickFence(trimmed, fenceTicks) {
 				if isAsterFence && openRawEnd <= off {
-					m := matchDocModule(docOffset+openRawEnd, docOffset+off)
+					m := matchDocModule(baseDocOff+openRawEnd, baseDocOff+off)
 					if m == nil {
 						// Fallback parse so freshly typed/pasted asterlab blocks render immediately
-						// even before a full View rebuild refreshes v.Doc.Modules.
+						// even before a full View rebuild refreshes v.Doc.Modules. Allow standalone
+						// cross-reference errors (Index == -1, e.g. plate referencing group_table)
+						// while still rejecting block-level syntax/schema errors (Index >= 0).
 						rawFence := text[openLineStart:rawEnd]
-						if tmpDoc, err := ParseResilient(rawFence); err == nil && tmpDoc != nil && len(tmpDoc.Modules) > 0 {
+						if tmpDoc, blkErrs := ParseResilient(rawFence); tmpDoc != nil && len(tmpDoc.Modules) > 0 && !hasBlockLevelParseError(blkErrs) {
 							mc := tmpDoc.Modules[0]
-							mc.Start += docOffset + openLineStart
-							mc.End += docOffset + openLineStart
+							mc.Start += baseDocOff + openLineStart
+							mc.End += baseDocOff + openLineStart
 							m = &mc
 						}
 					}
