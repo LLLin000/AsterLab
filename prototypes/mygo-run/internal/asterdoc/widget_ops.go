@@ -2007,7 +2007,7 @@ func wave2SerialHasTopConc(data map[string]any) bool {
 	return ok
 }
 func wave2SerialSig(inMap map[string]any) string {
-	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%s", inMap["top_conc"], inMap["dilution_factor"], inMap["steps_count"], inMap["step_volume_ul"], inMap["dead_volume_ul"], inMap["include_zero"], textValue(inMap, "conc_unit"))
+	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%s|%s|%v", inMap["top_conc"], inMap["dilution_factor"], inMap["steps_count"], inMap["step_volume_ul"], inMap["dead_volume_ul"], inMap["include_zero"], textValue(inMap, "conc_unit"), textValue(inMap, "mode"), inMap["stock_conc"])
 }
 func serialDilutionVolumeUL(raw any) (float64, bool) {
 	val, unit, err := quantityParts(raw)
@@ -2068,6 +2068,18 @@ func normalizeSerialDilutionInputs(data map[string]any) map[string]any {
 	if _, ok := inMap["include_zero"]; !ok {
 		inMap["include_zero"] = boolValue(data, "include_zero")
 	}
+	if strings.TrimSpace(textValue(inMap, "mode")) == "" {
+		if dm := strings.TrimSpace(textValue(data, "mode")); dm != "" {
+			inMap["mode"] = dm
+		} else {
+			inMap["mode"] = "equal_volume_discard"
+		}
+	}
+	if _, ok := inMap["stock_conc"]; !ok {
+		if sc, okS := data["stock_conc"]; okS {
+			inMap["stock_conc"] = sc
+		}
+	}
 	return inMap
 }
 
@@ -2109,8 +2121,10 @@ func (v *View) renderWave2SerialDilutionCalculator(tok theme.Tokens, moduleID, t
 	vol := numOrDefault(inMap["step_volume_ul"], 200)
 	dead := numOrDefault(inMap["dead_volume_ul"], 0)
 	unit := firstNonEmpty(textValue(inMap, "conc_unit"), "µM")
+	mode := firstNonEmpty(textValue(inMap, "mode"), "equal_volume_discard")
+	stockConc := numOrDefault(inMap["stock_conc"], 0)
 	incZero := boolValue(inMap, "include_zero")
-	sdCheck := corescimath.ComputeSerialDilution(corescimath.SerialDilutionInput{TopConc: topConc, ConcUnit: unit, DilutionFactor: factor, Steps: int(stepsVal), IncludeZero: incZero, TargetStepVolumeUL: vol, DeadVolumeUL: dead, Replicates: 1})
+	sdCheck := corescimath.ComputeSerialDilution(corescimath.SerialDilutionInput{TopConc: topConc, ConcUnit: unit, StockConc: stockConc, Mode: mode, DilutionFactor: factor, Steps: int(stepsVal), IncludeZero: incZero, TargetStepVolumeUL: vol, DeadVolumeUL: dead, Replicates: 1})
 	editableDesign := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
 	if v.vizSerialStates == nil {
 		v.vizSerialStates = map[string]*vizui.SerialDilutionBlockState{}
@@ -2122,14 +2136,18 @@ func (v *View) renderWave2SerialDilutionCalculator(tok theme.Tokens, moduleID, t
 		st = vizui.NewSerialDilutionBlockState(title, topConc, factor, int(stepsVal), vol)
 		st.ID = moduleID
 		st.ConcUnit = unit
+		st.Mode = mode
+		st.StockConc = stockConc
 		st.DeadVolumeUL = dead
 		st.IncludeZero = incZero
-		st.Recompute()
+		st.SyncDraftsFromModel()
 		v.vizSerialStates[moduleID] = st
 		v.vizSerialSigs[moduleID] = sig
 	} else if v.vizSerialSigs[moduleID] != sig {
 		st.ID = moduleID
 		st.ConcUnit = unit
+		st.Mode = mode
+		st.StockConc = stockConc
 		st.SyncFromExternal(topConc, factor, int(stepsVal), vol, dead, incZero)
 		v.vizSerialSigs[moduleID] = sig
 	}
@@ -2145,6 +2163,12 @@ func (v *View) renderWave2SerialDilutionCalculator(tok theme.Tokens, moduleID, t
 		nextInputs := cloneStringAnyMap(inMap)
 		nextInputs["top_conc"] = st.TopConc
 		nextInputs["conc_unit"] = st.ConcUnit
+		nextInputs["mode"] = st.Mode
+		if st.StockConc > 0 {
+			nextInputs["stock_conc"] = st.StockConc
+		} else {
+			delete(nextInputs, "stock_conc")
+		}
 		nextInputs["dilution_factor"] = st.DilutionFactor
 		nextInputs["steps_count"] = st.StepCount
 		nextInputs["step_volume_ul"] = st.StepVolumeUL

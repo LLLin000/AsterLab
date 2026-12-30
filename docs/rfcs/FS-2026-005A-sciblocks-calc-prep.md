@@ -123,6 +123,47 @@
 | 7 | `centrifuge_calc` | `calculator@1`<br>`mode: formula`<br>`inputs.calc_preset: centrifuge` | `formula`, `result_unit`, `inputs.{calc_preset, conv_mode, rotor_name, r_mm, rpm, rcf, max_rotor_rpm, max_rotor_rcf, duration_min, temp_c}` | `scimath/wave6_calcs.go` + `asterdoc/wave6_calculators.go` | `conv_mode="rcf_to_rpm"`, `r_mm=85`, `max_rotor_rpm=15000` | 精确公式 $\text{RCF} = 1.118 \times 10^{-5} \cdot r_{\text{cm}} \cdot \text{RPM}^2$ 与逆变换；`r_mm > 0`、`RPM/RCF >= 0`；独立校验并同时报告 `MaxRotorRPM` 与 `MaxRotorRCF` 超限；Run 态预检硬阻断 | 兼容未填写 `max_rotor_rcf` 的旧 `.md` 块 |
 | 8 | `reagent_budget` | `data_table@1`<br>`schema_id: reagent_budget` | `columns[]`, `rows[].{item_id, name, pantry_uri, required_qty, available_stock, unit, stock_unit, critical, verified_lot, confirmed, snapshot_at}` | `asterdoc/wave6_calculators.go` + [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md) | `critical=false`；已绑定项设计态实时拉取 `pantry.jsonl`，封存态冻结快照 | `scimath.Convert` 统一单位后再比较需求量 vs 库存；跨量纲硬阻断并提示；关键物料（`critical: true`）缺口阻断 Run 启动；严禁因改需求量静默扣库存 | 兼容纯静态 `available_stock` 离库 `.md` 降级可读 |
 
+### 2.3 科学 × UX 耦合契约（样板：`serial_dilution`，对齐 `home/standards/SCIENTIFIC-RIGOR-CORE.md` `SCI-001` / `SCI-002`）
+
+#### ① 引用公理清单
+- `SCI-001`（量纲、单位与仪器有效数字）：显式浓度单位控件 + 按移液器分度修约（`< 10 µL` 最多 2 位小数、`≥ 10 µL` 最多 1 位小数，禁 `216.5625 µL`）。
+- `SCI-002`（湿实验液体处理与配液台面公理）：默认固定枪程等体积倍比 `equal_volume_discard`；显式区分母液原浓度 `StockConc` 与起始浓度 `TopConc`；零静默篡改用户输入 `0`。
+
+#### ② 内核 ↔ UI 字段映射矩阵（`scimath.SerialDilutionInput`）
+| 内核字段 | UI 暴露等级 | 控件 / 展示形式 | 备注与约束 |
+| :--- | :--- | :--- | :--- |
+| `TopConc` | 主面板露出 | `起始浓度` 数值框 | 必填 `> 0`，非法态保留原值 |
+| `ConcUnit` | 主面板露出 | `SelectQuiet` 单位下拉（`µM` / `mM` / `nM` / `mg/mL` / `µg/mL` / `ng/mL` / `U/mL` / `X` / `%`） | 紧贴 `起始浓度`，杜绝无单位裸框 |
+| `StockConc` | 主面板露出（选填） | `母液浓度` 数值框（占位 `"选填"`） | 留空时按 `TopConc × DF` 计算并明文标注；`== TopConc` 时 S1 显示「直接取起始液」 |
+| `DilutionFactor` | 主面板露出 | `稀释倍数` 数值框 | 必填 `> 1` |
+| `Steps` | 主面板露出 | `步数` 数值框 | `2–12` 整数 |
+| `TargetStepVolumeUL` | 主面板露出 | `每步 µL` 数值框 | 必填 `> 0` |
+| `DeadVolumeUL` | 主面板露出 | `死体积 µL` 数值框 + `余量` 滑轨双向绑定 | 允许 `0`，首帧严格同步 `deadDraft` 与 `overfillSig` |
+| `Mode` | 主面板露出 | 分段切换 `等体积倍比` \| `省液逆推` | **UI/文档默认 `equal_volume_discard`**；`minimal_waste` 为进阶可选 |
+| `IncludeZero` | 主面板露出 | `含空白` 胶囊开关 | 空白管不接收上级转移箭头 |
+| `Replicates` / `TargetWells` | 折叠/容器绑定 | 随上游孔板映射注入 | 后续与孔板自动同步 |
+| `StockSolvent` / `StockSolventPct` / `DiluentSolventPct` / `MaxSolventPct` | 进阶/数据透传 | 已有 YAML 透传，命中时展示 `溶剂 X% DMSO` | 默认主面板零噪音 |
+
+#### ③ 默认模式与台面心智声明
+- **默认 `equal_volume_discard`（等体积倍比）**：S1–S(n-1) 每管移液枪量程固定不变，实验员无需逐管重新拧移液器，末管仅弃去多余转移体积；大幅降低湿实验移液差错率。
+- **可选 `minimal_waste`（省液逆推）**：适合极昂贵抗体/重组蛋白，通过从末管逆推实现末管零弃液，UI 显式提示每管转移量不同。
+
+#### ④ 单位、仪器修约精度与零静默覆写表
+| 字段 / 输出 | 单位控件 / 后缀 | 修约精度 | 输入 `0` / 空值 / 非法值行为 |
+| :--- | :--- | :--- | :--- |
+| `起始浓度` | `ConcUnit` 下拉 | 原值保留 | `<= 0` 或非有限值：中文提示并保留原模型 |
+| `母液浓度` | 共用 `ConcUnit` | 原值保留 | 空值/`0`：视为未指定（S1 明文标出 `TopConc × DF`）；`< TopConc`：中文报错并保留原值 |
+| `死体积 µL` | 固定 `µL` | `formatPipetteUL` | `0` 是合法值：输入框显示 `"0"`、`余量` 滑轨 `0%`、汇总条不显示虚构 `20 µL/级` |
+| `移入 / 移出 / 稀释液 / 保留 / 弃液` | 固定 `µL` | `<10 µL` 最多 2 位小数；`≥10 µL` 最多 1 位小数 | 绝不输出 `216.5625 µL` 等伪精密小数 |
+
+#### ⑤ 真实湿实验手算演练（Bench Walkthrough — 黄金 L1 夹具）
+- **场景 A（标准等体积倍比 + 明确母液）**：`StockConc = 10000 µM`（10 mM DMSO 母液），`TopConc = 100 µM`，`DF = 2`，`Steps = 6`，`每步 = 200 µL`，`死体积 = 0 µL`，`Mode = equal_volume_discard`：
+  - 每级保留 `200 µL`，向下级转移固定 **`200 µL`**，每级总配制 `400 µL`（全程固定 P200 移液量程）。
+  - S1 精确配制：`母液(10000 µM) 4 µL + 稀释液 396 µL = 400 µL`（绝不误算为 `200 µL + 200 µL`）。
+  - S2–S6：每次取 `200 µL` 上级液 + `200 µL` 稀释液 = `400 µL`；S6 保留 `200 µL`、弃液 `200 µL`。
+- **场景 B（直接从起始液开稀）**：`StockConc == TopConc == 100 µM`，`DF = 2`，`每步 = 200 µL`，`死体积 = 0 µL`：
+  - S1 显示 **`直接取起始液 400 µL`**（稀释液 `0 µL`），消除凭空出现的 2× 稀释。
+
 ---
 
 ## 3. 族内逐组件真源码深度契约（8 组件逐节深审）
