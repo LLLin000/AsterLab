@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
 	"github.com/LLLin000/AsterNous/pkg/tx"
 	nousui "github.com/LLLin000/AsterNous/ui"
 	"github.com/LLLin000/AsterUI/components"
@@ -1621,7 +1622,11 @@ func (a *app) syncVaultWatcherAfterSelfWrite() {
 	if a.vaultWatcher != nil {
 		a.vaultWatcher.SyncSnapshot()
 	}
-	a.lastVaultSig, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
+	vaultSig, pantrySig := computeVaultDiskSignatures(a.vault.Root)
+	st := a.f1State()
+	st.mu.Lock()
+	a.lastVaultSig, a.lastPantrySig = vaultSig, pantrySig
+	st.mu.Unlock()
 }
 
 func relatedDocsEqual(a, b []shell.RelatedDocItem) bool {
@@ -1699,6 +1704,10 @@ func (a *app) commitLiveProseEdit(relPath, nextSource string, activeView *asterd
 }
 
 func (a *app) commitDocumentEdit(relPath, nextSource string, takeEditSnapshot bool) error {
+	return a.commitDocumentEditWithUndo(relPath, nextSource, takeEditSnapshot, "", false)
+}
+
+func (a *app) commitDocumentEditWithUndo(relPath, nextSource string, takeEditSnapshot bool, undoLabel string, localUndo bool) error {
 	if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
 		return nil
 	}
@@ -1750,7 +1759,7 @@ func (a *app) commitDocumentEdit(relPath, nextSource string, takeEditSnapshot bo
 	if a.vaultIndex != nil {
 		a.vaultIndex.UpsertSource(relPath, ld.Source)
 	}
-	a.syncLiveEditorsForFile(relPath, ld.Source)
+	a.syncLiveEditorsForFileWithUndo(relPath, ld.Source, undoLabel, localUndo)
 	a.syncOpenLiveViewsForFile(relPath, ld)
 	a.lastCompanionKey = ""
 	a.refreshVaultTreeAndCalendar()
@@ -2558,6 +2567,13 @@ func deletePipePathKeys[V any](m map[string]V, relPath string) {
 }
 
 func (a *app) syncLiveEditorsForFile(relPath, source string) {
+	a.syncLiveEditorsForFileWithUndo(relPath, source, "", false)
+}
+
+// syncLiveEditorsForFileWithUndo updates mounted source editors in-place using
+// UTF-8 rune-safe surgical patches (XC-2026-001), preserving *editor.Buffer
+// identity, watcher subscriptions, carets, and non-overlapping Undo/Redo history.
+func (a *app) syncLiveEditorsForFileWithUndo(relPath, source, undoLabel string, localUndo bool) {
 	if a == nil || strings.TrimSpace(relPath) == "" {
 		return
 	}
@@ -2567,17 +2583,49 @@ func (a *app) syncLiveEditorsForFile(relPath, source string) {
 		if ed == nil || !pipeKeyMatchesRelPath(ek, relPath) {
 			continue
 		}
-		if ed.Buffer == nil || strings.ReplaceAll(ed.Buffer.String(), "\r\n", "\n") != normSrc {
+		composing := false
+		if ed.Buffer == nil {
 			ed.Buffer = editor.NewBuffer(normSrc)
 			if lang := editor.LanguageFor("design.md"); lang != nil {
 				ed.Buffer.SetLanguage(lang)
 			}
+		} else if ui.Untrack(ed.Composing) {
+			// Defer buffer mutation while IME composition is active; do not mark synced.
+			composing = true
+		} else {
+			curBuf := strings.ReplaceAll(ed.Buffer.String(), "\r\n", "\n")
+			if patch, changed := coreasterdoc.ComputeMinimalDiffPatch(curBuf, normSrc, "sync", undoLabel); changed {
+				edit := editor.Edit{Start: patch.ByteStart, End: patch.ByteEnd, Text: patch.Replacement}
+				if localUndo {
+					ed.Buffer.EndGroup()
+					ed.Buffer.Transact(func() {
+						if undoLabel != "" {
+							ed.Buffer.NameStep(undoLabel)
+						}
+						ed.Buffer.Edit(edit)
+					})
+				} else {
+					ed.Buffer.EditRemote(edit)
+				}
+			}
+			if strings.ReplaceAll(ed.Buffer.String(), "\r\n", "\n") == normSrc {
+				ed.Buffer.MarkSavedAt(ed.Buffer.Snapshot())
+			}
+		}
+		if ed.DiffBase == nil {
 			ed.DiffBase = editor.NewBuffer(normSrc)
+		} else {
+			curBase := strings.ReplaceAll(ed.DiffBase.String(), "\r\n", "\n")
+			if patch, changed := coreasterdoc.ComputeMinimalDiffPatch(curBase, normSrc, "diff_base", ""); changed {
+				ed.DiffBase.EditRemote(editor.Edit{Start: patch.ByteStart, End: patch.ByteEnd, Text: patch.Replacement})
+			}
 		}
-		if a.liveEditorSynced == nil {
-			a.liveEditorSynced = map[string]string{}
+		if !composing {
+			if a.liveEditorSynced == nil {
+				a.liveEditorSynced = map[string]string{}
+			}
+			a.liveEditorSynced[ek] = normSrc
 		}
-		a.liveEditorSynced[ek] = normSrc
 	}
 }
 
@@ -2807,7 +2855,11 @@ func (a *app) syncVaultDiskSignatureAfterLocalOp() {
 	if a.vaultWatcher != nil {
 		a.vaultWatcher.SyncSnapshot()
 	}
-	a.lastVaultSig, a.lastPantrySig = computeVaultDiskSignatures(a.vault.Root)
+	vaultSig, pantrySig := computeVaultDiskSignatures(a.vault.Root)
+	st := a.f1State()
+	st.mu.Lock()
+	a.lastVaultSig, a.lastPantrySig = vaultSig, pantrySig
+	st.mu.Unlock()
 }
 
 func (a *app) renameVaultPath(relPath, newName string) {
@@ -3558,13 +3610,17 @@ func (a *app) applyVaultDiskSignatures(nextVaultSig, nextPantrySig string) bool 
 	if a.vault == nil || a.vault.Root == "" {
 		return false
 	}
+	st := a.f1State()
+	st.mu.Lock()
 	vaultChanged := nextVaultSig != "" && nextVaultSig != a.lastVaultSig
 	pantryChanged := nextPantrySig != "" && nextPantrySig != a.lastPantrySig
 	if !vaultChanged && !pantryChanged {
+		st.mu.Unlock()
 		return false
 	}
 	a.lastVaultSig = nextVaultSig
 	a.lastPantrySig = nextPantrySig
+	st.mu.Unlock()
 
 	if vaultChanged {
 		if a.docStore != nil {
@@ -3653,7 +3709,7 @@ func (a *app) wireScientificNotebookV2Callbacks() {
 		return
 	}
 
-	editDocAtomic := func(relPath string, transform func(src string) (string, error)) {
+	editDocAtomic := func(relPath, undoLabel string, transform func(src string) (string, error)) {
 		if a.vault == nil || a.docStore == nil || strings.TrimSpace(relPath) == "" {
 			return
 		}
@@ -3679,7 +3735,7 @@ func (a *app) wireScientificNotebookV2Callbacks() {
 		if next == ld.Source {
 			return
 		}
-		if err := a.commitDocumentEdit(relPath, next, false); err != nil {
+		if err := a.commitDocumentEditWithUndo(relPath, next, true, undoLabel, true); err != nil {
 			if a.shell != nil {
 				a.shell.PushToast(kit.Toast{Tone: kit.ToastDanger, Message: "保存日程变更失败：" + err.Error()})
 			}
@@ -3694,7 +3750,7 @@ func (a *app) wireScientificNotebookV2Callbacks() {
 	a.shell.OnCalendarSetStartTime = func(relPath, dateYMD, startHHMM string) {
 		normDate := asterdoc.NormalizeDateYMD(dateYMD)
 		normTime := asterdoc.NormalizeStartTimeHHMM(startHHMM)
-		editDocAtomic(relPath, func(src string) (string, error) {
+		editDocAtomic(relPath, "调整日程时间", func(src string) (string, error) {
 			return asterdoc.PatchFrontmatterSchedule(src, asterdoc.ScheduleFrontmatterPatch{
 				SetDate:      normDate != "",
 				Date:         normDate,
@@ -3708,7 +3764,7 @@ func (a *app) wireScientificNotebookV2Callbacks() {
 			return
 		}
 		durStr := asterdoc.FormatDurationCompact(time.Duration(durationMin) * time.Minute)
-		editDocAtomic(relPath, func(src string) (string, error) {
+		editDocAtomic(relPath, "调整步骤时长", func(src string) (string, error) {
 			return asterdoc.UpdateStepTagAttrsInSource(src, stepID, asterdoc.StepTagAttrPatch{
 				SetDuration: true,
 				Duration:    durStr,
@@ -3720,7 +3776,7 @@ func (a *app) wireScientificNotebookV2Callbacks() {
 			return
 		}
 		normTime := asterdoc.NormalizeStartTimeHHMM(atHHMM)
-		editDocAtomic(relPath, func(src string) (string, error) {
+		editDocAtomic(relPath, "调整步骤时间", func(src string) (string, error) {
 			return asterdoc.UpdateStepTagAttrsInSource(src, stepID, asterdoc.StepTagAttrPatch{
 				SetAt: true,
 				At:    normTime,
@@ -3735,7 +3791,7 @@ func (a *app) wireScientificNotebookV2Callbacks() {
 		if strings.EqualFold(strings.TrimSpace(nextMode), string(asterdoc.ActionWait)) {
 			mode = asterdoc.ActionWait
 		}
-		editDocAtomic(relPath, func(src string) (string, error) {
+		editDocAtomic(relPath, "切换步骤模式", func(src string) (string, error) {
 			return asterdoc.UpdateStepTagAttrsInSource(src, stepID, asterdoc.StepTagAttrPatch{
 				SetMode: true,
 				Mode:    mode,

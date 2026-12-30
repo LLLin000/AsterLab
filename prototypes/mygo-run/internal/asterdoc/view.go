@@ -334,6 +334,7 @@ type View struct {
 	vizQCGateStates              map[string]*cachedQCGateState
 	vizScheduleCalendarStates    map[string]*cachedScheduleCalendarState
 	vizGroupCompareStates        map[string]*cachedGroupCompareState
+	wave6Cache                   *wave6ViewCache
 	componentBrowserInsertOffset int
 	componentBrowserState        *vizui.ComponentBrowserState
 	footnoteNoteH                map[string]float32
@@ -471,6 +472,7 @@ func (v *View) Dispose() {
 	}
 	v.wikiPreviewCache = nil
 	v.mermaidStates = nil
+	v.wave6Cache = nil
 	v.liveEditors = nil
 	v.inlineModStates = nil
 	v.svgCache = nil
@@ -4380,9 +4382,7 @@ func (v *View) plate(p *Plate) {
 			}
 		}
 		roleVal := p.Roles[well]
-		if excludedSet[strings.ToUpper(well)] && roleVal == "" {
-			roleVal = "blank"
-		}
+		// G-005F-2: Keep original group/role intact for excluded_wells; exclusion mark (⊘) is overlaid via ExcludedIDs.
 		wells[well] = plateui.WellState{
 			Group:     group,
 			SampleID:  p.Samples[well],
@@ -5536,9 +5536,7 @@ func (v *View) plateOverlay() {
 			}
 		}
 		roleVal := plate.Roles[well]
-		if excludedSet[strings.ToUpper(well)] && roleVal == "" {
-			roleVal = "blank"
-		}
+		// G-005F-2: Keep original group/role intact for excluded_wells; exclusion mark (⊘) is overlaid via ExcludedIDs.
 		wells[well] = plateui.WellState{
 			Group:     group,
 			SampleID:  plate.Samples[well],

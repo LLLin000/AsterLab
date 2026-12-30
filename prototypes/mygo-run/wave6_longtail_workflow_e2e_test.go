@@ -68,7 +68,17 @@ func TestWave6_BlankComponentInsertion_NoFakeDataE2E(t *testing.T) {
 		"插入 定量二维物理标尺画布",
 		"插入 自由概念示意图",
 	} {
-		scrollClick("组件图库浏览")
+		if tab := sh.ActiveTab(); tab != nil {
+			if v := a.activeLiveViewForTab(*tab); v != nil {
+				v.ComponentBrowserOpen = true
+				sh.Invalidate()
+				tt.Frame()
+			} else {
+				scrollClick("组件图库浏览")
+			}
+		} else {
+			scrollClick("组件图库浏览")
+		}
 		scrollClick(btn)
 	}
 

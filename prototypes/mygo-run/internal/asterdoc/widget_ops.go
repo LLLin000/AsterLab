@@ -2071,6 +2071,33 @@ func normalizeSerialDilutionInputs(data map[string]any) map[string]any {
 	return inMap
 }
 
+func localizeSerialDilutionError(msg string) string {
+	m := strings.TrimSpace(msg)
+	if m == "" {
+		return ""
+	}
+	switch {
+	case strings.Contains(m, "TopConc must be > 0"):
+		return "起始最高浓度必须大于 0"
+	case strings.Contains(m, "DilutionFactor must be > 1"):
+		return "梯度稀释倍数必须大于 1"
+	case strings.Contains(m, "Steps must be >= 2"):
+		return "稀释级数至少为 2 级"
+	case strings.Contains(m, "TargetStepVolumeUL must be > 0"):
+		return "每级目标可用体积必须大于 0 µL"
+	case strings.Contains(m, "DeadVolumeUL must be >= 0"):
+		return "死体积不能为负数"
+	case strings.Contains(m, "Replicates must be >= 1"):
+		return "复孔数至少为 1"
+	case strings.Contains(m, "must be finite"):
+		return "梯度稀释参数必须为有效有限数值"
+	case strings.Contains(m, "unsupported serial dilution mode"):
+		return "不支持的梯度稀释计算模式"
+	default:
+		return "梯度稀释参数待修正，请检查浓度、稀释倍数与体积输入"
+	}
+}
+
 func (v *View) renderWave2SerialDilutionCalculator(tok theme.Tokens, moduleID, title string, data map[string]any) {
 	inMap := normalizeSerialDilutionInputs(data)
 	topConc := numOrDefault(inMap["top_conc"], 100)
@@ -2084,26 +2111,36 @@ func (v *View) renderWave2SerialDilutionCalculator(tok theme.Tokens, moduleID, t
 	unit := firstNonEmpty(textValue(inMap, "conc_unit"), "µM")
 	incZero := boolValue(inMap, "include_zero")
 	sdCheck := corescimath.ComputeSerialDilution(corescimath.SerialDilutionInput{TopConc: topConc, ConcUnit: unit, DilutionFactor: factor, Steps: int(stepsVal), IncludeZero: incZero, TargetStepVolumeUL: vol, DeadVolumeUL: dead, Replicates: 1})
+	editableDesign := v.Mode == ModeDesign && !v.ReadOnly && v.Can(PermDocumentEdit)
 	if v.vizSerialStates == nil {
 		v.vizSerialStates = map[string]*vizui.SerialDilutionBlockState{}
 		v.vizSerialSigs = map[string]string{}
 	}
 	sig := wave2SerialSig(inMap)
 	st := v.vizSerialStates[moduleID]
-	if st == nil || v.vizSerialSigs[moduleID] != sig {
+	if st == nil {
 		st = vizui.NewSerialDilutionBlockState(title, topConc, factor, int(stepsVal), vol)
+		st.ID = moduleID
 		st.ConcUnit = unit
 		st.DeadVolumeUL = dead
 		st.IncludeZero = incZero
 		st.Recompute()
 		v.vizSerialStates[moduleID] = st
 		v.vizSerialSigs[moduleID] = sig
+	} else if v.vizSerialSigs[moduleID] != sig {
+		st.ID = moduleID
+		st.ConcUnit = unit
+		st.SyncFromExternal(topConc, factor, int(stepsVal), vol, dead, incZero)
+		v.vizSerialSigs[moduleID] = sig
 	}
+	st.ID = moduleID
 	if !sdCheck.Valid {
-		st.ValidationErr = sdCheck.ErrorMsg
+		st.ValidationErr = localizeSerialDilutionError(sdCheck.ErrorMsg)
+	} else {
+		st.ValidationErr = ""
 	}
 	st.Title = title
-	st.ReadOnly = v.ReadOnly
+	st.ReadOnly = v.ReadOnly || !editableDesign
 	st.OnChange = func() {
 		nextInputs := cloneStringAnyMap(inMap)
 		nextInputs["top_conc"] = st.TopConc
@@ -4622,8 +4659,18 @@ func cloneStringAnyMap(src map[string]any) map[string]any {
 	return out
 }
 
+func optionalNumSig(raw any) string {
+	if raw == nil {
+		return ""
+	}
+	if v, ok := numericValue(raw); ok {
+		return fmt.Sprintf("%.6g", v)
+	}
+	return fmt.Sprint(raw)
+}
+
 func wave1SeedingDataSig(data map[string]any, inMap map[string]any) string {
-	return fmt.Sprintf("p=%s|c=%s|sm=%s|sc=%s|g=%v|w=%v|tc=%.4f|vw=%.4f|ov=%.4f|df=%.4f|sq=%v|dc=%v|mc=%.0f",
+	return fmt.Sprintf("p=%s|c=%s|sm=%s|sc=%s|g=%v|w=%v|tc=%.4f|vw=%.4f|ov=%.4f|df=%.4f|sq=%v|dc=%v|mc=%.0f|as=%s|av=%s|cv=%s|mv=%s|mp=%s",
 		textValue(data, "plate_ref"), textValue(data, "container_ref"),
 		textValue(inMap, "source_mode"), textValue(inMap, "target_scope"),
 		inMap["group_ids"], inMap["explicit_wells"],
@@ -4633,6 +4680,11 @@ func wave1SeedingDataSig(data map[string]any, inMap map[string]any) string {
 		numOrDefault(inMap["dilution_factor"], 1),
 		inMap["square_counts"], inMap["dead_counts"],
 		numOrDefault(inMap["target_well_count"], 0),
+		optionalNumSig(inMap["actual_stock_cells_per_ml"]),
+		optionalNumSig(inMap["available_stock_volume_ul"]),
+		optionalNumSig(inMap["chamber_volume_ml"]),
+		optionalNumSig(inMap["min_viability_warn_pct"]),
+		optionalNumSig(inMap["min_pipette_warn_ul"]),
 	)
 }
 
@@ -4653,6 +4705,45 @@ func wave1RatioDataSig(data map[string]any, inMap map[string]any) string {
 func (v *View) renderWave1SeedingCalculator(tok theme.Tokens, moduleID, title string, data map[string]any, editable bool) {
 	inMap := calcInputsMap(data)
 	inputs, buildErr := buildWave1CellSeedingInputs(v.Doc, data, v.CalcActuals)
+	if buildErr != nil {
+		// G-005A-3: Preserve existing design parameters when linked plate temporarily has 0 wells or target lookup fails.
+		if inputs.Seed.TargetCellsPerWell <= 0 {
+			inputs.Seed.TargetCellsPerWell = numOrDefault(inMap["target_cells_per_well"], 5000)
+		}
+		if inputs.Seed.VolumePerWellUL <= 0 {
+			inputs.Seed.VolumePerWellUL = numOrDefault(inMap["volume_per_well_ul"], 100)
+		}
+		if inputs.Seed.OveragePct == 0 {
+			inputs.Seed.OveragePct = numOrDefault(inMap["overage_pct"], 10)
+		}
+		if inputs.Seed.TargetWellCount == 0 {
+			inputs.Seed.TargetWellCount = int(numOrDefault(inMap["target_well_count"], 0))
+		}
+		if inputs.Count.DilutionFactor <= 0 {
+			inputs.Count.DilutionFactor = numOrDefault(inMap["dilution_factor"], 1)
+		}
+		if inputs.Count.ChamberVolumeML <= 0 {
+			inputs.Count.ChamberVolumeML = numOrDefault(inMap["chamber_volume_ml"], 1e-4)
+		}
+		if inputs.Count.MinViabilityWarnPct <= 0 {
+			inputs.Count.MinViabilityWarnPct = numOrDefault(inMap["min_viability_warn_pct"], 90)
+		}
+		if inputs.Seed.ActualStockCellsPerML == nil {
+			if val, ok := numericValue(inMap["actual_stock_cells_per_ml"]); ok && val > 0 {
+				inputs.Seed.ActualStockCellsPerML = &val
+			}
+		}
+		if inputs.Seed.AvailableStockVolumeUL == nil {
+			if val, ok := numericValue(inMap["available_stock_volume_ul"]); ok && val >= 0 {
+				inputs.Seed.AvailableStockVolumeUL = &val
+			}
+		}
+		if inputs.Seed.MinPipetteWarnUL <= 0 {
+			if val, ok := numericValue(inMap["min_pipette_warn_ul"]); ok && val > 0 {
+				inputs.Seed.MinPipetteWarnUL = val
+			}
+		}
+	}
 	sig := wave1SeedingDataSig(data, inMap)
 	if v.vizSeedingStates == nil {
 		v.vizSeedingStates = map[string]*cachedSeedingState{}
@@ -4728,9 +4819,28 @@ func (v *View) renderWave1SeedingCalculator(tok theme.Tokens, moduleID, title st
 		nextInputs["square_counts"] = append([]int(nil), st.CountInput.SquareCounts...)
 		nextInputs["dead_counts"] = append([]int(nil), st.CountInput.DeadCounts...)
 		nextInputs["dilution_factor"] = st.CountInput.DilutionFactor
+		if st.CountInput.ChamberVolumeML > 0 {
+			nextInputs["chamber_volume_ml"] = st.CountInput.ChamberVolumeML
+		}
+		if st.CountInput.MinViabilityWarnPct > 0 {
+			nextInputs["min_viability_warn_pct"] = st.CountInput.MinViabilityWarnPct
+		}
 		nextInputs["target_cells_per_well"] = st.SeedingInput.TargetCellsPerWell
 		nextInputs["volume_per_well_ul"] = st.SeedingInput.VolumePerWellUL
 		nextInputs["overage_pct"] = st.SeedingInput.OveragePct
+		if st.SeedingInput.MinPipetteWarnUL > 0 {
+			nextInputs["min_pipette_warn_ul"] = st.SeedingInput.MinPipetteWarnUL
+		}
+		if st.SeedingInput.ActualStockCellsPerML != nil && *st.SeedingInput.ActualStockCellsPerML > 0 {
+			nextInputs["actual_stock_cells_per_ml"] = *st.SeedingInput.ActualStockCellsPerML
+		} else {
+			delete(nextInputs, "actual_stock_cells_per_ml")
+		}
+		if st.SeedingInput.AvailableStockVolumeUL != nil && *st.SeedingInput.AvailableStockVolumeUL >= 0 {
+			nextInputs["available_stock_volume_ul"] = *st.SeedingInput.AvailableStockVolumeUL
+		} else {
+			delete(nextInputs, "available_stock_volume_ul")
+		}
 		modeOut := st.SourceMode
 		if modeOut == "" {
 			modeOut = "bound"

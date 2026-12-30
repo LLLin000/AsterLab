@@ -98,6 +98,15 @@ func TestWave2_QuantitativeAssay_LLMOffE2E(t *testing.T) {
 
 	insertFromComponentBrowser := func(itemLabel string) {
 		t.Helper()
+		if tab := sh.ActiveTab(); tab != nil {
+			if v := a.activeLiveViewForTab(*tab); v != nil {
+				v.ComponentBrowserOpen = true
+				sh.Invalidate()
+				tt.Frame()
+				clickUI(itemLabel)
+				return
+			}
+		}
 		clickUI("组件图库浏览")
 		clickUI(itemLabel)
 	}
@@ -327,19 +336,23 @@ func TestWave2_QuantitativeAssay_LLMOffE2E(t *testing.T) {
 	}
 	allText := func() string { return strings.Join(tt.Texts(), "\n") }
 	clickUI("缺失·<LOD")
-	if txt := allText(); !hasExactText("<LOD") || !hasExactText("未扩增") || strings.Contains(txt, "1450") || hasExactText("已排除") {
+	scrollToTarget("定量检测状态质控表")
+	if txt := allText(); !hasExactText("<LOD") || !hasExactText("未扩增") || strings.Contains(txt, "1450") || hasExactText("已剔除孔") {
 		t.Fatalf("expected 缺失·<LOD filter to keep below_lod + no_amplification only; texts=%v", tt.Texts())
 	}
 	clickUI("异常·排除")
-	if txt := allText(); !strings.Contains(txt, "1450") || !hasExactText("已排除") || hasExactText("<LOD") || hasExactText("未扩增") {
+	scrollToTarget("定量检测状态质控表")
+	if txt := allText(); !strings.Contains(txt, "1450") || !hasExactText("已剔除孔") || hasExactText("<LOD") || hasExactText("未扩增") {
 		t.Fatalf("expected 异常·排除 filter to keep above_uloq + excluded only; texts=%v", tt.Texts())
 	}
 	clickUI("正常")
-	if txt := allText(); hasExactText("<LOD") || hasExactText("未扩增") || strings.Contains(txt, "1450") || hasExactText("已排除") {
+	scrollToTarget("定量检测状态质控表")
+	if txt := allText(); hasExactText("<LOD") || hasExactText("未扩增") || strings.Contains(txt, "1450") || hasExactText("已剔除孔") {
 		t.Fatalf("expected 正常 filter to hide missing/abnormal badges; texts=%v", tt.Texts())
 	}
 	clickUI("全部")
-	if txt := allText(); !hasExactText("<LOD") || !hasExactText("未扩增") || !strings.Contains(txt, "1450") || !hasExactText("已排除") {
+	scrollToTarget("定量检测状态质控表")
+	if txt := allText(); !hasExactText("<LOD") || !hasExactText("未扩增") || !strings.Contains(txt, "1450") || !hasExactText("已剔除孔") {
 		t.Fatalf("expected 全部 filter to restore all SC-28 rows without mutation; texts=%v", tt.Texts())
 	}
 	_ = hasTextOrFieldValue

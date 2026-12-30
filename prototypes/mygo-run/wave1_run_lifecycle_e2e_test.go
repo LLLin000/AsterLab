@@ -153,6 +153,15 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 
 	insertFromComponentBrowser := func(itemLabel string) {
 		t.Helper()
+		if tab := sh.ActiveTab(); tab != nil {
+			if v := a.activeLiveViewForTab(*tab); v != nil {
+				v.ComponentBrowserOpen = true
+				sh.Invalidate()
+				tt.Frame()
+				clickUI(itemLabel)
+				return
+			}
+		}
 		clickUI("组件图库浏览")
 		clickUI(itemLabel)
 	}
@@ -446,7 +455,8 @@ func TestWave1_Step3_FullRunLifecycleUIOnlyE2E(t *testing.T) {
 	if !strings.Contains(ldExp.Source, "explicit_wells:") || !strings.Contains(ldExp.Source, "B4") {
 		t.Fatalf("expected explicit_wells persisted in .md:\n%s", ldExp.Source)
 	}
-	clickUI("STEP 1")
+	// Blur active text input before exercising document-level Undo/Redo.
+	clickUI("96 孔板布局")
 	tm.keyPress(tt, ui.Cmd, ui.KeyZ, "undo-explicit-wells")
 	tm.keyPress(tt, ui.Cmd, ui.KeyY, "redo-explicit-wells")
 	ldExpRedo, _ := a.docStore.Open(relPath)

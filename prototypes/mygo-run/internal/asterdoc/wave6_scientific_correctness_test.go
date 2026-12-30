@@ -166,16 +166,49 @@ func TestWave6NegativeCompletionGatesSchematicNonExecAndProjection(t *testing.T)
 		t.Fatalf("CalibrateRunQuantCanvas: %v", err)
 	}
 
-	// Verify SC-10 blinded redaction & audited unblinding
+	// Verify SC-10 sealed blinding redaction & key-gated audited unblinding (FS-2026-005C / G-005C-3).
 	rndOp := &run.Operations[3]
+	if !rndOp.Wave6.Randomization.Blinded {
+		t.Fatal("expected round-tripped randomization model to remain blinded")
+	}
+	if rndOp.Wave6.Randomization.SealSHA256 == "" {
+		t.Fatal("expected non-empty SealSHA256 on sealed blinded randomization block")
+	}
+	if rndOp.Wave6.Randomization.HasUnsealedPlaintextArms() {
+		t.Fatal("expected sealed blinded .md block to carry zero plaintext arms")
+	}
 	red := rndOp.Wave6.Randomization.RedactedAssignments()
 	if len(red) != 4 || red[0].Arm != "[BLINDED]" {
 		t.Fatalf("expected redacted Arm=[BLINDED], got %+v", red)
 	}
-	if err := coreasterdoc.UnblindRandomization(rndOp.Wave6.Randomization, "Dr.Lin", "统计结题解盲", t0.Add(5*time.Minute).Format(time.RFC3339)); err != nil {
-		t.Fatalf("UnblindRandomization: %v", err)
+	if err := coreasterdoc.UnblindRandomization(rndOp.Wave6.Randomization, "Dr.Lin", "统计结题解盲", t0.Add(5*time.Minute).Format(time.RFC3339)); err == nil {
+		t.Fatal("expected UnblindRandomization to reject sealed model lacking separated blind key")
 	}
-	if rndOp.Wave6.Randomization.Blinded || len(rndOp.Wave6.Randomization.UnblindAudit) != 1 {
-		t.Fatalf("expected audited unblinding recorded")
+
+	// Verify full seal -> ToBlockMap -> ParseRandomization -> UnblindWithSealedKey round-trip.
+	rndModel := coreasterdoc.RandomizationModel{
+		ID:        "rnd-sealed-rt",
+		Title:     "密封盲态解盲验证",
+		Seed:      42,
+		BlockSize: 2,
+		Arms:      []string{"Control", "Drug"},
+		Blinded:   true,
+	}
+	if err := coreasterdoc.PermutedBlockRandomize(&rndModel, []string{"U1", "U2", "U3", "U4"}, nil); err != nil {
+		t.Fatalf("PermutedBlockRandomize: %v", err)
+	}
+	key, err := coreasterdoc.SealRandomization(&rndModel, "")
+	if err != nil {
+		t.Fatalf("SealRandomization: %v", err)
+	}
+	parsed, ok := coreasterdoc.ParseRandomization(rndModel.ToBlockMap("rnd-sealed-rt"))
+	if !ok {
+		t.Fatal("expected ParseRandomization to parse sealed block map")
+	}
+	if err := coreasterdoc.UnblindWithSealedKey(&parsed, key, "Dr.Lin", "统计结题解盲", t0.Add(5*time.Minute).Format(time.RFC3339)); err != nil {
+		t.Fatalf("UnblindWithSealedKey: %v", err)
+	}
+	if parsed.Blinded || len(parsed.UnblindAudit) != 1 {
+		t.Fatalf("expected audited unblinding recorded, got blinded=%v audit=%d", parsed.Blinded, len(parsed.UnblindAudit))
 	}
 }

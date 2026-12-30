@@ -247,6 +247,193 @@ type liveEditorEntry struct {
 	stepID                   string
 	edEl                     ui.Element
 	onCommit                 func(nextText string) (ownedSource string)
+	pendingPatches           []pendingExternalPatch
+	hasPendingExternal       bool
+	wasComposing             bool
+}
+
+// PatchUndoMode selects how a surgical patch interacts with editor.Buffer's
+// native Undo/Redo history (XC-2026-001).
+type PatchUndoMode uint8
+
+const (
+	// PatchUndoLocal enters the active editor's unified Ctrl+Z timeline via
+	// EndGroup -> Transact -> NameStep -> Edit.
+	PatchUndoLocal PatchUndoMode = iota
+	// PatchUndoRemote applies via Buffer.EditRemote so passive external sync
+	// (fsnotify, remote merge, doc undo/redo mirror) rebases non-overlapping
+	// local undo steps without pushing a new undo step.
+	PatchUndoRemote
+)
+
+const maxPendingExternalPatches = 64
+
+type pendingExternalPatch struct {
+	baseText   string
+	nextText   string
+	origin     string
+	undoLabel  string
+	mode       PatchUndoMode
+	enqueuedAt int64
+}
+
+// applyToEditorBuffer is the single sanctioned entry point for injecting
+// surgical edits into an active editor.Buffer without calling Buffer.Reset.
+func applyToEditorBuffer(buf *editor.Buffer, mode PatchUndoMode, undoLabel string, edits []editor.Edit) {
+	if buf == nil || len(edits) == 0 {
+		return
+	}
+	if mode == PatchUndoRemote {
+		buf.EditRemote(edits...)
+		return
+	}
+	buf.EndGroup()
+	buf.Transact(func() {
+		if undoLabel != "" {
+			buf.NameStep(undoLabel)
+		}
+		buf.Edit(edits...)
+	})
+}
+
+// applySurgicalTextPatchToBuffer computes a UTF-8 rune-safe minimal byte diff
+// between buf's current text and nextText and applies it via applyToEditorBuffer.
+// Returns (applied, deltaBytes).
+func applySurgicalTextPatchToBuffer(buf *editor.Buffer, nextText string, mode PatchUndoMode, origin, undoLabel string) (bool, int) {
+	if buf == nil {
+		return false, 0
+	}
+	curBuf := strings.ReplaceAll(buf.String(), "\r\n", "\n")
+	patch, changed := coreasterdoc.ComputeMinimalDiffPatch(curBuf, nextText, origin, undoLabel)
+	if !changed {
+		return false, 0
+	}
+	delta := len(patch.Replacement) - (patch.ByteEnd - patch.ByteStart)
+	applyToEditorBuffer(buf, mode, undoLabel, []editor.Edit{{
+		Start: patch.ByteStart,
+		End:   patch.ByteEnd,
+		Text:  patch.Replacement,
+	}})
+	return true, delta
+}
+
+// enqueuePendingExternalPatch buffers an external update while IME composition
+// is active so candidate windows are never interrupted and updates are never
+// silently dropped (XC-2026-001 §3.2).
+func enqueuePendingExternalPatch(entry *liveEditorEntry, baseText, nextText string, mode PatchUndoMode, origin, undoLabel string) {
+	if entry == nil || baseText == nextText {
+		return
+	}
+	item := pendingExternalPatch{
+		baseText:   baseText,
+		nextText:   nextText,
+		origin:     origin,
+		undoLabel:  undoLabel,
+		mode:       mode,
+		enqueuedAt: time.Now().UnixNano(),
+	}
+	// Coalesce consecutive updates from the same origin/label to avoid unbounded churn.
+	if n := len(entry.pendingPatches); n > 0 {
+		last := &entry.pendingPatches[n-1]
+		if last.origin == origin && last.undoLabel == undoLabel && last.mode == mode {
+			last.nextText = nextText
+			last.enqueuedAt = item.enqueuedAt
+			entry.hasPendingExternal = true
+			return
+		}
+	}
+	if len(entry.pendingPatches) >= maxPendingExternalPatches {
+		// Evict oldest coalesced entry while keeping FIFO ordering of recent updates.
+		copy(entry.pendingPatches, entry.pendingPatches[1:])
+		entry.pendingPatches[len(entry.pendingPatches)-1] = item
+	} else {
+		entry.pendingPatches = append(entry.pendingPatches, item)
+	}
+	entry.hasPendingExternal = true
+}
+
+// flushPendingExternalPatches replays queued external updates after IME
+// composition ends. Disjoint user IME edits and external patches are both
+// preserved via UTF-8 rune-safe offset rebasing; overlapping edits preserve
+// the user's freshly committed IME text instead of silently clobbering it.
+func flushPendingExternalPatches(entry *liveEditorEntry) (appliedAny bool, mergedWithLocal bool, skippedConflict bool, finalText string) {
+	if entry == nil || entry.state == nil || entry.state.Buffer == nil || len(entry.pendingPatches) == 0 {
+		return false, false, false, ""
+	}
+	if entry.mounted && ui.Untrack(entry.state.Composing) {
+		return false, false, false, ""
+	}
+	queue := entry.pendingPatches
+	entry.pendingPatches = nil
+	entry.hasPendingExternal = false
+
+	buf := entry.state.Buffer
+	curBuf := strings.ReplaceAll(buf.String(), "\r\n", "\n")
+	for _, item := range queue {
+		extPatch, ok := coreasterdoc.ComputeMinimalDiffPatch(item.baseText, item.nextText, item.origin, item.undoLabel)
+		if !ok {
+			continue
+		}
+		if curBuf == item.baseText {
+			applyToEditorBuffer(buf, item.mode, item.undoLabel, []editor.Edit{{
+				Start: extPatch.ByteStart,
+				End:   extPatch.ByteEnd,
+				Text:  extPatch.Replacement,
+			}})
+			curBuf = strings.ReplaceAll(buf.String(), "\r\n", "\n")
+			appliedAny = true
+			continue
+		}
+		userPatch, userChanged := coreasterdoc.ComputeMinimalDiffPatch(item.baseText, curBuf, "ime", "")
+		if !userChanged {
+			applyToEditorBuffer(buf, item.mode, item.undoLabel, []editor.Edit{{
+				Start: extPatch.ByteStart,
+				End:   extPatch.ByteEnd,
+				Text:  extPatch.Replacement,
+			}})
+			curBuf = strings.ReplaceAll(buf.String(), "\r\n", "\n")
+			appliedAny = true
+			continue
+		}
+		switch {
+		case extPatch.ByteEnd <= userPatch.ByteStart:
+			// External patch lies strictly before the user's IME edit: apply directly.
+			s, e := coreasterdoc.SnapPatchRangeToRuneBounds(curBuf, extPatch.ByteStart, extPatch.ByteEnd)
+			applyToEditorBuffer(buf, item.mode, item.undoLabel, []editor.Edit{{
+				Start: s,
+				End:   e,
+				Text:  extPatch.Replacement,
+			}})
+			curBuf = strings.ReplaceAll(buf.String(), "\r\n", "\n")
+			appliedAny = true
+			mergedWithLocal = true
+		case extPatch.ByteStart >= userPatch.ByteEnd:
+			// External patch lies strictly after the user's IME edit: rebase offsets.
+			s := coreasterdoc.RebaseOffset(extPatch.ByteStart, userPatch.ByteStart, userPatch.ByteEnd, len(userPatch.Replacement))
+			e := coreasterdoc.RebaseOffset(extPatch.ByteEnd, userPatch.ByteStart, userPatch.ByteEnd, len(userPatch.Replacement))
+			s, e = coreasterdoc.SnapPatchRangeToRuneBounds(curBuf, s, e)
+			applyToEditorBuffer(buf, item.mode, item.undoLabel, []editor.Edit{{
+				Start: s,
+				End:   e,
+				Text:  extPatch.Replacement,
+			}})
+			curBuf = strings.ReplaceAll(buf.String(), "\r\n", "\n")
+			appliedAny = true
+			mergedWithLocal = true
+		default:
+			// Overlapping edit on the exact same byte range: keep the user's freshly
+			// committed IME text rather than silently overwriting it.
+			skippedConflict = true
+		}
+	}
+	if appliedAny {
+		entry.syncedText = curBuf
+		entry.lastVersion = ^uint64(0)
+		entry.lastActiveLn = -1
+		entry.lastOwnedSource = ""
+		entry.docUndoPreferred = true
+	}
+	return appliedAny, mergedWithLocal, skippedConflict, curBuf
 }
 
 type liveEditorWatchKey struct {
@@ -4072,10 +4259,12 @@ func (v *View) renderLiveMarkdownSegmentFull(
 		v.lastActiveTailKey = key
 	}
 
-	// Sync external edits (Undo/Redo, Agent CLI writes, or Command Bus mutations) into buffer.
-	// NEVER rebuild or mutate st.Buffer while IME composition is active (st.Composing()==true)
-	// or when v.Doc.Source matches the commit this editor itself just emitted.
+	// Sync external edits (Undo/Redo, Agent CLI writes, or Command Bus mutations) into buffer
+	// via UTF-8 rune-safe surgical patches (XC-2026-001), NEVER Buffer.Reset.
+	// While IME composition is active (st.Composing()==true), enqueue external updates
+	// in FIFO order and flush/recompute cleanly once composition ends.
 	isComposing := ui.Untrack(st.Composing)
+	entry.wasComposing = isComposing
 	curBuf := strings.ReplaceAll(st.Buffer.String(), "\r\n", "\n")
 	curDocSrc := ""
 	if v.Doc != nil {
@@ -4088,18 +4277,32 @@ func (v *View) renderLiveMarkdownSegmentFull(
 	if curDocSrc != "" {
 		entry.lastDocSrcForUndo = curDocSrc
 	}
-	if !isComposing && (entry.forceSync || (norm != entry.syncedText && curBuf == entry.syncedText && !isSelfCommit)) && !entry.toolbarSlashActive {
-		entry.forceSync = false
-		st.Buffer.Reset(norm)
-		if cur := ui.Untrack(st.Cursor); cur > len(norm) {
-			st.Select(len(norm), len(norm))
+	hasExternalChange := entry.forceSync || (norm != entry.syncedText && !isSelfCommit)
+	if isComposing {
+		if hasExternalChange && !entry.toolbarSlashActive {
+			enqueuePendingExternalPatch(entry, entry.syncedText, norm, PatchUndoRemote, "external_sync", "")
+			entry.forceSync = false
 		}
-		entry.syncedText = norm
-		entry.lastVersion = ^uint64(0)
-		entry.lastActiveLn = -1
-		entry.lastOwnedSource = ""
-		entry.docUndoPreferred = true
-		curBuf = norm
+	} else if !entry.toolbarSlashActive {
+		if entry.hasPendingExternal {
+			if applied, merged, _, finalText := flushPendingExternalPatches(entry); applied {
+				curBuf = finalText
+				entry.forceSync = false
+				if merged && onCommit != nil {
+					entry.lastOwnedSource = onCommit(finalText)
+					entry.lastDocSrcForUndo = entry.lastOwnedSource
+				}
+			}
+		} else if entry.forceSync || (norm != entry.syncedText && curBuf == entry.syncedText && !isSelfCommit) {
+			entry.forceSync = false
+			applySurgicalTextPatchToBuffer(st.Buffer, norm, PatchUndoRemote, "external_sync", "")
+			entry.syncedText = norm
+			entry.lastVersion = ^uint64(0)
+			entry.lastActiveLn = -1
+			entry.lastOwnedSource = ""
+			entry.docUndoPreferred = true
+			curBuf = norm
+		}
 	}
 
 	markAllLiveEditorsForResync := func() {
@@ -4195,7 +4398,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 						}
 						nextAll := full[:sStart] + tokStr + full[sEnd:]
 						nextCur := sStart + len(tokStr)
-						st.Buffer.Reset(nextAll)
+						applySurgicalTextPatchToBuffer(st.Buffer, nextAll, PatchUndoLocal, "inline_calc", "应用计算结果")
 						st.Select(nextCur, nextCur)
 						entry.syncedText = nextAll
 						entry.lastVersion = ^uint64(0)
@@ -4617,7 +4820,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			cur := min(max(0, sel.Start()), len(full))
 			if ev.Mods == 0 && sel.Start() == sel.End() {
 				if nextAll, nextCur, _, matched := v.tryCommitInlineDilution(full, cur); matched {
-					st.Buffer.Reset(nextAll)
+					applySurgicalTextPatchToBuffer(st.Buffer, nextAll, PatchUndoLocal, "inline_dilution", "换算稀释体积")
 					st.Select(nextCur, nextCur)
 					entry.syncedText = nextAll
 					entry.lastVersion = ^uint64(0)
@@ -5194,7 +5397,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 			if v.lastFocusedLiveKey == key {
 				v.lastFocusedLiveKey = ""
 			}
-			st.Buffer.Reset(nextClean)
+			applySurgicalTextPatchToBuffer(st.Buffer, nextClean, PatchUndoLocal, "slash_sentinel", "插入命令")
 			entry.syncedText = nextClean
 			entry.lastVersion = ^uint64(0)
 			entry.lastActiveLn = -1
@@ -6194,8 +6397,20 @@ func (v *View) renderLiveMarkdownSegmentFull(
 				}
 			}, func(cur, _ liveEditorWatchKey) {
 				// Rule A: Never commit buffer, mutate text, trigger completions, or invalidate while IME is composing.
+				entry.wasComposing = cur.composing
 				if cur.composing {
 					return
+				}
+				if entry.hasPendingExternal && !entry.toolbarSlashActive {
+					if applied, merged, _, finalText := flushPendingExternalPatches(entry); applied {
+						if merged && onCommit != nil {
+							entry.lastOwnedSource = onCommit(finalText)
+							entry.lastDocSrcForUndo = entry.lastOwnedSource
+						}
+						refreshDecorations(finalText, cur.activeLn, cur.selStart, cur.selEnd, cur.focused && !readOnly, false)
+						v.invalidate()
+						return
+					}
 				}
 				if onCommit != nil && cur.ver != entry.lastVersion {
 					rawStr := st.Buffer.String()
@@ -6213,7 +6428,7 @@ func (v *View) renderLiveMarkdownSegmentFull(
 							if v.lastFocusedLiveKey == key {
 								v.lastFocusedLiveKey = ""
 							}
-							st.Buffer.Reset(nextClean)
+							applySurgicalTextPatchToBuffer(st.Buffer, nextClean, PatchUndoLocal, "slash_sentinel", "插入命令")
 							entry.syncedText = nextClean
 							entry.lastVersion = ^uint64(0)
 							entry.lastActiveLn = -1

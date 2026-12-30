@@ -1688,8 +1688,16 @@ func buildMonthSpanItems(allExps []ExperimentItem, query string, showExp bool) (
 }
 
 func packMonthWeekSpans(week []time.Time, spans []monthSpanItem, maxTracks int) [][]monthSpanSeg {
+	tracks, _ := packMonthWeekSpansWithOverflow(week, spans, maxTracks)
+	return tracks
+}
+
+// packMonthWeekSpansWithOverflow packs multi-day spans into at most maxTracks horizontal
+// bands and returns any overflowing spans keyed by each covered day (YYYY-MM-DD) so they
+// are surfaced in day cell "+N 项" overflow badges and day popovers instead of vanishing.
+func packMonthWeekSpansWithOverflow(week []time.Time, spans []monthSpanItem, maxTracks int) ([][]monthSpanSeg, map[string][]monthSpanItem) {
 	if len(week) != 7 || len(spans) == 0 || maxTracks <= 0 {
-		return nil
+		return nil, nil
 	}
 	wkStart := week[0].Format("2006-01-02")
 	wkEnd := week[6].Format("2006-01-02")
@@ -1727,9 +1735,10 @@ func packMonthWeekSpans(week []time.Time, spans []monthSpanItem, maxTracks int) 
 		})
 	}
 	if len(segs) == 0 {
-		return nil
+		return nil, nil
 	}
 	var tracks [][]monthSpanSeg
+	var overflowByDate map[string][]monthSpanItem
 	for _, seg := range segs {
 		placed := false
 		for tIdx := range tracks {
@@ -1742,9 +1751,19 @@ func packMonthWeekSpans(week []time.Time, spans []monthSpanItem, maxTracks int) 
 		}
 		if !placed && len(tracks) < maxTracks {
 			tracks = append(tracks, []monthSpanSeg{seg})
+			placed = true
+		}
+		if !placed {
+			if overflowByDate == nil {
+				overflowByDate = map[string][]monthSpanItem{}
+			}
+			for col := seg.colStart; col <= seg.colEnd; col++ {
+				ymd := week[col].Format("2006-01-02")
+				overflowByDate[ymd] = append(overflowByDate[ymd], seg.item)
+			}
 		}
 	}
-	return tracks
+	return tracks, overflowByDate
 }
 
 func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYMD, selDateYMD string, compactV bool, allExps []ExperimentItem, byDate map[string][]ExperimentItem, evByDate map[string][]schedule.Event) {
@@ -1836,8 +1855,9 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(tok.Border), style.NoShrink(true))
 					}
 					var weekTracks [][]monthSpanSeg
+					var weekOverflowSpans map[string][]monthSpanItem
 					if !mobileLayout && len(multiDaySpans) > 0 {
-						weekTracks = packMonthWeekSpans(week, multiDaySpans, 2)
+						weekTracks, weekOverflowSpans = packMonthWeekSpansWithOverflow(week, multiDaySpans, 3)
 					}
 					spanReserveH := float32(len(weekTracks)) * (spanBarH + spanGap)
 
@@ -1860,6 +1880,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 								inMonth := day.Year() == cursor.Year() && day.Month() == cursor.Month()
 								weekend := isWeekend(day.Weekday())
 								rawDayExps := byDate[ymd]
+								dayOverflowSpans := weekOverflowSpans[ymd]
 								// Keep macro Month View calm: suppress individual step pills for
 								// experiments already rendered as continuous multi-day span bands.
 								var dayExps []ExperimentItem
@@ -1869,6 +1890,27 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 										continue
 									}
 									dayExps = append(dayExps, exp)
+								}
+								popoverExps := rawDayExps
+								if len(dayOverflowSpans) > 0 {
+									seenPO := map[string]bool{}
+									for _, exp := range rawDayExps {
+										fk := firstNonEmptyStr(exp.FilePath, exp.DesignID, exp.ID)
+										if fk != "" {
+											seenPO[fk] = true
+										}
+									}
+									popoverExps = append([]ExperimentItem(nil), rawDayExps...)
+									for _, sp := range dayOverflowSpans {
+										fk := firstNonEmptyStr(sp.exp.FilePath, sp.exp.DesignID, sp.exp.ID)
+										if fk != "" && seenPO[fk] {
+											continue
+										}
+										if fk != "" {
+											seenPO[fk] = true
+										}
+										popoverExps = append(popoverExps, sp.exp)
+									}
 								}
 								dayDomainEvs := evByDate[ymd]
 								hasCollision := len(overlappingTimedIDsForExperiments(rawDayExps)) > 0 ||
@@ -2017,7 +2059,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 												ui.Box().Style(style.Width(style.Fill), style.Height(spanReserveH), style.NoShrink(true)).PassThrough(true)
 											}
 											shown := 0
-											totalCellItems := len(dayExps) + len(dayDomainEvs)
+											totalCellItems := len(dayExps) + len(dayDomainEvs) + len(dayOverflowSpans)
 											maxShow := monthCellMaxVisiblePills(estCellH-spanReserveH, totalCellItems)
 											for _, exp := range dayExps {
 												if shown >= maxShow {
@@ -2057,7 +2099,7 @@ func (s *Shell) renderAppleMonthGrid(tok theme.Tokens, cursor time.Time, todayYM
 								})
 								if ymd == s.DayPopoverDate {
 									components.Popover(btn, popSig, func(panel ui.Element) {
-										s.renderDayPopover(panel, tok, ymd, rawDayExps, dayDomainEvs)
+										s.renderDayPopover(panel, tok, ymd, popoverExps, dayDomainEvs)
 									})
 								}
 								btn.OnDragOver(func(dragged fileDragPayload, over bool) {

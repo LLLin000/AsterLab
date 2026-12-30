@@ -14,6 +14,189 @@ import (
 	"asterlab-mygo-prototype/internal/uikit/kit"
 )
 
+// ConflictDiffLine represents one line in a localized conflict diff hunk (XC-2026-011 G-XC11-3).
+type ConflictDiffLine struct {
+	LineNo int
+	Kind   string // "context" | "removed" | "added"
+	Text   string
+}
+
+// ConflictDiffHunk captures the first differing window between local and remote previews
+// with 1-based line numbers so tail differences stay visible even when head lines match.
+type ConflictDiffHunk struct {
+	FirstDiffLine int
+	TotalHunks    int
+	LocalLines    []ConflictDiffLine
+	RemoteLines   []ConflictDiffLine
+	Truncated     bool
+}
+
+func splitPreviewLines(s string) []string {
+	norm := strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+	if norm == "" {
+		return nil
+	}
+	return strings.Split(norm, "\n")
+}
+
+// extractConflictDiffHunk locates the first real differing line between localText and remoteText
+// and returns a bounded context window (up to maxLines) for side-by-side/stacked rendering.
+func extractConflictDiffHunk(localText, remoteText string, maxLines int) ConflictDiffHunk {
+	if maxLines <= 0 {
+		maxLines = 8
+	}
+	localLines := splitPreviewLines(localText)
+	remoteLines := splitPreviewLines(remoteText)
+	maxLen := len(localLines)
+	if len(remoteLines) > maxLen {
+		maxLen = len(remoteLines)
+	}
+	if maxLen == 0 {
+		return ConflictDiffHunk{}
+	}
+
+	firstDiff := -1
+	totalHunks := 0
+	inDiff := false
+	for i := 0; i < maxLen; i++ {
+		var l, r string
+		if i < len(localLines) {
+			l = localLines[i]
+		}
+		if i < len(remoteLines) {
+			r = remoteLines[i]
+		}
+		same := i < len(localLines) && i < len(remoteLines) && l == r
+		if !same {
+			if firstDiff < 0 {
+				firstDiff = i
+			}
+			if !inDiff {
+				totalHunks++
+				inDiff = true
+			}
+		} else {
+			inDiff = false
+		}
+	}
+	if firstDiff < 0 {
+		return ConflictDiffHunk{}
+	}
+
+	ctxBefore := 1
+	if maxLines >= 6 {
+		ctxBefore = 2
+	}
+	start := max(0, firstDiff-ctxBefore)
+	end := min(maxLen, start+maxLines)
+	truncated := end < maxLen
+
+	hunk := ConflictDiffHunk{
+		FirstDiffLine: firstDiff + 1,
+		TotalHunks:    totalHunks,
+		Truncated:     truncated,
+	}
+	for i := start; i < end; i++ {
+		hasL := i < len(localLines)
+		hasR := i < len(remoteLines)
+		var lText, rText string
+		if hasL {
+			lText = localLines[i]
+		}
+		if hasR {
+			rText = remoteLines[i]
+		}
+		same := hasL && hasR && lText == rText
+		if hasL {
+			kind := "context"
+			if !same {
+				kind = "removed"
+			}
+			hunk.LocalLines = append(hunk.LocalLines, ConflictDiffLine{LineNo: i + 1, Kind: kind, Text: lText})
+		}
+		if hasR {
+			kind := "context"
+			if !same {
+				kind = "added"
+			}
+			hunk.RemoteLines = append(hunk.RemoteLines, ConflictDiffLine{LineNo: i + 1, Kind: kind, Text: rText})
+		}
+	}
+	return hunk
+}
+
+func renderConflictDiffBlock(tok theme.Tokens, lines []ConflictDiffLine, fallbackText string, emptyMatch bool) {
+	if len(lines) == 0 {
+		ui.Text(fallbackText).Style(
+			style.FontSize(float32(tok.TextData)),
+			style.TextColor(tok.Text),
+		)
+		if emptyMatch {
+			ui.Text("前段摘要一致，差异可能位于后续正文或元数据").Style(
+				style.FontSize(float32(tok.TextMeta)),
+				style.TextColor(tok.TextMuted),
+			)
+		}
+		return
+	}
+	ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing4))).Children(func() {
+		for _, ln := range lines {
+			rowBg := tok.Surface
+			marker := " "
+			markerColor := tok.TextMuted
+			textColor := tok.Text
+			switch ln.Kind {
+			case "removed":
+				rowBg = tok.DangerBg
+				marker = "-"
+				markerColor = tok.DangerText
+			case "added":
+				rowBg = tok.SuccessBg
+				marker = "+"
+				markerColor = tok.SuccessText
+			}
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Align(style.Start),
+				style.Gap(float32(tok.Spacing8)),
+				style.Padding(0, float32(tok.Spacing4)),
+				style.Radius(float32(tok.ControlRadius)),
+				style.Background(rowBg),
+			).Children(func() {
+				ui.Text(fmt.Sprintf("%3d", ln.LineNo)).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontFeatures("tnum"),
+					style.TextColor(tok.TextMuted),
+					style.NoShrink(true),
+				)
+				ui.Text(marker).Style(
+					style.FontSize(float32(tok.TextMeta)),
+					style.FontWeight(style.Semibold),
+					style.TextColor(markerColor),
+					style.NoShrink(true),
+				)
+				ui.Text(ln.Text).Style(
+					style.FontSize(float32(tok.TextData)),
+					style.TextColor(textColor),
+					style.Grow(1),
+					style.MinWidth(0),
+				)
+			})
+		}
+	})
+}
+
+func (s *Shell) captureModalFocusAnchor(layerID string) {
+	if s == nil || layerID == "" {
+		return
+	}
+	anchor := FocusAnchor{Element: s.fallbackFocusEl}
+	if tab := s.ActiveTab(); tab != nil && tab.Kind == TabFile {
+		anchor.EditorTabID = tab.ID
+	}
+	s.layerArbiter().CaptureFocus(layerID, anchor)
+}
+
 func formatByteSizeCompact(n int64) string {
 	switch {
 	case n <= 0:
@@ -84,8 +267,28 @@ func (s *Shell) renderSyncConflictModal(tok theme.Tokens) {
 
 	openSig := s.signalPool().Bool("sync-conflict-modal-open", &s.SyncConflictModalOpen)
 	if !s.SyncConflictModalOpen {
+		s.layerArbiter().Register(LayerSpec{ID: "sync-conflict-modal"}, false)
 		return
 	}
+
+	dismissConflictModal := func() {
+		s.SyncConflictModalOpen = false
+		openSig.Set(false)
+		s.layerArbiter().RestoreFocusFor("sync-conflict-modal", kit.SafeCurrentContext())
+		s.Invalidate()
+	}
+	s.captureModalFocusAnchor("sync-conflict-modal")
+	s.Layers.Register("sync-conflict-modal", true, dismissConflictModal)
+	s.layerArbiter().Register(LayerSpec{
+		ID:            "sync-conflict-modal",
+		Tier:          TierModalNested,
+		BlocksTooltip: true,
+		BlocksCanvas:  true,
+		OnDismiss: func() bool {
+			dismissConflictModal()
+			return true
+		},
+	}, true)
 
 	btnMinH := float32(0)
 	if isMobile {
@@ -121,9 +324,9 @@ func (s *Shell) renderSyncConflictModal(tok theme.Tokens) {
 			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
 			panel.OnShortcut(0, ui.KeyEscape, func() {
-				s.SyncConflictModalOpen = false
-				openSig.Set(false)
-				s.Invalidate()
+				if _, ok := s.layerArbiter().UnwindTopOnEsc(false); !ok {
+					dismissConflictModal()
+				}
 			})
 
 			cf := s.SyncConflicts[s.SyncConflictActiveIdx]
@@ -134,6 +337,7 @@ func (s *Shell) renderSyncConflictModal(tok theme.Tokens) {
 			remoteTime := firstNonEmptyStr(strings.TrimSpace(cf.RemoteModTime), strings.TrimSpace(cf.DetectedAt), "未知时间")
 			localPreview := firstNonEmptyStr(strings.TrimSpace(cf.LocalPreview), "暂无文本摘要")
 			remotePreview := firstNonEmptyStr(strings.TrimSpace(cf.RemotePreview), "暂无文本摘要")
+			diffHunk := extractConflictDiffHunk(localPreview, remotePreview, 8)
 
 			panel.Children(func() {
 				// Header
@@ -151,9 +355,7 @@ func (s *Shell) renderSyncConflictModal(tok theme.Tokens) {
 						)
 					})
 					components.IconButton(lucide.X(), "关闭", components.ButtonGhost).OnClick(func() {
-						s.SyncConflictModalOpen = false
-						openSig.Set(false)
-						s.Invalidate()
+						dismissConflictModal()
 					})
 				})
 
@@ -219,7 +421,7 @@ func (s *Shell) renderSyncConflictModal(tok theme.Tokens) {
 							)
 						})
 
-						renderVersionCard := func(key, heading, device, modTime string, sizeBytes int64, preview string) {
+						renderVersionCard := func(key, heading, device, modTime string, sizeBytes int64, preview string, diffLines []ConflictDiffLine) {
 							card := ui.Column().Key(key).Style(
 								style.MinWidth(0),
 								style.Padding(float32(tok.Spacing12)),
@@ -256,6 +458,13 @@ func (s *Shell) renderSyncConflictModal(tok theme.Tokens) {
 										style.FontFeatures("tnum"),
 									)
 								}
+								if diffHunk.FirstDiffLine > 0 {
+									ui.Text(fmt.Sprintf("首个差异：第 %d 行（共 %d 处）", diffHunk.FirstDiffLine, diffHunk.TotalHunks)).Style(
+										style.FontSize(float32(tok.TextMeta)),
+										style.TextColor(tok.TextMuted),
+										style.FontFeatures("tnum"),
+									)
+								}
 								ui.Box().Style(
 									style.Width(style.Fill),
 									style.Padding(float32(tok.Spacing8)),
@@ -264,23 +473,20 @@ func (s *Shell) renderSyncConflictModal(tok theme.Tokens) {
 									style.BorderWidth(1),
 									style.BorderColor(tok.HairlineDivider),
 								).Children(func() {
-									ui.Text(preview).Style(
-										style.FontSize(float32(tok.TextData)),
-										style.TextColor(tok.Text),
-									)
+									renderConflictDiffBlock(tok, diffLines, preview, diffHunk.FirstDiffLine == 0 && strings.TrimSpace(preview) != "" && localPreview == remotePreview)
 								})
 							})
 						}
 
 						if stacked {
 							ui.Column().Style(style.Width(style.Fill), style.Gap(float32(tok.Spacing12))).Children(func() {
-								renderVersionCard("sync-conflict-card-local", "本机版本", localLabel, localTime, cf.LocalSizeBytes, localPreview)
-								renderVersionCard("sync-conflict-card-remote", "对端版本", remoteLabel, remoteTime, cf.RemoteSizeBytes, remotePreview)
+								renderVersionCard("sync-conflict-card-local", "本机版本", localLabel, localTime, cf.LocalSizeBytes, localPreview, diffHunk.LocalLines)
+								renderVersionCard("sync-conflict-card-remote", "对端版本", remoteLabel, remoteTime, cf.RemoteSizeBytes, remotePreview, diffHunk.RemoteLines)
 							})
 						} else {
 							ui.Row().Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(float32(tok.Spacing12))).Children(func() {
-								renderVersionCard("sync-conflict-card-local", "本机版本", localLabel, localTime, cf.LocalSizeBytes, localPreview)
-								renderVersionCard("sync-conflict-card-remote", "对端版本", remoteLabel, remoteTime, cf.RemoteSizeBytes, remotePreview)
+								renderVersionCard("sync-conflict-card-local", "本机版本", localLabel, localTime, cf.LocalSizeBytes, localPreview, diffHunk.LocalLines)
+								renderVersionCard("sync-conflict-card-remote", "对端版本", remoteLabel, remoteTime, cf.RemoteSizeBytes, remotePreview, diffHunk.RemoteLines)
 							})
 						}
 					})
@@ -295,8 +501,8 @@ func (s *Shell) renderSyncConflictModal(tok theme.Tokens) {
 						s.OnResolveSyncConflict(rel, conf, choice)
 					}
 					if len(s.SyncConflicts) <= 1 {
-						s.SyncConflictModalOpen = false
-						openSig.Set(false)
+						dismissConflictModal()
+						return
 					} else if s.SyncConflictActiveIdx >= len(s.SyncConflicts)-1 {
 						s.SyncConflictActiveIdx = max(0, len(s.SyncConflicts)-2)
 					}
@@ -317,17 +523,13 @@ func (s *Shell) renderSyncConflictModal(tok theme.Tokens) {
 							}))
 						})
 						styleActionBtn(components.Button("稍后处理", components.ButtonGhost).Key("sync-conflict-btn-later").Style(style.Width(style.Fill)).OnClick(func() {
-							s.SyncConflictModalOpen = false
-							openSig.Set(false)
-							s.Invalidate()
+							dismissConflictModal()
 						}))
 					})
 				} else {
 					ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(float32(tok.Spacing8))).Children(func() {
 						styleActionBtn(components.Button("稍后处理", components.ButtonGhost).Key("sync-conflict-btn-later").OnClick(func() {
-							s.SyncConflictModalOpen = false
-							openSig.Set(false)
-							s.Invalidate()
+							dismissConflictModal()
 						}))
 						ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(float32(tok.Spacing8))).Children(func() {
 							styleActionBtn(components.Button("两份都保留", components.ButtonSecondary).Key("sync-conflict-btn-both").OnClick(func() {
@@ -349,6 +551,7 @@ func (s *Shell) renderSyncConflictModal(tok theme.Tokens) {
 
 func (s *Shell) renderSyncAlertModal(tok theme.Tokens) {
 	if !s.SyncAlertModalOpen {
+		s.layerArbiter().Register(LayerSpec{ID: "sync-alert-modal"}, false)
 		return
 	}
 	c := ui.Current()
@@ -359,6 +562,24 @@ func (s *Shell) renderSyncAlertModal(tok theme.Tokens) {
 		panelW = max(float32(tok.Spacing48)*6, sz.Width-float32(tok.Spacing32))
 	}
 	openSig := s.signalPool().Bool("sync-alert-modal-open", &s.SyncAlertModalOpen)
+	dismissAlertModal := func() {
+		s.SyncAlertModalOpen = false
+		openSig.Set(false)
+		s.layerArbiter().RestoreFocusFor("sync-alert-modal", kit.SafeCurrentContext())
+		s.Invalidate()
+	}
+	s.captureModalFocusAnchor("sync-alert-modal")
+	s.Layers.Register("sync-alert-modal", true, dismissAlertModal)
+	s.layerArbiter().Register(LayerSpec{
+		ID:            "sync-alert-modal",
+		Tier:          TierModalNested,
+		BlocksTooltip: true,
+		BlocksCanvas:  true,
+		OnDismiss: func() bool {
+			dismissAlertModal()
+			return true
+		},
+	}, true)
 	title := firstNonEmptyStr(strings.TrimSpace(s.SyncAlertTitle), "同步提示")
 	message := firstNonEmptyStr(strings.TrimSpace(s.SyncAlertMessage), "本次同步未完成，本地数据完好无损。")
 	btnMinH := float32(0)
@@ -387,9 +608,9 @@ func (s *Shell) renderSyncAlertModal(tok theme.Tokens) {
 			)
 			kit.ApplyElevation(panel, tok, kit.ElevationModal)
 			panel.OnShortcut(0, ui.KeyEscape, func() {
-				s.SyncAlertModalOpen = false
-				openSig.Set(false)
-				s.Invalidate()
+				if _, ok := s.layerArbiter().UnwindTopOnEsc(false); !ok {
+					dismissAlertModal()
+				}
 			})
 
 			panel.Children(func() {
@@ -471,8 +692,7 @@ func (s *Shell) renderSyncAlertModal(tok theme.Tokens) {
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Justify(style.End), style.Gap(float32(tok.Spacing8))).Children(func() {
 					if s.SyncAlertCanRepair {
 						styleActionBtn(components.Button("重新配对", components.ButtonSecondary).Key("sync-alert-btn-repair").OnClick(func() {
-							s.SyncAlertModalOpen = false
-							openSig.Set(false)
+							dismissAlertModal()
 							s.SettingsView.Category = "sync"
 							s.VaultSettingsOpen = true
 							s.Invalidate()
@@ -480,8 +700,7 @@ func (s *Shell) renderSyncAlertModal(tok theme.Tokens) {
 					}
 					if s.SyncAlertCanRetry {
 						styleActionBtn(components.Button("重试", components.ButtonSecondary).Key("sync-alert-btn-retry").OnClick(func() {
-							s.SyncAlertModalOpen = false
-							openSig.Set(false)
+							dismissAlertModal()
 							if strings.TrimSpace(s.SyncSettings.LANConnectedHost) != "" && s.OnSyncLANNow != nil {
 								s.OnSyncLANNow()
 							} else if s.OnTriggerSyncNow != nil {
@@ -491,9 +710,7 @@ func (s *Shell) renderSyncAlertModal(tok theme.Tokens) {
 						}))
 					}
 					styleActionBtn(components.Button("知道了", components.ButtonPrimary).Key("sync-alert-btn-ok").OnClick(func() {
-						s.SyncAlertModalOpen = false
-						openSig.Set(false)
-						s.Invalidate()
+						dismissAlertModal()
 					}))
 				})
 			})

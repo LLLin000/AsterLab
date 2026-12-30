@@ -82,9 +82,33 @@ func validateWave6RunPreflight(doc *Document) error {
 		case "calculator":
 			if coreasterdoc.IsCentrifugeCalculator(m.Data) {
 				if cent, ok := coreasterdoc.ParseCentrifugeFromCalculator(m.Data); ok {
-					res := scimath.ComputeCentrifuge(scimath.CentrifugeInput{Mode: cent.Mode, RadiusMM: cent.RadiusMM, RPM: cent.RPM, RCF: cent.RCF})
+					inMap := calcInputsMap(m.Data)
+					maxRCF := numOrDefault(inMap["max_rotor_rcf"], 0)
+					res := scimath.ComputeCentrifuge(scimath.CentrifugeInput{
+						Mode:        cent.Mode,
+						RadiusMM:    cent.RadiusMM,
+						RPM:         cent.RPM,
+						RCF:         cent.RCF,
+						MaxRotorRPM: cent.MaxRotorRPM,
+						MaxRotorRCF: maxRCF,
+						DurationMin: cent.DurationMin,
+						TempC:       cent.TempC,
+					})
 					if !res.Valid {
 						return fmt.Errorf("离心换算 %q 参数错误：%s", cent.Title, res.Error)
+					}
+					var exceeds []string
+					if cent.MaxRotorRPM > 0 && res.RPM > cent.MaxRotorRPM {
+						exceeds = append(exceeds, fmt.Sprintf("目标转速 %.0f RPM 超出转子上限 %.0f RPM", res.RPM, cent.MaxRotorRPM))
+					}
+					if maxRCF > 0 && res.RCF > maxRCF {
+						exceeds = append(exceeds, fmt.Sprintf("目标离心力 %.0f ×g 超出转子上限 %.0f ×g", res.RCF, maxRCF))
+					}
+					if len(exceeds) > 0 {
+						return fmt.Errorf("离心换算 %q 超出转子安全上限：%s；请更换更高规格转子或降低目标离心力", cent.Title, strings.Join(exceeds, "；"))
+					}
+					if res.SafetyWarn != "" {
+						return fmt.Errorf("离心换算 %q 超出转子安全上限：%s", cent.Title, res.SafetyWarn)
 					}
 				}
 			} else if coreasterdoc.IsMolarityCalculator(m.Data) {

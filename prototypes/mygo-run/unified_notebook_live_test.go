@@ -191,8 +191,8 @@ func TestUnifiedLivePreviewLabModeAndInlineRelations(t *testing.T) {
 		sh.RenderSplitView()
 	}, func(st *ui.Tester) {
 		st.Frame()
-		if !st.HasText("STEP 1") {
-			t.Fatalf("expected Scheme B STEP 1 stage header pill for #@ step")
+		if !st.HasText("1") || !st.HasText("1.1") || !st.HasText("1.2") || !st.HasText("2") {
+			t.Fatalf("expected Z1 numbering 1 / 1.1 / 1.2 / 2 for #@ steps; texts=%v", st.Texts())
 		}
 		if !st.HasText("1.1") || !st.HasText("1.2") {
 			t.Fatalf("expected B2 sub-step pills 1.1 / 1.2 for ##@ substeps")
@@ -241,19 +241,19 @@ func TestFloatingToolbarSlashSingleEscAndInlineEmbedTyping(t *testing.T) {
 	}, 1280, 860)
 	tt.Frame()
 
-	// Gate 2: Click top floating toolbar '+' button -> Slash menu must open & stay open across frames -> 1 single Esc closes it & cleans '/'
+	// Gate 2: Click floating toolbar '+' button -> Popover menu must open & stay open across frames -> 1 single Esc closes it cleanly
 	if err := tt.Click("插入科学组件 / 步骤 / 图片 (/)"); err != nil {
 		t.Fatalf("click floating toolbar '+': %v", err)
 	}
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("↑↓ · Enter") {
-		t.Fatalf("expected Slash menu to stay open after clicking floating toolbar '+', texts=%v", tt.Texts())
+	if !tt.HasText("插入科研组件") {
+		t.Fatalf("expected insert popover menu to stay open after clicking floating toolbar '+', texts=%v", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if tt.HasText("↑↓ · Enter") {
-		t.Fatalf("expected 1 single Esc to close Slash menu immediately")
+	if tt.HasText("插入科研组件") {
+		t.Fatalf("expected 1 single Esc to close insert popover menu immediately")
 	}
 	ld, err := a.docStore.Open(relPath)
 	if err != nil {
@@ -285,7 +285,7 @@ func TestFloatingToolbarSlashSingleEscAndInlineEmbedTyping(t *testing.T) {
 		t.Fatalf("expected full inline image relation line %q in source, got:\n%s", targetLine, ld.Source)
 	}
 	if !tt.HasText("12 孔成管板 · A1") || !tt.HasText("FOV 1") || !tt.HasText("观察图") {
-		t.Fatalf("expected promoted Embed Card with resolved relation chips after pressing Enter")
+		t.Fatalf("expected promoted Embed Card with resolved relation chips after pressing Enter; texts=%v", tt.Texts())
 	}
 }
 
@@ -833,22 +833,23 @@ stage: in_progress
 		if !ok {
 			t.Fatalf("could not find live markdown editor bounds")
 		}
-		// Hover line 2 ("将 100 ug/mL VEGF 母液稀释至 50 ng/mL...") with REAL Alt held!
+		// Hover line 2 ("将 100 ug/mL VEGF 母液稀释至 50 ng/mL...") and press Alt+Enter
+		// (Alt+Hover realtime polling was retired in favor of explicit Alt+Enter shortcut).
 		targetX := box.X + 140
 		targetY := box.Y + box.H*0.44 // middle of line 2 under 13px precision prose scale
-		st.MoveTo(ui.Point{X: targetX, Y: targetY})
+		st.ClickAt(ui.Point{X: targetX, Y: targetY})
 		st.Frame()
-		// Without Alt held, NO NL preview card should appear!
+		// Without Alt+Enter, NO NL preview card should appear!
 		if st.HasText("稀释配液计算器") {
-			t.Fatalf("NL preview card must NOT open without Alt held")
+			t.Fatalf("NL preview card must NOT open without Alt+Enter")
 		}
-		// Now hold REAL Alt key WITHOUT moving the mouse -> must open INSTANTLY!
-		st.CodeDown(ui.Alt, ui.CodeAltLeft)
+		// Trigger explicit Alt+Enter shortcut on the focused line.
+		st.Key(ui.Alt, ui.KeyEnter)
 		st.Frame()
-		st.Advance(420 * time.Millisecond) // advance mid-sweep so colorful left->right shimmer is vivid!
+		st.Advance(420 * time.Millisecond)
 		st.Frame()
 		if !st.HasText("稀释配液计算器") || !st.HasText("2.5 µL") {
-			t.Fatalf("expected REAL Alt+Hover to open dilution preview card immediately at (%.0f, %.0f) inside box (%.0f, %.0f, %.0fx%.0f)",
+			t.Fatalf("expected Alt+Enter to open dilution preview card immediately at (%.0f, %.0f) inside box (%.0f, %.0f, %.0fx%.0f)",
 				targetX, targetY, box.X, box.Y, box.W, box.H)
 		}
 		// Mathematically verify ZERO occlusion: popover card (button & title) must be strictly BELOW targetY!
@@ -875,16 +876,16 @@ stage: in_progress
 		if !ok {
 			t.Fatalf("could not find live markdown editor bounds")
 		}
-		// Hover line 3 ("将 VEGF 母液稀释至 50 ng/mL 工作液" -> missing C1 & V2!) then hold real Alt!
+		// Click line 3 ("将 VEGF 母液稀释至 50 ng/mL 工作液" -> missing C1 & V2!) and trigger Alt+Enter.
 		line3Y := box.Y + box.H*0.64
-		st.MoveTo(ui.Point{X: box.X+140, Y: line3Y})
+		st.ClickAt(ui.Point{X: box.X + 140, Y: line3Y})
 		st.Frame()
-		st.CodeDown(ui.Alt, ui.CodeAltLeft)
+		st.Key(ui.Alt, ui.KeyEnter)
 		st.Frame()
 		st.Advance(550 * time.Millisecond)
 		st.Frame()
 		if !st.HasText("缺参兜底") || !st.HasText("待补") {
-			t.Fatalf("expected REAL Alt+Hover missing-parameter fallback card")
+			t.Fatalf("expected Alt+Enter missing-parameter fallback card")
 		}
 		insRect, okCard := st.Find("下方插入组件")
 		if !okCard || insRect.Y <= line3Y+40 {
@@ -904,13 +905,13 @@ stage: in_progress
 		if !ok {
 			t.Fatalf("could not find live markdown editor bounds")
 		}
-		// Hover line 1 (12-well plate) and hold real Alt -> opens plate card
-		st.MoveTo(ui.Point{X: box.X + 140, Y: box.Y + box.H*0.26})
+		// Click line 1 (12-well plate) and trigger Alt+Enter -> opens plate card
+		st.ClickAt(ui.Point{X: box.X + 140, Y: box.Y + box.H*0.26})
 		st.Frame()
-		st.CodeDown(ui.Alt, ui.CodeAltLeft)
+		st.Key(ui.Alt, ui.KeyEnter)
 		st.Frame()
 		if !st.HasText("12 孔板 + 4 组") {
-			t.Fatalf("expected real Alt+Hover on line 1 to open 12-well plate preview")
+			t.Fatalf("expected Alt+Enter on line 1 to open 12-well plate preview")
 		}
 		// 1. Hold Alt steadily across 10 shimmer frames -> card must stay rock-solid (zero flicker)
 		for i := 0; i < 10; i++ {

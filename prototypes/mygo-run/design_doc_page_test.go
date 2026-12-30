@@ -52,7 +52,7 @@ func TestAsterDesignPageRendersThreeTabWorkbench(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("已实时保存") || !tt.HasText("AsterML 源码编辑器") {
+	if !tt.HasText("已实时保存") || !tt.HasText("实验笔记源码编辑器") {
 		t.Fatalf("source tab missing real-time editor toolbar: %q", tt.Texts())
 	}
 }
@@ -74,7 +74,7 @@ func TestBrokenAsterMLSwitchesToSourceTabForRepair(t *testing.T) {
 	if a.designTab != 2 {
 		t.Fatalf("expected switch to source tab (2), got %d", a.designTab)
 	}
-	if !tt.HasText("AsterML 源码编辑器") || !tt.HasText("待语法闭合后自动保存") {
+	if !tt.HasText("实验笔记源码编辑器") || !tt.HasText("待语法闭合后自动保存") {
 		t.Fatalf("source editor did not render after repair jump: %q", tt.Texts())
 	}
 }

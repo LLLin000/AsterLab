@@ -2,7 +2,6 @@ package asterdoc
 
 import (
 	"fmt"
-	"sync"
 
 	"asterlab-mygo-prototype/internal/theme"
 	coreasterdoc "github.com/LLLin000/AsterCore/asterdoc"
@@ -67,17 +66,9 @@ type wave6ViewCache struct {
 	quantCanvas     map[string]*cachedQuantCanvasState
 }
 
-var (
-	wave6CacheMu sync.Mutex
-	wave6Caches  = map[*View]*wave6ViewCache{}
-)
-
 func getWave6Cache(v *View) *wave6ViewCache {
-	wave6CacheMu.Lock()
-	defer wave6CacheMu.Unlock()
-	c := wave6Caches[v]
-	if c == nil {
-		c = &wave6ViewCache{
+	if v == nil {
+		return &wave6ViewCache{
 			cryoBox:         map[string]*cachedCryoBoxState{},
 			cultureDish:     map[string]*cachedCultureDishState{},
 			animalCage:      map[string]*cachedAnimalCageState{},
@@ -88,9 +79,21 @@ func getWave6Cache(v *View) *wave6ViewCache {
 			multilayerStack: map[string]*cachedMultilayerStackState{},
 			quantCanvas:     map[string]*cachedQuantCanvasState{},
 		}
-		wave6Caches[v] = c
 	}
-	return c
+	if v.wave6Cache == nil {
+		v.wave6Cache = &wave6ViewCache{
+			cryoBox:         map[string]*cachedCryoBoxState{},
+			cultureDish:     map[string]*cachedCultureDishState{},
+			animalCage:      map[string]*cachedAnimalCageState{},
+			randomization:   map[string]*cachedRandomizationState{},
+			centrifuge:      map[string]*cachedCentrifugeState{},
+			molarity:        map[string]*cachedMolarityState{},
+			reagentBudget:   map[string]*cachedReagentBudgetState{},
+			multilayerStack: map[string]*cachedMultilayerStackState{},
+			quantCanvas:     map[string]*cachedQuantCanvasState{},
+		}
+	}
+	return v.wave6Cache
 }
 
 func (v *View) renderCryoBox(p *Plate) {

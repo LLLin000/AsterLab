@@ -35,6 +35,10 @@ var (
 	defaultProxiedSyncHTTPClient = &http.Client{Transport: netproxy.Transport()}
 	networkMeteredKnown          atomic.Bool
 	networkMeteredVal            atomic.Bool
+	networkMeteredCheckedAt      atomic.Int64 // unix nanos
+	networkMeteredTTL            = 5 * time.Second
+	networkMeteredProbe          = func() bool { return mygo.Network.Status().Metered }
+	networkMeteredNow            = time.Now
 
 	lanHostsMu          sync.Mutex
 	lanHostsByApp       = map[*app]*syncengine.LANHostServer{}
@@ -56,17 +60,33 @@ func (a *app) postUI(fn func()) {
 
 const lanPairingTicketTTL = 5 * time.Minute
 
+func refreshNetworkMetered() bool {
+	if testing.Testing() && networkMeteredProbe == nil {
+		return false
+	}
+	var metered bool
+	if networkMeteredProbe != nil {
+		metered = networkMeteredProbe()
+	} else {
+		metered = mygo.Network.Status().Metered
+	}
+	networkMeteredVal.Store(metered)
+	networkMeteredCheckedAt.Store(networkMeteredNow().UnixNano())
+	networkMeteredKnown.Store(true)
+	return metered
+}
+
 func currentNetworkMetered() bool {
 	if testing.Testing() {
 		return false
 	}
 	if networkMeteredKnown.Load() {
-		return networkMeteredVal.Load()
+		checked := time.Unix(0, networkMeteredCheckedAt.Load())
+		if networkMeteredNow().Sub(checked) < networkMeteredTTL {
+			return networkMeteredVal.Load()
+		}
 	}
-	metered := mygo.Network.Status().Metered
-	networkMeteredVal.Store(metered)
-	networkMeteredKnown.Store(true)
-	return metered
+	return refreshNetworkMetered()
 }
 
 func (a *app) effectiveSyncHTTPClient() *http.Client {
@@ -1056,6 +1076,9 @@ func (a *app) resolveSyncConflict(relPath, conflictCopyPath, keepSide string) er
 		}
 		if a.docStore != nil {
 			a.docStore.Evict(normTarget)
+			// Re-open immediately so resetLiveDraftCachesForFile hydrates open views with
+			// the promoted remote document while the evicted stale debounce timer stays detached.
+			_, _ = a.docStore.Open(normTarget)
 		}
 		a.resetLiveDraftCachesForFile(normTarget)
 		resolvedToast = "已采用对端版本"
@@ -1899,9 +1922,11 @@ func (a *app) wireSyncAndBackupShellCallbacks() {
 		}
 		st := mygo.Network.Status()
 		networkMeteredVal.Store(st.Metered)
+		networkMeteredCheckedAt.Store(networkMeteredNow().UnixNano())
 		networkMeteredKnown.Store(true)
 		a.syncNetOff = mygo.Network.OnChanged(func(next mygo.NetworkStatus) {
 			networkMeteredVal.Store(next.Metered)
+			networkMeteredCheckedAt.Store(networkMeteredNow().UnixNano())
 			networkMeteredKnown.Store(true)
 			a.postUI(func() {
 				if a.shell != nil {

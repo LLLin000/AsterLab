@@ -151,6 +151,8 @@ func TestP05MobileRunDeviationPersistenceAndFeedback(t *testing.T) {
 			t.Fatalf("commitDocumentEdit: %v", err)
 		}
 		ld, _ := a.docStore.Open(relPath)
+		// Clear global per-path run-start cooldown left by the sibling subtest (both use 未命名实验.md).
+		clearRunLifecycleActionCooldown("start:" + normalizeVaultRelPath(relPath))
 		a.startNewRunForDesign(relPath, ld.Source)
 		run := a.activeRunForDesign(relPath)
 		if run == nil {
@@ -214,6 +216,8 @@ func TestP05MobileRunDeviationPersistenceAndFeedback(t *testing.T) {
 			t.Fatalf("commitDocumentEdit: %v", err)
 		}
 		ld, _ := a.docStore.Open(relPath)
+		// Clear global per-path run-start cooldown left by the sibling subtest (both use 未命名实验.md).
+		clearRunLifecycleActionCooldown("start:" + normalizeVaultRelPath(relPath))
 		a.startNewRunForDesign(relPath, ld.Source)
 		run := a.activeRunForDesign(relPath)
 		if run == nil || len(run.Operations) == 0 {
