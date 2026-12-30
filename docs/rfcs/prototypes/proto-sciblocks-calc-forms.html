@@ -143,6 +143,16 @@
   .res-eq-v{font-size:12.5px;font-weight:550;color:var(--muted)}
   .adv-drawer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:9px 11px;border:1px dashed var(--border-strong);border-radius:10px;background:var(--elevated)}
   .adv-drawer.hidden{display:none}
+  .param-strip.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  [data-viewport="402"] .param-strip.cols-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  [data-viewport="402"] .param-strip.cols-4 .strip-cell{border-bottom:1px solid var(--border-subtle)}
+  [data-viewport="402"] .param-strip.cols-4 .strip-cell:nth-child(2n){border-right:none}
+  [data-viewport="402"] .param-strip.cols-4 .strip-cell:nth-last-child(-n+2){border-bottom:none}
+  .adv-drawer.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  [data-viewport="402"] .adv-drawer.cols-3{grid-template-columns:1fr}
+  .stepper{display:inline-flex;align-items:center;gap:4px}
+  .step-btn{appearance:none;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);width:20px;height:20px;border-radius:6px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;line-height:1}
+  .step-btn:hover{background:var(--elevated)}
   .geo-svg-box{width:100%;display:block;overflow:visible}
   .cent-layout{display:grid;grid-template-columns:236px minmax(0,1fr);gap:14px;align-items:center}
   [data-viewport="402"] .cent-layout{grid-template-columns:1fr;justify-items:center}
@@ -299,11 +309,11 @@
         <button class="btn" id="rpNeatBtn">试 1:1 原液</button>
       </div>
       <div class="calc-body">
-        <div class="param-grid cols-4">
-          <div class="param-cell"><label>稀释比例</label><div class="param-row"><span class="param-unit">1 :</span><input id="rpDenom" class="tnum" type="number" value="10" min="0.5" step="1"></div></div>
-          <div class="param-cell"><label>单孔用量</label><div class="param-row"><input id="rpVol" class="tnum" type="number" value="100"><span class="param-unit">µL</span></div></div>
-          <div class="param-cell"><label>目标孔数</label><div class="param-row"><input id="rpCount" class="tnum" type="number" value="12" min="1"><span class="param-unit">孔</span></div></div>
-          <div class="param-cell"><label>配制余量</label><div class="param-row"><input id="rpOver" class="tnum" type="number" value="10" min="0"><span class="param-unit">%</span></div></div>
+        <div class="param-strip cols-4">
+          <div class="strip-cell"><label>稀释比例</label><div class="param-row"><span class="param-unit">1 :</span><input id="rpDenom" class="tnum" type="number" value="10" min="0.5" step="1"></div></div>
+          <div class="strip-cell"><label>单孔用量</label><div class="param-row"><input id="rpVol" class="tnum" type="number" value="100"><span class="param-unit">µL</span></div></div>
+          <div class="strip-cell"><label>目标孔数</label><div class="param-row"><input id="rpCount" class="tnum" type="number" value="12" min="1"><span class="param-unit">孔</span></div></div>
+          <div class="strip-cell"><label>配制余量</label><div class="param-row"><input id="rpOver" class="tnum" type="number" value="10" min="0"><span class="param-unit">%</span></div></div>
         </div>
         <svg class="geo-svg-box" id="rpSvg" viewBox="0 0 640 20" height="20"></svg>
         <div class="tbl-wrap"><table class="sci tnum"><thead><tr><th>组分</th><th class="num col-p1">配制体积</th><th class="num">占比</th></tr></thead><tbody id="rpTbody"></tbody></table></div>
@@ -357,19 +367,22 @@
         <div class="cent-layout">
           <div class="dial-wrap"><svg id="centSvg" viewBox="0 0 236 164" width="236" height="164"></svg></div>
           <div style="display:flex;flex-direction:column;gap:9px;width:100%">
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
               <button class="btn on" data-rotor="F45" data-r="85" data-rpm="15000" data-rcf="21300">F45 · 85mm</button>
               <button class="btn" data-rotor="A-4-62" data-r="180" data-rpm="4000" data-rcf="3220">A-4-62 · 180mm</button>
               <button class="btn" data-rotor="FA-45" data-r="95" data-rpm="14000" data-rcf="20800">FA-45 · 95mm</button>
               <button class="btn" data-rotor="A-2-MTP" data-r="146" data-rpm="4000" data-rcf="2610">A-2-MTP · 146mm</button>
+              <button class="btn" id="centAdvBtn" style="height:24px;font-size:11px">规格 · r=85mm · ≤15,000 RPM</button>
             </div>
-            <div class="param-grid cols-3">
+            <div class="param-strip">
+              <div class="strip-cell"><label id="centValLbl">目标离心力</label><div class="param-row"><input id="centVal" class="tnum" type="number" value="12000"><span class="param-unit" id="centValUnit">×g</span></div></div>
+              <div class="strip-cell"><label>温度</label><div class="param-row"><input id="centTemp" class="tnum" type="number" value="4" placeholder="室温"><span class="param-unit" id="centTempUnit">°C</span></div></div>
+              <div class="strip-cell"><label>时长</label><div class="param-row"><input id="centDur" class="tnum" type="number" value="10" min="0"><span class="param-unit">min</span></div></div>
+            </div>
+            <div class="adv-drawer cols-3 hidden" id="centAdvDrawer">
               <div class="param-cell"><label>半径 r_max</label><div class="param-row"><input id="centR" class="tnum" type="number" value="85"><span class="param-unit">mm</span></div></div>
-              <div class="param-cell"><label id="centValLbl">目标离心力</label><div class="param-row"><input id="centVal" class="tnum" type="number" value="12000"><span class="param-unit" id="centValUnit">×g</span></div></div>
-              <div class="param-cell"><label>温度</label><div class="param-row"><input id="centTemp" class="tnum" type="number" value="4"><span class="param-unit" id="centTempUnit">°C</span></div></div>
               <div class="param-cell"><label>上限 RPM</label><div class="param-row"><input id="centMaxRpm" class="tnum" type="number" value="15000"></div></div>
               <div class="param-cell"><label>上限 ×g</label><div class="param-row"><input id="centMaxRcf" class="tnum" type="number" value="21300"></div></div>
-              <div class="param-cell"><label>转子负荷</label><div class="param-row"><span id="centLoad" class="tnum" style="font-weight:650">75%</span></div></div>
             </div>
           </div>
         </div>
@@ -383,7 +396,7 @@
         <button class="btn" id="budMismatchBtn">模拟 g vs mL</button>
       </div>
       <div class="calc-body">
-        <div class="tbl-wrap"><table class="sci tnum"><thead><tr><th>试剂名</th><th class="num col-p1">需求量</th><th class="num">可用余量</th><th>单位</th><th>状态</th></tr></thead><tbody id="budTbody"></tbody></table></div>
+        <div class="tbl-wrap"><table class="sci tnum"><thead><tr><th>试剂名</th><th class="num col-p1">需求量</th><th class="num">库存余量</th><th>状态</th></tr></thead><tbody id="budTbody"></tbody></table></div>
       </div>
     </section>
 
@@ -397,7 +410,7 @@
         </div>
       </div>
       <div class="calc-body">
-        <div class="tbl-wrap"><table class="sci tnum" id="aliqTable"><thead><tr><th>源管</th><th class="num col-p1">单管</th><th class="num col-p1">管数</th><th class="num">母液 µL</th><th class="num col-p3">管底死容</th><th class="num col-p3">移液损耗</th><th class="num">剩余</th><th class="num">操作</th></tr></thead><tbody id="aliqTbody"></tbody></table></div>
+        <div class="tbl-wrap"><table class="sci tnum" id="aliqTable"><thead><tr><th>源管</th><th class="num col-p1">单管</th><th class="num col-p1">管数</th><th class="num">母液 µL</th><th class="num col-p3">管底死容</th><th class="num col-p3">移液损耗</th><th class="num">剩余</th></tr></thead><tbody id="aliqTbody"></tbody></table></div>
         <svg class="geo-svg-box" id="aliqSvg" viewBox="0 0 640 42" height="42"></svg>
       </div>
     </section>
@@ -661,46 +674,51 @@ document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{
 });
 ['molMW','molVal','molValUnit','molVol','molVolUnit','molPurity','molDensity'].forEach(id=>$(id).addEventListener(id.endsWith('Unit')?'change':'input',renderMol));
 
-// 6. centrifuge_calc
+// 6. centrifuge_calc (3-core param strip + collapsible rotor spec drawer)
 let centMode='rcf';
 function renderCent(){
-  const r=Math.max(1,+$('centR').value||85),val=Math.max(0,+$('centVal').value||0),maxRpm=+$('centMaxRpm').value||15000,maxRcf=+$('centMaxRcf').value||21300,temp=+$('centTemp').value;
+  const r=Math.max(1,+$('centR').value||85),val=Math.max(0,+$('centVal').value||0),maxRpm=Math.max(1,+$('centMaxRpm').value||15000),maxRcf=Math.max(1,+$('centMaxRcf').value||21300);
+  const rawTemp=$('centTemp').value.trim(),hasTemp=rawTemp!=='',temp=hasTemp?+rawTemp:NaN;
   const rpm=centMode==='rcf'?Math.sqrt(val/(1.118e-5*r)):val,rcf=centMode==='rcf'?val:1.118e-5*r*val*val;
-  const over=rpm>maxRpm||rcf>maxRcf;
-  $('centSafety').textContent=over?'超转子上限':(temp<-20||temp>45?'温度超范围':'安全');
-  $('centTempUnit').textContent=temp===0?'室温':'°C';
-  $('centLoad').textContent=Math.round(rpm/maxRpm*100)+'%';
+  const over=rpm>maxRpm||rcf>maxRcf,loadPct=Math.round(rpm/maxRpm*100);
+  $('centSafety').textContent=over?'超转子上限':(hasTemp&&(temp<-20||temp>45)?'温度超范围':'安全');
+  $('centTempUnit').textContent=hasTemp?'°C':'室温';
+  $('centAdvBtn').textContent=`规格 · r=${r}mm · ≤${maxRpm.toLocaleString()} RPM`;
   const frac=Math.min(1,rpm/maxRpm),ang=-Math.PI*0.8+frac*Math.PI*1.6,cx=118,cy=98,R=66,px=cx+R*Math.cos(ang),py=cy+R*Math.sin(ang);
   const dialP1=centMode==='rcf'?Math.round(rpm).toLocaleString()+' RPM':Math.round(rcf).toLocaleString()+' ×g';
-  const dialP2=centMode==='rcf'?'目标 '+Math.round(rcf).toLocaleString()+' ×g':'转速 '+Math.round(rpm).toLocaleString()+' RPM';
+  const dialP2=(centMode==='rcf'?'目标 '+Math.round(rcf).toLocaleString()+' ×g':'转速 '+Math.round(rpm).toLocaleString()+' RPM')+' · 负荷 '+loadPct+'%';
   $('centSvg').innerHTML=`<path d="M ${cx-53} ${cy+39} A ${R} ${R} 0 1 1 ${cx+53} ${cy+39}" fill="none" stroke="var(--border-strong)" stroke-width="10" stroke-linecap="round"/><path d="M ${cx-53} ${cy+39} A ${R} ${R} 0 ${frac>0.625?1:0} 1 ${px.toFixed(1)} ${py.toFixed(1)}" fill="none" stroke="${over?'var(--text)':'var(--c0)'}" stroke-width="10" stroke-linecap="round"/><text x="118" y="95" text-anchor="middle" font-size="18" font-weight="700" fill="var(--text)" class="tnum">${dialP1}</text><text x="118" y="113" text-anchor="middle" font-size="10.5" fill="var(--muted)">${dialP2}</text>`;
 }
 $('centModeRcf').onclick=()=>{centMode='rcf';$('centValLbl').textContent='目标离心力';$('centValUnit').textContent='×g';$('centModeRcf').classList.add('active');$('centModeRpm').classList.remove('active');renderCent()};
 $('centModeRpm').onclick=()=>{centMode='rpm';$('centValLbl').textContent='目标转速';$('centValUnit').textContent='RPM';$('centModeRpm').classList.add('active');$('centModeRcf').classList.remove('active');renderCent()};
+$('centAdvBtn').onclick=()=>{const h=$('centAdvDrawer').classList.toggle('hidden');$('centAdvBtn').classList.toggle('on',!h)};
 document.querySelectorAll('[data-rotor]').forEach(b=>b.onclick=()=>{$('centR').value=b.dataset.r;$('centMaxRpm').value=b.dataset.rpm;$('centMaxRcf').value=b.dataset.rcf;document.querySelectorAll('[data-rotor]').forEach(x=>x.classList.toggle('on',x===b));renderCent()});
-['centR','centVal','centMaxRpm','centMaxRcf','centTemp'].forEach(id=>$(id).addEventListener('input',renderCent));
+['centR','centVal','centMaxRpm','centMaxRcf','centTemp','centDur'].forEach(id=>$(id).addEventListener('input',renderCent));
 
-// 7. reagent_budget
+// 7. reagent_budget (4-col table with merged .combo-cell)
 let budItems=[{name:'缓冲液 PBS',req:50,unit:'mL',stock:0.25,sunit:'L'},{name:'胰蛋白酶-EDTA',req:20,unit:'mL',stock:8,sunit:'mL'},{name:'关键一抗 COL1A1',req:10,unit:'µL',stock:2,sunit:'µL'}];
 const toBase={µL:[1,'v'],mL:[1000,'v'],L:[1e6,'v'],µg:[1,'m'],mg:[1000,'m'],g:[1e6,'m']};
-function renderBudget(){
+function renderBudget(focusSnap){
   let short=0;
-  $('budTbody').innerHTML=budItems.map((it,i)=>{const a=toBase[it.unit],b=toBase[it.sunit];let st='充足';if(!a||!b||a[1]!==b[1]){st=`单位冲突 (${it.sunit} vs ${it.unit})`;short++}else{const av=it.stock*b[0]/a[0];if(av<it.req){st=`缺 ${(it.req-av).toFixed(1)} ${it.unit}`;short++}}return `<tr><td><strong>${it.name}</strong></td><td class="num col-p1"><input class="inp-tbl tnum" value="${it.req}" data-bi="${i}"></td><td class="num col-p2">${it.stock} ${it.sunit}</td><td><select class="sel-tbl" data-bu="${i}">${['µL','mL','L','mg','g'].map(u=>`<option ${it.unit===u?'selected':''}>${u}</option>`).join('')}</select></td><td><span class="pill-calm">${st}</span></td></tr>`}).join('');
+  $('budTbody').innerHTML=budItems.map((it,i)=>{const a=toBase[it.unit],b=toBase[it.sunit];let st='充足';if(!a||!b||a[1]!==b[1]){st=`单位冲突 (${it.sunit} vs ${it.unit})`;short++}else{const av=it.stock*b[0]/a[0];if(av<it.req){st=`缺 ${(it.req-av).toFixed(1)} ${it.unit}`;short++}}return `<tr><td><strong>${it.name}</strong></td><td class="num col-p1"><span class="combo-cell"><input class="tnum" value="${it.req}" data-bi="${i}"><select data-bu="${i}">${['µL','mL','L','mg','g'].map(u=>`<option ${it.unit===u?'selected':''}>${u}</option>`).join('')}</select></span></td><td class="num col-p2">${it.stock} ${it.sunit}</td><td><span class="pill-calm">${st}</span></td></tr>`}).join('');
   $('budSummaryPill').textContent=short?`${short} 项待核对`:'全部充足';
-  $('budTbody').querySelectorAll('[data-bi]').forEach(el=>el.oninput=()=>{budItems[+el.dataset.bi].req=+el.value||0;renderBudget()});
-  $('budTbody').querySelectorAll('[data-bu]').forEach(el=>el.onchange=()=>{budItems[+el.dataset.bu].unit=el.value;renderBudget()});
+  $('budTbody').querySelectorAll('[data-bi]').forEach(el=>el.addEventListener('input',()=>{const i=+el.dataset.bi,pos=el.selectionStart;budItems[i].req=el.value.trim()===''?0:+el.value;renderBudget({i,pos})}));
+  $('budTbody').querySelectorAll('[data-bu]').forEach(el=>el.addEventListener('change',()=>{budItems[+el.dataset.bu].unit=el.value;renderBudget()}));
+  if(focusSnap){const t=$('budTbody').querySelector(`[data-bi="${focusSnap.i}"]`);if(t){t.focus();if(focusSnap.pos!=null&&t.setSelectionRange){try{t.setSelectionRange(focusSnap.pos,focusSnap.pos)}catch(e){}}}}
 }
 $('budMismatchBtn').onclick=()=>{budItems[0].unit=budItems[0].unit==='g'?'mL':'g';renderBudget();toast('已验证跨量纲拦截')};
 
-// 8. aliquot_transfer
+// 8. aliquot_transfer (inline stepper + editable per-tube .combo-cell)
 let aliqRows=[{src:'Lysate-WT-1',stock:300,dead:15,loss:5,per:80,n:3},{src:'Lysate-KO-1',stock:300,dead:15,loss:5,per:80,n:3}];
-function renderAliq(){
+function renderAliq(focusSnap){
   let okAll=true,totU=0,totS=0;
-  $('aliqTbody').innerHTML=aliqRows.map((r,i)=>{const need=r.per*r.n+r.dead+r.loss,rem=r.stock-need;if(rem<0)okAll=false;totU+=need;totS+=r.stock;return `<tr><td><strong>${r.src}</strong></td><td class="num col-p1">${r.per}</td><td class="num col-p1">${r.n}</td><td class="num col-p2">${r.stock}</td><td class="num col-p3">${r.dead}</td><td class="num col-p3">${r.loss}</td><td class="num ${rem<0?'col-p1':'col-p2'}">${rem>=0?'余 '+rem:'缺 '+(-rem)}</td><td class="num"><button class="btn" style="height:22px;padding:0 7px" data-ap="${i}">+1</button> <button class="btn" style="height:22px;padding:0 7px" data-am="${i}">-1</button></td></tr>`}).join('');
+  $('aliqTbody').innerHTML=aliqRows.map((r,i)=>{const need=r.per*r.n+r.dead+r.loss,rem=r.stock-need;if(rem<0)okAll=false;totU+=need;totS+=r.stock;return `<tr><td><strong>${r.src}</strong></td><td class="num col-p1"><span class="combo-cell"><input class="tnum" value="${r.per}" data-aper="${i}"><span class="combo-u">µL</span></span></td><td class="num col-p1"><span class="stepper"><button class="step-btn" data-am="${i}" aria-label="减少管数">−</button><span style="min-width:16px;text-align:center">${r.n}</span><button class="step-btn" data-ap="${i}" aria-label="增加管数">+</button></span></td><td class="num col-p2">${r.stock}</td><td class="num col-p3">${r.dead}</td><td class="num col-p3">${r.loss}</td><td class="num ${rem<0?'col-p1':'col-p2'}">${rem>=0?'余 '+rem:'缺 '+(-rem)}</td></tr>`}).join('');
   $('aliqPill').textContent=okAll?'体积守恒':'母液不足';$('aliqSum').textContent=`${totU} / ${totS} µL`;
   $('aliqSvg').innerHTML=aliqRows.map((r,i)=>{const y=i*21+4,f=Math.min(1,(r.per*r.n+r.dead+r.loss)/r.stock),df=r.dead/r.stock;return `<text x="0" y="${y+11}" font-size="10" fill="var(--muted)">${r.src}</text><rect x="90" y="${y+2}" width="546" height="12" rx="4" fill="var(--well)" stroke="var(--border)"/><rect x="90" y="${y+2}" width="${f*546}" height="12" rx="4" fill="var(--c0)"/><rect x="${90+(r.per*r.n/r.stock)*546}" y="${y+2}" width="${Math.max(4,df*546)}" height="12" rx="2" fill="var(--muted)" opacity="0.45"/>`}).join('');
+  $('aliqTbody').querySelectorAll('[data-aper]').forEach(el=>el.addEventListener('input',()=>{const i=+el.dataset.aper,pos=el.selectionStart;aliqRows[i].per=Math.max(0,el.value.trim()===''?0:+el.value);renderAliq({i,pos})}));
   $('aliqTbody').querySelectorAll('[data-ap]').forEach(b=>b.onclick=()=>{aliqRows[+b.dataset.ap].n++;renderAliq()});
   $('aliqTbody').querySelectorAll('[data-am]').forEach(b=>b.onclick=()=>{aliqRows[+b.dataset.am].n=Math.max(1,aliqRows[+b.dataset.am].n-1);renderAliq()});
+  if(focusSnap){const t=$('aliqTbody').querySelector(`[data-aper="${focusSnap.i}"]`);if(t){t.focus();if(focusSnap.pos!=null&&t.setSelectionRange){try{t.setSelectionRange(focusSnap.pos,focusSnap.pos)}catch(e){}}}}
 }
 $('aliqP3Btn').onclick=()=>{const on=$('aliqTable').classList.toggle('show-p3');$('aliqP3Btn').classList.toggle('on',on)};
 
