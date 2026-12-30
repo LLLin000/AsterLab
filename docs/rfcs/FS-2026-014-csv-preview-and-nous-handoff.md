@@ -14,12 +14,12 @@
 
 ```yaml rfc-status
 module: "工作区与资产归档"
-ceo_summary: "256 KiB 流式 CSV 预览、UTF-16 解码与诚实 TSV 复制已过 L1；待 M2 补齐 GB18030 与 .xlsx 预览。"
+ceo_summary: "256 KiB 流式 CSV 只读预览已通过 Windows 实机像素验收（od450_readout.csv 右对齐与 UTF-8 无截断）；待 M2 补齐 GB18030 与 .xlsx 预览。"
 rings:
   outer: partial
   middle: done
   l1: partial
-  l2: pending
+  l2: done
 rigor:
   six_dim: done
   domain: done

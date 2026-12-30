@@ -16,7 +16,7 @@
 
 ```yaml rfc-status
 module: "跨模块基础协议"
-ceo_summary: "桌面端与移动端 5 类空间画布默认只读预览 + 全屏编辑门控已全部实现并通过 vizui -race（#145，AsterCore@5def244）；仍待真机移动端 402×874 触控 L2 签收。"
+ceo_summary: "5 类空间画布默认只读预览 + 全屏编辑门控已过 vizui -race；实机确认桌面端 Win32 最小窗宽 900px（client 884px），真 402×874 待移动端实测。"
 rings:
   outer: partial
   middle: done

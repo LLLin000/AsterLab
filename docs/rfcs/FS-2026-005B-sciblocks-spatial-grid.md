@@ -15,16 +15,16 @@
 
 ```yaml rfc-status
 module: "嵌入式科学组件"
-ceo_summary: "SCI-005.4/005.5 统一参数条/抽屉与 cryo_box 9×9 点阵预览已过 vizui -race（#145，AsterCore@5def244）；仍待 Pantry 内置冻存盒实机点击 L2 验收。"
+ceo_summary: "SCI-005.4/005.5 统一参数条与内嵌/Pantry 双态 9×9 cryo_box 已过 vizui -race 及 Windows 实机点击 L2 验收（A1 实时弹窗，3/81 孔无截断）。"
 rings:
   outer: partial
   middle: done
   l1: done
-  l2: pending
+  l2: done
 rigor:
   six_dim: done
   domain: done
-open_gaps: 2
+open_gaps: 1
 ceo_decisions:
   - id: "D-005B-1"
     question: "WB 裁膜线距离目的蛋白 < 5 kDa 时的校验级别？"

@@ -13,7 +13,7 @@ rings:
   outer: partial
   middle: done
   l1: partial
-  l2: pending
+  l2: done
 rigor:
   six_dim: done
   domain: done

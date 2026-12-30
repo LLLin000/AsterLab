@@ -15,7 +15,7 @@
 
 ```yaml rfc-status
 module: "检索、插件与 AI 壳层"
-ceo_summary: "顶部 4 处红字横幅已清零，两级克制反馈与舒适密度推荐已过 -race（#152 桌面无红条）；仍待物理 3.2K 高分屏面板实机签收。"
+ceo_summary: "顶部红条清零、Medium-IL 实时保存、1920×1080 浅/深双主题与零 OwnedWrites 已过 Windows 实机；待物理 3.2K 高分屏目视签收。"
 rings:
   outer: partial
   middle: done

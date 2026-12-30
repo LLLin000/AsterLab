@@ -17,16 +17,16 @@
 
 ```yaml rfc-status
 module: "检索、插件与 AI 壳层"
-ceo_summary: "只读目标硬拦截、一键 .md 目标笔记选单与未保存草稿静默 Undo 检查点已过 -race（#137）；仍待桌面端 AsterNous 实时交互 L2 截图签收。"
+ceo_summary: "AsterNous 右抽屉↔独立 Tab 无缝切换（保留 CSV 只读上下文芯片）、浅/深双主题已过 Windows 实机像素验收；仅剩实机多会话审批卡联调。"
 rings:
   outer: partial
   middle: done
   l1: done
-  l2: pending
+  l2: done
 rigor:
   six_dim: done
   domain: done
-open_gaps: 1
+open_gaps: 0
 ceo_decisions: []
 verified_commit: "7a4fd0b"
 ```
