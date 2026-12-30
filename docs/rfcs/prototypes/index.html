@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper" data-viewport="1440">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AsterLab · RFC 原型集</title>
+<style>
+  :root, [data-theme="paper"] {
+    --rail: #EDEDEB; --sidebar: #EDEDEB; --canvas: #F4F4F3; --surface: #FFFFFF; --elevated: #F7F7F5;
+    --well: #F0F0EE; --selected: #E9E9E7; --text: #141416; --muted: #6E6E73;
+    --accent: #18181B; --accent-hover: #27272A; --accent-text: #FFFFFF;
+    --info: #18181B; --info-bg: rgba(24, 24, 27, 0.07);
+    --border: rgba(20, 20, 22, 0.082); --border-subtle: rgba(20, 20, 22, 0.055); --border-strong: rgba(20, 20, 22, 0.16);
+    --hairline: rgba(20, 20, 22, 0.062);
+    --success: #2E6F4E; --success-bg: rgba(46, 111, 78, 0.11);
+    --warning: #B84323; --warning-bg: rgba(184, 67, 35, 0.13);
+    --danger: #B83B37; --danger-bg: rgba(184, 59, 55, 0.11);
+    --c0: #3b6fd8; --c1: #2f7a4f; --c2: #c47f17; --c3: #7a49c4; --c4: #c94a5a; --c5: #1b8a88; --c6: #5d6bb8; --c7: #9e6235;
+    --shadow: 0 1px 3px rgba(20, 20, 22, 0.048), 0 8px 24px rgba(20, 20, 22, 0.072);
+    --shadow-lg: 0 20px 56px rgba(20, 20, 22, 0.072);
+    --scrim: rgba(0, 0, 0, 0.28);
+  }
+  [data-theme="warm"] {
+    --rail: #ECE9E1; --sidebar: #ECE9E1; --canvas: #F5F3EE; --surface: #FCFBF8; --elevated: #F3F0E8;
+    --well: #ECE8DE; --selected: #E8E3D8; --text: #1D1B18; --muted: #736E65;
+    --accent: #2B6457; --accent-hover: #24554A; --accent-text: #FCFBF8;
+    --info: #2B6457; --info-bg: rgba(43, 100, 87, 0.09);
+    --border: rgba(29, 27, 24, 0.082); --border-subtle: rgba(29, 27, 24, 0.055); --border-strong: rgba(29, 27, 24, 0.16);
+    --hairline: rgba(29, 27, 24, 0.062);
+    --success: #2B6457; --success-bg: rgba(43, 100, 87, 0.11);
+    --warning: #B8502A; --warning-bg: rgba(184, 80, 42, 0.13);
+    --danger: #B8443A; --danger-bg: rgba(184, 68, 58, 0.11);
+    --shadow: 0 1px 3px rgba(29, 27, 24, 0.048), 0 8px 24px rgba(29, 27, 24, 0.072);
+    --shadow-lg: 0 20px 56px rgba(29, 27, 24, 0.072);
+    --scrim: rgba(0, 0, 0, 0.28);
+  }
+  [data-theme="amber"] {
+    --rail: #E9E8E4; --sidebar: #E9E8E4; --canvas: #F2F1EE; --surface: #FAF9F7; --elevated: #F0EFEA;
+    --well: #EAE8E2; --selected: #E6E4DD; --text: #171718; --muted: #6D6C68;
+    --accent: #171718; --accent-hover: #2A2A2C; --accent-text: #FAF9F7;
+    --info: #B4631E; --info-bg: rgba(180, 99, 30, 0.10);
+    --border: rgba(23, 23, 24, 0.082); --border-subtle: rgba(23, 23, 24, 0.055); --border-strong: rgba(23, 23, 24, 0.16);
+    --hairline: rgba(23, 23, 24, 0.062);
+    --success: #367255; --success-bg: rgba(54, 114, 85, 0.11);
+    --warning: #B4631E; --warning-bg: rgba(180, 99, 30, 0.13);
+    --danger: #B53D37; --danger-bg: rgba(181, 61, 55, 0.11);
+    --shadow: 0 1px 3px rgba(23, 23, 24, 0.048), 0 8px 24px rgba(23, 23, 24, 0.072);
+    --shadow-lg: 0 20px 56px rgba(23, 23, 24, 0.072);
+    --scrim: rgba(0, 0, 0, 0.28);
+  }
+  [data-theme="darkroom"] {
+    --rail: #000000; --sidebar: #060606; --canvas: #000000; --surface: #0C0C0C; --elevated: #141414;
+    --well: #1A1A1A; --selected: #202020; --text: #C4C4C4; --muted: #8A8A8A;
+    --accent: #E2E2E2; --accent-hover: #EFEFEF; --accent-text: #0A0A0A;
+    --info: #7DB4F0; --info-bg: rgba(125, 180, 240, 0.16);
+    --border: rgba(255, 255, 255, 0.11); --border-subtle: rgba(255, 255, 255, 0.065); --border-strong: rgba(255, 255, 255, 0.20);
+    --hairline: rgba(255, 255, 255, 0.075);
+    --success: #66B589; --success-bg: rgba(102, 181, 137, 0.16);
+    --warning: #D99B52; --warning-bg: rgba(217, 155, 82, 0.18);
+    --danger: #F47B76; --danger-bg: rgba(244, 123, 118, 0.18);
+    --c0: #6b9cff; --c1: #72c997; --c2: #e3b354; --c3: #b28dff; --c4: #f07c8b; --c5: #57c5c2; --c6: #8c9ae8; --c7: #d6986a;
+    --shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 8px 24px rgba(0, 0, 0, 0.78);
+    --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.94);
+    --scrim: rgba(0, 0, 0, 0.68);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--canvas); color: var(--text);
+    font-family: "Inter", "SF Pro Text", "Segoe UI Variable", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-size: 13px; line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+    transition: background 180ms ease, color 180ms ease;
+  }
+  .tnum { font-variant-numeric: tabular-nums; }
+
+  .switcher-bar {
+    position: sticky; top: 0; z-index: 50;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; padding: 9px 18px;
+    background: var(--rail); border-bottom: 1px solid var(--border); flex-wrap: wrap;
+  }
+  .switcher-left { display: flex; align-items: center; gap: 9px; }
+  .brand-mark {
+    width: 24px; height: 24px; border-radius: 7px;
+    background: var(--accent); color: var(--accent-text);
+    display: grid; place-items: center; flex-shrink: 0;
+  }
+  .brand-title { font-weight: 650; font-size: 13px; letter-spacing: -0.01em; }
+  .switcher-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .seg-group {
+    display: inline-flex; align-items: center; padding: 2px;
+    background: var(--well); border: 1px solid var(--border); border-radius: 8px; gap: 2px;
+  }
+  .seg-btn {
+    appearance: none; border: none; background: transparent; color: var(--muted);
+    font: inherit; font-size: 12px; font-weight: 500; padding: 4px 9px;
+    border-radius: 6px; cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .seg-btn:hover { color: var(--text); background: var(--selected); }
+  .seg-btn.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+  .theme-dot { width: 8px; height: 8px; border-radius: 999px; border: 1px solid var(--border-strong); }
+
+  .stage { padding: 24px 16px 40px; display: flex; justify-content: center; }
+  .viewport-frame {
+    width: 100%; max-width: 1180px;
+    transition: max-width 220ms cubic-bezier(0.2,0.8,0.2,1);
+    display: flex; flex-direction: column; gap: 18px;
+  }
+  [data-viewport="1440"] .viewport-frame { max-width: 1180px; }
+  [data-viewport="960"] .viewport-frame {
+    max-width: 960px; padding: 18px;
+    border: 1px solid var(--border-strong); border-radius: 16px; box-shadow: var(--shadow-lg);
+  }
+  [data-viewport="402"] .viewport-frame {
+    max-width: 402px; padding: 14px;
+    border: 1px solid var(--border-strong); border-radius: 28px; box-shadow: var(--shadow-lg);
+  }
+
+  /* Compact Hero Strip */
+  .hero-strip {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap; padding: 4px 2px;
+  }
+  .hero-strip h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.025em; }
+  .metric-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .m-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 11px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--border);
+    font-size: 12px; font-weight: 600; box-shadow: var(--shadow);
+  }
+  .m-pill span { color: var(--muted); font-weight: 500; }
+  .progress-ring { width: 14px; height: 14px; }
+
+  /* 2x2 Sculptural Card Grid */
+  .proto-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;
+  }
+  [data-viewport="402"] .proto-grid { grid-template-columns: 1fr; }
+  @media (max-width: 780px) { .proto-grid { grid-template-columns: 1fr; } }
+
+  .proto-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; padding: 14px; box-shadow: var(--shadow);
+    display: flex; flex-direction: column; gap: 12px;
+    transition: border-color 150ms ease, transform 150ms ease;
+    min-width: 0;
+  }
+  .proto-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+
+  .preview-art {
+    display: block; width: 100%; height: 158px;
+    border-radius: 11px; background: var(--elevated);
+    border: 1px solid var(--border-subtle); overflow: hidden;
+    text-decoration: none;
+  }
+  .preview-art svg { width: 100%; height: 100%; display: block; }
+
+  .card-meta {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .card-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .card-title { font-size: 15px; font-weight: 650; letter-spacing: -0.015em; margin: 0; white-space: nowrap; }
+  .rfc-pill {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 10.5px; font-weight: 600;
+    padding: 2px 6px; border-radius: 5px;
+    background: var(--well); border: 1px solid var(--border); color: var(--muted);
+  }
+  .open-btn {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: var(--accent); color: var(--accent-text);
+    display: grid; place-items: center; text-decoration: none; flex-shrink: 0;
+    transition: background 140ms ease;
+  }
+  .open-btn:hover { background: var(--accent-hover); }
+
+  /* Embedded geo.DotMatrix 4x3 Theme x Viewport Check Dots */
+  .card-foot {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle);
+  }
+  .dot-matrix-wrap { display: flex; align-items: center; gap: 8px; }
+  .dm-grid {
+    display: grid; grid-template-columns: repeat(4, 10px); grid-template-rows: repeat(3, 10px); gap: 3.5px;
+  }
+  .dm-dot {
+    appearance: none; border: 1px solid var(--border-strong);
+    width: 10px; height: 10px; border-radius: 3px;
+    background: var(--well); padding: 0; cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease, transform 100ms ease;
+  }
+  .dm-dot:hover { transform: scale(1.18); border-color: var(--accent); }
+  .dm-dot.on { background: var(--success); border-color: transparent; }
+  .dm-axis { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+
+  /* Compact 4-Theme Swatch Strip */
+  .swatch-strip-row {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+  }
+  [data-viewport="402"] .swatch-strip-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .swatch-btn {
+    appearance: none; font: inherit; color: inherit; cursor: pointer;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 9px 10px;
+    display: flex; align-items: center; gap: 10px;
+    box-shadow: var(--shadow); transition: border-color 140ms ease;
+  }
+  .swatch-btn:hover { border-color: var(--border-strong); }
+  .swatch-btn.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .sw-chips { display: flex; gap: 2px; flex-shrink: 0; }
+  .sw-chips span { width: 11px; height: 22px; border-radius: 3px; border: 1px solid var(--border); }
+  .sw-label { font-size: 12px; font-weight: 600; white-space: nowrap; }
+</style>
+</head>
+<body>
+  <header class="switcher-bar">
+    <div class="switcher-left">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+          <path d="M8 1.8L13.5 13H10.7L8 7.3L5.3 13H2.5L8 1.8Z" fill="currentColor"/>
+          <circle cx="8" cy="11.6" r="1.4" fill="currentColor"/>
+        </svg>
+      </div>
+      <span class="brand-title">AsterLab</span>
+    </div>
+    <div class="switcher-controls">
+      <div class="seg-group" role="group" aria-label="主题">
+        <button class="seg-btn active" data-set-theme="paper" title="浅色白纸"><span class="theme-dot" style="background:#F4F4F3"></span>默认</button>
+        <button class="seg-btn" data-set-theme="warm" title="米白暖纸"><span class="theme-dot" style="background:#2B6457"></span>暖纸</button>
+        <button class="seg-btn" data-set-theme="amber" title="柔和灰暖"><span class="theme-dot" style="background:#B4631E"></span>柔暖</button>
+        <button class="seg-btn" data-set-theme="darkroom" title="纯黑背景"><span class="theme-dot" style="background:#000000"></span>纯黑</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="视口">
+        <button class="seg-btn active" data-set-vp="1440">1440</button>
+        <button class="seg-btn" data-set-vp="960">960</button>
+        <button class="seg-btn" data-set-vp="402">402</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage">
+    <div class="viewport-frame">
+      <div class="hero-strip">
+        <h1>RFC 原型集</h1>
+        <div class="metric-pills tnum">
+          <div class="m-pill">4 <span>原型</span></div>
+          <div class="m-pill">7 <span>RFC</span></div>
+          <div class="m-pill" title="4 主题 × 3 视口 × 4 原型验收点阵">
+            <svg class="progress-ring" viewBox="0 0 18 18">
+              <circle cx="9" cy="9" r="7" fill="none" stroke="var(--border-strong)" stroke-width="2.4"/>
+              <circle id="progressArc" cx="9" cy="9" r="7" fill="none" stroke="var(--success)" stroke-width="2.4" stroke-dasharray="44" stroke-dashoffset="44" stroke-linecap="round" transform="rotate(-90 9 9)"/>
+            </svg>
+            <strong id="progressStat">0/48</strong>
+          </div>
+        </div>
+      </div>
+
+      <section class="proto-grid">
+        <!-- 1. Calendar -->
+        <article class="proto-card">
+          <a class="preview-art" href="proto-calendar-drag-schedule.html" aria-label="日历排期">
+            <svg viewBox="0 0 420 158">
+              <rect x="0" y="0" width="46" height="158" fill="var(--well)"/>
+              <line x1="46" y1="0" x2="46" y2="158" stroke="var(--border-strong)"/>
+              <rect x="46" y="0" width="374" height="18" fill="var(--warning-bg)" opacity="0.7"/>
+              <text x="12" y="12" font-size="8.5" fill="var(--warning)" font-weight="600">00–07</text>
+              <circle cx="62" cy="9" r="3" fill="var(--warning)"/>
+              <g stroke="var(--border-subtle)" stroke-width="1">
+                <line x1="46" y1="42" x2="420" y2="42"/>
+                <line x1="46" y1="74" x2="420" y2="74"/>
+                <line x1="46" y1="106" x2="420" y2="106"/>
+                <line x1="46" y1="138" x2="420" y2="138"/>
+              </g>
+              <g font-size="8.5" fill="var(--muted)" text-anchor="end">
+                <text x="40" y="45">08</text><text x="40" y="77">10</text>
+                <text x="40" y="109">12</text><text x="40" y="141">14</text>
+              </g>
+              <!-- Conflict band -->
+              <rect x="46" y="48" width="234" height="22" fill="var(--c2)" opacity="0.14"/>
+              <line x1="46" y1="48" x2="280" y2="48" stroke="var(--c2)" stroke-width="1" opacity="0.6"/>
+              <line x1="46" y1="70" x2="280" y2="70" stroke="var(--c2)" stroke-width="1" opacity="0.6"/>
+              <!-- Lane 1 -->
+              <rect x="58" y="28" width="102" height="42" rx="7" fill="var(--c0)"/>
+              <rect x="58" y="76" width="102" height="52" rx="7" fill="none" stroke="var(--c0)" stroke-width="1.5" stroke-dasharray="5 3"/>
+              <!-- Diamond checkpoint -->
+              <line x1="58" y1="136" x2="160" y2="136" stroke="var(--c0)" stroke-width="2"/>
+              <rect x="104" y="131" width="9" height="9" transform="rotate(45 108.5 135.5)" fill="var(--surface)" stroke="var(--c0)" stroke-width="1.8"/>
+              <!-- Lane 2 -->
+              <rect x="172" y="48" width="102" height="36" rx="7" fill="var(--c1)"/>
+              <rect x="172" y="90" width="102" height="46" rx="7" fill="none" stroke="var(--c1)" stroke-width="1.5" stroke-dasharray="5 3"/>
+              <!-- Lane 3 Ghost range -->
+              <rect x="286" y="54" width="118" height="64" rx="7" fill="var(--selected)" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="4 3"/>
+              <rect x="298" y="80" width="94" height="6" rx="3" fill="var(--well)"/>
+              <rect x="298" y="80" width="56" height="6" rx="3" fill="var(--accent)"/>
+              <!-- Night fold rail -->
+              <rect x="46" y="144" width="374" height="14" fill="var(--warning-bg)" opacity="0.5"/>
+              <text x="12" y="154" font-size="8.5" fill="var(--warning)" font-weight="600">22–24</text>
+            </svg>
+          </a>
+          <div class="card-meta">
+            <div class="card-title-row">
+              <h2 class="card-title">日历排期</h2>
+              <span class="rfc-pill" title="FS-2026-007">007</span>
+              <span class="rfc-pill" title="FS-2026-008">008</span>
+            </div>
+            <a class="open-btn" href="proto-calendar-drag-schedule.html" aria-label="打开日历排期原型">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 8H13M9 4L13 8L9 12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+          </div>
+          <div class="card-foot">
+            <div class="dot-matrix-wrap">
+              <div class="dm-grid" data-dm="cal"></div>
+              <span class="dm-axis tnum" id="dmCount-cal">0/12</span>
+            </div>
+            <span class="dm-axis">4 主题 × 3 视口</span>
+          </div>
+        </article>
+
+        <!-- 2. Plate -->
+        <article class="proto-card">
+          <a class="preview-art" href="proto-plate-384-and-brush.html" aria-label="孔板笔刷">
+            <svg viewBox="0 0 420 158">
+              <rect x="20" y="14" width="268" height="112" rx="11" fill="var(--surface)" stroke="var(--border-strong)"/>
+              <g id="miniPlate"></g>
+              <!-- Gradient arrow -->
+              <line x1="68" y1="54" x2="218" y2="54" stroke="var(--warning)" stroke-width="2.5" stroke-linecap="round"/>
+              <circle cx="68" cy="54" r="4" fill="var(--warning)"/>
+              <circle cx="218" cy="54" r="5" fill="var(--surface)" stroke="var(--warning)" stroke-width="2"/>
+              <!-- Right side micro segment bar + glyph counts -->
+              <rect x="306" y="24" width="94" height="10" rx="5" fill="var(--well)"/>
+              <rect x="306" y="24" width="42" height="10" rx="5" fill="var(--c0)"/>
+              <rect x="350" y="24" width="12" height="10" fill="none" stroke="var(--muted)" stroke-width="1.2"/>
+              <rect x="364" y="24" width="26" height="10" fill="var(--muted)" opacity="0.35"/>
+              <rect x="392" y="24" width="8" height="10" rx="4" fill="var(--danger)"/>
+              <g font-size="11" font-weight="600" fill="var(--text)">
+                <circle cx="313" cy="54" r="4.5" fill="var(--c0)"/><text x="325" y="58">32</text>
+                <circle cx="364" cy="54" r="4.5" fill="none" stroke="var(--muted)" stroke-width="1.6"/><text x="376" y="58">4</text>
+                <circle cx="313" cy="78" r="4.5" fill="none" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="2 1.5"/><text x="325" y="82">36</text>
+                <text x="360" y="82" fill="var(--danger)">⊘ 1</text>
+              </g>
+              <!-- Smart bar mini -->
+              <rect x="306" y="98" width="94" height="24" rx="7" fill="var(--surface)" stroke="var(--border-strong)"/>
+              <text x="316" y="114" font-size="10" fill="var(--text)" font-weight="600">100/2 uM</text>
+              <!-- Bottom zoom scrub rail -->
+              <rect x="20" y="138" width="268" height="6" rx="3" fill="var(--well)"/>
+              <rect x="20" y="138" width="142" height="6" rx="3" fill="var(--accent)"/>
+              <circle cx="162" cy="141" r="6" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+            </svg>
+          </a>
+          <div class="card-meta">
+            <div class="card-title-row">
+              <h2 class="card-title">孔板笔刷</h2>
+              <span class="rfc-pill" title="FS-2026-005F">005F</span>
+              <span class="rfc-pill" title="XC-2026-005">XC-005</span>
+            </div>
+            <a class="open-btn" href="proto-plate-384-and-brush.html" aria-label="打开孔板笔刷原型">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 8H13M9 4L13 8L9 12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+          </div>
+          <div class="card-foot">
+            <div class="dot-matrix-wrap">
+              <div class="dm-grid" data-dm="plt"></div>
+              <span class="dm-axis tnum" id="dmCount-plt">0/12</span>
+            </div>
+            <span class="dm-axis">4 主题 × 3 视口</span>
+          </div>
+        </article>
+
+        <!-- 3. SciBlocks Calcs -->
+        <article class="proto-card">
+          <a class="preview-art" href="proto-sciblocks-calc-forms.html" aria-label="配液计算">
+            <svg viewBox="0 0 420 158">
+              <!-- RatioBar -->
+              <rect x="22" y="20" width="184" height="58" rx="10" fill="var(--surface)" stroke="var(--border)"/>
+              <rect x="34" y="34" width="160" height="12" rx="4" fill="var(--well)"/>
+              <rect x="34" y="34" width="66" height="12" rx="4" fill="var(--c0)"/>
+              <rect x="102" y="34" width="44" height="12" fill="var(--c1)"/>
+              <rect x="148" y="34" width="24" height="12" fill="var(--c2)" opacity="0.75"/>
+              <rect x="174" y="34" width="20" height="12" rx="4" fill="var(--danger)" opacity="0.8"/>
+              <text x="34" y="66" font-size="10" fill="var(--text)" font-weight="600">18.0 µL · +10%</text>
+              <!-- ArcConnect 1->N -->
+              <rect x="22" y="90" width="184" height="52" rx="10" fill="var(--surface)" stroke="var(--border)"/>
+              <circle cx="48" cy="116" r="10" fill="var(--c5)"/>
+              <path d="M58 116 C 95 116, 110 100, 148 100" fill="none" stroke="var(--c5)" stroke-width="1.8"/>
+              <path d="M58 116 C 95 116, 110 116, 148 116" fill="none" stroke="var(--c5)" stroke-width="1.8"/>
+              <path d="M58 116 C 95 116, 110 132, 148 132" fill="none" stroke="var(--c5)" stroke-width="1.8"/>
+              <circle cx="154" cy="100" r="6" fill="var(--well)" stroke="var(--c5)" stroke-width="1.6"/>
+              <circle cx="154" cy="116" r="6" fill="var(--well)" stroke="var(--c5)" stroke-width="1.6"/>
+              <circle cx="154" cy="132" r="6" fill="var(--well)" stroke="var(--c5)" stroke-width="1.6"/>
+              <!-- RadialDial -->
+              <rect x="222" y="20" width="176" height="122" rx="10" fill="var(--surface)" stroke="var(--border)"/>
+              <path d="M254 106 A 56 56 0 1 1 366 106" fill="none" stroke="var(--well)" stroke-width="11" stroke-linecap="round"/>
+              <path d="M254 106 A 56 56 0 0 1 344 62" fill="none" stroke="var(--success)" stroke-width="11" stroke-linecap="round"/>
+              <path d="M352 70 A 56 56 0 0 1 366 106" fill="none" stroke="var(--danger)" stroke-width="11" stroke-linecap="round"/>
+              <line x1="310" y1="106" x2="342" y2="70" stroke="var(--text)" stroke-width="2.5" stroke-linecap="round"/>
+              <circle cx="310" cy="106" r="5" fill="var(--text)"/>
+              <text x="310" y="128" font-size="11" font-weight="650" text-anchor="middle" fill="var(--text)">74.9%</text>
+            </svg>
+          </a>
+          <div class="card-meta">
+            <div class="card-title-row">
+              <h2 class="card-title">配液计算</h2>
+              <span class="rfc-pill" title="FS-2026-005A">005A</span>
+            </div>
+            <a class="open-btn" href="proto-sciblocks-calc-forms.html" aria-label="打开配液计算原型">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 8H13M9 4L13 8L9 12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+          </div>
+          <div class="card-foot">
+            <div class="dot-matrix-wrap">
+              <div class="dm-grid" data-dm="calc"></div>
+              <span class="dm-axis tnum" id="dmCount-calc">0/12</span>
+            </div>
+            <span class="dm-axis">4 主题 × 3 视口</span>
+          </div>
+        </article>
+
+        <!-- 4. Sync Conflict -->
+        <article class="proto-card">
+          <a class="preview-art" href="proto-sync-conflict-diff.html" aria-label="同步冲突">
+            <svg viewBox="0 0 420 158">
+              <!-- RangeBar tail minimap -->
+              <rect x="22" y="16" width="276" height="8" rx="4" fill="var(--well)"/>
+              <rect x="260" y="14" width="12" height="12" rx="3" fill="var(--warning)"/>
+              <!-- Diff cards -->
+              <rect x="22" y="34" width="132" height="78" rx="9" fill="var(--surface)" stroke="var(--border-strong)"/>
+              <rect x="32" y="48" width="60" height="6" rx="3" fill="var(--border-strong)"/>
+              <rect x="32" y="64" width="112" height="14" rx="3" fill="var(--danger-bg)"/>
+              <rect x="32" y="84" width="90" height="6" rx="3" fill="var(--border)"/>
+
+              <rect x="166" y="34" width="132" height="78" rx="9" fill="var(--surface)" stroke="var(--border-strong)"/>
+              <rect x="176" y="48" width="68" height="6" rx="3" fill="var(--border-strong)"/>
+              <rect x="176" y="64" width="112" height="14" rx="3" fill="var(--success-bg)"/>
+              <rect x="176" y="84" width="98" height="6" rx="3" fill="var(--border)"/>
+              <!-- 6-seg integrity rail -->
+              <g>
+                <rect x="22" y="126" width="42" height="12" rx="4" fill="var(--success-bg)" stroke="var(--success)" stroke-width="0.9"/>
+                <rect x="69" y="126" width="42" height="12" rx="4" fill="var(--danger-bg)" stroke="var(--danger)" stroke-width="1.2"/>
+                <rect x="116" y="126" width="42" height="12" rx="4" fill="var(--success-bg)" stroke="var(--success)" stroke-width="0.9"/>
+                <rect x="163" y="126" width="42" height="12" rx="4" fill="var(--success-bg)" stroke="var(--success)" stroke-width="0.9"/>
+                <rect x="210" y="126" width="42" height="12" rx="4" fill="var(--success-bg)" stroke="var(--success)" stroke-width="0.9"/>
+                <rect x="257" y="126" width="41" height="12" rx="4" fill="var(--success-bg)" stroke="var(--success)" stroke-width="0.9"/>
+              </g>
+              <!-- Isometric LayerStack slabs -->
+              <g transform="translate(316, 28)">
+                <polygon points="40,80 80,64 40,48 0,64" fill="var(--well)" stroke="var(--border-strong)"/>
+                <polygon points="40,60 80,44 40,28 0,44" fill="var(--surface)" stroke="var(--border-strong)"/>
+                <polygon points="40,40 80,24 40,8 0,24" fill="var(--accent)" opacity="0.9"/>
+                <text x="40" y="106" font-size="9.5" fill="var(--muted)" text-anchor="middle" font-weight="600">Esc</text>
+              </g>
+            </svg>
+          </a>
+          <div class="card-meta">
+            <div class="card-title-row">
+              <h2 class="card-title">同步冲突</h2>
+              <span class="rfc-pill" title="XC-2026-011">XC-011</span>
+              <span class="rfc-pill" title="XC-2026-010">XC-010</span>
+            </div>
+            <a class="open-btn" href="proto-sync-conflict-diff.html" aria-label="打开同步冲突原型">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 8H13M9 4L13 8L9 12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+          </div>
+          <div class="card-foot">
+            <div class="dot-matrix-wrap">
+              <div class="dm-grid" data-dm="sync"></div>
+              <span class="dm-axis tnum" id="dmCount-sync">0/12</span>
+            </div>
+            <span class="dm-axis">4 主题 × 3 视口</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- Compact 4-Theme Swatch Strip -->
+      <section class="swatch-strip-row" aria-label="主题色板">
+        <button class="swatch-btn active" data-set-theme="paper">
+          <span class="sw-chips"><span style="background:#F4F4F3"></span><span style="background:#FFFFFF"></span><span style="background:#18181B"></span></span>
+          <span class="sw-label">默认</span>
+        </button>
+        <button class="swatch-btn" data-set-theme="warm">
+          <span class="sw-chips"><span style="background:#F5F3EE"></span><span style="background:#FCFBF8"></span><span style="background:#2B6457"></span></span>
+          <span class="sw-label">暖纸</span>
+        </button>
+        <button class="swatch-btn" data-set-theme="amber" title="柔和灰暖">
+          <span class="sw-chips"><span style="background:#F2F1EE"></span><span style="background:#FAF9F7"></span><span style="background:#171718"></span><span style="background:#B4631E"></span></span>
+          <span class="sw-label">柔暖</span>
+        </button>
+        <button class="swatch-btn" data-set-theme="darkroom" title="纯黑背景">
+          <span class="sw-chips"><span style="background:#000000"></span><span style="background:#0C0C0C"></span><span style="background:#E2E2E2"></span></span>
+          <span class="sw-label">纯黑</span>
+        </button>
+      </section>
+    </div>
+  </main>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  function loadPref(k, f) { try { return localStorage.getItem(k) || f; } catch (e) { return f; } }
+  function savePref(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  function applyTheme(t) {
+    if (t === 'oled') t = 'darkroom';
+    if (['paper', 'warm', 'amber', 'darkroom'].indexOf(t) < 0) t = 'paper';
+    root.setAttribute('data-theme', t);
+    savePref('asterlab-proto-theme', t);
+    document.querySelectorAll('[data-set-theme]').forEach(function (el) {
+      el.classList.toggle('active', el.getAttribute('data-set-theme') === t);
+    });
+  }
+  function applyVp(v) {
+    root.setAttribute('data-viewport', v);
+    savePref('asterlab-proto-vp', v);
+    document.querySelectorAll('[data-set-vp]').forEach(function (el) {
+      el.classList.toggle('active', el.getAttribute('data-set-vp') === v);
+    });
+  }
+  document.querySelectorAll('[data-set-theme]').forEach(function (el) {
+    el.addEventListener('click', function () { applyTheme(el.getAttribute('data-set-theme')); });
+  });
+  document.querySelectorAll('[data-set-vp]').forEach(function (el) {
+    el.addEventListener('click', function () { applyVp(el.getAttribute('data-set-vp')); });
+  });
+  applyTheme(loadPref('asterlab-proto-theme', 'paper'));
+  applyVp(loadPref('asterlab-proto-vp', '1440'));
+
+  // Build mini 96-well schematic dot matrix SVG
+  var g = document.getElementById('miniPlate');
+  if (g) {
+    var ns = 'http://www.w3.org/2000/svg';
+    for (var r = 0; r < 6; r++) {
+      for (var c = 0; c < 12; c++) {
+        var cx = 36 + c * 21.4;
+        var cy = 28 + r * 16.8;
+        var edge = (r === 0 || r === 5 || c === 0 || c === 11);
+        var cir = document.createElementNS(ns, 'circle');
+        cir.setAttribute('cx', cx.toFixed(1));
+        cir.setAttribute('cy', cy.toFixed(1));
+        cir.setAttribute('r', '5.8');
+        if (edge) {
+          cir.setAttribute('fill', 'none');
+          cir.setAttribute('stroke', 'var(--border-strong)');
+          cir.setAttribute('stroke-dasharray', '2.5 1.8');
+        } else if (c === 10) {
+          cir.setAttribute('fill', 'none');
+          cir.setAttribute('stroke', 'var(--muted)');
+          cir.setAttribute('stroke-width', '1.4');
+        } else if (r === 3 && c === 4) {
+          cir.setAttribute('fill', 'var(--danger-bg)');
+          cir.setAttribute('stroke', 'var(--danger)');
+          cir.setAttribute('stroke-width', '1.5');
+        } else {
+          var ramp = (c - 1) / 8;
+          cir.setAttribute('fill', 'var(--c0)');
+          cir.setAttribute('opacity', (0.28 + (1 - ramp) * 0.72).toFixed(2));
+        }
+        g.appendChild(cir);
+      }
+    }
+  }
+
+  // Clickable 4x3 geo.DotMatrix verification dots per card
+  var TH = ['paper', 'warm', 'amber', 'darkroom'];
+  var TH_LABEL = { paper: '默认', warm: '暖纸', amber: '柔暖', darkroom: '纯黑' };
+  var VP = ['1440', '960', '402'];
+  var totalDots = 0;
+  var cards = ['cal', 'plt', 'calc', 'sync'];
+
+  function refreshProgress() {
+    var doneAll = 0;
+    cards.forEach(function (cid) {
+      var done = 0;
+      document.querySelectorAll('[data-dm="' + cid + '"] .dm-dot.on').forEach(function () { done++; });
+      var cEl = document.getElementById('dmCount-' + cid);
+      if (cEl) cEl.textContent = done + '/12';
+      doneAll += done;
+    });
+    var st = document.getElementById('progressStat');
+    if (st) st.textContent = doneAll + '/' + totalDots;
+    var arc = document.getElementById('progressArc');
+    if (arc && totalDots > 0) {
+      arc.setAttribute('stroke-dashoffset', (44 * (1 - doneAll / totalDots)).toFixed(1));
+    }
+  }
+
+  document.querySelectorAll('.dm-grid').forEach(function (grid) {
+    var cid = grid.getAttribute('data-dm');
+    VP.forEach(function (vp) {
+      TH.forEach(function (th) {
+        totalDots++;
+        var key = 'asterlab-dm-' + cid + '-' + th + '-' + vp;
+        var b = document.createElement('button');
+        b.className = 'dm-dot' + (loadPref(key, '0') === '1' ? ' on' : '');
+        b.type = 'button';
+        b.title = TH_LABEL[th] + ' · ' + vp + 'px';
+        b.setAttribute('aria-label', b.title);
+        b.addEventListener('click', function () {
+          var next = !b.classList.contains('on');
+          b.classList.toggle('on', next);
+          savePref(key, next ? '1' : '0');
+          refreshProgress();
+        });
+        grid.appendChild(b);
+      });
+    });
+  });
+  refreshProgress();
+})();
+</script>
+</body>
+</html>

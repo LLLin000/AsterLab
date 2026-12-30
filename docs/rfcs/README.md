@@ -10,21 +10,34 @@
 
 ---
 
-## 总览统计（2026-12-29 全库盘点）
+## 总览统计（2026-12-30 全库盘点）
 
 | 分区 | 编号范围 | 活 RFC 数 | 核心待拍板项数 | 审计状态 |
 |---|---|---|---|---|
-| **域 A · 编辑器与渲染内核** | `001`–`006` | `6` | `0` | 规格已定稿（含部分模块已落地单测/内核） |
-| **科学组件全域（33 组件）** | `005A`–`005F` | `6` | `30` | 全量真源码深审完成 · 待拍板 |
-| **域 B · 时间规划与台面执行** | `007`–`010` | `4` | `16` | 全量真源码深审完成 · 待拍板 |
+| **域 A · 编辑器与渲染内核** | `001`–`006` | `6` | `0` | **`Merged on main · L1 Verified`**（待本地 Windows 3.2K L2 人工签收） |
+| **科学组件全域（33 组件）** | `005A`–`005F` | `6` | `30` | 全量真源码深审完成 · `005F` 已升格为统一 API 实施蓝图 · 待拍板 |
+| **域 B · 时间规划与台面执行** | `007`–`010` | `4` | `16` | 全量真源码深审完成 · 含 `007/008` 交互原型 · 待拍板 |
 | **域 C · 科研工作区与多格式资产** | `011`–`014` | `4` | `16` | 全量真源码深审完成 · 待拍板 |
 | **域 D · 实验室实体资产 LabOps** | `015`–`017` | `3` | `14` | 全量真源码深审完成 · 待拍板 |
 | **域 E · 检索、知识网络与平台壳层** | `018`–`023` | `6` | `18` | 全量真源码深审完成 · 待拍板 |
-| **横切交叉协议** | `XC-2026-001`–`011` | `11` | `31` | 全量真源码深审完成 · 待拍板 |
-| **合计** | — | **`40`** | **`125`** | **0 重复编号 · 0 死链 · 0 残留旧名文件** |
+| **域 F · 导出归档、模板引导与系统韧性** | `024`–`026` | `3` | `14` | **新增盲点补齐** · 全量真源码深审完成 · 待拍板 |
+| **横切交叉协议** | `XC-2026-001`–`012` | `12` | `36` | **全部升级为实施级 Go 接口蓝图**（含新增 `XC-012`）· 待拍板 |
+| **合计** | — | **`44`** | **`144`** | **0 重复编号 · 0 死链 · 0 残留旧名文件** |
 
 > [!NOTE]
-> `docs/rfcs/` 全量链接校验通过（`40` 份活 RFC + `README.md` 共 `41` 个文件）。所有 `XC-2026-001`–`011` 与域 B–E / 科学组件之间已建立核心链接；域 A 早期档案（`001`–`006`）为独立先发 RFC，后续进入代码合入阶段时按需补挂横切回链即可。
+> `docs/rfcs/` 全量链接校验通过（`44` 份活 RFC + `README.md` + `DECISIONS-ROADMAP.md` 共 `46` 份 Markdown + `5` 份离线自包含交互 HTML 原型）。域 A（`001`–`006`）已于 `AsterUI@a0c7371` / `AsterCore@466f28f` / `AsterNous@e352f06` / `AsterLab@697063d` 合入 `main` 并补齐 `XC-2026-001`–`012` 双向横切回链。
+
+---
+
+## 快速导航：拍板路线图与可交互原型
+
+- **全局决策路线图与 Top 18 一页速拍表**：[`DECISIONS-ROADMAP.md`](DECISIONS-ROADMAP.md)（含 Wave 0 → Wave 3 Mermaid 依赖拓扑图 + 全量 `144` 项决策分组索引）
+- **可交互离线 HTML 原型套件（5 份，支持 4 主题 × `1440/960/402px` 视口实时切换）**：
+  - 总览大厅：[`prototypes/index.html`](prototypes/index.html)
+  - 周/日并行泳道与拖选排期（`FS-2026-007` / `FS-2026-008`）：[`prototypes/proto-calendar-drag-schedule.html`](prototypes/proto-calendar-drag-schedule.html)
+  - 96/384 孔板与笔刷手势仲裁（`FS-2026-005F` / `XC-2026-005`）：[`prototypes/proto-plate-384-and-brush.html`](prototypes/proto-plate-384-and-brush.html)
+  - 五类计算配液表单交互原型（`FS-2026-005A`）：[`prototypes/proto-sciblocks-calc-forms.html`](prototypes/proto-sciblocks-calc-forms.html)
+  - 同步冲突 Diff / 篡改拦截 / `LayerStack` 退栈（`XC-2026-011` / `XC-2026-010`）：[`prototypes/proto-sync-conflict-diff.html`](prototypes/proto-sync-conflict-diff.html)
 
 ---
 
@@ -32,12 +45,12 @@
 
 | 编号 | 标题 | 类型 | 状态 | 外环 | 中环 | 内环 L1/L2 | 待拍板 | 档案 |
 |---|---|---|---|---|---|---|---|---|
-| `FE-2026-001` | 编辑区极简对象感知右键菜单系统 | FE | `Audited · Prototype Ready` | `[~]` | `7/7` | `[ ] / [ ]` | `0` | [FE-2026-001-editor-context-menu.md](FE-2026-001-editor-context-menu.md) |
-| `FS-2026-002` | 增强型原地直编 Markdown（GFM）表格编辑器 | FS | `Audited · Prototype Ready` | `[~]` | `7/7` | `[ ] / [ ]` | `0` | [FS-2026-002-gfm-table-editor.md](FS-2026-002-gfm-table-editor.md) |
-| `FS-2026-003` | 纯 Go 原生 GPU 矢量 Mermaid 渲染引擎（`AsterGraph`） | FS | `Audited · Prototype Ready` | `[~]` | `7/7` | `[ ] / [ ]` | `0` | [FS-2026-003-mermaid-native-engine.md](FS-2026-003-mermaid-native-engine.md) |
-| `FE-2026-004` | `[[双链]]` `Ctrl/Cmd+Hover` 悬浮页面预览卡片 | FE | `Audited · Prototype Ready` | `[~]` | `7/7` | `[ ] / [ ]` | `0` | [FE-2026-004-wikilink-hover-preview.md](FE-2026-004-wikilink-hover-preview.md) |
-| `FS-2026-005` | 单缓冲内嵌科学组件（` ```asterlab `）全生命周期、表单稳定与防闪烁拖拽契约 | FS | `Audited · Ready for Review` | `[~]` | `8/8` | `[ ] / [ ]` | `0` | [FS-2026-005-scientific-blocks-lifecycle.md](FS-2026-005-scientific-blocks-lifecycle.md) |
-| `FS-2026-006` | 纯 `.md` 全量 Markdown 语法（对标 Obsidian）+ 极简 LaTeX + `<step>` 边界标准记录表 | FS | `Audited · Ready for Review` | `[~]` | `8/8` | `[ ] / [ ]` | `0` | [FS-2026-006-markdown-syntax-and-latex.md](FS-2026-006-markdown-syntax-and-latex.md) |
+| `FE-2026-001` | 编辑区极简对象感知右键菜单系统 | FE | `Merged on main · L1 Verified` | `[x]` | `7/7` | `[x] / [~]` | `0` | [FE-2026-001-editor-context-menu.md](FE-2026-001-editor-context-menu.md) |
+| `FS-2026-002` | 增强型原地直编 Markdown（GFM）表格编辑器 | FS | `Merged on main · L1 Verified` | `[x]` | `7/7` | `[x] / [~]` | `0` | [FS-2026-002-gfm-table-editor.md](FS-2026-002-gfm-table-editor.md) |
+| `FS-2026-003` | 纯 Go 原生 GPU 矢量 Mermaid 渲染引擎（`AsterGraph`） | FS | `Merged on main · L1 Verified` | `[x]` | `7/7` | `[x] / [~]` | `0` | [FS-2026-003-mermaid-native-engine.md](FS-2026-003-mermaid-native-engine.md) |
+| `FE-2026-004` | `[[双链]]` `Ctrl/Cmd+Hover` 悬浮页面预览卡片 | FE | `Merged on main · L1 Verified` | `[x]` | `7/7` | `[x] / [~]` | `0` | [FE-2026-004-wikilink-hover-preview.md](FE-2026-004-wikilink-hover-preview.md) |
+| `FS-2026-005` | 单缓冲内嵌科学组件（` ```asterlab `）全生命周期、表单稳定与防闪烁拖拽契约 | FS | `Merged on main · L1 Verified` | `[x]` | `8/8` | `[x] / [~]` | `0` | [FS-2026-005-scientific-blocks-lifecycle.md](FS-2026-005-scientific-blocks-lifecycle.md) |
+| `FS-2026-006` | 纯 `.md` 全量 Markdown 语法（对标 Obsidian）+ 极简 LaTeX + `<step>` 边界标准记录表 | FS | `Merged on main · L1 Verified` | `[x]` | `8/8` | `[x] / [~]` | `0` | [FS-2026-006-markdown-syntax-and-latex.md](FS-2026-006-markdown-syntax-and-latex.md) |
 
 ---
 
@@ -101,20 +114,31 @@
 
 ---
 
-## 7. 横切交叉协议（`XC-2026-001`–`XC-2026-011`）
+## 7. 域 F · 导出归档、模板引导与系统韧性（`024`–`026`）
+
+| 编号 | 标题 | 类型 | 状态 | 外环 | 中环 (8维) | 内环 L1/L2 | 待拍板 | 档案 |
+|---|---|---|---|---|---|---|---|---|
+| `FS-2026-024` | 科学导出、手稿装配（Manuscript）与可复现归档管线（PDF / DOCX / SVG / PNG / Tidy CSV / XLSX / PZFX / `.asterbundle` / RO-Crate） | FS | `Audited · Needs User Decisions` | `[~]` | `8/8` | `[ ] / [ ]` | `5` | [FS-2026-024-export-manuscript-archive.md](FS-2026-024-export-manuscript-archive.md) |
+| `FS-2026-025` | Protocol 模板库、自然语言语义路由（ONNX `nlengine`）、交互式实验指引（`labguide`）与工作流树（`workflow` / `workflowtree`） | FS | `Audited · Needs User Decisions` | `[~]` | `8/8` | `[ ] / [ ]` | `4` | [FS-2026-025-protocol-templates-guide-nl.md](FS-2026-025-protocol-templates-guide-nl.md) |
+| `FS-2026-026` | 科学相机（`scicamera`）、R2 静态自动更新与启动看门狗（`updater`）、崩溃防护（`crashguard`）、灾备恢复（`recovery`）与内测反馈（`devfeedback`） | FS | `Audited · Needs User Decisions` | `[~]` | `8/8` | `[ ] / [ ]` | `5` | [FS-2026-026-scicamera-updater-recovery.md](FS-2026-026-scicamera-updater-recovery.md) |
+
+---
+
+## 8. 横切交叉协议（`XC-2026-001`–`XC-2026-012`）
 
 跨 ≥2 个产品域/表面的共享机制与控制权仲裁唯一权威来源（关联域 RFC 仅引用，不重复定义）：
 
 | 编号 | 标题 | 类型 | 状态 | 核心关联域 | 待拍板 | 档案 |
 |---|---|---|---|---|---|---|
-| `XC-2026-001` | 外部表面写回纯 `.md` 最小字节补丁（Surgical Range Patch）与编辑器光标 / IME / Undo 仲裁契约 | XC | `Audited · Ready for Review` | `005` / `005A–F` / `007`–`010` / `012` / `023` | `2` | [XC-2026-001-surgical-md-patch-and-undo.md](XC-2026-001-surgical-md-patch-and-undo.md) |
-| `XC-2026-002` | 全局多路计时总线与底栏计时坞（Run / `.md` `timer@1` / 独立 `BenchTimer` 三源统一收敛） | XC | `Audited · Ready for Review` | `005E` / `007` / `009` / `011` / `022` | `2` | [XC-2026-002-global-timer-bus-and-dock.md](XC-2026-002-global-timer-bus-and-dock.md) |
-| `XC-2026-003` | LabOps 单一真源持久化、跨表面投影与双端并发合并协议 | XC | `Audited · Needs User Decisions` | `007` / `010` / `011` / `015`–`018` / `XC-006` | `3` | [XC-2026-003-labops-single-truth-sync.md](XC-2026-003-labops-single-truth-sync.md) |
-| `XC-2026-004` | 科学文档 `@试剂` / `@cage` 与 `-80°C` 组织管跨实体引用、悬浮预览、就地领用与双向反查协议 | XC | `Audited · Needs User Decisions` | `001` / `004` / `009` / `010` / `015`–`017` / `019` | `2` | [XC-2026-004-inline-entity-refs-traceability.md](XC-2026-004-inline-entity-refs-traceability.md) |
-| `XC-2026-005` | 内嵌科学块内部指针手势 vs 外层单缓冲编辑器文本拖选与滚动仲裁协议 | XC | `Audited · Needs User Decisions` | `002` / `003` / `005` / `005A–F` / `013` / `XC-010` | `3` | [XC-2026-005-inline-block-gesture-arbitration.md](XC-2026-005-inline-block-gesture-arbitration.md) |
-| `XC-2026-006` | 纯 `.md` 内嵌科学块（`cryo_box` / `animal_cage` / `reagent_budget` / `schedule_calendar`）与 Vault 全局真源绑定协议 | XC | `Audited · Needs User Decisions` | `005A–B` / `005E` / `007`–`008` / `015`–`017` / `XC-001`–`004` | `4` | [XC-2026-006-embedded-block-vault-binding.md](XC-2026-006-embedded-block-vault-binding.md) |
-| `XC-2026-007` | 结构化可执行科学图块 vs 原生矢量 Mermaid 的功能边界、互转协议与非定量隔离红线 | XC | `Audited · Needs User Decisions` | `003` / `005D` / `005E` / `009` / `XC-005` | `4` | [XC-2026-007-structured-diagram-vs-mermaid-boundary.md](XC-2026-007-structured-diagram-vs-mermaid-boundary.md) |
-| `XC-2026-008` | 全库科研资产路径规范、自定义 `data/` 目录语义、内容哈希归档与引用重写统一协议 | XC | `Audited · Ready for Review` | `005D` / `006` / `012`–`014` / `018` / `022`–`023` / `XC-009` | `3` | [XC-2026-008-asset-path-and-media-archive.md](XC-2026-008-asset-path-and-media-archive.md) |
-| `XC-2026-009` | 全表面右键「发给 AsterNous 分析」与 `vault://` 资产移交契约 | XC | `Audited · Ready for Review` | `001` / `012`–`014` / `021` / `023` / `XC-008` | `3` | [XC-2026-009-send-to-nous-asset-handoff.md](XC-2026-009-send-to-nous-asset-handoff.md) |
-| `XC-2026-010` | 全局 `LayerStack` `Esc` 退栈仲裁、跨端快捷键路由与焦点归位协议 | XC | `Audited · Ready for Review` | `001` / `004` / `008` / `010` / `013` / `018` / `020`–`023` / `XC-011` | `2` | [XC-2026-010-layerstack-hotkeys-focus-protocol.md](XC-2026-010-layerstack-hotkeys-focus-protocol.md) |
-| `XC-2026-011` | 跨设备离线同步（局域网 TLS/QR + 云端 Beta）、防篡改拦截与同步冲突解决协议 | XC | `Audited · Ready for Review` | `009` / `012` / `015` / `017` / `021`–`022` / `XC-003` / `XC-008` / `XC-010` | `3` | [XC-2026-011-offline-sync-and-conflict-resolution.md](XC-2026-011-offline-sync-and-conflict-resolution.md) |
+| `XC-2026-001` | 外部表面写回纯 `.md` 最小字节补丁（Surgical Range Patch）与编辑器光标 / IME / Undo 仲裁契约 | XC | `Blueprint Ready` | `005` / `005A–F` / `006` / `007`–`010` / `012` / `023` / `025` / `XC-011` | `2` | [XC-2026-001-surgical-md-patch-and-undo.md](XC-2026-001-surgical-md-patch-and-undo.md) |
+| `XC-2026-002` | 全局多路计时总线与底栏计时坞（Run / `ScientificRun` / `.md` `timer@1` / `BenchTimer` 四源统一收敛） | XC | `Blueprint Ready` | `005E` / `007` / `009` / `011` / `022` / `025` | `2` | [XC-2026-002-global-timer-bus-and-dock.md](XC-2026-002-global-timer-bus-and-dock.md) |
+| `XC-2026-003` | LabOps 单一真源持久化、跨表面投影与双端并发合并协议 | XC | `Blueprint Ready` | `007` / `010` / `011` / `015`–`018` / `XC-006` / `XC-011` | `3` | [XC-2026-003-labops-single-truth-sync.md](XC-2026-003-labops-single-truth-sync.md) |
+| `XC-2026-004` | 科学文档 `@试剂` / `@cage` 与 `-80°C` 组织管跨实体引用、悬浮预览、就地领用与双向反查协议 | XC | `Blueprint Ready` | `001` / `004` / `009` / `010` / `015`–`017` / `019` / `025` | `2` | [XC-2026-004-inline-entity-refs-traceability.md](XC-2026-004-inline-entity-refs-traceability.md) |
+| `XC-2026-005` | 内嵌科学块内部指针手势 vs 外层单缓冲编辑器文本拖选与滚动仲裁协议 | XC | `Blueprint Ready` | `002` / `003` / `005` / `005A–F` / `013` / `XC-001` / `XC-010` | `3` | [XC-2026-005-inline-block-gesture-arbitration.md](XC-2026-005-inline-block-gesture-arbitration.md) |
+| `XC-2026-006` | 纯 `.md` 内嵌科学块（`cryo_box` / `animal_cage` / `reagent_budget` / `schedule_calendar`）与 Vault 全局真源绑定协议 | XC | `Blueprint Ready` | `005` / `005A–B` / `005E` / `007`–`008` / `015`–`017` / `XC-001`–`004` / `XC-012` | `4` | [XC-2026-006-embedded-block-vault-binding.md](XC-2026-006-embedded-block-vault-binding.md) |
+| `XC-2026-007` | 结构化可执行科学图块 vs 原生矢量 Mermaid 的功能边界、互转协议与非定量隔离红线 | XC | `Audited · Needs User Decisions` | `003` / `005D` / `005E` / `009` / `024` / `025` / `XC-005` | `4` | [XC-2026-007-structured-diagram-vs-mermaid-boundary.md](XC-2026-007-structured-diagram-vs-mermaid-boundary.md) |
+| `XC-2026-008` | 全库科研资产路径规范、自定义 `data/` 目录语义、内容哈希归档与引用重写统一协议 | XC | `Audited · Ready for Review` | `003` / `005D` / `006` / `012`–`014` / `018` / `022`–`024` / `026` / `XC-009` | `3` | [XC-2026-008-asset-path-and-media-archive.md](XC-2026-008-asset-path-and-media-archive.md) |
+| `XC-2026-009` | 全表面右键「发给 AsterNous 分析」与 `vault://` 资产移交契约 | XC | `Audited · Ready for Review` | `001` / `012`–`014` / `021` / `023` / `024` / `XC-008` | `3` | [XC-2026-009-send-to-nous-asset-handoff.md](XC-2026-009-send-to-nous-asset-handoff.md) |
+| `XC-2026-010` | 全局 `LayerStack` `Esc` 退栈仲裁、跨端快捷键路由与焦点归位协议 | XC | `Blueprint Ready` | `001` / `004` / `008` / `010` / `013` / `018` / `020`–`023` / `025`–`026` / `XC-005` / `XC-011` | `2` | [XC-2026-010-layerstack-hotkeys-focus-protocol.md](XC-2026-010-layerstack-hotkeys-focus-protocol.md) |
+| `XC-2026-011` | 跨设备离线同步（局域网 TLS/QR + 云端 Beta）、防篡改拦截与同步冲突解决协议 | XC | `Blueprint Ready` | `009` / `012` / `015` / `017` / `021`–`022` / `026` / `XC-001` / `XC-003` / `XC-008` / `XC-010` / `XC-012` | `3` | [XC-2026-011-offline-sync-and-conflict-resolution.md](XC-2026-011-offline-sync-and-conflict-resolution.md) |
+| `XC-2026-012` | 21 CFR Part 11 电子签章、实验封存（Seal）、Ed25519 签名、WORM 审计哈希链与冻结计划快照统一协议 | XC | `Audited · Needs User Decisions` | `001` / `002` / `005` / `005F` / `006` / `007` / `009` / `012`–`013` / `019` / `021`–`026` / `XC-003` / `XC-006` / `XC-008` / `XC-011` | `5` | [XC-2026-012-esign-seal-worm-audit.md](XC-2026-012-esign-seal-worm-audit.md) |

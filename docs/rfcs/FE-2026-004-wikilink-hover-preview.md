@@ -1,9 +1,10 @@
 # [FE-2026-004] `[[双链]]` `Ctrl/Cmd+Hover` 悬浮页面预览卡片
 
-- **状态**：`Implemented · L1 Verified`（`wikilink_preview.go` + `view.go` / `live_markdown.go` 单缓冲接线完成，全绿通过 `-race` 与 `mygo vet`）
+- **状态**：`Merged on main · L1 Verified`（合入基线 `AsterLab@697063d`；`wikilink_preview.go` + `view.go` / `live_markdown.go` 单缓冲接线完成，全绿通过 `-race` 与 `mygo vet`）
 - **模板类型**：纯前端 UI / 交互需求（`FE-RFC`）
 - **影响表面**：`internal/asterdoc/{wikilink_preview.go, live_markdown.go, view.go}` + `internal/shell`（可选覆写预览回调，默认内置防越界 `BaseDir` 读取）
 - **对标标杆**：Obsidian Core **Page Preview**（`Ctrl/Cmd+Hover` 悬浮卡片、锚点章节精准滚入、移入卡片内部可滚动、不打断当前光标与写作流）
+- **关联横切协议**：[`XC-2026-004`](XC-2026-004-inline-entity-refs-traceability.md)（统一 `@试剂/@cage` 与 `[[双链]]` 220ms 驻留/260ms 移入宽限悬浮卡契约）、[`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md)（`Esc` 退栈关闭预览卡且零抢焦）
 
 ---
 
@@ -14,14 +15,14 @@
 | **外环 · 业务流闭环** | `[x]` 已落地 | 6 步流、正常/标题锚点/断链一键创建/空笔记/错误刷新 5 态完整闭环 | 2026-12-29 |
 | **中环 · 七维完备契约** | `7/7` 已落地 | 220ms 驻留 + 260ms 移入宽限 + 80ms 骨架 + 64 篇 LRU 4KB 摘录缓存 + `KeepFocus()` 零抢焦 + `BaseDir` 路径逃逸拦截 + 递归防套娃 + 移动端 Sheet | 2026-12-29 |
 | **内环 · L1 机器下限** | `[x]` 通过 | `TestWikiLinkHoverPreview_*` + `TestFE001_FE004_UnifiedHostWiring`（`-race -count=1` 全绿）、`check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规 | 2026-12-29 |
-| **内环 · L2 像素上限** | `[~]` 待总验收 | 4 主题正常态 + 锚点高亮 + 断链态 `@2x` 审验 | 2026-12-29 |
+| **内环 · L2 像素上限** | `[~]` 待实机签收 | 4 主题正常态 + 锚点高亮 + 断链态 `@2x` 真机（含本地 Windows 3.2K）审验 | 2026-12-30 |
 
 ---
 
 ## 1. 问题定义、核心目标与 Non-Goals
 
-### 当前现状与痛点
-实查 `internal/asterdoc/live_markdown.go:7204-7209`：目前 `Ctrl+Hover` 在 `[[note]]` 上只弹出一条干瘪的单行文字 `"双链笔记 · xxx · Ctrl+点击打开"`，用户不点进去根本看不到目标实验的参数、结论或 SOP 步骤，远远落后于 Obsidian 的「不跳走即可查阅上下文」体验。
+### 当前现状与痛点（立项基线；已于 `AsterLab@697063d` 修复）
+立项前 `internal/asterdoc/live_markdown.go` 的 `renderLinkOrCageCueWhisperBar`（现 `live_markdown.go:6446, 8415`）在 `Ctrl+Hover` 命中 `inlineCueWikiLink`（`live_markdown.go:581, 6435, 8307`）时只弹出干瘪的单行提示，用户不点进去根本看不到目标实验的参数、结论或 SOP 步骤。现已由 `wikilink_preview.go`（`WikiPreviewDwellDelay=220ms` `L28`、`WikiPreviewGraceDelay=260ms` `L29`、`WikiPreviewMaxBytes=4096` `L32`、`WikiPreviewController` `L404`）替代。
 
 ### 核心目标（In-Scope）
 1. **桌面 `Ctrl/Cmd + Hover` 零跳出预览**：按住 `Ctrl`（macOS `Cmd`）悬停于 `[[note]]`、`[[note|alias]]` 或 `[[note#heading]]`，在链接旁弹出克制的纸面预览浮卡。
@@ -97,18 +98,18 @@ OnOpenVaultLinkSplit func(target string) // 分屏打开双链
 ### 3.4 横向兄弟悬浮预览清扫清单
 | 兄弟悬浮提示 / 文件 | 共用交互模式 | 对齐核查点 |
 |---|---|---|
-| `@试剂` 悬浮卡 & 配液计算卡（`live_markdown.go:3490, 3536`） | `Ctrl+Hover` 驻留、移入宽限、`Esc` 关闭、零抢焦 | 统一使用 `220ms` 驻留 / `260ms` 移入宽限与同套 `PanelRadius` 磨砂浮层 |
-| `@动物笼号` 悬浮卡（`live_markdown.go:2252`） | `Ctrl+Hover` 预览笼位品系/只数 | 对齐卡片样式与关闭时机 |
+| `@试剂` 悬浮卡 & 配液计算卡（`live_markdown.go` `openDilutionPopoverKey` `L458`） | `Ctrl+Hover` 驻留、移入宽限、`Esc` 关闭、零抢焦 | 与 [`XC-2026-004`](XC-2026-004-inline-entity-refs-traceability.md) 统一 `220ms/260ms` 与 `PanelRadius` 磨砂浮层 |
+| `@动物笼号` 悬浮卡（`live_markdown.go` `renderLinkOrCageCueWhisperBar` `L8415`） | `Ctrl+Hover` 预览笼位品系/只数 | 对齐卡片样式与关闭时机 |
 | 批注 `[^1]` 预览卡（`live_markdown.go:2681`） | 悬停预览批注正文 | 核查移入滚动与 `Esc` 退栈一致 |
-| `paper://` 文献锚点提示（`live_markdown.go:7215`） | `Ctrl+Hover` 显示文献标题与页码 | 后续可复用同一张卡片框架展示文献摘录 |
+| `paper://` 文献锚点提示（`live_markdown.go:6435-6455`） | `Ctrl+Hover` 显示文献标题与页码 | 后续可复用同一张卡片框架展示文献摘录 |
 
 ---
 
 ## 4. 内环：双层验收门禁（L1 + L2）
-- [ ] **L1**：`TestWikiLinkHoverPreview_TimingAndNoStealFocus`（验证普通划过不弹、`Ctrl+Hover` 220ms 弹出、移入卡片后松开 `Ctrl` 保持打开、打字/`Esc` 立刻关闭且编辑器光标零偏移）。
-- [ ] **L1**：`TestWikiLinkHoverPreview_States`（覆盖正常笔记、`#heading` 锚点定位、断链一键创建、空白笔记、超大文件 4KB 截断）。
-- [ ] **L1**：`check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规。
-- [ ] **L2**：4 主题（默认浅色 / 暖纸 / 默认深色 / OLED 纯黑）下正常卡片 + 锚点高亮 + 断链卡片 `@2x` 截图人工审验。
+- [x] **L1**：`TestWikiLinkHoverPreview_TimingAndNoStealFocus`（验证普通划过不弹、`Ctrl+Hover` 220ms 弹出、移入卡片后松开 `Ctrl` 保持打开、打字/`Esc` 立刻关闭且编辑器光标零偏移）。
+- [x] **L1**：`TestWikiLinkHoverPreview_States` + `TestWikiLinkHoverPreview_LRUCacheAndInvalidation` + `TestWikiLinkHoverPreview_FourEdgeFlipAndMobileSheet`（覆盖正常笔记、`#heading` 锚点定位、断链一键创建、空白笔记、超大文件 4KB 截断、LRU 失效与移动端 Sheet）。
+- [x] **L1**：`TestFE001_FE004_UnifiedHostWiring` + `check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规。
+- [ ] **L2**：4 主题（默认浅色 / 暖纸 / 默认深色 / OLED 纯黑）下正常卡片 + 锚点高亮 + 断链卡片 `@2x` 真机（含本地 Windows 3.2K）截图人工审验。
 
 ---
 

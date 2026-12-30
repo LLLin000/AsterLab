@@ -1,9 +1,10 @@
 # [FE-2026-001] 编辑区极简对象感知右键菜单系统
 
-- **状态**：`Implemented · L1 Verified`（`AsterUI/craft.Menu.QuickStrip` + `context_menu_spec.go` + `view.go` / `live_markdown.go` 单缓冲全量接线并全绿通过 `-race` 与 `mygo vet`）
+- **状态**：`Merged on main · L1 Verified`（合入基线 `AsterUI@a0c7371` / `AsterLab@697063d`；`craft.Menu.QuickStrip` + `context_menu_spec.go` + `view.go` / `live_markdown.go` 单缓冲全量接线并全绿通过 `-race` 与 `mygo vet`）
 - **模板类型**：纯前端 UI / 交互需求（`FE-RFC`）
-- **影响仓库与包**：`AsterUI/craft/context_menu.go`（新增 `QuickStrip` 原语）+ `AsterLab/prototypes/mygo-run/internal/asterdoc/{context_menu.go, context_menu_spec.go, view.go, live_markdown.go}`
+- **影响仓库与包**：`AsterUI/craft/context_menu.go`（`QuickStrip` 原语 `L57, L123`）+ `AsterLab/prototypes/mygo-run/internal/asterdoc/{context_menu.go, context_menu_spec.go, view.go, live_markdown.go}`
 - **对标标杆**：Apple Notes / Bear（顶部迷你图标条）、Linear / Raycast（2–4 字短动词 + 右对齐原生快捷键）、Obsidian / Microsoft Fluent 2（三层分层上下文菜单）
+- **关联横切协议**：[`XC-2026-004`](XC-2026-004-inline-entity-refs-traceability.md)（`@试剂/@cage` 引用右键就地领用）、[`XC-2026-009`](XC-2026-009-send-to-nous-asset-handoff.md)（右键「发给 AsterNous 分析」）、[`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md)（`Esc` 退栈与焦点归还编辑器）、[`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md)（封存只读态隐藏写入项）
 
 ---
 
@@ -14,16 +15,16 @@
 | **外环 · 业务流闭环** | `[x]` 已落地 | 6 步面包板流、主菜单直出智能识别（`配液计算` / `转为表格`）、7 类互斥命中区与锚定 `InlineCalcCard` 已接入单缓冲编辑区 | 2026-12-29 |
 | **中环 · 七维完备契约** | `7/7` 已落地 | `craft.Menu.QuickStrip`、`ui.ShortcutText` 跨端快捷键、`BottomPadding` 隔离、零 `hoveredStepID` 双重校验、统一「等待」术语 | 2026-12-29 |
 | **内环 · L1 机器下限** | `[x]` 通过 | `TestContextMenu_*`、`TestContextMenus_*`、`TestFE001_FE004_UnifiedHostWiring`（`-race -count=1`）、`check_ui_hygiene.py` 0 违规、`check_mygo_vet.py` `go=0/nativeUI_critical=0` | 2026-12-29 |
-| **内环 · L2 像素上限** | `[~]` 待总验收 | 4 主题桌面右键 + 402×874 移动端 Action Sheet `@2x` 审验 | 2026-12-29 |
+| **内环 · L2 像素上限** | `[~]` 待实机签收 | 4 主题桌面右键 + 402×874 移动端 Action Sheet `@2x` 真机（含本地 Windows 3.2K）人工审验 | 2026-12-30 |
 
 ---
 
 ## 1. 问题定义、核心目标与 Non-Goals
 
-### 当前实机痛点（已从 `v0.1.20` 截图与源码核实）
-1. **步骤外误弹步骤菜单**：`internal/asterdoc/view.go:1782` 优先读取未清空的 `v.hoveredStepID`，且文末 `BottomPadding` 右键被 `OffsetAt` 钳位到 `EOF`，导致步骤下空白区右键错误弹出 `<step>` 菜单。
-2. **丢失编辑器基础菜单**：`asterContextMenu(ent.edEl, buildProseMenu)` 整块覆写了 MyGo 原生编辑菜单，导致 `剪切 / 复制 / 粘贴 / 全选 / 撤销 / 重做` 全部消失，只剩突兀的「复制段落」。
-3. **术语与文案冗余**：存在「等待孵育」等错误术语及冗长括号说明。
+### 当前实机痛点（立项时从 `v0.1.20` 截图与源码核实；已于 `AsterLab@697063d` 修复）
+1. **步骤外误弹步骤菜单**：旧版 `internal/asterdoc/view.go` 优先读取未清空的 `v.hoveredStepID`（现 `hoveredStepID` 仅用于视觉高亮 `view.go:283, 1136, 1251`），且文末 `BottomPadding` 右键被 `OffsetAt` 钳位到 `EOF`，导致步骤下空白区右键错误弹出 `<step>` 菜单。现已由 `context_menu_spec.go:25, 69, 142` 的 `HitBlankCanvas`（`ClickPt.Y > TextBottom`）与双重边界校验根治。
+2. **丢失编辑器基础菜单**：旧版 `asterContextMenu(ent.edEl, buildProseMenu)`（现 `view.go:2288, 2366, 2385` → `buildUnifiedProseContextMenu` at `view.go:660`）整块覆写了 MyGo 原生编辑菜单，导致 `剪切 / 复制 / 粘贴 / 全选 / 撤销 / 重做` 全部消失，只剩突兀的「复制段落」。
+3. **术语与文案冗余**：存在「等待孵育」等错误术语及冗长括号说明（现已统一为「切换 人工操作 / 等待」）。
 
 ### 目标（In-Scope）
 1. 几何包围盒 + 字节偏移双重校验命中机，彻底废弃用 `hoveredStepID` 决定菜单目标。
@@ -97,7 +98,7 @@ const (
     HitTableCell                         // 落在 GFM 表格 (Row, Col) 内
     HitMath                              // 落在 $...$ 或 $$...$$ 跨度内
     HitMermaid                           // 落在 ```mermaid 渲染块内
-    HitLink                              // 落在 [[wikilink]] / [text](url) / paper:// 内
+    HitLink                              // 落在 [[wikilink]] / `[text](url)` / paper:// 内
 )
 
 type ContextHit struct {
@@ -141,18 +142,18 @@ type ContextHit struct {
 ### 3.6 横向兄弟右键菜单清扫清单（Horizontal Sibling Sweep）
 | 兄弟表面 / 文件 | 需核查的同类隐患 | 对齐状态 |
 |---|---|---|
-| 步骤头部右键（`asterdoc/view.go:577, 2130`） | 旧文案「等待孵育」 | `[ ]` 同步改为「切换 人工 / 等待」 |
-| 日视图步骤块右键（`shell/calendar_day_view.go:1677`） | 旧文案「等待孵育」 | `[ ]` 同步改为「切换 人工 / 等待」 |
-| GFM 表格右键（`asterdoc/markdown_table.go:559`） | 旧版带括号冗余文案、缺行列项 | `[ ]` 与 `FS-2026-002` 统一精简 |
-| 文件树 / 标签页 / 图库 / CSV 右键（`shell/`） | 核查 `kit.ContextMenu` 统一封装与短动词 | `[ ]` 顺手巡检 |
+| 步骤头部右键（`asterdoc/view.go:1079, 2322, 2643`） | 旧文案「等待孵育」 | `[x]` 已改为「切换 人工操作 / 等待」 |
+| 日视图步骤块右键（`shell/calendar_day_view.go:1677`） | 旧文案「等待孵育」（注：`L1095` 汇总文案仍保留「等待空档」，后续随 `FS-2026-007` 对齐） | `[x]` 菜单项已改为「切换 人工操作 / 等待」 |
+| GFM 表格右键（`asterdoc/markdown_table.go:559`） | 旧版带括号冗余文案、缺行列项 | `[x]` 已与 `FS-2026-002` 统一精简 |
+| 文件树 / 标签页 / 图库 / CSV 右键（`shell/`） | 核查 `kit.ContextMenu` 统一封装与短动词 | `[~]` 随 `FS-2026-012`–`014` 顺手巡检 |
 
 ---
 
 ## 4. 内环：双层验收门禁（L1 + L2）
-- [ ] **L1**：`TestContextMenu_NoStepLeakInBottomPadding`（先 hover `<step>` 标题，再移至文末空白右键，断言有 `粘贴/全选/插入` 且**零 `<step>` 项**）。
-- [ ] **L1**：`TestContextMenu_DilutionPrimaryPromotionAndScope`（选中 `1:1000 5 mL` 断言 `配液计算` 在一级主菜单；同行左扫补全试剂名；不跨行猜测；点开弹窗不篡改原文直到点「写回正文」）。
-- [ ] **L1**：`TestContextMenu_All7HitZonesAndReadOnly` + `check_ui_hygiene.py` + `check_mygo_vet.py` + 术语 Lint 0 违规。
-- [ ] **L2**：4 主题桌面右键 + 移动端 402px Action Sheet `@2x` 截图逐张人工审验。
+- [x] **L1**：`TestContextMenu_NoStepLeakInBottomPadding`（先 hover `<step>` 标题，再移至文末空白右键，断言有 `粘贴/全选/插入` 且**零 `<step>` 项**）。
+- [x] **L1**：`TestContextMenu_DilutionPrimaryPromotionAndScope` + `TestContextMenu_TSVPrimaryPromotion` + `TestContextMenu_InlineCalcNeedsInfoHonestMWInput`（选中 `1:1000 5 mL` 断言 `配液计算` 在一级主菜单；同行左扫补全试剂名；不跨行猜测；点开弹窗不篡改原文直到点「写回正文」）。
+- [x] **L1**：`TestContextMenu_All7HitZonesAndReadOnly` + `TestContextMenus_StepHeaderAndProse` + `TestFE001_FE004_UnifiedHostWiring` + `check_ui_hygiene.py` + `check_mygo_vet.py` 0 违规。
+- [ ] **L2**：4 主题桌面右键（含本地 Windows 3.2K）+ 移动端 402px Action Sheet `@2x` 截图逐张人工审验。
 
 ---
 

@@ -1,11 +1,12 @@
 # [FS-2026-003] AsterLab 纯 Go 原生 GPU 矢量 Mermaid 渲染引擎（`AsterGraph`）
 
-- **状态**：`Implemented · Verified (25 Diagram Kinds · Pele Parity)`（纯 Go 零依赖内核 + `vizui/mermaidview` GPU 直绘层已落地，待全端总验收签收）
+- **状态**：`Merged on main · L1 Verified (25 Diagram Kinds · Pele Parity)`（合入基线 `AsterCore@466f28f` / `AsterLab@697063d`；纯 Go 零依赖内核 + `vizui/mermaidview` GPU 直绘层已落地，待全端 3.2K 真机 L2 签收）
 - **模板类型**：前后端混合全链路需求（`FS-RFC`）
 - **归属模块（严格遵守四仓依赖红线）**：
   - **纯无头内核**：`AsterCore/mermaid`（**零 MyGo / 零 GUI 依赖**，纯 Go 标准库：Scanner / Parser / AST / Layout Solvers / `SceneGraph` / 256-entry Clock/SIEVE 缓存 / 纯矢量 SVG 导出，供 CLI、PDF 导出、AsterNous Harness 与后端直接复用）
   - **薄 GPU 渲染适配**：`AsterCore/vizui/mermaidview`（消费 `SceneGraph` + `AsterUI/tokens` → MyGo `ui.Painter`/`ui.Path` 矢量绘制 + 节点悬停路径高亮 + 矢量灯箱缩放，由 **`AsterLab` 编辑器** 与 **`AsterNous` 对话预览 (`vizui/chatfence`)** 100% 同源复用）
-  - **编辑器单缓冲接入**：`AsterLab/prototypes/mygo-run/internal/asterdoc/mermaid_block.go`
+  - **编辑器单缓冲接入**：`AsterLab/prototypes/mygo-run/internal/asterdoc/{mermaid_block.go, live_markdown.go:1471-1477}`
+- **关联横切协议**：[`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md)（裸滚轮归还文档、`Ctrl/Cmd+Wheel` 缩放与拖拽冻结）、[`XC-2026-007`](XC-2026-007-structured-diagram-vs-mermaid-boundary.md)（可执行科学图块 vs 矢量 Mermaid 边界与显式升格协议）、[`XC-2026-008`](XC-2026-008-asset-path-and-media-archive.md)（`转为图片附件` / PNG 降级落盘哈希路径规范）
 - **对标标杆**：全面吸收 **Obsidian 1.15 Pele** 全部核心优势（25 图类、窄屏 `AutoDirection` 自适应、脏语法容错、严格 URL/Hex 安全与大小上限），性能超越 Pele（零 JS/DOM/SVG 解析开销，比旧 `mermaid.js` 快 **1000×+**）；美学对标 **Craft `beautiful-mermaid`** + AsterLab 90/10 瓷面科研美学
 
 ---
@@ -17,7 +18,7 @@
 | **外环 · 业务与纯 `.md` 真源闭环** | `[x]` 已落地 | 6 步流 + 8 列语法表 + **25 类图（含 4 种 C4）全覆盖** + 响应式 `AutoDirection` + 安全护栏 | 2026-12-29 |
 | **中环 · 内核 + 前端七维契约** | `7/7` 已落地 | 纯 stdlib `AsterCore/mermaid` + `IsSafeLinkURL` / `isValidHexColor` / `MaxSourceLen` / `MaxOutputLen` + `mermaidview` 0ms 换色与剪贴板 PNG 降级 | 2026-12-29 |
 | **内环 · L1 机器下限** | `[x]` 已绿灯 | 25 类图全量 `-race` + `compatibility_test.go` + Fuzz + `BenchmarkMermaid_*` 全压红线 + 4 端交叉编译通过 | 2026-12-29 |
-| **内环 · L2 像素上限** | `[~]` 复审中 | `mermaidview` 首批 `@2x` 截图（浅/深、回边绕行、边标签零重叠、悬停高亮）已签收；待 `chatfence` 与编辑器整页总验收 | 2026-12-29 |
+| **内环 · L2 像素上限** | `[~]` 待实机签收 | `mermaidview` 首批 `@2x` 截图（浅/深、回边绕行、边标签零重叠、悬停高亮）已签收；待 `chatfence` 与编辑器整页本地 Windows 3.2K 总验收 | 2026-12-30 |
 
 ---
 
@@ -111,7 +112,8 @@
 - [x] **L1**：`go test -race -count=1 ./mermaid/...`（25 类图 + 中文度量 + XSS/URL 注入 + `AutoDirection` + 500 节点 + Fuzz 零 panic）。
 - [x] **L1**：`go test -bench=BenchmarkMermaid_ ./mermaid/...` 全部压在微秒/纳秒红线内。
 - [x] **L1**：`linux/amd64`、`linux/arm64`、`windows/amd64`、`darwin/arm64` 编译通过 + 零外部依赖确认。
-- [~] **L2**：`mermaidview` 首批 `@2x` 截图（`flowchart`/`state`/`sequence`/`pie`/悬停高亮）已人工核验签收；待 `chatfence` 360px 窄抽屉与编辑器整页总验收。
+- [x] **L1**：编辑器单缓冲接线 `TestFS003_MermaidBlockInlineRenderAndUnfold`（`fs005_fs006_editor_test.go`）通过。
+- [~] **L2**：`mermaidview` 首批 `@2x` 截图（`flowchart`/`state`/`sequence`/`pie`/悬停高亮）已人工核验签收；待 `chatfence` 360px 窄抽屉与编辑器整页本地 Windows 3.2K 总验收。
 
 ---
 

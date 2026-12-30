@@ -1,9 +1,10 @@
 # [FS-2026-002] 增强型原地直编 Markdown（GFM）表格编辑器
 
-- **状态**：`Implemented · L1 Verified`（`gfm_table_session.go` + `gfm_table_widget.go` + `live_markdown.go` 单缓冲全量接线，11/11 `-race` 与 `mygo vet` 全绿）
+- **状态**：`Merged on main · L1 Verified`（合入基线 `AsterLab@697063d`；`gfm_table_session.go` + `gfm_table_widget.go` + `live_markdown.go` 单缓冲全量接线，11/11 `-race` 与 `mygo vet` 全绿）
 - **模板类型**：前后端混合全链路需求（`FS-RFC`）
 - **归属模块**：内核解析/变更/序列化 `internal/asterdoc/gfm_table_session.go` + 编辑渲染 `internal/asterdoc/{gfm_table_widget.go, inline_blocks.go, live_markdown.go}`
 - **对标标杆**：Typora（原地直编 + 网格建表）、Notion / Craft（边缘 `+` 行列条 + 悬停手柄）、Obsidian Advanced Tables（`Tab`/`Enter` 键盘流 + 底层管道符自动对齐）+ 科研数据流（Excel/Prism TSV 双向互通 + 数值感知排序）
+- **关联横切协议**：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（原子表格补丁写回纯 `.md` 与撤销栈）、[`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md)（格内直编/横向滚动 vs 外层拖选与 `DragSelSig` 遮罩仲裁）、[`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md)（封存只读态禁用表格写入）
 
 ---
 
@@ -14,7 +15,7 @@
 | **外环 · 业务与纯 `.md` 真源闭环** | `[x]` 已落地 | 6 步流 + 东亚宽度对齐写回 + Excel/Prism TSV 双向互通（`FormatGFMTableAsTSV` 剥离行内 Markdown）+ 多行 TSV 粘贴自动建表 | 2026-12-29 |
 | **中环 · 内核 + 前端七维契约** | `7/7` 已落地 | 稳定 `gfm-blk:<ordinal>:<dark>` Block Key、`GFMTableSessionHub` 响应式单格直编、`hub.TakesInnerKey` + IME 守卫、BOF/EOF/`<step>` 嵌套护栏与 `DragSelSig` 遮罩 | 2026-12-29 |
 | **内环 · L1 机器下限** | `[x]` 通过 | `TestGFMTable*` + `TestContextMenus_GFMTableCopyTSVAndMarkdown`（`-race -count=1` 全绿）；基准 `Parse50x8` 21.0µs / `Sort200Rows` 108.7µs (2 allocs) / `Serialize200x10` 179.6µs (1 alloc)；`check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规 | 2026-12-29 |
-| **内环 · L2 像素上限** | `[~]` 待总验收 | 4 视口（含 402px/520px 宽表）× 4 主题实机 `@2x` 审验 | 2026-12-29 |
+| **内环 · L2 像素上限** | `[~]` 待实机签收 | 4 视口（含 402px/520px 宽表）× 4 主题实机（含本地 Windows 3.2K）`@2x` 人工审验 | 2026-12-30 |
 
 ---
 
@@ -101,7 +102,7 @@ func ParseClipboardTSV(raw string) (rows [][]string, ok bool)
 
 ### 4.1 关键代码审计发现：MyGo `editor.Block.Key` 防丢焦架构
 实查 `mygo/ui/editor/blocks.go:35-40`：MyGo 在 `SetBlocks` 时若 `Key` 变更会**销毁并重建整个 Block 元素**（导致内部 `ui.TextInput` 丢失焦点与中文 IME 状态）；若 `Key` 稳定则保持元素和焦点不重建且不再重复调 `Content`。
-- **现行漏洞**：`live_markdown.go:1267` 把 `FastSourceHash(tb.RawText)` 编进了 `blockKey`，会导致每改一个字就销毁重建整张表！
+- **现行漏洞（已修复）**：旧版 `live_markdown.go` 把 `FastSourceHash(tb.RawText)` 编进了 `blockKey`，每改一个字都会销毁重建整张表；现 `live_markdown.go:1265-1323, 1443` 已切换为 `GFMTableBlockKey(ti, blockDark)` 与 `NewGFMTableBlock`（`gfm_table_widget.go:45-46`）。
 - **强制架构**：
   1. `editor.Block.Key` 必须稳定为 `fmt.Sprintf("gfm-blk:%d:%t", tableOrdinal, blockDark)`（**严禁把文本哈希编入 Key**）；
   2. 每个表实例在 `View.gfmSessions[tableOrdinal]` 持有一个响应式 `*ui.Signal[*GFMTableSession]`；`Content` 内通过 `ui.Dynamic` 订阅该 Signal，做到改字、切格、加行列、排序 **0 次销毁 Block、0 次丢焦、0 次打断中文 IME**！
@@ -136,11 +137,11 @@ func ParseClipboardTSV(raw string) (rows [][]string, ok bool)
 ---
 
 ## 7. 内环：双层验收门禁（L1 + L2）
-- [ ] **L1**：`TestGFMTableRoundTrip`（中文、`|` 转义、`<br>`、对齐、行内 `$公式$` 100% 无损）。
-- [ ] **L1**：`TestGFMTableStableKeyNoFocusDrop`（连续打字/切格/增行期间断言 `editor.Block` 元素未销毁重建且 IME/焦点不丢失）。
-- [ ] **L1**：`TestGFMTableKeyboardPasteSortAndNesting`（8 快捷键、末格 `Tab` 增行、TSV 粘贴、数值排序 `2 < 10`、BOF/EOF 与 `<step>` 内嵌套）。
-- [ ] **L1**：`check_ui_hygiene.py` & `check_mygo_vet.py` & `MYGO_CHECK_DAMAGE=1` 全绿。
-- [ ] **L2**：4 视口（含 402px 宽表）× 4 主题实机 `@2x` 截图逐张审验。
+- [x] **L1**：`TestGFMTableRoundTrip`（中文、`|` 转义、`<br>`、对齐、行内 `$公式$` 100% 无损）。
+- [x] **L1**：`TestGFMTableStableKeyNoFocusDrop`（连续打字/切格/增行期间断言 `editor.Block` 元素未销毁重建且 IME/焦点不丢失）。
+- [x] **L1**：`TestGFMTableKeyboardPasteSortAndNesting` + `TestGFMTableScientificSortAndMutations` + `TestGFMTableTSVInterop` + `TestGFMTableBOFEOFAndStepNesting` + `TestGFMTableReadOnlyDisablesEditing` + `TestGFMTableScanAndDragSelectionOverlay`（8 快捷键、末格 `Tab` 增行、TSV 粘贴、数值排序 `2 < 10`、BOF/EOF 与 `<step>` 内嵌套）。
+- [x] **L1**：`BenchmarkGFMTableParse50x8` / `BenchmarkGFMTableSort200Rows` / `BenchmarkGFMTableSerialize200x10` + `check_ui_hygiene.py` & `check_mygo_vet.py` & `MYGO_CHECK_DAMAGE=1` 全绿。
+- [ ] **L2**：4 视口（含 402px 宽表）× 4 主题实机（含本地 Windows 3.2K）`@2x` 截图逐张审验。
 
 ---
 

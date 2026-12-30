@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper" data-viewport="1440">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>同步冲突 · XC-2026-011 & XC-2026-010</title>
+<style>
+  :root, [data-theme="paper"] {
+    --rail: #EDEDEB; --sidebar: #EDEDEB; --canvas: #F4F4F3; --surface: #FFFFFF; --elevated: #F7F7F5;
+    --well: #F0F0EE; --selected: #E9E9E7; --text: #141416; --muted: #6E6E73;
+    --accent: #18181B; --accent-hover: #27272A; --accent-text: #FFFFFF;
+    --info: #18181B; --info-bg: rgba(24, 24, 27, 0.07);
+    --border: rgba(20, 20, 22, 0.082); --border-subtle: rgba(20, 20, 22, 0.055); --border-strong: rgba(20, 20, 22, 0.16);
+    --hairline: rgba(20, 20, 22, 0.062);
+    --success: #2E6F4E; --success-bg: rgba(46, 111, 78, 0.11);
+    --warning: #B84323; --warning-bg: rgba(184, 67, 35, 0.13);
+    --danger: #B83B37; --danger-bg: rgba(184, 59, 55, 0.11);
+    --c0: #3b6fd8; --c1: #2f7a4f; --c2: #c47f17; --c3: #7a49c4; --c4: #c94a5a; --c5: #1b8a88; --c6: #5d6bb8; --c7: #9e6235;
+    --shadow: 0 1px 3px rgba(20, 20, 22, 0.048), 0 8px 24px rgba(20, 20, 22, 0.072);
+    --shadow-lg: 0 22px 60px rgba(20, 20, 22, 0.072);
+    --scrim: rgba(0, 0, 0, 0.28);
+  }
+  [data-theme="warm"] {
+    --rail: #ECE9E1; --sidebar: #ECE9E1; --canvas: #F5F3EE; --surface: #FCFBF8; --elevated: #F3F0E8;
+    --well: #ECE8DE; --selected: #E8E3D8; --text: #1D1B18; --muted: #736E65;
+    --accent: #2B6457; --accent-hover: #24554A; --accent-text: #FCFBF8;
+    --info: #2B6457; --info-bg: rgba(43, 100, 87, 0.09);
+    --border: rgba(29, 27, 24, 0.082); --border-subtle: rgba(29, 27, 24, 0.055); --border-strong: rgba(29, 27, 24, 0.16);
+    --hairline: rgba(29, 27, 24, 0.062);
+    --success: #2B6457; --success-bg: rgba(43, 100, 87, 0.11);
+    --warning: #B8502A; --warning-bg: rgba(184, 80, 42, 0.13);
+    --danger: #B8443A; --danger-bg: rgba(184, 68, 58, 0.11);
+    --shadow: 0 1px 3px rgba(29, 27, 24, 0.048), 0 8px 24px rgba(29, 27, 24, 0.072);
+    --shadow-lg: 0 22px 60px rgba(29, 27, 24, 0.072);
+    --scrim: rgba(0, 0, 0, 0.28);
+  }
+  [data-theme="amber"] {
+    --rail: #E9E8E4; --sidebar: #E9E8E4; --canvas: #F2F1EE; --surface: #FAF9F7; --elevated: #F0EFEA;
+    --well: #EAE8E2; --selected: #E6E4DD; --text: #171718; --muted: #6D6C68;
+    --accent: #171718; --accent-hover: #2A2A2C; --accent-text: #FAF9F7;
+    --info: #B4631E; --info-bg: rgba(180, 99, 30, 0.10);
+    --border: rgba(23, 23, 24, 0.082); --border-subtle: rgba(23, 23, 24, 0.055); --border-strong: rgba(23, 23, 24, 0.16);
+    --hairline: rgba(23, 23, 24, 0.062);
+    --success: #367255; --success-bg: rgba(54, 114, 85, 0.11);
+    --warning: #B4631E; --warning-bg: rgba(180, 99, 30, 0.13);
+    --danger: #B53D37; --danger-bg: rgba(181, 61, 55, 0.11);
+    --shadow: 0 1px 3px rgba(23, 23, 24, 0.048), 0 8px 24px rgba(23, 23, 24, 0.072);
+    --shadow-lg: 0 22px 60px rgba(23, 23, 24, 0.072);
+    --scrim: rgba(0, 0, 0, 0.28);
+  }
+  [data-theme="darkroom"] {
+    --rail: #000000; --sidebar: #060606; --canvas: #000000; --surface: #0C0C0C; --elevated: #141414;
+    --well: #1A1A1A; --selected: #202020; --text: #C4C4C4; --muted: #8A8A8A;
+    --accent: #E2E2E2; --accent-hover: #EFEFEF; --accent-text: #0A0A0A;
+    --info: #7DB4F0; --info-bg: rgba(125, 180, 240, 0.16);
+    --border: rgba(255, 255, 255, 0.11); --border-subtle: rgba(255, 255, 255, 0.065); --border-strong: rgba(255, 255, 255, 0.20);
+    --hairline: rgba(255, 255, 255, 0.075);
+    --success: #66B589; --success-bg: rgba(102, 181, 137, 0.16);
+    --warning: #D99B52; --warning-bg: rgba(217, 155, 82, 0.18);
+    --danger: #F47B76; --danger-bg: rgba(244, 123, 118, 0.18);
+    --c0: #6b9cff; --c1: #72c997; --c2: #e3b354; --c3: #b28dff; --c4: #f07c8b; --c5: #57c5c2; --c6: #8c9ae8; --c7: #d6986a;
+    --shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 8px 24px rgba(0, 0, 0, 0.78);
+    --shadow-lg: 0 28px 72px rgba(0, 0, 0, 0.94);
+    --scrim: rgba(0, 0, 0, 0.68);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--canvas); color: var(--text);
+    font-family: "Inter", "SF Pro Text", "Segoe UI Variable", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-size: 13px; line-height: 1.4;
+  }
+  .tnum { font-variant-numeric: tabular-nums; }
+
+  .switcher-bar {
+    position: sticky; top: 0; z-index: 80;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; padding: 9px 16px;
+    background: var(--rail); border-bottom: 1px solid var(--border); flex-wrap: wrap;
+  }
+  .switcher-left { display: flex; align-items: center; gap: 8px; }
+  .back-link {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; color: var(--muted); text-decoration: none;
+    border-radius: 7px; border: 1px solid var(--border); background: var(--surface);
+  }
+  .back-link:hover { color: var(--text); border-color: var(--border-strong); }
+  .bar-title { font-weight: 650; font-size: 13px; white-space: nowrap; }
+  .rfc-pill {
+    font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; font-weight: 600;
+    padding: 2px 6px; border-radius: 5px; background: var(--well); border: 1px solid var(--border); color: var(--muted);
+  }
+  .switcher-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .seg-group {
+    display: inline-flex; align-items: center; padding: 2px;
+    background: var(--well); border: 1px solid var(--border); border-radius: 8px; gap: 2px;
+  }
+  .seg-btn {
+    appearance: none; border: none; background: transparent; color: var(--muted);
+    font: inherit; font-size: 12px; font-weight: 500; padding: 4px 9px;
+    border-radius: 6px; cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .seg-btn:hover { color: var(--text); background: var(--selected); }
+  .seg-btn.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+  .theme-dot { width: 8px; height: 8px; border-radius: 999px; border: 1px solid var(--border-strong); }
+
+  .stage { padding: 16px; display: flex; justify-content: center; }
+  .viewport-frame {
+    width: 100%; max-width: 1200px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; box-shadow: var(--shadow); overflow: hidden;
+    display: flex; flex-direction: column; min-height: 600px;
+    transition: max-width 220ms cubic-bezier(0.2,0.8,0.2,1);
+    position: relative;
+  }
+  [data-viewport="1440"] .viewport-frame { max-width: 1200px; }
+  [data-viewport="960"] .viewport-frame { max-width: 940px; box-shadow: var(--shadow-lg); }
+  [data-viewport="402"] .viewport-frame { max-width: 402px; border-radius: 28px; box-shadow: var(--shadow-lg); }
+
+  /* Compact Launcher + Isometric LayerStack Slab Rail (geo.StepRail) */
+  .launcher-bar {
+    padding: 8px 14px; background: var(--elevated); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .btn {
+    appearance: none; border: 1px solid var(--border-strong); background: var(--surface);
+    color: var(--text); font: inherit; font-size: 12px; font-weight: 550;
+    padding: 4px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .btn:hover:not(:disabled) { background: var(--selected); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn-primary { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn-subtle { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn-subtle:hover { background: var(--well); color: var(--text); }
+  .btn-icon { width: 28px; height: 28px; padding: 0; justify-content: center; }
+
+  /* Isometric stacked slabs visualizing LayerStack */
+  .slab-rail {
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .slab-stack {
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .iso-slab {
+    display: inline-flex; align-items: center; gap: 3px;
+    font-family: ui-monospace, Consolas, monospace; font-size: 10px; font-weight: 700;
+    padding: 2px 7px; border-radius: 4px;
+    background: var(--surface); border: 1px solid var(--border-strong); color: var(--muted);
+    transform: skewX(-16deg);
+    box-shadow: 2px 2px 0 var(--border);
+    transition: transform 160ms ease, background 160ms ease, color 160ms ease;
+  }
+  .iso-slab span { transform: skewX(16deg); }
+  .iso-slab.top {
+    background: var(--accent); color: var(--accent-text); border-color: transparent;
+    box-shadow: 2px 3px 0 var(--border-strong); transform: skewX(-16deg) translateY(-1px);
+  }
+
+  /* Workspace (ZERO red conflict badges in file tree!) */
+  .workspace { flex: 1; display: flex; min-height: 460px; }
+  .file-tree {
+    width: 210px; flex-shrink: 0; background: var(--rail);
+    border-right: 1px solid var(--border); padding: 10px;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  [data-viewport="402"] .file-tree { display: none; }
+  .tree-head { font-size: 10.5px; font-weight: 650; color: var(--muted); padding: 2px 8px 6px; }
+  .tree-item {
+    padding: 5px 8px; border-radius: 7px; font-size: 12px; cursor: pointer;
+    color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tree-item:hover { background: var(--selected); color: var(--text); }
+  .tree-item.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+
+  .editor-pane {
+    flex: 1; padding: 18px 22px; display: flex; flex-direction: column; gap: 10px; min-width: 0;
+  }
+  [data-viewport="402"] .editor-pane { padding: 14px; }
+  .editor-title { font-size: 17px; font-weight: 650; margin: 0; letter-spacing: -0.02em; }
+  .editor-body {
+    flex: 1; background: var(--elevated); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 14px;
+    font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.7;
+    white-space: pre-wrap; color: var(--text);
+  }
+  .editor-body.pulse { animation: flashReload 900ms ease; }
+  @keyframes flashReload { 0% { box-shadow: 0 0 0 2px var(--success); } 100% { box-shadow: none; } }
+
+  /* Bottom Status Bar */
+  .status-bar {
+    height: 28px; padding: 0 12px; background: var(--rail); border-top: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted);
+  }
+  .status-left, .status-right { display: flex; align-items: center; gap: 8px; }
+  .conflict-pill {
+    appearance: none; display: inline-flex; align-items: center; gap: 5px;
+    padding: 1px 9px; border-radius: 999px;
+    background: var(--warning-bg); color: var(--warning); border: 1px solid var(--warning);
+    font: inherit; font-size: 11px; font-weight: 650; cursor: pointer; white-space: nowrap;
+  }
+  .tls-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--success); }
+  .mobile-pill-row { display: none; padding: 8px 14px 0; justify-content: flex-end; }
+  [data-viewport="402"] .mobile-pill-row.has-conflicts { display: flex; }
+
+  /* Modals */
+  .scrim {
+    position: absolute; inset: 0; z-index: 40;
+    background: var(--scrim); display: none; align-items: center; justify-content: center; padding: 14px;
+  }
+  .scrim.open { display: flex; }
+  .scrim.top-layer { z-index: 55; }
+  .modal-card {
+    width: 100%; max-width: 800px; max-height: 92%;
+    background: var(--surface); border: 1px solid var(--border-strong);
+    border-radius: 14px; box-shadow: var(--shadow-lg);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-card.narrow { max-width: 460px; }
+  .modal-head {
+    padding: 12px 16px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .modal-title { font-size: 14px; font-weight: 650; margin: 0; }
+  .modal-body { padding: 12px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .modal-foot {
+    padding: 10px 16px; border-top: 1px solid var(--border); background: var(--elevated);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+
+  /* Stepper pills */
+  .stepper { display: flex; gap: 6px; flex-wrap: wrap; }
+  .step-pill {
+    appearance: none; border: 1px solid var(--border); background: var(--elevated);
+    color: var(--muted); font: inherit; font-size: 11px; font-weight: 600;
+    padding: 3px 9px; border-radius: 999px; cursor: pointer;
+  }
+  .step-pill.active { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+
+  /* Document Diff Minimap geo.RangeBar */
+  .doc-minimap {
+    display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--muted);
+  }
+  .minimap-track {
+    position: relative; flex: 1; height: 8px; border-radius: 4px;
+    background: var(--well); border: 1px solid var(--border);
+  }
+  .minimap-hunk {
+    position: absolute; top: -2px; bottom: -2px; width: 10px;
+    border-radius: 3px; background: var(--warning);
+    box-shadow: 0 0 0 2px var(--surface);
+    transition: left 200ms ease;
+  }
+
+  /* Side-by-side desktop -> stacked 402px mobile */
+  .diff-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  [data-viewport="402"] .diff-grid { grid-template-columns: 1fr; }
+  @media (max-width: 680px) { .diff-grid { grid-template-columns: 1fr; } }
+
+  .ver-card {
+    border: 1px solid var(--border-strong); border-radius: 10px;
+    background: var(--elevated); overflow: hidden; display: flex; flex-direction: column; min-width: 0;
+  }
+  .ver-head {
+    padding: 7px 10px; border-bottom: 1px solid var(--border); background: var(--surface);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .ver-origin { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; }
+  .size-meter { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--muted); }
+  .size-bar { width: 32px; height: 4px; border-radius: 2px; background: var(--well); overflow: hidden; }
+  .size-bar span { display: block; height: 100%; background: var(--muted); }
+
+  .diff-lines { font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.65; padding: 4px 0; overflow-x: auto; }
+  .d-line { display: flex; padding: 0 8px; white-space: pre; }
+  .d-num { width: 30px; flex-shrink: 0; color: var(--muted); user-select: none; }
+  .d-mark { width: 12px; flex-shrink: 0; font-weight: 700; user-select: none; }
+  .d-line.del { background: var(--danger-bg); color: var(--danger); }
+  .d-line.add { background: var(--success-bg); color: var(--success); }
+
+  .backup-glyph {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 11px; color: var(--muted); font-weight: 550;
+  }
+  .actions-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  [data-viewport="402"] .actions-row { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); }
+  [data-viewport="402"] .actions-row .btn { justify-content: center; padding: 6px 4px; }
+
+  /* Tamper / Integrity 6-Segment Rail */
+  .sec-hero {
+    display: flex; align-items: center; gap: 12px;
+  }
+  .sec-shield {
+    width: 48px; height: 48px; border-radius: 12px;
+    background: var(--danger-bg); color: var(--danger);
+    display: grid; place-items: center; flex-shrink: 0;
+  }
+  .integrity-rail {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px;
+  }
+  [data-viewport="402"] .integrity-rail { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .int-seg {
+    border-radius: 7px; padding: 6px 4px; text-align: center;
+    font-size: 10.5px; font-weight: 650; border: 1px solid transparent;
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+  }
+  .int-seg.ok { background: var(--success-bg); color: var(--success); border-color: var(--success); }
+  .int-seg.fail { background: var(--danger-bg); color: var(--danger); border-color: var(--danger); }
+
+  .delta-chips {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .d-chip {
+    font-family: ui-monospace, Consolas, monospace; font-size: 11px; font-weight: 600;
+    padding: 4px 8px; border-radius: 6px; background: var(--elevated); border: 1px solid var(--border);
+  }
+  .d-chip.bad { color: var(--danger); border-color: var(--danger); background: var(--danger-bg); }
+
+  details.tech-box {
+    border: 1px solid var(--border); border-radius: 8px; background: var(--well); padding: 6px 10px; font-size: 11px;
+  }
+  details.tech-box summary { cursor: pointer; font-weight: 600; color: var(--muted); user-select: none; }
+  details.tech-box pre {
+    margin: 6px 0 0; font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
+    white-space: pre-wrap; word-break: break-all; color: var(--text);
+  }
+
+  /* Context Menu (Tier 60) */
+  .ctx-menu {
+    position: absolute; top: 76px; right: 20px; z-index: 70;
+    width: 152px; background: var(--surface); border: 1px solid var(--border-strong);
+    border-radius: 10px; box-shadow: var(--shadow-lg); padding: 4px; display: none;
+  }
+  .ctx-menu.open { display: block; }
+  .ctx-item { padding: 5px 9px; border-radius: 6px; font-size: 12px; cursor: pointer; display: flex; justify-content: space-between; }
+  .ctx-item:hover { background: var(--selected); }
+
+  /* Floating Isometric Slab Preview inside LayerStack demo */
+  .slab-overlay-hud {
+    position: absolute; bottom: 38px; right: 14px; z-index: 68;
+    display: flex; flex-direction: column-reverse; gap: 3px; pointer-events: none;
+  }
+  .stack-plate {
+    min-width: 82px; padding: 3px 9px; border-radius: 5px;
+    font-family: ui-monospace, Consolas, monospace; font-size: 10px; font-weight: 700;
+    text-align: center; background: var(--surface); border: 1px solid var(--border-strong);
+    transform: perspective(220px) rotateX(28deg); box-shadow: 0 3px 0 var(--border);
+    color: var(--muted);
+  }
+  .stack-plate.top { background: var(--accent); color: var(--accent-text); border-color: transparent; box-shadow: 0 3px 0 var(--border-strong); }
+
+  .toast-host {
+    position: fixed; top: 56px; right: 16px; z-index: 160;
+    display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+  }
+  .toast {
+    pointer-events: auto; background: var(--surface); color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: 999px;
+    padding: 5px 12px; font-size: 12px; font-weight: 550; box-shadow: var(--shadow-lg);
+  }
+</style>
+</head>
+<body>
+  <header class="switcher-bar">
+    <div class="switcher-left">
+      <a class="back-link" href="index.html" title="返回总览">←</a>
+      <span class="bar-title">同步冲突</span>
+      <span class="rfc-pill">XC-011·010</span>
+    </div>
+    <div class="switcher-controls">
+      <div class="seg-group" role="group" aria-label="主题">
+        <button class="seg-btn active" data-set-theme="paper" title="浅色白纸"><span class="theme-dot" style="background:#F4F4F3"></span>默认</button>
+        <button class="seg-btn" data-set-theme="warm" title="米白暖纸"><span class="theme-dot" style="background:#2B6457"></span>暖纸</button>
+        <button class="seg-btn" data-set-theme="amber" title="柔和灰暖"><span class="theme-dot" style="background:#B4631E"></span>柔暖</button>
+        <button class="seg-btn" data-set-theme="darkroom" title="纯黑背景"><span class="theme-dot" style="background:#000000"></span>纯黑</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="视口">
+        <button class="seg-btn active" data-set-vp="1440">1440</button>
+        <button class="seg-btn" data-set-vp="960">960</button>
+        <button class="seg-btn" data-set-vp="402">402</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage">
+    <div class="viewport-frame">
+      <div class="launcher-bar">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-primary" id="openConflictBtn">冲突 2</button>
+          <button class="btn" id="openSecurityBtn">拦截</button>
+          <button class="btn" id="demoStackBtn">叠层</button>
+          <button class="btn btn-icon" id="resetBtn" title="重置">↺</button>
+        </div>
+        <div class="slab-rail" aria-label="层栈">
+          <div class="slab-stack" id="layerHud"></div>
+        </div>
+      </div>
+
+      <div class="mobile-pill-row" id="mobilePillRow">
+        <button class="conflict-pill tnum" id="mobileConflictPill">◐ 冲突 2</button>
+      </div>
+
+      <div class="workspace">
+        <aside class="file-tree" aria-label="文件树">
+          <div class="tree-head">肿瘤微环境</div>
+          <div id="fileTreeList"></div>
+        </aside>
+
+        <section class="editor-pane">
+          <h1 class="editor-title" id="activeDocTitle">qPCR 实验记录.md</h1>
+          <div class="editor-body" id="activeEditorBody"></div>
+        </section>
+      </div>
+
+      <footer class="status-bar">
+        <div class="status-left">
+          <button class="conflict-pill tnum" id="statusConflictPill">◐ 冲突 2</button>
+          <span style="display:inline-flex;align-items:center;gap:5px;"><span class="tls-dot"></span>TLS · <span class="tnum">09:42</span></span>
+        </div>
+        <div class="status-right"><span>Esc</span></div>
+      </footer>
+
+      <!-- Live Isometric Slab Stack -->
+      <div class="slab-overlay-hud" id="slabOverlay"></div>
+
+      <!-- Settings Modal (Tier 20) -->
+      <div class="scrim" id="settingsScrim">
+        <div class="modal-card narrow">
+          <div class="modal-head">
+            <h2 class="modal-title">设置 · 同步</h2>
+            <button class="btn btn-icon" id="closeSettingsBtn">×</button>
+          </div>
+          <div class="modal-body">
+            <div class="delta-chips"><span class="d-chip">TLS</span><span class="d-chip">已配对</span></div>
+            <button class="btn btn-primary" id="settingsOpenConflictBtn">冲突面板 (T40)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sync Conflict Modal (Tier 40) -->
+      <div class="scrim top-layer" id="conflictScrim" role="dialog" aria-label="同步冲突">
+        <div class="modal-card">
+          <div class="modal-head">
+            <h2 class="modal-title">同步冲突</h2>
+            <button class="btn btn-icon" id="conflictCloseX" title="稍后 (Esc)">×</button>
+          </div>
+          <div class="modal-body">
+            <div class="stepper" id="conflictStepper"></div>
+            <!-- Live Document Diff Minimap geo.RangeBar -->
+            <div class="doc-minimap tnum" title="差异位于文档末尾区域">
+              <span>1</span>
+              <div class="minimap-track"><div class="minimap-hunk" id="minimapHunk" style="left:88%;"></div></div>
+              <span id="minimapEnd">162</span>
+              <span class="rfc-pill" id="minimapLoc">L146 · 90%</span>
+            </div>
+            <div class="diff-grid" id="diffCards"></div>
+          </div>
+          <div class="modal-foot">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <button class="btn btn-subtle" id="deferBtn">稍后</button>
+              <span class="backup-glyph" title="落败版本自动归档至本机历史备份">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 1.5L13.5 3.7V7.6C13.5 11.1 11.1 13.7 8 14.7C4.9 13.7 2.5 11.1 2.5 7.6V3.7L8 1.5Z" stroke="currentColor" stroke-width="1.4"/></svg>
+                备份
+              </span>
+            </div>
+            <div class="actions-row">
+              <button class="btn" id="resolveLocalBtn">留本机</button>
+              <button class="btn btn-primary" id="resolveRemoteBtn">用对端</button>
+              <button class="btn" id="resolveKeepBothBtn">留两份</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tamper / Rollback Security Modal (Tier 40) -->
+      <div class="scrim top-layer" id="securityScrim" role="dialog" aria-label="安全拦截">
+        <div class="modal-card narrow">
+          <div class="modal-head">
+            <div class="sec-hero">
+              <div class="sec-shield" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                  <path d="M12 2.5L20 5.8V11.2C20 16.4 16.6 20.6 12 22C7.4 20.6 4 16.4 4 11.2V5.8L12 2.5Z" stroke="currentColor" stroke-width="1.8"/>
+                  <path d="M9.5 9.5L14.5 14.5M14.5 9.5L9.5 14.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+              </div>
+              <h2 class="modal-title" id="secTitle">清单回滚</h2>
+            </div>
+            <button class="btn btn-icon" id="secCloseX">×</button>
+          </div>
+          <div class="modal-body">
+            <!-- 6-Segment Integrity Rail -->
+            <div class="integrity-rail" id="integrityRail"></div>
+            <div class="delta-chips tnum" id="secDelta"></div>
+            <details class="tech-box" id="secDetails">
+              <summary>技术详情</summary>
+              <pre id="secRaw"></pre>
+            </details>
+          </div>
+          <div class="modal-foot">
+            <button class="btn" id="secSwitchVecBtn">切换</button>
+            <button class="btn btn-primary" id="secOkBtn">关闭</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Context Menu (Tier 60) -->
+      <div class="ctx-menu" id="ctxMenu" role="menu">
+        <div class="ctx-item" id="ctxCopyDiff"><span>复制差异</span><span style="color:var(--muted);">T60</span></div>
+        <div class="ctx-item" id="ctxOpenFolder"><span>历史备份</span></div>
+        <div class="ctx-item" id="ctxDismiss"><span>收起</span><span style="color:var(--muted);">Esc</span></div>
+      </div>
+    </div>
+  </main>
+
+  <div class="toast-host" id="toastHost" aria-live="polite"></div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  function loadPref(k, f) { try { return localStorage.getItem(k) || f; } catch (e) { return f; } }
+  function savePref(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function applyTheme(t) {
+    if (t === 'oled') t = 'darkroom';
+    if (['paper', 'warm', 'amber', 'darkroom'].indexOf(t) < 0) t = 'paper';
+    root.setAttribute('data-theme', t); savePref('asterlab-proto-theme', t);
+    document.querySelectorAll('[data-set-theme]').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-set-theme') === t); });
+  }
+  function applyVp(v) {
+    root.setAttribute('data-viewport', v); savePref('asterlab-proto-vp', v);
+    document.querySelectorAll('[data-set-vp]').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-set-vp') === v); });
+  }
+  document.querySelectorAll('[data-set-theme]').forEach(function (b) { b.addEventListener('click', function () { applyTheme(b.getAttribute('data-set-theme')); }); });
+  document.querySelectorAll('[data-set-vp]').forEach(function (b) { b.addEventListener('click', function () { applyVp(b.getAttribute('data-set-vp')); }); });
+  applyTheme(loadPref('asterlab-proto-theme', 'paper'));
+  applyVp(loadPref('asterlab-proto-vp', '1440'));
+
+  function toast(msg) {
+    var h = document.getElementById('toastHost');
+    var el = document.createElement('div'); el.className = 'toast tnum'; el.textContent = msg; h.appendChild(el);
+    setTimeout(function () { if (el.parentNode) el.remove(); }, 3200);
+  }
+  function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+  var SEC_VECTORS = [
+    {
+      title: '清单回滚',
+      failIdx: 1,
+      chips: ['本机 r184', '→', '对端 r179'],
+      raw: 'event=manifest_rollback | local_rev=184 | remote_rev=179 | peer=lab-bench-pc'
+    },
+    {
+      title: '封存篡改',
+      failIdx: 3,
+      chips: ['Ed25519', '✕', '签章失效'],
+      raw: 'event=seal_invalid | path=exp/2026-08-05-qpcr.md | ed25519_verify=false'
+    },
+    {
+      title: '指纹变更',
+      failIdx: 5,
+      chips: ['94ab…f021', '≠', '3c7e…a11b'],
+      raw: 'event=tls_mismatch | expected=sha256:94ab...f021 | received=sha256:3c7e...a11b'
+    }
+  ];
+  var RAIL_NAMES = ['签名', '修订', 'WORM', '签章', '审计', 'TLS'];
+  var secIdx = 0;
+
+  function initialConflicts() {
+    return [
+      {
+        id: 'c1', file: 'qPCR 实验记录.md', shortName: 'qPCR.md', totalLines: 162, hunkLine: 146, peer: '台式机',
+        localTime: '09:41', remoteTime: '09:42', localKB: 12.4, remoteKB: 12.5,
+        localLines: [
+          { n: 145, t: 'VEGFA / GAPDH', k: 'ctx' },
+          { n: 146, t: 'Ct 均值：21.42', k: 'del' },
+          { n: 147, t: '复孔 SD：0.18', k: 'del' },
+          { n: 148, t: '备注：C4 气泡', k: 'ctx' }
+        ],
+        remoteLines: [
+          { n: 145, t: 'VEGFA / GAPDH', k: 'ctx' },
+          { n: 146, t: 'Ct 均值：21.38', k: 'add' },
+          { n: 147, t: '复孔 SD：0.12', k: 'add' },
+          { n: 148, t: '备注：C4 气泡', k: 'ctx' }
+        ],
+        remoteFull: '# qPCR 实验记录\n...\n146  Ct 均值：21.38\n147  复孔 SD：0.12\n148  备注：C4 气泡'
+      },
+      {
+        id: 'c2', file: '细胞增殖测定.md', shortName: '增殖.md', totalLines: 94, hunkLine: 80, peer: '笔记本',
+        localTime: '09:15', remoteTime: '09:28', localKB: 8.1, remoteKB: 8.2,
+        localLines: [
+          { n: 79, t: '波长：450 nm', k: 'ctx' },
+          { n: 80, t: '显色：90 min', k: 'del' },
+          { n: 81, t: 'IC50：18.6 µM', k: 'del' }
+        ],
+        remoteLines: [
+          { n: 79, t: '波长：450 nm', k: 'ctx' },
+          { n: 80, t: '显色：120 min', k: 'add' },
+          { n: 81, t: 'IC50：16.4 µM', k: 'add' }
+        ],
+        remoteFull: '# 细胞增殖测定\n...\n80  显色：120 min\n81  IC50：16.4 µM'
+      }
+    ];
+  }
+
+  var files = ['qPCR 实验记录.md', '细胞增殖测定.md', 'Western Blot.md'];
+  var activeFile = 'qPCR 实验记录.md';
+  var docContents = {
+    'qPCR 实验记录.md': '# qPCR 实验记录\n...\n146  Ct 均值：21.42\n147  复孔 SD：0.18\n148  备注：C4 气泡',
+    '细胞增殖测定.md': '# 细胞增殖测定\n...\n80  显色：90 min\n81  IC50：18.6 µM',
+    'Western Blot.md': '# Western Blot\n1  湿转 90 min'
+  };
+  var conflicts = initialConflicts();
+  var activeConflictIdx = 0;
+  var layers = { settings: false, conflict: false, security: false, ctx: false };
+  var savedFocusEl = null;
+
+  function renderLayerHud() {
+    var stack = [{ code: 'T10', title: '编辑器' }];
+    if (layers.settings) stack.push({ code: 'T20', title: '设置' });
+    if (layers.conflict) stack.push({ code: 'T40', title: '冲突' });
+    if (layers.security) stack.push({ code: 'T40', title: '拦截' });
+    if (layers.ctx) stack.push({ code: 'T60', title: '菜单' });
+
+    document.getElementById('layerHud').innerHTML = stack.map(function (x, i) {
+      var isTop = i === stack.length - 1;
+      return '<div class="iso-slab' + (isTop ? ' top' : '') + '" title="' + x.title + '"><span>' + x.code + '</span></div>';
+    }).join('');
+
+    var slabEl = document.getElementById('slabOverlay');
+    slabEl.innerHTML = stack.length > 1
+      ? stack.map(function (x, i) {
+          return '<div class="stack-plate' + (i === stack.length - 1 ? ' top' : '') + '">' + x.code + ' · ' + x.title + '</div>';
+        }).join('')
+      : '';
+
+    document.getElementById('settingsScrim').classList.toggle('open', layers.settings);
+    document.getElementById('conflictScrim').classList.toggle('open', layers.conflict);
+    document.getElementById('securityScrim').classList.toggle('open', layers.security);
+    document.getElementById('ctxMenu').classList.toggle('open', layers.ctx);
+  }
+
+  function renderWorkspace() {
+    var list = document.getElementById('fileTreeList'); list.innerHTML = '';
+    files.forEach(function (f) {
+      var div = document.createElement('div');
+      div.className = 'tree-item' + (f === activeFile ? ' active' : '');
+      div.textContent = f;
+      div.addEventListener('click', function () { activeFile = f; renderWorkspace(); });
+      list.appendChild(div);
+    });
+    document.getElementById('activeDocTitle').textContent = activeFile;
+    document.getElementById('activeEditorBody').textContent = docContents[activeFile] || '';
+
+    var n = conflicts.length;
+    document.getElementById('statusConflictPill').style.display = n > 0 ? 'inline-flex' : 'none';
+    document.getElementById('statusConflictPill').textContent = '◐ 冲突 ' + n;
+    document.getElementById('mobileConflictPill').textContent = '◐ 冲突 ' + n;
+    document.getElementById('mobilePillRow').classList.toggle('has-conflicts', n > 0);
+    document.getElementById('openConflictBtn').textContent = n > 0 ? '冲突 ' + n : '✓ 一致';
+    document.getElementById('openConflictBtn').disabled = n === 0;
+  }
+
+  function renderConflictModal() {
+    if (!conflicts.length) { layers.conflict = false; renderLayerHud(); renderWorkspace(); return; }
+    if (activeConflictIdx >= conflicts.length) activeConflictIdx = 0;
+    var c = conflicts[activeConflictIdx];
+
+    var st = document.getElementById('conflictStepper'); st.innerHTML = '';
+    conflicts.forEach(function (it, i) {
+      var b = document.createElement('button');
+      b.className = 'step-pill tnum' + (i === activeConflictIdx ? ' active' : '');
+      b.textContent = (i + 1) + '/' + conflicts.length + ' ' + it.shortName;
+      b.addEventListener('click', function () { activeConflictIdx = i; renderConflictModal(); });
+      st.appendChild(b);
+    });
+
+    var pct = Math.round((c.hunkLine / c.totalLines) * 100);
+    document.getElementById('minimapEnd').textContent = c.totalLines;
+    document.getElementById('minimapLoc').textContent = 'L' + c.hunkLine + ' · ' + pct + '%';
+    document.getElementById('minimapHunk').style.left = Math.min(94, Math.max(2, pct)) + '%';
+
+    var maxKB = Math.max(c.localKB, c.remoteKB);
+    function buildLines(arr) {
+      return arr.map(function (ln) {
+        var cls = ln.k === 'del' ? 'del' : ln.k === 'add' ? 'add' : '';
+        var mk = ln.k === 'del' ? '−' : ln.k === 'add' ? '+' : ' ';
+        return '<div class="d-line ' + cls + '"><span class="d-num tnum">' + ln.n + '</span><span class="d-mark">' + mk + '</span><span>' + esc(ln.t) + '</span></div>';
+      }).join('');
+    }
+    var laptopSvg = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="8" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M1 12.5H15" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+    var deskSvg = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M6 13.5H10M8 11V13.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+
+    document.getElementById('diffCards').innerHTML =
+      '<div class="ver-card"><div class="ver-head">' +
+      '<span class="ver-origin">' + laptopSvg + ' 本机</span>' +
+      '<span class="size-meter tnum">' + c.localTime + ' <span class="size-bar"><span style="width:' + Math.round((c.localKB / maxKB) * 100) + '%"></span></span> ' + c.localKB + 'K</span>' +
+      '</div><div class="diff-lines">' + buildLines(c.localLines) + '</div></div>' +
+      '<div class="ver-card"><div class="ver-head">' +
+      '<span class="ver-origin">' + deskSvg + ' ' + esc(c.peer) + '</span>' +
+      '<span class="size-meter tnum">' + c.remoteTime + ' <span class="size-bar"><span style="width:' + Math.round((c.remoteKB / maxKB) * 100) + '%"></span></span> ' + c.remoteKB + 'K</span>' +
+      '</div><div class="diff-lines">' + buildLines(c.remoteLines) + '</div></div>';
+  }
+
+  function renderSecurityModal() {
+    var v = SEC_VECTORS[secIdx];
+    document.getElementById('secTitle').textContent = v.title;
+    document.getElementById('integrityRail').innerHTML = RAIL_NAMES.map(function (nm, i) {
+      var fail = i === v.failIdx;
+      return '<div class="int-seg ' + (fail ? 'fail' : 'ok') + '"><span>' + nm + '</span><span>' + (fail ? '✕' : '✓') + '</span></div>';
+    }).join('');
+    document.getElementById('secDelta').innerHTML = v.chips.map(function (ch, idx) {
+      return '<span class="d-chip' + (idx === 2 ? ' bad' : '') + '">' + esc(ch) + '</span>';
+    }).join('');
+    document.getElementById('secRaw').textContent = v.raw;
+    document.getElementById('secDetails').open = false;
+  }
+
+  function resolveConflict(choice) {
+    var c = conflicts[activeConflictIdx];
+    if (!c) return;
+    conflicts.splice(activeConflictIdx, 1);
+    if (choice === 'local') toast('✓ 留本机 · 🛡');
+    else if (choice === 'remote') {
+      docContents[c.file] = c.remoteFull; activeFile = c.file;
+      var body = document.getElementById('activeEditorBody');
+      body.classList.remove('pulse'); void body.offsetWidth; body.classList.add('pulse');
+      toast('✓ 用对端 · 🛡');
+    } else {
+      var sibling = c.file.replace(/\.md$/, '') + '（' + c.peer + '）.md';
+      files.push(sibling); docContents[sibling] = c.remoteFull;
+      toast('✓ 留两份');
+    }
+    if (!conflicts.length) { layers.conflict = false; restoreFocus(); }
+    else renderConflictModal();
+    renderLayerHud(); renderWorkspace();
+  }
+
+  function captureFocus() { savedFocusEl = document.activeElement; }
+  function restoreFocus() { if (savedFocusEl && typeof savedFocusEl.focus === 'function') setTimeout(function () { savedFocusEl.focus(); }, 20); }
+  function openConflict() { if (!conflicts.length) return; captureFocus(); layers.conflict = true; renderConflictModal(); renderLayerHud(); }
+  function openSecurity() { captureFocus(); layers.security = true; renderSecurityModal(); renderLayerHud(); }
+  function deferConflict() { layers.conflict = false; renderLayerHud(); restoreFocus(); toast('◐ 冲突 ' + conflicts.length); }
+
+  document.getElementById('openConflictBtn').addEventListener('click', openConflict);
+  document.getElementById('statusConflictPill').addEventListener('click', openConflict);
+  document.getElementById('mobileConflictPill').addEventListener('click', openConflict);
+  document.getElementById('openSecurityBtn').addEventListener('click', openSecurity);
+  document.getElementById('settingsOpenConflictBtn').addEventListener('click', openConflict);
+  document.getElementById('closeSettingsBtn').addEventListener('click', function () { layers.settings = false; renderLayerHud(); restoreFocus(); });
+  document.getElementById('secOkBtn').addEventListener('click', function () { layers.security = false; renderLayerHud(); restoreFocus(); });
+  document.getElementById('secCloseX').addEventListener('click', function () { layers.security = false; renderLayerHud(); restoreFocus(); });
+  document.getElementById('secSwitchVecBtn').addEventListener('click', function () { secIdx = (secIdx + 1) % SEC_VECTORS.length; renderSecurityModal(); });
+  document.getElementById('deferBtn').addEventListener('click', deferConflict);
+  document.getElementById('conflictCloseX').addEventListener('click', deferConflict);
+  document.getElementById('resolveLocalBtn').addEventListener('click', function () { resolveConflict('local'); });
+  document.getElementById('resolveRemoteBtn').addEventListener('click', function () { resolveConflict('remote'); });
+  document.getElementById('resolveKeepBothBtn').addEventListener('click', function () { resolveConflict('both'); });
+
+  document.getElementById('demoStackBtn').addEventListener('click', function () {
+    captureFocus();
+    if (!conflicts.length) conflicts = initialConflicts();
+    layers.settings = true; layers.conflict = true; layers.ctx = true;
+    renderConflictModal(); renderWorkspace(); renderLayerHud();
+    toast('Esc ↓');
+  });
+  document.getElementById('ctxDismiss').addEventListener('click', function () { layers.ctx = false; renderLayerHud(); });
+  document.getElementById('ctxCopyDiff').addEventListener('click', function () { layers.ctx = false; renderLayerHud(); toast('✓ L146–147'); });
+  document.getElementById('ctxOpenFolder').addEventListener('click', function () { layers.ctx = false; renderLayerHud(); toast('🛡 备份目录'); });
+
+  document.getElementById('resetBtn').addEventListener('click', function () {
+    conflicts = initialConflicts(); activeConflictIdx = 0;
+    files = ['qPCR 实验记录.md', '细胞增殖测定.md', 'Western Blot.md'];
+    activeFile = 'qPCR 实验记录.md';
+    docContents['qPCR 实验记录.md'] = '# qPCR 实验记录\n...\n146  Ct 均值：21.42\n147  复孔 SD：0.18\n148  备注：C4 气泡';
+    layers = { settings: false, conflict: false, security: false, ctx: false };
+    renderWorkspace(); renderLayerHud();
+  });
+
+  window.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape') return;
+    if (layers.ctx) { layers.ctx = false; renderLayerHud(); return; }
+    if (layers.security) { layers.security = false; renderLayerHud(); restoreFocus(); return; }
+    if (layers.conflict) { deferConflict(); return; }
+    if (layers.settings) { layers.settings = false; renderLayerHud(); restoreFocus(); return; }
+  });
+
+  renderWorkspace();
+  renderLayerHud();
+  openConflict();
+})();
+</script>
+</body>
+</html>

@@ -1,15 +1,15 @@
 # [XC-2026-011] 跨设备离线同步（局域网 TLS/QR + 云端 Beta）、防篡改拦截与同步冲突解决协议
 
-- **状态**：`Audited · Ready for Review`（横切基础协议，同步冲突弹窗视觉与状态机变更前须交付 Prototype）
+- **状态**：`Audited · Ready for Review`（横切基础协议；同步冲突与防篡改弹窗交互原型见 [`prototypes/proto-sync-conflict-diff.html`](prototypes/proto-sync-conflict-diff.html)）
 - **模板类型**：横切交叉架构协议（`XC-RFC` · Cross-Cutting）
 - **为何独立拆分（触发全部 3 条拆分条件）**：
-  1. **跨 ≥ 5 域共享机制**：同时横跨纯 `.md` 笔记与 `data/` 资产同步（`FS-2026-012` / `XC-2026-008`）、LabOps JSONL 合并（`FS-2026-015` / `FS-2026-017` / `XC-2026-003`）、设置中心同步配置与配对 UI（`FE-2026-021`）、全端两级反馈与冲突/安全阻塞模态框（`FS-2026-022`）以及 21 CFR Part 11 已封存文档/WORM 审计链保护（`FS-2026-009`）。
+  1. **跨 ≥ 5 域共享机制**：同时横跨纯 `.md` 笔记与 `data/` 资产同步（[`FS-2026-012`](FS-2026-012-filetree-tabs-splitpane.md) / [`XC-2026-008`](XC-2026-008-asset-path-and-media-archive.md)）、LabOps JSONL 合并（[`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md) / [`FS-2026-015`](FS-2026-015-pantry-reagents.md) / [`FS-2026-017`](FS-2026-017-vivarium-animals.md)）、设置中心同步配置与配对 UI（[`FE-2026-021`](FE-2026-021-settings-and-model-hub.md)）、全端两级反馈与冲突/安全阻塞模态框（[`FS-2026-022`](FS-2026-022-shell-responsive-feedback.md)）以及 21 CFR Part 11 已封存文档/WORM 审计链保护（[`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md) / [`FS-2026-009`](FS-2026-009-run-mode-and-review.md)）。
   2. **多表面数据一致性与安全红线**：同步写盘会同时触碰磁盘 `.md`、内存活跃编辑器缓冲区（`LiveDocument`）、`VaultIndex` 与 `pantry.jsonl`，且必须硬守私钥隔离、防回滚、防篡改与零文件树红标纪律。
   3. **独立完整协议与状态机**：涵盖局域网 TLS 配对票据、清单签名校验、`DigestCache + 304` 零磁盘轮询、三方冲突检测与「本机 / 对端 / 两份都保留」收敛引擎。
 - **归属模块**：
   - 同步引擎内核：`AsterLab/prototypes/mygo-run/internal/syncengine/{sync.go, manifest.go, tamper.go, digest_cache.go, lan_protocol.go, lan_server.go, lan_client.go, lan_qr.go, pantry_merge.go, preview.go, webdav.go, onedrive.go, gdrive.go, oauth.go, pathnorm.go}`
-  - 宿主调度与翻译：`AsterLab/prototypes/mygo-run/sync_host.go`
-  - 壳层交互界面：`AsterLab/prototypes/mygo-run/internal/shell/{sync_modals.go, settings.go}`
+  - 宿主调度与翻译：`AsterLab/prototypes/mygo-run/{sync_host.go, vault_host.go}`
+  - 壳层交互界面：`AsterLab/prototypes/mygo-run/internal/shell/{sync_modals.go, shell.go, commands_registry.go, settings.go}`
 - **对标标杆**：Syncthing / Obsidian Sync / iCloud Drive（局域网零云直连、Ed25519 防篡改验签、清晰并排冲突解决面板、零文件树红标污染）
 
 ---
@@ -18,9 +18,9 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 离线同步与冲突解决闭环** | `[~]` 已深审待批 | 局域网 TLS+QR/6 位码主力通道 + 云同步 Beta 折叠 + 防篡改硬拦截 + 并排冲突三选解决面板 | 2026-12-29 |
-| **中环 · 内核与安全/UX 八维契约** | `8/8` 已深审 | 补齐冲突解决后活文档/标签页无损热重载、冲突「稍后处理」克制再召回入口、冲突差异高亮与 `pantry.jsonl` v2 合并联动 | 2026-12-29 |
-| **内环 · L1 机器下限** | `[ ]` 待实施 | 私钥绝对隔离断言、6 类防篡改/防回滚/WORM/Seal 攻击拦截单测、冲突三选落盘与活文档热刷测试、304 零读盘基准 | — |
+| **外环 · 离线同步与冲突解决闭环** | `[~]` 已深审待批 | 局域网 TLS+QR/6 位码主力通道 + 云同步 Beta 折叠 + 防篡改硬拦截 + 并排冲突三选解决面板（原型已配齐） | 2026-12-30 |
+| **中环 · 内核与安全/UX 八维契约** | `8/8` 已深审 | 实查发现并修复设计：`Evict` 抢在 `resetLiveDraftCachesForFile` 前导致热重载失效、补齐差异块提取/网络监听/v2 合并接口与六轴矩阵 | 2026-12-30 |
+| **内环 · L1 机器下限** | `[ ]` 待实施 | 私钥绝对隔离断言、6 类防篡改/防回滚/WORM/Seal 拦截单测、冲突热重载握手测、差异摘录测、网络切换刷新测、304 零读盘基准 | — |
 | **内环 · L2 像素上限** | `[ ]` 待实施 | 桌面并排双卡 / 移动端竖排堆叠冲突面板 + 安全拦截弹窗（含折叠技术详情）4 主题 `@2x` 审验 | — |
 
 ---
@@ -31,12 +31,12 @@
 
 | # | 严重度 | 源码位置 | 实查缺口与影响 |
 |---|---|---|---|
-| **G-XC11-1** | **P0 冲突点击「稍后处理」后缺醒目但克制的再次唤起入口** | `internal/shell/sync_modals.go:319-331` | 用户在冲突解决面板点「稍后处理」或按 `Esc` 关闭后，文件树依铁律不贴丑陋红标；但桌面底部状态栏与移动端顶部目前缺少一个**单行克制状态胶囊（如 `2 项同步冲突待处理`）**供随时重新打开 `OpenSyncConflictModal(0)`，用户只能钻进「设置 → 同步」深层才能找回未决冲突。 |
-| **G-XC11-2** | **P1 冲突解决「采用对端」后当前打开的编辑器未走无损同步** | `prototypes/mygo-run/sync_host.go` & `internal/shell/sync_modals.go:291-304` | 当用户正在编辑 `exp-a.md` 时发生同步冲突并在面板选择「采用对端版本」：磁盘文件被覆盖，但需确保活文档 `LiveDocument` 同步刷新（并把覆盖前的本机版本安全写入 100 步 Undo / `.asterlab/history` 备份），避免编辑器保存防抖把旧内存内容重新写回磁盘覆盖刚刚选中的对端版本！ |
-| **G-XC11-3** | **P1 冲突预览仅给纯文本前段摘录，大文档末尾改动看不出差异** | `internal/shell/sync_modals.go:267-270` | `LocalPreview` / `RemotePreview` 仅展示文件开头静态摘录；如果两台设备分别修改了实验第 8 步末尾的读数，两张版本卡片的摘要看起来**完全一模一样**，用户无法判断该选本机还是对端！必须改为「首个真实差异行附近的上下文摘录（带 `+ / -` 行标记或变化行号）」。 |
-| **G-XC11-4** | **P1 移动端非 Wi-Fi 大图按需下载与冲突清理边界** | `prototypes/mygo-run/sync_host.go:59-70, 95-98` | `currentNetworkMetered()` 在缓存 `networkMeteredKnown` 后**永不再刷新**（`:63` 一旦为 `true` 切回实验室 Wi-Fi 仍被误判为蜂窝计费网络，导致大图原件永远不下载），必须订阅网络变更事件或每次同步前刷新状态。 |
-| **G-XC11-5** | **P1 `pantry_merge.go` 与 `XC-2026-003` v2 独立 `tx` 行未对齐** | `internal/syncengine/pantry_merge.go` | 当前 LabOps `StockLedger` 嵌在 `meta` 中，双端离线同时扣减同一试剂时 LWW 合并会丢一端流水（已由 [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md) 定位，本协议须协同实现按 `tx.ID` 并集归并 + `box`/`vivarium` 修订号合并）。 |
-| **G-XC11-6** | **P2 同步模态框未接入 `LayerStack`** | `internal/shell/sync_modals.go:123, 389` | 需接入 [`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md) `TierModalNested`，自动冻结底层 Tooltip 与画布交互并归位焦点。 |
+| **G-XC11-1** | **P0 冲突点击「稍后处理」后缺醒目但克制的再次唤起入口** | `internal/shell/sync_modals.go:319-331` | 用户在冲突解决面板点「稍后处理」或按 `Esc`（`:123`）关闭后，文件树依铁律不贴红标；但桌面底部状态栏与移动端顶部目前缺少一个**单行克制状态胶囊（如 `同步冲突 (2)`）**供随时重新打开 `OpenSyncConflictModal(0)`（`:30`），用户只能钻进「设置 → 同步」深层才能找回未决冲突。 |
+| **G-XC11-2** | **P0 冲突解决「采用对端」存在 `Evict` 早于热重载的实查顺序 bug** | `sync_host.go:1050-1060` & `vault_host.go:3253-3285` | `resolveSyncConflict("remote")` 先调用 `a.docStore.Evict(normTarget)`（`sync_host.go:1058`）删除了 `a.docStore.Docs[normTarget]`，**紧接着才调 `a.resetLiveDraftCachesForFile(normTarget)`（`:1060`）**；而 `vault_host.go:3264-3271` 恰恰从 `a.docStore.Docs[normRel]` 读取 `latestSrc`/`latestDoc`！结果 `latestDoc == nil && latestSrc == ""`，活跃编辑器的 `v.Doc` 与 `SyncDocEngineSource` 永远不会拿到新促进的对端内容，保存防抖还可能把旧内存反覆写磁盘！ |
+| **G-XC11-3** | **P1 冲突预览仅给纯文本前段摘录，大文档末尾改动看不出差异** | `sync_host.go:1351-1395, 1457, 1461` & `internal/shell/sync_modals.go:135-136` | `extractConflictDocSummary` 仅截取文件前 6 行非空正文存入 `SyncConflictItem.LocalPreview`/`RemotePreview`（`internal/shell/shell.go:315-329`）；若两台设备分别修改实验第 8 步末尾读数，两张版本卡片的摘录**完全一模一样**。必须升级为「首个真实差异行附近的上下文摘录（带行号与 `+ / -` 标记）」。 |
+| **G-XC11-4** | **P1 移动端非 Wi-Fi 大图策略缓存永不刷新** | `sync_host.go:36, 59-70, 577` | `currentNetworkMetered()` 在缓存 `networkMeteredKnown.Store(true)`（`:68`）后**永不再刷新**（`:63` 一旦为 `true` 切回实验室 Wi-Fi 仍被误判为蜂窝计费网络，导致 `pol.IsMeteredNetwork` 永远为 `true`、原图永不下载）。 |
+| **G-XC11-5** | **P1 `pantry_merge.go` 与 `XC-2026-003` v2 独立 `tx` 行未对齐** | `internal/syncengine/pantry_merge.go:58` · `lan_server.go:648` · `sync.go:970` | 合并引擎虽已支持按 `tx_id`/`txId` 并集去重，但当前 `pantry.jsonl` 仍为 v1（`StockLedger` 嵌在 `meta` 内，且 `box`/`vivarium` 缺 `revision`），双端离线同时扣减同一试剂时 LWW 会丢流水；须协同 [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md) 完成 v2 独立 `tx` 行与混部过渡合并。 |
+| **G-XC11-6** | **P2 同步模态框未接入 `Shell.Layers` (`LayerStack`)** | `internal/shell/sync_modals.go:61, 350` · `commands_registry.go:200-219` | `s.Layers.Register` 尚未注册 `sync-conflict-modal` 与 `sync-alert-modal`，需接入 [`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md) `TierModalNested`，自动冻结底层 Tooltip/画布交互并在关闭后归位焦点。 |
 
 ### 待用户拍板的设计决策（Decisions）
 
@@ -48,68 +48,152 @@
 
 ---
 
-## 1. 核心协议与安全红线（Single Source of Truth）
+## 1. 核心协议、安全红线与 Go 接口契约
 
 ### 1.1 通道优先级与零污染隔离
 1. **主力通道 · 局域网 TLS 直连 + QR / 6 位配对码**：
-   - 配对票据 TTL `5min`，输错次数超限自动锁定配对；首次连接强校验 TLS 证书指纹，不匹配直接硬拦截并中文提示。
+   - 配对票据 TTL `5min`（`sync_host.go:57` `lanPairingTicketTTL`），输错次数超限自动锁定；首次连接强校验 TLS 证书指纹，不匹配直接硬拦截并中文提示。
    - 轮询采用 `DigestCache` + HTTP `304 Not Modified`，无变更时实现**零磁盘读取**与零无效 UI 重绘。
 2. **次级通道 · 云同步（Beta）**：
-   - 支持 WebDAV（含坚果云限流适配）、OneDrive、Google Drive；在「设置 → 同步」默认折叠，绝不喧宾夺主干扰局域网直连主路径。
+   - 支持 WebDAV（含坚果云限流适配）、OneDrive、Google Drive；在「设置 → 同步」默认折叠。
 3. **绝对隔离不出本机的文件清单（Hard Security Denylist）**：
    - `.asterlab/keys/*.key.json`（Ed25519 私钥，仅交换公钥）；
-   - `.asterlab/lan_tls.key.pem`、`sync_config.json`、`lan_peers.json`、`local.json`、`cache/`、`history/`、`tx/wal.jsonl`；
+   - `.asterlab/lan_tls.key.pem`、`sync_config.json`、`lan_peers.json`、`local.json`、`cache/`、`history/`（含 `conflict-backup/` 与 `pantry-v1-backup-*`）、`tx/wal.jsonl`；
    - 任何 API Key / Bearer Token / WebDAV 密码 / OAuth 凭据仅存 `mygo.Secrets`，永不进入同步流。
 
 ### 1.2 六类防篡改与完整性硬拦截（Zero Silent Overwrite）
-以下任一异常触发时，同步事务**立即中止写入、本地数据 100% 完好**，并调用 `OpenSyncAlertModal` 弹出居中克制安全拦截面板（严禁退化为容易被忽视的 3.5 秒轻提示）：
-1. **`manifest_rollback`**：远端 `VaultRevision` 低于本机上次已同步版本（防重放/回滚攻击）；
-2. **`worm_modify` / `worm_delete`**：远端试图修改或删除 `.asterlab/plan-snapshots/<sha256>.md` 或已封存只读实验；
+以下任一异常触发时（`internal/syncengine/tamper.go:29` `TamperAlert`），同步事务**立即中止写入、本地数据 100% 完好**，并经 `formatTamperAlertZH`（`sync_host.go:256`）翻译后调用 `OpenSyncAlertModal`（`sync_modals.go:43`）：
+1. **`manifest_rollback`**：远端 `VaultRevision` 低于本机上次已同步版本；
+2. **`worm_modify` / `worm_delete`**：远端试图修改或删除 `.asterlab/plan-snapshots/<sha256>.md` 或 [`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md) 已封存只读实验；
 3. **`seal_invalid`**：已封存实验（21 CFR Part 11 Seal）数字签名验签失败；
 4. **`audit_chain_broken`**：对端 WORM 审计哈希链断裂；
 5. **`manifest_signature`**：远端清单 Ed25519 签名校验不通过；
 6. **`device_revoked` / `tls_mismatch`**：当前设备已被主机撤销授权或 TLS 指纹变化（弹窗提供单一「重新配对」直达设置 → 同步）。
 
-### 1.3 三方冲突检测与解决协议
-1. **冲突产生**：同路径 `.md` 在本机与对端相对共同基线哈希均发生修改且内容字节不同 → 写对端副本至隔离暂存区（**绝不在用户可见文件树生成裸冲突副本或贴红标**）并登记 `SyncConflictItem`，立即弹出居中冲突解决面板（桌面并排双卡 / `< 680` 竖排堆叠；多文件提供顶部步进胶囊）。
-2. **三大清晰收敛动作**：
-   - **采用本机版本**：保留本机 `.md`，递增修订号推送覆盖对端，落败对端版本留存 `.asterlab/history/conflict-backup/`；
-   - **采用对端版本**：先备份本机版本至 `.asterlab/history/conflict-backup/`，原子替换磁盘 `.md` 并强制热刷新当前打开的编辑器缓冲区与 `VaultIndex`（杜绝旧内存防抖反覆写）；
-   - **两份都保留**：本机保持原名，对端以清晰后缀 `<原名>（来自<对端设备名> <MM-DD HHmm>）.md` 落于同课题目录并纳入 `VaultIndex`。
-3. **LabOps 结构化无冲突合并（协同 [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md)）**：
-   - `.asterlab/pantry.jsonl` 走字段级 + 独立 `tx.ID` 集合并集自动合并，双端离线分别领用试剂或称重动物不产生人工冲突弹窗且零丢账。
+### 1.3 Concrete Go 接口契约（冲突差异 / 热重载握手 / 网络状态 / v2 合并）
 
-### 1.4 报错中文翻译铁律
-- 面向用户的轻提示与安全弹窗**严禁直吐 Go/网络英文原始错**（如 `connectex`、`EOF`、`deadline exceeded`、`remote manifest revision rollback`），全部经 `formatSyncErrorZH` / `formatTamperAlertZH` 译为三段式中文，原始英文错误仅收纳在折叠的 `技术详情 ▸` 内供排错。
+```go
+package syncengine // internal/syncengine/conflict_diff.go
+
+// ConflictDiffLine 表示差异块中的单行，供桌面并排双卡与移动端竖排卡片渲染。
+type ConflictDiffLine struct {
+	LineNo int    `json:"lineNo"` // 1-based 原文件行号（空行占位为 0）
+	Kind   string `json:"kind"`   // "context" | "removed" | "added"
+	Text   string `json:"text"`
+}
+
+// ConflictDiffHunk 精确描述本机与对端第一处（或全部）差异窗口，根治 G-XC11-3。
+type ConflictDiffHunk struct {
+	FirstDiffLine int                `json:"firstDiffLine"` // 1-based；0 表示仅元数据差异
+	TotalHunks    int                `json:"totalHunks"`
+	LocalLines    []ConflictDiffLine `json:"localLines"`  // 限 8 行上下文（前 2 + 变更 + 后 2）
+	RemoteLines   []ConflictDiffLine `json:"remoteLines"` // 限 8 行上下文
+	Truncated     bool               `json:"truncated"`
+}
+
+// DiffHunkExtractor 比较本机与对端文本字节，输出首个真实差异块上下文与完整差异列表。
+type DiffHunkExtractor interface {
+	ExtractFirstHunk(localBytes, remoteBytes []byte, maxLines int) ConflictDiffHunk
+	ExtractAllHunks(localBytes, remoteBytes []byte) []ConflictDiffHunk
+}
+```
+
+```go
+package main // sync_host.go & vault_host.go — 修复 G-XC11-2 热重载顺序 bug，显式对接 XC-2026-001
+
+// EditorReloadOutcome 表示同步写回后活跃编辑器缓冲区的协同结果。
+type EditorReloadOutcome uint8
+
+const (
+	ReloadApplied      EditorReloadOutcome = iota // 已通过 XC-2026-001 最小补丁/远端替换无损更新内存缓冲区
+	ReloadNoActiveView                            // 当前未在任何分屏打开该文件，仅刷新 VaultIndex
+	ReloadIMEQueued                               // 当前处于中文 IME 组合态，已入 XC-2026-001 pending patch 队列
+	ReloadDirtyDeferred                           // 用户有未落盘的本地键入，先转冲突保护绝不静默丢稿
+)
+
+// EditorReloadHandshake 在 resolveSyncConflict("remote") 与后台同步落盘后调用。
+// 强制顺序：① 备份落败版本 → ② 原子写磁盘 → ③ 重新解析并更新 docStore.Docs[normRel]
+//           → ④ 经 XC-2026-001 Buffer.EditRemote / pending-patch 队列刷新活跃视图 → ⑤ 刷新 VaultIndex。
+// 严禁在读取 latestDoc 前先调用 docStore.Evict(normTarget)！
+type EditorReloadHandshake interface {
+	BackupLoser(relPath string, loserBytes []byte, reason string) (backupRelPath string, err error)
+	PromoteAndReload(relPath string, nextBytes []byte, rev string) (EditorReloadOutcome, error)
+}
+
+// NetworkStatusObserver 根治 G-XC11-4：替换 sync_host.go:36-70 的永久静态缓存。
+type NetworkStatusObserver interface {
+	IsMetered(ctx context.Context) bool // 每次同步周期开始时刷新，或由 OS 网络变更事件驱动失效
+	RefreshNow() (metered bool)
+	SubscribeChange(fn func(metered bool)) (unsubscribe func())
+}
+
+// PantryMergeV2Options 对齐 XC-2026-003，混部期间同时兼容 v1 meta.StockLedger 与 v2 独立 type:"tx" 行。
+type PantryMergeV2Options struct {
+	AllowV1LegacyLedger bool // 默认 true：自动把旧版 meta.StockLedger 提升为幂等 tx 行归并
+	RespectTombstones   bool // 默认 true：按 revision 保留 box/vivarium Deleted 墓碑防止离线复活
+}
+
+func MergePantryJSONLV2(localData, remoteData []byte, opts PantryMergeV2Options) ([]byte, PantryMergeResult, error)
+```
+
+### 1.4 三方冲突检测与三大收敛动作
+1. **冲突产生**：同路径 `.md` 在本机与对端相对共同基线哈希均修改且内容字节不同 → 写对端副本至隔离暂存区（**绝不在文件树贴红标**）并登记 `SyncConflictItem`（`internal/shell/shell.go:315`），弹出居中冲突解决面板（桌面并排双卡 / `< 680` 竖排堆叠；多文件顶部步进胶囊；原型见 [`prototypes/proto-sync-conflict-diff.html`](prototypes/proto-sync-conflict-diff.html)）。
+2. **三大动作**：
+   - **采用本机版本**：备份落败对端版本至 `.asterlab/history/conflict-backup/`，递增修订号推送覆盖对端；
+   - **采用对端版本**：先备份本机版本至 `.asterlab/history/conflict-backup/`，走 `EditorReloadHandshake.PromoteAndReload` 原子替换磁盘并**安全热重载活跃编辑器缓冲区与 `VaultIndex`**（杜绝旧内存防抖反覆写，中文 IME 态自动排队）；
+   - **两份都保留**：本机保持原名，对端以 `<原名> (来自 <对端设备名> <HH-mm>).md`（对齐 `sync_host.go:1076`）落于同课题目录并纳入 `VaultIndex`。
+3. **LabOps 结构化无冲突合并（协同 [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md)）**：
+   - `.asterlab/pantry.jsonl` 走 `MergePantryJSONLV2`（`lan_server.go:648`、`sync.go:970`），双端离线分别领用试剂或称重动物不产生人工冲突弹窗且零丢账。
+
+### 1.5 报错中文翻译铁律
+- 面向用户的轻提示与安全弹窗**严禁直吐 Go/网络英文原始错**，全部经 `formatSyncErrorZH`（`sync_host.go:273`）/ `formatTamperAlertZH`（`sync_host.go:256`）译为三段式中文，原始英文错误仅收纳在折叠的 `技术详情`（`sync_modals.go:429-462`）内供排错。
 
 ---
 
-## 2. 反重复定义边界表（双向互链）
+## 2. 横向兄弟清扫与反重复定义边界表（双向互链）
 
 | 关联 RFC | 职责分工 |
 |---|---|
-| [`FS-2026-012`](FS-2026-012-filetree-tabs-splitpane.md) | 文件树永不渲染冲突红标；同步落盘后由 `fsnotify` / `SyncTabsWithVaultFiles` 刷新树与打开标签页 |
-| [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md) / [`FS-2026-015`](FS-2026-015-pantry-reagents.md) / [`FS-2026-017`](FS-2026-017-vivarium-animals.md) | 定义 `pantry.jsonl` v2 独立 `tx` 行与 `box`/`vivarium` 修订号；本协议 `pantry_merge.go` 执行双端并集合并 |
+| [`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md) | 定义活跃编辑器 `Buffer.EditRemote`、IME 排队与不抢焦热重载原语；本协议 `EditorReloadHandshake` 直接复用 |
+| [`FS-2026-012`](FS-2026-012-filetree-tabs-splitpane.md) | 文件树永不渲染冲突红标；同步落盘后刷新树与打开标签页 |
+| [`XC-2026-003`](XC-2026-003-labops-single-truth-sync.md) / [`FS-2026-015`](FS-2026-015-pantry-reagents.md) / [`FS-2026-017`](FS-2026-017-vivarium-animals.md) | 定义 `pantry.jsonl` v2 独立 `tx` 行与 `box`/`vivarium` 修订号及墓碑；本协议 `pantry_merge.go` 执行双端并集合并 |
+| [`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md) | 定义 21 CFR Part 11 Seal 签名、WORM 哈希链与 `plan-snapshots` 不可变规则；本协议同步前强制调用验签 |
 | [`FE-2026-021`](FE-2026-021-settings-and-model-hub.md) | 承载「设置 → 同步」配置面板（局域网配对 QR/6 位码 + 折叠云同步 Beta + 大图下载策略） |
-| [`FS-2026-022`](FS-2026-022-shell-responsive-feedback.md) | 承载两级反馈视觉容器（同步完成走右上轻提示；冲突/安全拦截走居中中性模态框；「稍后处理」后走底栏克制胶囊） |
-| [`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md) | 同步冲突/安全阻塞模态框注册于 `TierModalNested`，冻结底层画布与 Tooltip 并管理 `Esc` 与焦点归位 |
+| [`FS-2026-022`](FS-2026-022-shell-responsive-feedback.md) | 承载两级反馈视觉容器（同步完成走右上轻提示；冲突/安全拦截走居中模态框；「稍后处理」后走底栏克制胶囊） |
+| [`XC-2026-010`](XC-2026-010-layerstack-hotkeys-focus-protocol.md) | `sync-conflict-modal` 与 `sync-alert-modal` 注册于 `TierModalNested`，管理 `Esc` 与焦点归位 |
 
 ---
 
-## 3. 内环：双层验收门禁（L1 + L2）
+## 3. 中环六轴组合交叉矩阵（Cross-Feature Interaction Matrix）
+
+| 组合轴 | 明确不变量 | 覆盖回归测试 |
+|---|---|---|
+| **1. × 外部/远端写入与活跃编辑**（正在编辑 A 文件时点「采用对端」或收到远端更新） | 先写磁盘并更新 `docStore.Docs[normRel]` 再走 `XC-2026-001` 刷新活跃视图（**禁止先 `Evict` 后重载**）；IME 拼字中自动排队不截断拼音 | `TestSyncConflict_ResolveRemoteReloadsActiveEditorWithoutClobber` |
+| **2. × 长文档差异定位与 UI 高度稳定**（文末第 8 步读数冲突、20+ 个未决冲突） | 冲突卡片展示 `ExtractFirstHunk` 首个差异块（最多 8 行带行号），卡片高度有界可滚动；多冲突走顶部单行步进胶囊不撑爆弹窗 | `TestSyncConflict_DiffSnippetShowsTailChange` |
+| **3. × LabOps 并发写入与 v1/v2 混部**（桌面 v2 与手机 v1 离线同时扣减同一试剂） | `MergePantryJSONLV2` 将旧 `meta.StockLedger` 与新 `type:"tx"` 按 `txId` 幂等并集归并，余量 0 丢失且满足交换律 | `TestSyncPantry_V2MergeCommutativeWithLegacyV1` |
+| **4. × 容器边界与 Seal/WORM 保护**（远端企图改写已封存实验或 `plan-snapshots`） | 同步事务立即硬拦截中止，本地 100% 无损，弹居中 `OpenSyncAlertModal`（严禁退化为 3.5s Toast）；文件树 0 红标 | `TestSyncSecurity_BlocksAll6TamperAndRollbackVectors` |
+| **5. × LayerStack / Undo / 稍后处理**（弹窗打开按 `Esc`、多模态叠加） | `Esc` 仅关最顶层同步模态并归位焦点；点「稍后处理」底栏显示克制胶囊 `同步冲突 (N)`；覆盖落败方必先留存 `history/conflict-backup/` | `TestSyncConflict_LaterPillAndLayerStackEsc` |
+| **6. × 多视口与网络切换（`402×874` / 蜂窝↔Wi-Fi）** | `< 680` 自动竖排堆叠双卡；按钮 `MinHeight(48)` 达触控热区；蜂窝切回 Wi-Fi 后 `NetworkStatusObserver` 刷新为非计费并恢复原图下载 | `TestSyncNetwork_MeteredStatusRefreshesOnWiFiSwitch` |
+
+---
+
+## 4. 内环：双层验收门禁（L1 + L2）
 - [ ] **L1**：`go test -race ./internal/syncengine/...` + `sync_host_lan_test.go` + `sync_continuity_test.go` 全绿。
 - [ ] **L1 安全与冲突单测**：
   - `TestSyncSecurity_PrivateKeysNeverLeaveDevice`（验证全部私钥/凭据文件 100% 在 denylist）；
   - `TestSyncSecurity_BlocksAll6TamperAndRollbackVectors`（覆盖回滚/WORM/Seal/审计链/清单签名/TLS 指纹）；
-  - `TestSyncConflict_ResolveRemoteReloadsActiveEditorWithoutClobber`（验证打开编辑状态下选「采用对端」不发生旧内存反覆写且备份本机）；
+  - `TestSyncConflict_ResolveRemoteReloadsActiveEditorWithoutClobber`（验证打开编辑状态下选「采用对端」先重载 `docStore` 再刷视图、不反覆写且备份本机）；
   - `TestSyncConflict_DiffSnippetShowsTailChange`（验证长文档末尾冲突精准定位差异摘录）；
+  - `TestSyncPantry_V2MergeCommutativeWithLegacyV1`（验证混部 v1/v2 并发扣减零丢失）；
+  - `TestSyncConflict_LaterPillAndLayerStackEsc`（验证底栏克制胶囊与 `Esc` 退栈）；
   - `TestSyncNetwork_MeteredStatusRefreshesOnWiFiSwitch`（验证切回 Wi-Fi 后重新放行原图下载）。
-- [ ] **L2 实机像素审验**：桌面并排双卡（含差异摘录与多冲突步进胶囊）、移动端 `402×874` 竖排冲突卡、防篡改阻塞弹窗（含折叠技术详情）在 4 主题下 `@2x` 截图逐张审验。
+- [ ] **L2 实机像素审验**：对照交互原型 [`prototypes/proto-sync-conflict-diff.html`](prototypes/proto-sync-conflict-diff.html)，在桌面并排双卡、移动端 `402×874` 竖排冲突卡、防篡改阻塞弹窗（含折叠技术详情）4 主题下 `@2x` 截图逐张审验。
 
 ---
 
-## 4. PDCA 缺陷反哺进化台账
+## 5. PDCA 缺陷反哺进化台账
 
 | 日期 / 版本 | 发现来源 | 根因 | 兄弟清扫 | 新增回归用例 / 门禁 | 规范更新 |
 |---|---|---|---|---|---|
-| 2026-12-29 / 跨城域架构审计 | ① 冲突点「稍后处理」缺底栏克制再召回入口；② 选「采用对端」存在活跃编辑器旧草稿反覆写风险；③ 冲突预览只截文首看不出文末差异；④ `networkMeteredKnown` 缓存永不刷新；⑤ 同步弹窗漏接 `LayerStack` | `sync_modals.go:123,267,319`、`sync_host.go:63` | 对齐 LabOps 合并（`XC-2026-003`）、两级反馈（`FS-2026-022`）与 `LayerStack`（`XC-2026-010`） | 待落 `TestSyncConflict_*`、`TestSyncSecurity_*`、`TestSyncNetwork_*` | 按交叉拆分规则独立建档 `XC-2026-011` 并全网双向互链 |
+| 2026-12-29 / 跨域架构审计 | ① 冲突点「稍后处理」缺底栏克制再召回入口；② 冲突预览只截文首看不出文末差异；③ `networkMeteredKnown` 缓存永不刷新；④ 同步弹窗漏接 `LayerStack` | `sync_modals.go:135, 319, 350`、`sync_host.go:63, 1351` | 对齐 LabOps 合并（`XC-2026-003`）、两级反馈（`FS-2026-022`）与 `LayerStack`（`XC-2026-010`） | 待落 `TestSyncConflict_*`、`TestSyncSecurity_*`、`TestSyncNetwork_*` | 按交叉拆分规则独立建档 `XC-2026-011` 并全网双向互链 |
+| 2026-12-30 / 实现级深审 | 实查发现 **`sync_host.go:1058` 先 `Evict` 后调 `resetLiveDraftCachesForFile`（`vault_host.go:3264`）导致热重载失效** | 两个函数对 `docStore.Docs` 存在生命周期假设倒置 | 统一收口 `EditorReloadHandshake`，链接 `XC-2026-001` 与 `XC-2026-012` | 强化 `TestSyncConflict_ResolveRemoteReloadsActiveEditorWithoutClobber` 并新增 `TestSyncPantry_V2MergeCommutativeWithLegacyV1` | 补齐 §1.3 Go 接口、§3 六轴矩阵与原型链接 |

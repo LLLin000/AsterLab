@@ -1,9 +1,10 @@
 # [FS-2026-005] 单缓冲内嵌科学组件（` ```asterlab `）全生命周期、表单稳定与防闪烁拖拽契约
 
-- **状态**：`Implemented · L1 Verified`（插入即渲染 + 逐模块 `RevSig`/`LastSelfHash` 防自回声 + 拖选高度冻结 + `vizui` 原子表单稳态全绿通过 `-race` 与 `mygo vet`）
+- **状态**：`Merged on main · L1 Verified`（合入基线 `AsterCore@466f28f` / `AsterLab@697063d`；插入即渲染 + 逐模块 `RevSig`/`LastSelfHash` 防自回声 + 拖选高度冻结 + `vizui` 原子表单稳态全绿通过 `-race` 与 `mygo vet`）
 - **模板类型**：前后端混合全链路需求（`FS-RFC`）
 - **归属模块**：`AsterLab/prototypes/mygo-run/internal/asterdoc/{inline_blocks.go, live_markdown.go, floating_toolbar.go, view.go, widget_ops.go, wave3..6_editors.go}` + `AsterCore/vizui/{cell_seeding_block.go, serial_dilution_block.go, ratio_prep_block.go, wave1_shared.go, ...}`
 - **对标标杆**：Obsidian / Notion / CodeMirror 6（块级组件插入即渲染、跨块拖选零布局震荡、组件内表单零丢焦）
+- **关联横切协议**：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（外科补丁写回纯 `.md` 与自回声屏蔽）、[`XC-2026-005`](XC-2026-005-inline-block-gesture-arbitration.md)（块内手势 vs 外层拖选与高度冻结仲裁）、[`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md)（内嵌块与 Vault 实体实时绑定/快照固化）、[`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md)（封存后内嵌块只读锁定）
 
 ---
 
@@ -14,20 +15,20 @@
 | **外环 · 业务与纯 `.md` 真源闭环** | `[x]` 已落地 | 插入自动补尾部换行 + 光标精准落 `CloseLine+1` + `RequestFocusAfterInsertedBlock`（含 `<step>` 内插块不碰 `</step>`） | 2026-12-29 |
 | **中环 · 八维完备契约（含六轴组合矩阵）** | `8/8` 已落地 | 逐模块 `RevSig` + `LastSelfHash` 自回声屏蔽 + 静默 `quietSyncUnifiedBufferFromDoc` + 拖选高度冻结 + `DragSelSig` 半透明遮罩 + `vizui` 原子 `Label+Input` 防折行 | 2026-12-29 |
 | **内环 · L1 机器下限** | `[x]` 通过 | `TestFS005_*` + `TestSciBlock_*` + `internal/asterdoc` 全包 `-race -count=1` 绿灯；`check_ui_hygiene.py` & `check_mygo_vet.py` 0 违规 | 2026-12-29 |
-| **内环 · L2 像素上限** | `[~]` 待总验收 | 全部计算器/孔板/表格/计时器在 4 视口 × 4 主题实机填表后 `@2x` 审验 | 2026-12-29 |
+| **内环 · L2 像素上限** | `[~]` 待实机签收 | 全部计算器/孔板/表格/计时器在 4 视口 × 4 主题实机（含本地 Windows 3.2K）填表后 `@2x` 审验 | 2026-12-30 |
 
 ---
 
-## 1. 实机暴露的 4 个核心缺陷（全部已定位到精确源码根因）
+## 1. 实机暴露的 4 个核心缺陷（全部已定位到精确源码根因并修复合入 `main`）
 
 1. **底部 `+` 或 `/` 插入组件时直接吐出 YAML 源码**（对应实机图 `blk-calculator-calc-3`）：
-   - **根因**：插入 ```` ```asterlab ... ``` ```` 后未保证尾部换行，且外层编辑器光标落在了闭合围栏行 `ms.CloseLine` 上；`live_markdown.go:1172` 判定 `activeLine <= ms.CloseLine` 为 `modTouched = true`，立刻把新插入的组件炸回 YAML 源码。
+   - **根因**：插入 ```` ```asterlab ... ``` ```` 后未保证尾部换行，且外层编辑器光标落在了闭合围栏行 `ms.CloseLine` 上；`live_markdown.go:1205, 1485` 判定 `activeLine <= ms.CloseLine` 为 `modTouched = true`，立刻把新插入的组件炸回 YAML 源码。现已由插入自动补尾 `\n` 与 `CloseLine+1` 落焦根治。
 2. **组件内部填数字 / 改参数 / 切下拉菜单完全不稳定（丢焦、跳光标、打断输入法、下拉框乱关）**：
-   - **根因**：`view.go:1231` 检测到 `v.Doc.Source` 哈希变化后触发 `v.inlineBlocksRevSig++`，而 `inline_blocks.go:203-235` 的 `ui.Dynamic` 订阅了该全局 Signal，**每敲一个字符就整棵销毁并重建 `renderRegisteredModule` 子树**！同时外层 `live_markdown.go:3379` 若执行 `st.Buffer.Reset` 还会与内部输入控件抢焦点。
+   - **根因**：旧版 `view.go` 检测到 `v.Doc.Source` 哈希变化后触发全局 `inlineBlocksRevSig++`，导致每次按键整棵销毁并重建 `renderRegisteredModule` 子树。现已在 `inline_blocks.go:17, 91, 113, 127, 600` 替换为逐模块 `inlineModuleHostState`（独立 `RevSig` + `LastSelfHash` 自回声屏蔽），全仓已移除全局 `inlineBlocksRevSig`。
 3. **从组件下方（1）往上拖选到组件中下部（2）剧烈 60Hz 闪烁，拖到（3）才稳定**：
-   - **根因（经典高度差正反馈震荡环）**：渲染态组件高约 `520px`，展开成原始 YAML 仅高约 `280px`。当鼠标拖到 `2`（位于 `[280px, 520px]` 差值带内）：帧 1 命中 520px 卡片 → `modTouched = true` 折叠成 280px YAML → 帧 2 鼠标点 `2` 掉出 280px YAML 之外 → `modTouched = false` 卡片又弹回 520px → 下一像素鼠标又命中卡片 → **60Hz 无限震荡闪烁**！
+   - **根因（经典高度差正反馈震荡环）**：渲染态组件高约 `520px`，展开成原始 YAML 仅高约 `280px`。当鼠标拖到 `2`（位于 `[280px, 520px]` 差值带内）：帧 1 命中 520px 卡片 → `modTouched = true` 折叠成 280px YAML → 帧 2 鼠标点 `2` 掉出 280px YAML 之外 → `modTouched = false` 卡片又弹回 520px → 下一像素鼠标又命中卡片 → **60Hz 无限震荡闪烁**！现已在 `live_markdown.go:1205` 引入 `!freezeBlocks` 拖拽高度冻结。
 4. **组件内部表单排版拆行断裂**（实机图 `细胞计数与接种` 右栏）：
-   - **根因**：`AsterCore/vizui/cell_seeding_block.go:658, 1110` 与 `ratio_prep_block.go:427` 在 `FlexWrap` 行内把 `ui.Text("余量(%)")` 和它的输入框作为两个独立兄弟节点放进 Wrap 行，导致容器略窄时 `余量(%)` 孤零零留在上一行尾，输入框 `[10]` 掉到下一行。
+   - **根因**：旧版 `AsterCore/vizui/cell_seeding_block.go` 与 `ratio_prep_block.go` 在 `FlexWrap` 行内把 `ui.Text("余量(%)")` 和它的输入框作为两个独立兄弟节点放进 Wrap 行，导致容器略窄时 `余量(%)` 孤零零留在上一行尾，输入框 `[10]` 掉到下一行。现已统一收敛为原子 `wave1FieldPair`（`AsterCore/vizui/cell_seeding_block.go:931, 1279`、`AsterCore/vizui/ratio_prep_block.go:587`）。
 
 ---
 
@@ -92,10 +93,10 @@ type inlineModuleHostState struct {
 ---
 
 ## 4. 内环：双层验收门禁（L1 + L2）
-- [ ] **L1 真人填表全矩阵测试**：自动化逐一打开上述全部科学组件，模拟真实人类点击每个输入框键入 `"75, 76, 74, 75"`、`"0.5"`、中文备注、切换 `计算场景` 下拉、切换 `关联容器 / 独立手动`，断言：焦点不丢、值不被重置、实时输出数值正确、磁盘 `.md` 写回无损。
-- [ ] **L1 插入与防闪烁测试**：底部 `+` 插入全部组件类型断言 100% 直接出组件卡片；从下往上跨 520px 卡片像素级拖选 1→2→3 断言 0 次折叠震荡。
-- [ ] **L1 静态门禁**：`check_ui_hygiene.py` & `check_mygo_vet.py` & `MYGO_CHECK_DAMAGE=1` 全绿。
-- [ ] **L2 实机像素审验**：全部核心计算器/孔板/表格填写真实数据后在 4 主题 × 4 视口 `@2x` 截图逐张核查（确认 `余量(%)` 等零拆行错位）。
+- [x] **L1 插入与防闪烁与表单稳定**：`TestFS005_InsertRendersImmediatelyZeroYAMLShock`、`TestFS005_SciBlockFormEditPerModuleEchoSuppressionZeroFocusLoss`、`TestFS005_DragSelectAcrossHeightDiffZeroFlicker`（`fs005_fs006_editor_test.go`）与 `TestNativeMD_BottomPaddingDragSelect1To2NoMutationAndPureClickEOF` 全绿。
+- [~] **L1 真人填表全矩阵测试**：核心计算器与 `FS-2026-005` 生命周期已覆盖；其余 33 组件扩展交互矩阵随 `FS-2026-005A..F` 逐族落地。
+- [x] **L1 静态门禁**：`check_ui_hygiene.py` & `check_mygo_vet.py` & `MYGO_CHECK_DAMAGE=1` 全绿。
+- [ ] **L2 实机像素审验**：全部核心计算器/孔板/表格填写真实数据后在 4 主题 × 4 视口（含本地 Windows 3.2K）`@2x` 截图逐张核查（确认 `余量(%)` 等零拆行错位）。
 
 ---
 

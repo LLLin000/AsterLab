@@ -1,9 +1,10 @@
 # [FS-2026-006] 纯 `.md` 活文档全量 Markdown 语法（对标 Obsidian）+ 极简 LaTeX + `<step>` 边界标准记录表
 
-- **状态**：`Implemented · L1 Verified`（22 项 Markdown 语法 + 等高网格 + 极简 LaTeX + `<step>` 6px 底界收口 + 全仓「等待」术语统一已全绿通过 `-race` / `hygiene` / `mygo vet`）
+- **状态**：`Merged on main · L1 Verified`（合入基线 `AsterLab@697063d`；22 项 Markdown 语法 + 等高网格 + 极简 LaTeX + `<step>` 6px 底界收口 + 全仓「等待」术语统一已全绿通过 `-race` / `hygiene` / `mygo vet`）
 - **模板类型**：前后端混合全链路需求（`FS-RFC`）
 - **归属模块**：`AsterLab/prototypes/mygo-run/internal/asterdoc/{live_markdown.go, live_md_fast.go, live_latex.go, calc_latex.go, inline_live.go, view.go}` + `internal/shell/{calendar*.go, right_drawer.go}` + `AsterCore/vizui`
 - **对标标杆**：Obsidian Live Preview（全量 GFM + Obsidian 语法一致行为、等高行距、极简斜体变色 LaTeX 编辑态）+ Notion（清晰无框容器边界）
+- **关联横切协议**：[`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)（纯 `.md` 外科补丁写回与 IME 安全）、[`XC-2026-008`](XC-2026-008-asset-path-and-media-archive.md)（`![[img.png]]` / `![alt](img)` 嵌入路径与哈希归档）、[`XC-2026-012`](XC-2026-012-esign-seal-worm-audit.md)（封存后正文与 `<step>` 只读锁）
 
 ---
 
@@ -14,7 +15,7 @@
 | **外环 · 业务与纯 `.md` 真源闭环** | `[x]` 已落地 | 22 项语法全覆盖 + `<step>` 6px 收口底界与 3 路径退出 + 「等待」权威词汇全仓统一 | 2026-12-29 |
 | **中环 · 八维完备契约（含六轴组合矩阵）** | `8/8` 已落地 | 移除空行 `0.52×` 压缩、升级 `activeLineDecorFingerprint`（H1–H6/列表）、透明 Math Serif `Height(Fill)` 基线居中与 `TokenRegexp` 极简编辑态、全 13 类 Callout、1–3 级引用、安全 HTTP/HTML/Tag/转义/注释与 `![[note]]` 防环嵌入 | 2026-12-29 |
 | **内环 · L1 机器下限** | `[x]` 通过 | `TestFS006_*` + `TestFS003_MermaidBlockInlineRenderAndUnfold` + `internal/asterdoc` 全包 `-race -count=1` 全绿；`check_ui_hygiene.py` 0 违规、`check_mygo_vet.py` `go=0/nativeUI_critical=0` | 2026-12-29 |
-| **内环 · L2 像素上限** | `[~]` 待总验收 | 全语法样本文档（含 LaTeX/列表/代码块/Callout/Step）4 主题 `@2x` 审验 | 2026-12-29 |
+| **内环 · L2 像素上限** | `[~]` 待实机签收 | 全语法样本文档（含 LaTeX/列表/代码块/Callout/Step）4 主题 `@2x` 真机（含本地 Windows 3.2K）审验 | 2026-12-30 |
 
 ---
 
@@ -22,8 +23,8 @@
 
 ### 本轮必须根治的 5 项实机体验问题
 1. **术语修正**：全 UI 将与「人工操作」相对的状态统一改为 **「等待」**（彻底清理 10+ 处「孵育 / 等待孵育 / 孵育空档」误用；保留正文自然语言识别词典）。
-2. **全行等高网格**：删除 `live_markdown.go:1384-1394` 的 `0.52×` 空行压缩，保证空行与正文行等高，自由排版不跳动。
-3. **无序/有序列表完全对齐 Obsidian**：修复 `live_markdown.go:2005`（编辑行不渲染圆点）、`live_md_fast.go:319`（O(1) 指纹漏算列表）与 `live_markdown.go:3750`（回车无续行/无编号递增/无空项退出/无 `Tab`/`Shift+Tab` 缩进）。
+2. **全行等高网格**：已删除 `0.52×` 空行压缩（见 `live_markdown.go:1799` 注释锁定），保证空行与正文行等高，自由排版不跳动。
+3. **无序/有序列表完全对齐 Obsidian**：已修复编辑行圆点渲染、升级 `activeLineDecorFingerprint`（`live_md_fast.go:340` 纳入 H1–H6 与列表装饰指纹）以及回车续行/编号递增/空项退出/`Tab`/`Shift+Tab` 缩进。
 4. **LaTeX 极简且排版准确**：编辑 `$...$` / `$$...$$` 时**不做浮动预览气泡**（零视觉负担），仅做**斜体 + 柔和主题色染色**；闭合离开后原地渲染为**无灰框透明纸面、`TextProse × 1.05` Math Serif、严格垂直居中贴合基线**（修复 `Height(Fill)` 缺失导致的上标漂移与灰底尾巴），并补齐多行 `$$\n...\n$$` 块级公式。
 5. **`<step>` 零歧义进出与 ```` ```asterlab ```` 角色正交**：步骤底部左侧细线加 6px 收口微横杠标示底界；定死 3 条离开路径（尾行 `↓` / 任意行 `Ctrl+Enter` / 点底界外空白）；废弃旧 ```` ```asterlab kind: step ````，确保 `<step>`=容器、```` ```asterlab ````=原子科学对象绝对正交。
 
@@ -74,8 +75,8 @@
 ---
 
 ## 4. 内环：双层验收门禁（L1 + L2）
-- [ ] **L1**：22 项语法对抗式自动化交互测试全绿（覆盖输入、Enter、Tab、Shift+Tab、Backspace、IME、等高空行、术语红线 Lint）。
-- [ ] **L2**：构造一份包含全部 22 项语法的「全语法综合检阅笔记」，在 4 主题 × Desktop/Mobile 下 `@2x` 截图逐项核验（重点检查 `$E=mc^2$` 基线居中无灰框、空行等高、`<step>` 收口线清晰）。
+- [x] **L1**：`TestFS006_TerminologyUniformLinesAndMinimalistLatex`、`TestFS006_Full22ItemMarkdownMatrix`、`TestNativeMD_TaskListEmptyAndTightCJKAndEnterContinuation`、`TestNativeMD_StepNativeExitDownArrowOnly`、`TestNativeMD_3ATokenLevelLivePreview`、`TestNativeMD_IMEIsolationAndUTF8Safety`、`TestMD_10KLines_PerfReportAndParity` 全绿（含术语红线 Lint）。
+- [ ] **L2**：构造一份包含全部 22 项语法的「全语法综合检阅笔记」，在 4 主题 × Desktop/Mobile（含本地 Windows 3.2K）下 `@2x` 截图逐项核验（重点检查 `$E=mc^2$` 基线居中无灰框、空行等高、`<step>` 收口线清晰）。
 
 ---
 

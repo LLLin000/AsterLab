@@ -1,15 +1,17 @@
-# [XC-2026-002] 全局多路计时总线与底栏计时坞（Run / `.md` `timer@1` / 独立 `BenchTimer` 三源统一收敛）
+# [XC-2026-002] 全局多路计时总线与底栏计时坞（RunWorkspace / `ScientificRun` / `.md` `timer@1` / `BenchTimer` 四源统一收敛）
 
-- **状态**：`Audited · Ready for Review`（横切交叉机制 RFC · 依据 `WORKFLOW_AND_RELEASE.md` §1.5 交叉拆分规则独立建档）
+- **状态**：`Audited · Implementation-Ready Blueprint`（横切交叉机制 RFC · 依据 `WORKFLOW_AND_RELEASE.md` §1.5 交叉拆分规则独立建档）
 - **模板类型**：横切架构与跨表面状态总线（`XC-RFC`）
+- **审计基线**：`AsterLab@697063d` · `AsterCore@466f28f`
 - **归属模块**：
-  - `AsterLab/prototypes/mygo-run/internal/shell/{shell.go, right_drawer.go, mobile.go}`
-  - `AsterLab/prototypes/mygo-run/internal/asterdoc/run_lifecycle.go` + `AsterLab/prototypes/mygo-run/run_lifecycle_ui.go`
+  - `AsterLab/prototypes/mygo-run/internal/shell/{shell.go, right_drawer.go, mobile.go, asternous.go}`
+  - `AsterLab/prototypes/mygo-run/internal/runworkspace/{bench.go, view.go}`（`runs.TimerRecord` / `runs.ActiveTimer`）
+  - `AsterLab/prototypes/mygo-run/internal/asterdoc/{run_lifecycle.go, wave3_run_lifecycle.go}` + `AsterLab/prototypes/mygo-run/run_lifecycle_ui.go`
   - `AsterLab/prototypes/mygo-run/internal/vault/{runs.go, index.go}`
   - `AsterLab/prototypes/mygo-run/internal/nousadapter/adapter_timer_run_vault_ui_cfg.go`
   - `AsterCore/asterdoc/timeline.go`（`RecoverLiveElapsedSec`）
 - **双向关联 RFC**：
-  - [`FS-2026-009`](FS-2026-009-run-mode-and-review.md)（台面执行 Run 手操/等待计时器）
+  - [`FS-2026-009`](FS-2026-009-run-mode-and-review.md)（台面执行 Run 人工操作/等待计时器）
   - [`FS-2026-007`](FS-2026-007-calendar-three-views.md)（日历日视图显示运行中步骤脉冲）
   - [`FS-2026-005E`](FS-2026-005E-sciblocks-workflow-instruments.md)（`timer@1` 科学组件） · [`FS-2026-011`](FS-2026-011-home-dashboard.md)（主页今日进行中） · [`FS-2026-022`](FS-2026-022-shell-responsive-feedback.md)（全端壳层 24px 底部状态栏与手机底栏 28px 迷你计时舱） · [`XC-2026-006`](XC-2026-006-embedded-block-vault-binding.md)（内嵌块与全局真源绑定）
 
@@ -19,8 +21,8 @@
 
 | 环层 | 当前状态 | 签收要点 / 阻塞项 | 更新日期 |
 |---|---|---|---|
-| **外环 · 跨表面计时单一真源闭环** | `[~]` 待审 | 终结 Run / `.md` / `BenchTimer` 三套割裂计时器；离页持续跳动 + 到点轻提示 + 一键回跳 | 2026-12-29 |
-| **中环 · 总线架构与六轴组合矩阵** | `8/8` 已深审 | 0 写盘 1Hz 内存刷新、休眠恢复、跨天绝不首尾拼接、统一「等待/人工操作」词汇 | 2026-12-29 |
+| **外环 · 跨表面计时单一真源闭环** | `[~]` 待审 | 终结 `runworkspace` / `ScientificRun` / `.md` `timer@1` / `BenchTimer` 四源割裂；离页持续跳动 + 单次到点轻提示 + 一键回跳 | 2026-12-30 |
+| **中环 · 总线架构与六轴组合矩阵** | `8/8` 已就绪 | 明确 `GlobalTimerBus` Go 接口、完整状态机、壁钟恢复与持久化契约、0 写盘 1Hz 内存 Tick、兄弟清扫与权威词汇 | 2026-12-30 |
 | **内环 · L1 机器下限** | `[ ]` 待实施 | 并发多路计时 + 跨标签页跳转 + 休眠壁钟恢复 + 零每秒写盘 I/O 断言（`-race`） | — |
 | **内环 · L2 像素上限** | `[ ]` 待实施 | 桌面 24px 底栏多路计时坞 + 手机 28px 迷你计时舱在 4 视口 × 4 主题 `@2x` 审验 | — |
 
@@ -28,17 +30,20 @@
 
 ## 1. 现有代码缺口审计 & 待拍板设计决策（需用户确认）
 
-### 1.1 三套计时器割裂现状审计（精确源码证据）
+### 1.1 四套计时器割裂与遮蔽现状审计（`AsterLab@697063d` 精确源码证据）
 
-1. **来源 A：`ScientificRun` 步骤计时器（`run_lifecycle.go:985` / `run_lifecycle_ui.go:2348`）**
-   - 持久化于 `.asterlab/runs/<runID>.json`，仅在当前 Run 控制台处于挂载状态时靠局部 `tickCtx.After(time.Second)` 驱动；
-   - **缺口**：一旦用户切到另一个文档、日历或储藏室，Run 计时器从视野彻底消失，`VaultIndex.ActiveTimers()` 根本不扫 `.asterlab/runs/*.json`！超时也不会在全局任何表面提醒！
-2. **来源 B：`.md` 文档内嵌 `timer@1` 块（`vault/index.go:2376`）**
-   - 经 `VaultIndex.ActiveTimers()` 投影进 `s.VaultTimers`；
-   - **缺口**：与来源 A 的 Run 计时器并列存在但无去重/主次归属，同一份实验开启 Run 后可能同时出现文档级与 Run 级混淆。
-3. **来源 C：右抽屉独立 `BenchTimer`（`right_drawer.go:66-190, 1767` / `bench_timer.json`）**
-   - 独立 JSON 文件持久化，拥有自己的 `Steps[]` 分段与 `tickQueued`；
-   - **缺口**：`right_drawer.go:1852` 注释与部分文案仍残留「孵育」概念；且与底栏计时坞、AsterNous `timer.*` 之间存在两套读取口径。
+1. **来源 A1：`runworkspace` 任务计时器（`internal/runworkspace/bench.go:38-140`, `view.go:37-46, 2546-2575, 2699-2743`）**
+   - 经 `Callbacks.LoadTimers` / `SaveTimer` / `TimerAction` 驱动 `runs.TimerRecord`，投影到 `Shell.ActiveTimers []runs.ActiveTimer`（`shell.go:359`）；
+   - **现状优势**：已接入桌面底栏 `renderDesktopTimerDockPill`（`shell.go:2019`）与手机迷你计时舱 `renderMobileMiniTimerCapsule`（`mobile.go:1899`），但只覆盖 `runworkspace` 模型，不覆盖 `ScientificRun`！
+2. **来源 A2：`ScientificRun` 步骤计时器（`internal/asterdoc/run_lifecycle.go:985`, `wave3_run_lifecycle.go:194, 371`, `run_lifecycle_ui.go:2348-2378`）**
+   - 持久化于 `.asterlab/runs/<runID>.json`（`vault/runs.go:32-63`），仅在 Run 控制台挂载期间靠局部 `tickCtx.After(time.Second, ...)` 刷新 `liveTickSig`；
+   - **缺口**：切去任意其他文档、日历或储藏室后计时器从视野彻底消失；`VaultIndex.ActiveTimers()` 不扫描 `.asterlab/runs/*.json`；`shell/asternous.go:884-960` 的 `ActiveTimers` 适配器也完全漏掉了 `ScientificRun`！
+3. **来源 B：`.md` 文档内嵌 `timer@1` 块（`internal/vault/index.go:54, 152, 2376`）**
+   - 由 `VaultIndex.ActiveTimers()` 聚合至 `Shell.VaultTimers []vault.VaultTimerEntry`（`shell.go:628`）；
+   - **缺口**：桌面底栏 `shell.go:2019-2022` 写了 `if len(s.ActiveTimers) > 0 { ... } else if len(s.VaultTimers) > 0 { ... }`，**一旦存在 `ActiveTimers` 就直接隐藏全部 `VaultTimers`**；手机底栏 `mobile.go:1899` 更只判断 `len(s.ActiveTimers) > 0`，完全忽略 `VaultTimers` 和 `BenchTimer`！
+4. **来源 C：右抽屉独立 `BenchTimer`（`internal/shell/right_drawer.go:66-190, 1767-1852`）**
+   - 持久化于 `<Vault>/.asterlab/bench_timer.json`，使用私有 `tickQueued` 500ms 轮询（`:1778-1790`），并在 `right_drawer.go:1717, 1742, 1852` 注释与文案映射（`:1709` `"incubation"`）中仍残留「孵育」旧概念；
+   - **缺口**：`adapter_timer_run_vault_ui_cfg.go:29-145`（`timerAdapter`）只能直接读写 `bench_timer.json`，与 `ScientificRun` 存在两套执行/恢复口径。
 
 ### 1.2 待拍板设计决策（需用户确认）
 
@@ -50,57 +55,154 @@
 
 ---
 
-## 2. 外环与中环核心契约：统一 `GlobalTimerBus`
+## 2. 外环与中环核心契约：`GlobalTimerBus` 接口、状态机与持久化恢复
+
+### 2.1 Go 接口与统一快照结构
 
 ```go
+// AsterLab/prototypes/mygo-run/internal/timerbus/bus.go
+package timerbus
+
+import (
+    "time"
+    "github.com/egoist/mygo/ui"
+)
+
 type TimerSourceKind string
+
 const (
-    TimerSourceRun        TimerSourceKind = "run"        // 最高优：ScientificRun 步骤计时
-    TimerSourceDocModule  TimerSourceKind = "doc_timer"  // 文档 timer@1（仅在无同步骤活跃 Run 时显示）
-    TimerSourceBench      TimerSourceKind = "bench"      // 独立台面秒表（无文档归属）
+    TimerSourceRun          TimerSourceKind = "run"           // 最高优：ScientificRun (.asterlab/runs/*.json)
+    TimerSourceRunWorkspace TimerSourceKind = "run_workspace" // runworkspace 任务计时（runs.TimerRecord）
+    TimerSourceDocModule    TimerSourceKind = "doc_timer"     // 文档 timer@1（无同步骤活跃 Run 时展示）
+    TimerSourceBench        TimerSourceKind = "bench"         // 独立台面秒表（bench_timer.json）
+)
+
+type TimerStatus string
+
+const (
+    TimerIdle      TimerStatus = "idle"
+    TimerRunning   TimerStatus = "running"
+    TimerPaused    TimerStatus = "paused"
+    TimerOvertime  TimerStatus = "overtime"  // 倒计时越过 PlannedSec 后正计时
+    TimerCompleted TimerStatus = "completed"
+    TimerCancelled TimerStatus = "cancelled"
 )
 
 type GlobalTimerEntry struct {
-    Key            string          // 唯一稳定键：run:<runID>:<opID> | doc:<relPath>:<modID> | bench:<idx>
-    Source         TimerSourceKind
-    ActionKind     string          // 严格 canonical："hands_on" | "wait"（UI 一律显示「人工操作」/「等待」）
-    Title          string
-    DocRelPath     string
-    RunID          string
-    StepOrOpID     string
-    Status         string          // "running" | "paused" | "overtime"
-    PlannedSec     int
-    StartedAt      time.Time       // 壁钟锚点，休眠唤醒无损恢复
-    AccumulatedSec int
-    OvertimeNotified bool          // 防重复刷屏 Toast
+    Key              string          // run:<runID>:<opID> | rws:<runID>:<timerID> | doc:<relPath>:<modID> | bench:<id>
+    Source           TimerSourceKind
+    ActionKind       string          // 严格 canonical："hands_on" | "wait"（UI 仅显示「人工操作」/「等待」）
+    Title            string
+    DocRelPath       string
+    RunID            string
+    StepOrOpID       string
+    Status           TimerStatus
+    PlannedSec       int             // 0 表示纯正向秒表
+    StartedAt        time.Time       // UTC 壁钟锚点；运行中休眠/冷重启无损恢复
+    AccumulatedSec   int             // 历次运行累计秒数（仅在 pause/complete/start 时落盘）
+    OvertimeNotified bool            // 单次到点提醒防重复标记（随状态落盘或按 Key 记忆）
+    PhaseIndex       int             // 多段计时当前段索引（可选）
+    PhaseCount       int             // 多段计时总段数（可选）
+}
+
+// TimerSourceAdapter 由各存储后端实现，Bus 自身不直接操作具体文件格式。
+type TimerSourceAdapter interface {
+    Kind() TimerSourceKind
+    ListActive(now time.Time) []GlobalTimerEntry
+    StartOrResume(key string, now time.Time) error
+    Pause(key string, now time.Time) error
+    Complete(key string, now time.Time) error
+    Cancel(key string, now time.Time) error
+    MarkOvertimeNotified(key string) error
+}
+
+// GlobalTimerBus 是底栏计时坞、手机迷你舱、主页今日进行中、日历脉冲与 AsterNous 的唯一权威真源。
+type GlobalTimerBus interface {
+    RegisterSource(adapter TimerSourceAdapter)
+    // RefreshFromSources 仅在生命周期事件（启动、Run 变更、文档保存、动作提交）触发，禁止 1Hz 扫盘。
+    RefreshFromSources(now time.Time)
+    // TickClock 纯内存推进 ui.Signal[time.Time] 并检测新入 overtime 的条目（0 磁盘写）。
+    TickClock(now time.Time) (newlyOvertime []GlobalTimerEntry)
+    ActiveSnapshot(now time.Time) []GlobalTimerEntry // 已去重 + 优先级排序
+    ClockSignal() *ui.Signal[time.Time]
+    StartOrResume(key string, now time.Time) error
+    Pause(key string, now time.Time) error
+    Complete(key string, now time.Time) error
+    Cancel(key string, now time.Time) error
+    OnRunEnded(runID string, now time.Time) // Run 完成/终止时安全结算所有归属计时器
+    OnJumpToSource(entry GlobalTimerEntry)  // 一键回跳至所属文档/执行态对应步骤
 }
 ```
 
-### 不可违背的 5 条总线铁律
-1. **零每秒写盘**：1Hz 时钟 Tick 仅在 UI 主线程驱动全局 `timerClockSig` 做纯内存 `RecoverLiveElapsedSec` 计算；磁盘 I/O 仅发生在 `start / pause / finish / reset` 显式动作瞬间；
-2. **去重优先级**：当某实验启动了 `ScientificRun` 时，同文档同步骤的静态 `timer@1` 自动让位于 `TimerSourceRun`，底栏绝不出现重复双条；
-3. **跨天隔离**：绝不跨天自动把 D0 与 D3 两个计时器首尾串联；
-4. **单次到点提醒**：每路计时器进入超时仅推送 1 次右上角轻提示（记 `OvertimeNotified = true`），绝不每秒轰炸；
-5. **人机同源**：AsterNous `read("timer://active")` 与 `act("timer.*", ...)` 直接读写本总线同一真源。
+### 2.2 生命周期状态机
 
-### 六轴组合交叉矩阵（本 XC-RFC 必签表）
+```mermaid
+stateDiagram-v2
+    [*] --> idle
+    idle --> running : StartOrResume（写入 StartedAt=UTC now，落盘 1 次）
+    running --> paused : Pause（AccumulatedSec+=delta, StartedAt=nil，落盘 1 次）
+    paused --> running : StartOrResume（重置 StartedAt=UTC now，落盘 1 次）
+    running --> overtime : TickClock 检测到 PlannedSec>0 且 Elapsed>=PlannedSec（内存切换 + 单次 Toast + 标 OvertimeNotified）
+    overtime --> paused : Pause（保存超时累计秒数，落盘 1 次）
+    overtime --> completed : Complete（写入 ActualSec=Elapsed，落盘 1 次）
+    running --> completed : Complete（写入 ActualSec=Elapsed，落盘 1 次）
+    paused --> completed : Complete（写入 ActualSec=AccumulatedSec，落盘 1 次）
+    idle --> cancelled : Cancel
+    running --> cancelled : Cancel / OnRunEnded（清理僵尸计时）
+    paused --> cancelled : Cancel / OnRunEnded
+    overtime --> cancelled : Cancel / OnRunEnded
+```
+
+### 2.3 持久化与冷重启壁钟恢复契约
+
+| 来源 | 唯一持久化介质 | 落盘时机（严格零 1Hz I/O） | 恢复公式 |
+|---|---|---|---|
+| `ScientificRun` | `.asterlab/runs/<runID>.json`（`vault.SaveRun` 原子写 + SHA-256 校验） | 仅 `start / pause / complete / amend / run_end` | `coreasterdoc.RecoverLiveElapsedSec(status, startedAt, accumulatedSec, now)`（`timeline.go:139`）与 `RunTimerElapsedSec`（`run_lifecycle.go:985`） |
+| `RunWorkspace` | 宿主 `Callbacks.TimerAction` 对应 Run 存储 | 仅显式 `TimerAction` | `runs.TimerRecord` 累计值 + 壁钟 `StartedAt` |
+| `.md` `timer@1` | 纯 `.md` 区块（写回走 [`XC-2026-001`](XC-2026-001-surgical-md-patch-and-undo.md)） | 仅用户显式起停/完成 | `VaultIndex.ActiveTimers()`（`vault/index.go:2376`）投影 |
+| `BenchTimer` | `<Vault>/.asterlab/bench_timer.json`（`.tmp` + `os.Rename` 原子替换） | 仅 `start / pause / reset / advance / set` | `rem := BaseRemSec - int(time.Since(StartedAt).Seconds())`；冷重启若 `rem <= 0` 转 `overtime` 并仅推 1 次汇总提醒（绝不静默归零丢超时） |
+
+### 2.4 不可违背的 5 条总线铁律
+1. **零每秒写盘**：1Hz 时钟仅驱动 `timerClockSig` 做纯内存 `RecoverLiveElapsedSec` 计算；磁盘 I/O 严格只发生在显式状态跃迁瞬间；
+2. **去重优先级**：`TimerSourceRun` > `TimerSourceRunWorkspace` > `TimerSourceDocModule` > `TimerSourceBench`；同 `(DocRelPath, StepOrOpID)` 存在活跃 Run 时，静态 `timer@1` 自动折叠让位；
+3. **跨天隔离**：绝不跨天把 D0 与 D3 两个计时器首尾串联，也不在多段计时之间自动无确认混算「人工操作」与「等待」；
+4. **单次到点提醒**：进入 `overtime` 时仅推送 1 次右上角轻提示并标记 `OvertimeNotified = true`，绝不每秒轰炸；
+5. **人机同源**：`adapter_timer_run_vault_ui_cfg.go` 与 `shell/asternous.go:884` 的 `ActiveTimers` 统一改为直接委托 `GlobalTimerBus.ActiveSnapshot(time.Now())`。
+
+---
+
+## 3. 兄弟调用点清扫与六轴组合交叉矩阵
+
+### 3.1 水平兄弟清扫表
+
+| 源码位置 | 现状问题 | 对齐动作 |
+|---|---|---|
+| `internal/shell/shell.go:2019-2022` | `if len(s.ActiveTimers)>0 ... else if len(s.VaultTimers)>0` 互相遮蔽 | 统一读 `s.TimerBus.ActiveSnapshot(now)`，渲染主胶囊 + `+N` 浮层 |
+| `internal/shell/mobile.go:1899, 1960` | 仅读取 `s.ActiveTimers`，完全漏掉 `VaultTimers`/`ScientificRun`/`BenchTimer` | 改为读 `s.TimerBus.ActiveSnapshot(now)` |
+| `internal/shell/asternous.go:884-960` | 手工拼接 3 处且漏掉 `ScientificRun` `.asterlab/runs/*.json` | 统一委托 `s.TimerBus.ActiveSnapshot(now)` |
+| `internal/shell/right_drawer.go:1709, 1717, 1742, 1852` | 私有 `tickQueued` 500ms 轮询；注释与解析映射残留 `incubation` / 孵育 | 迁移至 `TimerBus` 1Hz 信号；对外词汇统一「人工操作」/「等待」 |
+| `run_lifecycle_ui.go:2348-2378` | 局部 `tickCtx.After(time.Second)` 卸载即失明 | 订阅 `s.TimerBus.ClockSignal()`，离页后底栏继续精确跳动 |
+| `internal/nousadapter/adapter_timer_run_vault_ui_cfg.go:29` | 仅直连 `bench_timer.json` | 写操作经 `TimerBus` 路由到对应 `TimerSourceAdapter` |
+
+### 3.2 六轴组合交叉矩阵（本 XC-RFC 必签表）
 
 | 组合轴 | 明确不变量 | 覆盖回归测试 |
 |---|---|---|
 | **× 跨标签页 / 切日历 / 切储藏室** | Run 内启动 1h「等待」计时后切去任意视图：底栏计时坞持续精准跳动，点击一键跳回原文档 `执行` 态对应步骤 | `TestXC002_RunTimerVisibleCrossAllTabs` |
-| **× 系统休眠 / 进程冷重启恢复** | 记录 `StartedAt = T-45m` 后冷重启：启动首帧立即准确恢复已走 `45:00` 并正确判定是否超时 | `TestXC002_WallClockRecoveryAfterRestart` |
-| **× 多路并行（Run 等待 + 另一实验人工操作 + 独立秒表）** | 3 路并发时底栏高优排序准确、展开浮层互不串态、暂停其中 1 路不影响另 2 路 | `TestXC002_MultiChannelPriorityAndIsolation` |
-| **× 每秒 Tick × 文档编辑器中文 IME 打字** | 底栏计时器每秒跳动仅重绘底栏时钟局部区域（`MYGO_CHECK_DAMAGE=1`），绝不打断编辑区 IME 组合态与焦点 | `TestXC002_TickZeroInterferenceWithEditorIME` |
-| **× Run 完成 / 终止 / 封存** | Run 完成或提前终止时，所属全部运行中计时器自动安全结算并从底栏活跃坞移除，不留僵尸计时 | `TestXC002_RunEndCleansUpActiveTimers` |
-| **× 4 视口（桌面 24px 底栏 / 手机 28px 迷你舱）× 4 主题** | 窄屏 `960px` 标题自动省略保 `tnum` 时间完整可见；手机 `402dp` 胶囊零裁切、OLED 下超时琥珀色清晰无刺眼红框 | `TestXC002_ResponsiveDockAndThemes` |
+| **× 系统休眠 / 进程冷重启恢复** | 记录 `StartedAt = T-45m` 后冷重启：启动首帧立即准确恢复已走 `45:00`，若已超计划时长则直接进入 `overtime` 并仅推 1 次提醒 | `TestXC002_WallClockRecoveryAfterRestart` |
+| **× 四源并行与同步骤去重** | 同时存在 `ScientificRun` + 同文档 `timer@1` + 另一实验人工操作 + 独立秒表：同步骤静态 `timer@1` 自动去重，其余 3 路排序准确、暂停互不串态 | `TestXC002_MultiChannelPriorityAndDeduplication` |
+| **× 每秒 Tick × 文档编辑器中文 IME 打字** | 底栏计时器每秒跳动仅脏标底栏时钟区域（`MYGO_CHECK_DAMAGE=1`），绝不触发编辑区重建或打断 IME 组合态 | `TestXC002_TickZeroInterferenceWithEditorIME` |
+| **× Run 完成 / 终止 / 封存** | Run 完成或提前终止时 `OnRunEnded` 安全结算/清理所属全部活跃计时器，底栏零僵尸条目 | `TestXC002_RunEndCleansUpActiveTimers` |
+| **× 4 视口（桌面 24px 底栏 / 手机 28px 迷你舱）× 4 主题** | `960px` 标题自动省略保 `tnum` 时间完整；手机 `402dp` 胶囊零裁切、OLED 下超时琥珀色清晰无刺眼红框 | `TestXC002_ResponsiveDockAndThemes` |
 
 ---
 
-## 3. 内环验收与 PDCA 台账
+## 4. 内环验收与 PDCA 台账
 
-- [ ] **L1**：`TestXC002_*` 6 项组合测试在 `go test -race` 全绿；断言运行 10 秒 0 次磁盘写入；`check_ui_hygiene.py` 0 违规。
+- [ ] **L1**：`TestXC002_*` 6 项组合测试在 `go test -race` 全绿；断言稳定运行 10 秒磁盘写入次数 == `0`；`check_ui_hygiene.py` 0 违规；`MYGO_CHECK_DAMAGE=1` 确认每秒仅局部重绘计时胶囊。
 - [ ] **L2**：桌面 `1440/960` 底栏多路展开浮层 + 手机 `402` 迷你计时舱在 4 主题 `@2x` 真实截图审验。
 
 | 日期 / 版本 | 审计发现 | 根因 | 受益兄弟模块 | 新增回归用例 |
 |---|---|---|---|---|
-| 2026-12-29 / `v0.1.20` | Run 计时器离页后底栏不可见且无到点提醒；全仓存在 3 套互不通气计时器 | `ScientificRun` 计时器、`.md` `VaultTimers`、`BenchTimer` 各自独立演化 | `005E` / `007` / `009` / `011` / `022` | `TestXC002_*` |
+| 2026-12-29 / `v0.1.20` | Run 计时器离页后底栏不可见且无到点提醒；存在互不通气的计时器 | `ScientificRun`、`.md` `VaultTimers`、`BenchTimer` 各自演化 | `005E` / `007` / `009` / `011` / `022` | `TestXC002_*` |
+| 2026-12-30 / `697063d` | ① 实查为 **4 套**计时模型（漏记 `internal/runworkspace` 的 `runs.TimerRecord`）；② `shell.go:2019-2022` 用 `else if` 导致 `ActiveTimers` 隐藏 `VaultTimers`；③ `mobile.go:1899` 完全漏掉 `VaultTimers`/`BenchTimer`；④ `shell/asternous.go:884` 漏掉 `ScientificRun` | 缺乏统一 `GlobalTimerBus` 聚合与去重接口 | `runworkspace` / `shell` / `mobile` / `asternous` / `nousadapter` | `TestXC002_MultiChannelPriorityAndDeduplication` |

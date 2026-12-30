@@ -1,0 +1,1216 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper" data-viewport="1440">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>孔板 96/384 · FS-2026-005F & XC-2026-005</title>
+<style>
+  :root, [data-theme="paper"] {
+    --rail: #EDEDEB; --sidebar: #EDEDEB; --canvas: #F4F4F3; --surface: #FFFFFF; --elevated: #F7F7F5;
+    --well: #F0F0EE; --selected: #E9E9E7; --text: #141416; --muted: #6E6E73;
+    --accent: #18181B; --accent-hover: #27272A; --accent-text: #FFFFFF;
+    --info: #18181B; --info-bg: rgba(24,24,27,0.07);
+    --border: rgba(20,20,22,0.082); --border-subtle: rgba(20,20,22,0.055); --border-strong: rgba(20,20,22,0.16);
+    --hairline: rgba(20,20,22,0.062); --specular-rim-top: rgba(255,255,255,0.92);
+    --shadow-ambient: rgba(20,20,22,0.048); --shadow-color: rgba(20,20,22,0.072);
+    --success: #2E6F4E; --success-bg: rgba(46,111,78,0.11);
+    --warning: #B84323; --warning-bg: rgba(184,67,35,0.13);
+    --danger: #B83B37; --danger-bg: rgba(184,59,55,0.11);
+    --cobalt: #3b6fd8; --emerald: #2f7a4f; --amber: #c47f17; --violet: #7a49c4;
+    --coral: #c94a5a; --teal: #1b8a88; --indigo: #5d6bb8; --terracotta: #9e6235;
+    --on-fill: #FFFFFF;
+    --shadow: 0 1px 0 var(--specular-rim-top) inset, 0 1px 3px var(--shadow-ambient), 0 8px 28px var(--shadow-color);
+    --shadow-lg: 0 2px 8px var(--shadow-ambient), 0 10px 28px var(--shadow-color);
+    --scrim: rgba(0,0,0,0.28);
+  }
+  [data-theme="warm"] {
+    --rail: #ECE9E1; --sidebar: #ECE9E1; --canvas: #F5F3EE; --surface: #FCFBF8; --elevated: #F3F0E8;
+    --well: #ECE8DE; --selected: #E8E3D8; --text: #1D1B18; --muted: #736E65;
+    --accent: #2B6457; --accent-hover: #24554A; --accent-text: #FCFBF8;
+    --info: #2B6457; --info-bg: rgba(43,100,87,0.09);
+    --border: rgba(29,27,24,0.082); --border-subtle: rgba(29,27,24,0.055); --border-strong: rgba(29,27,24,0.16);
+    --hairline: rgba(29,27,24,0.062); --specular-rim-top: rgba(255,255,252,0.90);
+    --shadow-ambient: rgba(29,27,24,0.048); --shadow-color: rgba(29,27,24,0.072);
+    --success: #2B6457; --success-bg: rgba(43,100,87,0.11);
+    --warning: #B8502A; --warning-bg: rgba(184,80,42,0.13);
+    --danger: #B8443A; --danger-bg: rgba(184,68,58,0.11);
+    --shadow: 0 1px 0 var(--specular-rim-top) inset, 0 1px 3px var(--shadow-ambient), 0 8px 28px var(--shadow-color);
+    --shadow-lg: 0 2px 8px var(--shadow-ambient), 0 10px 28px var(--shadow-color);
+    --scrim: rgba(0,0,0,0.28);
+  }
+  [data-theme="amber"] {
+    --rail: #E9E8E4; --sidebar: #E9E8E4; --canvas: #F2F1EE; --surface: #FAF9F7; --elevated: #F0EFEA;
+    --well: #EAE8E2; --selected: #E6E4DD; --text: #171718; --muted: #6D6C68;
+    --accent: #171718; --accent-hover: #2A2A2C; --accent-text: #FAF9F7;
+    --info: #B4631E; --info-bg: rgba(180,99,30,0.10);
+    --border: rgba(23,23,24,0.082); --border-subtle: rgba(23,23,24,0.055); --border-strong: rgba(23,23,24,0.16);
+    --hairline: rgba(23,23,24,0.062); --specular-rim-top: rgba(255,255,255,0.90);
+    --shadow-ambient: rgba(23,23,24,0.048); --shadow-color: rgba(23,23,24,0.072);
+    --success: #367255; --success-bg: rgba(54,114,85,0.11);
+    --warning: #B4631E; --warning-bg: rgba(180,99,30,0.13);
+    --danger: #B53D37; --danger-bg: rgba(181,61,55,0.11);
+    --shadow: 0 1px 0 var(--specular-rim-top) inset, 0 1px 3px var(--shadow-ambient), 0 8px 28px var(--shadow-color);
+    --shadow-lg: 0 2px 8px var(--shadow-ambient), 0 10px 28px var(--shadow-color);
+    --scrim: rgba(0,0,0,0.28);
+  }
+  [data-theme="darkroom"] {
+    --rail: #000000; --sidebar: #060606; --canvas: #000000; --surface: #0C0C0C; --elevated: #141414;
+    --well: #1A1A1A; --selected: #202020; --text: #C4C4C4; --muted: #8A8A8A;
+    --accent: #E2E2E2; --accent-hover: #EFEFEF; --accent-text: #0A0A0A;
+    --info: #7DB4F0; --info-bg: rgba(125,180,240,0.16);
+    --border: rgba(255,255,255,0.11); --border-subtle: rgba(255,255,255,0.065); --border-strong: rgba(255,255,255,0.20);
+    --hairline: rgba(255,255,255,0.075); --specular-rim-top: rgba(255,255,255,0.14);
+    --shadow-ambient: rgba(0,0,0,0.78); --shadow-color: rgba(0,0,0,0.94);
+    --success: #66B589; --success-bg: rgba(102,181,137,0.16);
+    --warning: #D99B52; --warning-bg: rgba(217,155,82,0.18);
+    --danger: #F47B76; --danger-bg: rgba(244,123,118,0.18);
+    --cobalt: #6b9cff; --emerald: #72c997; --amber: #e3b354; --violet: #b28dff;
+    --coral: #f07c8b; --teal: #57c5c2; --indigo: #8c9ae8; --terracotta: #d6986a;
+    --on-fill: #0A0A0A;
+    --shadow: 0 1px 0 var(--specular-rim-top) inset, 0 2px 8px var(--shadow-ambient), 0 14px 32px var(--shadow-color);
+    --shadow-lg: 0 2px 10px var(--shadow-ambient), 0 12px 32px var(--shadow-color);
+    --scrim: rgba(0,0,0,0.68);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--canvas); color: var(--text);
+    font-family: "Inter", "SF Pro Text", "Segoe UI Variable", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-size: 13px; line-height: 1.4;
+  }
+  .tnum { font-variant-numeric: tabular-nums; }
+
+  .switcher-bar {
+    position: sticky; top: 0; z-index: 80;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; padding: 8px 16px;
+    background: var(--rail); border-bottom: 1px solid var(--border); flex-wrap: wrap;
+  }
+  .switcher-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .back-link {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 26px; color: var(--muted); text-decoration: none;
+    border-radius: 7px; border: 1px solid var(--border); background: var(--surface); font-size: 13px;
+  }
+  .back-link:hover { color: var(--text); border-color: var(--border-strong); }
+  .bar-title { font-weight: 650; font-size: 13px; white-space: nowrap; }
+  .badge {
+    font-size: 10.5px; font-weight: 600; padding: 2px 6px; border-radius: 999px;
+    background: var(--well); border: 1px solid var(--border); color: var(--muted); white-space: nowrap;
+  }
+  .switcher-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .seg-group {
+    display: inline-flex; align-items: center; padding: 2px;
+    background: var(--elevated); border: 1px solid var(--border); border-radius: 999px; gap: 1px;
+  }
+  .seg-btn {
+    appearance: none; border: none; background: transparent; color: var(--muted);
+    font: inherit; font-size: 11.5px; font-weight: 550; padding: 4px 9px;
+    border-radius: 999px; cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 4px; height: 24px;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .seg-btn:hover { color: var(--text); background: var(--selected); }
+  .seg-btn.active {
+    background: var(--surface); color: var(--text);
+    box-shadow: 0 1px 0 var(--specular-rim-top) inset, 0 1px 3px var(--shadow-ambient);
+    border: 1px solid var(--border);
+  }
+  .theme-dot-btn { padding: 0 7px; }
+  .theme-dot { width: 9px; height: 9px; border-radius: 999px; border: 1px solid var(--border-strong); display: inline-block; }
+
+  .stage { padding: 18px 16px 48px; display: flex; justify-content: center; }
+  .viewport-frame {
+    width: 100%; max-width: 1020px;
+    display: flex; flex-direction: column; gap: 12px;
+    transition: max-width 220ms cubic-bezier(0.2,0.8,0.2,1);
+  }
+  [data-viewport="1440"] .viewport-frame { max-width: 1020px; }
+  [data-viewport="960"] .viewport-frame { max-width: 900px; }
+  [data-viewport="402"] .viewport-frame {
+    max-width: 402px; padding: 12px;
+    background: var(--canvas); border: 1px solid var(--border-strong);
+    border-radius: 28px; box-shadow: var(--shadow-lg);
+  }
+
+  /* Silent geometric note strip (replaces prose banner while still proving outer text selection) */
+  .note-strip {
+    display: flex; align-items: center; gap: 10px;
+    padding: 7px 12px; border-radius: 10px;
+    background: var(--surface); border: 1px solid var(--border);
+    color: var(--muted); font-size: 11.5px;
+  }
+  .note-lines { flex: 1; display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .note-bar { height: 5px; border-radius: 999px; background: var(--well); }
+
+  /* Plate Card */
+  .plate-card {
+    position: relative;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; box-shadow: var(--shadow); overflow: hidden;
+  }
+  .plate-head {
+    padding: 10px 14px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .plate-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .plate-title { font-size: 14px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
+
+  /* Corner geometric lease ring (replaces prose lease badge) */
+  .lease-ring {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--elevated);
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+  .lease-ring.active { border-color: var(--warning); background: var(--warning-bg); }
+  .lease-dot { width: 8px; height: 8px; border-radius: 999px; border: 1.6px solid var(--muted); background: transparent; transition: all 140ms ease; }
+  .lease-ring.active .lease-dot { border-color: var(--warning); background: var(--warning); transform: scale(1.1); }
+
+  /* geo.SegmentBar + Glyph Counters Strip */
+  .counts-strip {
+    padding: 9px 14px; background: var(--elevated);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  .geo-segbar {
+    flex: 1; min-width: 140px; height: 8px; border-radius: 999px;
+    background: var(--well); border: 1px solid var(--border-subtle);
+    display: flex; gap: 1.5px; padding: 0; overflow: hidden;
+  }
+  .geo-seg {
+    height: 100%; border-radius: 999px; transition: width 180ms cubic-bezier(0.2,0.8,0.2,1);
+    min-width: 0;
+  }
+  .geo-seg.sample { background: var(--cobalt); }
+  .geo-seg.blank { background: transparent; border: 1.2px solid var(--muted); }
+  .geo-seg.pbs {
+    background: repeating-linear-gradient(-45deg, transparent, transparent 2px, var(--border-strong) 2px, var(--border-strong) 3.5px);
+    border: 1px dashed var(--muted);
+  }
+  .geo-seg.excl { background: var(--danger); }
+  .glyph-stats { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11.5px; font-weight: 600; color: var(--text); }
+  .g-stat { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; cursor: default; }
+  .g-sym-sample { color: var(--cobalt); font-size: 11px; }
+  .g-sym-blank { color: var(--muted); font-size: 11px; }
+  .g-sym-pbs { color: var(--muted); font-size: 12px; }
+  .g-sym-excl { color: var(--danger); font-size: 11.5px; }
+  .g-sym-pin { color: var(--text); font-size: 10px; }
+  .g-sep { width: 1px; height: 12px; background: var(--border-strong); }
+
+  .toolbar-row {
+    padding: 8px 14px; border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .btn {
+    appearance: none; border: 1px solid var(--border-strong); background: var(--surface);
+    color: var(--text); font: inherit; font-size: 11.5px; font-weight: 550;
+    padding: 4px 9px; height: 26px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .btn:hover:not(:disabled) { background: var(--elevated); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn-icon { padding: 0 8px; min-width: 28px; justify-content: center; }
+  .btn.active-toggle { background: var(--selected); border-color: var(--accent); font-weight: 650; }
+
+  /* Plate Body */
+  .plate-body {
+    padding: 16px 14px;
+    display: flex; flex-direction: column; align-items: center; gap: 10px; overflow-x: auto;
+  }
+  .plate-wrap {
+    position: relative; user-select: none; touch-action: none;
+    padding: 8px; background: var(--elevated);
+    border: 1px solid var(--border-strong); border-radius: 14px;
+  }
+  .plate-grid { display: grid; gap: 5px; align-items: center; justify-items: center; }
+  .hdr-btn {
+    appearance: none; border: none; background: transparent;
+    color: var(--muted); font: inherit; font-size: 10.5px; font-weight: 600;
+    cursor: pointer; border-radius: 5px; width: 100%; height: 22px;
+    display: grid; place-items: center; padding: 0;
+  }
+  .hdr-btn:hover { background: var(--selected); color: var(--text); }
+
+  .well-cell {
+    position: relative; width: 34px; height: 34px; border-radius: 999px;
+    border: 1.5px solid var(--border-strong); background: var(--surface);
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; font-size: 9px; font-weight: 650; color: var(--text);
+    transition: transform 90ms ease, box-shadow 90ms ease; padding: 0;
+  }
+  [data-viewport="402"] .well-cell.size-96 { width: 22px; height: 22px; font-size: 0; }
+  [data-viewport="402"] .plate-grid.size-96 { gap: 3px; }
+  .well-cell.size-384-modal { width: 26px; height: 26px; font-size: 7.5px; }
+  .well-cell.role-blank { background: transparent !important; border: 1.8px solid var(--muted); color: var(--muted); }
+  .well-cell.role-edge_pbs {
+    border: 1.4px dashed var(--muted) !important;
+    background: repeating-linear-gradient(-45deg, transparent, transparent 3px, var(--border-strong) 3px, var(--border-strong) 4.5px) !important;
+    color: var(--muted) !important;
+  }
+  .well-cell.selected { box-shadow: 0 0 0 2.5px var(--accent); z-index: 4; }
+  .well-cell.preview-hit { box-shadow: 0 0 0 2px var(--warning); z-index: 5; }
+  .well-excl-mark {
+    position: absolute; inset: 0; border-radius: 999px;
+    display: grid; place-items: center; color: var(--danger);
+    font-size: 15px; font-weight: 800; background: var(--danger-bg); pointer-events: none;
+  }
+  .well-lock-dot {
+    position: absolute; top: -2px; right: -2px; width: 10px; height: 10px;
+    border-radius: 999px; background: var(--text); color: var(--surface);
+    display: grid; place-items: center; pointer-events: none;
+  }
+  .well-inner-lbl { pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 92%; line-height: 1; }
+  .brush-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 12; overflow: visible; }
+
+  /* 384 Inline geo.DotMatrix Micro-Heatmap */
+  .micro384-card {
+    width: 100%; max-width: 660px; background: var(--elevated);
+    border: 1px solid var(--border-strong); border-radius: 14px;
+    padding: 12px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .micro384-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .micro-grid {
+    display: grid; grid-template-columns: repeat(24, minmax(0, 1fr));
+    gap: 3px; width: 100%; padding: 8px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  }
+  .micro-dot {
+    aspect-ratio: 1; border-radius: 999px;
+    border: 1px solid var(--border-subtle); background: var(--well);
+    cursor: pointer; position: relative; transition: transform 90ms ease;
+  }
+  .micro-dot:hover { transform: scale(1.28); z-index: 3; }
+  .micro-dot.role-edge_pbs {
+    border: 1px dashed var(--muted);
+    background: repeating-linear-gradient(-45deg, transparent, transparent 1.8px, var(--border-strong) 1.8px, var(--border-strong) 3px) !important;
+  }
+  .micro-dot.role-blank { background: transparent !important; border: 1.4px solid var(--muted); }
+  .micro-dot.excl::after {
+    content: ""; position: absolute; inset: 1.5px; border-radius: 999px; border: 1.5px solid var(--danger);
+  }
+  .micro-dot.pinned::before {
+    content: ""; position: absolute; top: -1px; right: -1px; width: 4px; height: 4px;
+    border-radius: 999px; background: var(--text);
+  }
+
+  /* Compact Single-line HUD */
+  .hud-bar {
+    width: 100%; min-height: 28px; padding: 4px 12px; border-radius: 999px;
+    background: var(--elevated); border: 1px solid var(--border);
+    font-size: 11.5px; color: var(--muted);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .hud-bar strong { color: var(--text); }
+
+  /* Unified Single-Box Smart Annotation Bar */
+  .annot-bar {
+    padding: 10px 14px; border-top: 1px solid var(--border);
+    background: var(--surface); display: flex; flex-direction: column; gap: 8px;
+  }
+  .annot-row { display: flex; gap: 8px; align-items: center; }
+  .annot-input {
+    flex: 1; min-width: 160px; padding: 6px 12px; height: 32px;
+    font: inherit; font-size: 12.5px;
+    border: 1px solid var(--border-strong); border-radius: 999px;
+    background: var(--elevated); color: var(--text);
+  }
+  .annot-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--surface); }
+  .quick-chips { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+  .q-chip {
+    appearance: none; border: 1px solid var(--border); background: var(--elevated);
+    color: var(--muted); font: inherit; font-size: 11px; font-weight: 600;
+    padding: 3px 9px; height: 24px; border-radius: 999px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  }
+  .q-chip:hover { color: var(--text); border-color: var(--border-strong); background: var(--selected); }
+
+  /* Enlarged Modal with Interactive SVG Minimap & geo.ScrubTrack Zoom */
+  .modal-scrim {
+    position: fixed; inset: 0; z-index: 120; background: var(--scrim);
+    display: none; align-items: center; justify-content: center; padding: 18px;
+  }
+  .modal-scrim.open { display: flex; }
+  .modal-dialog {
+    width: 100%; max-width: 1140px; max-height: 92vh;
+    background: var(--surface); border: 1px solid var(--border-strong);
+    border-radius: 16px; box-shadow: var(--shadow-lg);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-head {
+    padding: 10px 14px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  /* geo.ScrubTrack zoom slider */
+  .scrub-wrap { display: inline-flex; align-items: center; gap: 8px; }
+  .scrub-track {
+    position: relative; width: 128px; height: 18px;
+    display: flex; align-items: center; cursor: ew-resize; touch-action: none; user-select: none;
+  }
+  .scrub-rail { position: relative; width: 100%; height: 6px; border-radius: 999px; background: var(--well); border: 1px solid var(--border); }
+  .scrub-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--accent); }
+  .scrub-tick { position: absolute; top: -2px; width: 1px; height: 8px; background: var(--border-strong); pointer-events: none; }
+  .scrub-grip {
+    position: absolute; top: 50%; transform: translate(-50%, -50%);
+    width: 3px; height: 13px; border-radius: 999px; background: var(--accent);
+    opacity: 0; transition: opacity 110ms ease, transform 110ms ease; pointer-events: none;
+  }
+  .scrub-track:hover .scrub-grip, .scrub-track.dragging .scrub-grip { opacity: 1; }
+  .scrub-track.dragging .scrub-grip { transform: translate(-50%, -50%) scaleY(1.2); }
+  .scrub-val { font-size: 11.5px; font-weight: 650; color: var(--text); min-width: 38px; text-align: right; }
+
+  .modal-canvas-wrap {
+    position: relative; flex: 1; overflow: auto; padding: 18px;
+    background: var(--canvas); min-height: 360px;
+  }
+  .modal-zoom-stage { transform-origin: top left; display: inline-block; }
+  .minimap {
+    position: sticky; float: right; top: 0; right: 0;
+    width: 148px; padding: 6px; border-radius: 10px;
+    background: var(--surface); border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow); z-index: 20; margin-left: 12px;
+  }
+  .minimap-head { display: flex; justify-content: space-between; font-size: 10px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+  .minimap-svg { display: block; width: 100%; height: auto; border-radius: 5px; background: var(--elevated); cursor: grab; touch-action: none; }
+  .minimap-svg:active { cursor: grabbing; }
+
+  .toast-host { position: fixed; top: 54px; right: 16px; z-index: 160; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+  .toast {
+    pointer-events: auto; display: flex; align-items: center; gap: 10px;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border-strong);
+    border-radius: 999px; padding: 6px 12px; font-size: 11.5px; font-weight: 600; box-shadow: var(--shadow-lg);
+  }
+  .toast-undo { appearance: none; border: none; background: transparent; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; }
+  .kbd {
+    font-family: ui-monospace, Consolas, monospace; font-size: 10px;
+    padding: 0 5px; border-radius: 4px; background: var(--well); border: 1px solid var(--border-strong);
+  }
+</style>
+</head>
+<body>
+  <header class="switcher-bar">
+    <div class="switcher-left">
+      <a class="back-link" href="index.html" title="返回总览">←</a>
+      <span class="bar-title">孔板 96/384</span>
+      <span class="badge">005F · XC-005</span>
+    </div>
+    <div class="switcher-controls">
+      <div class="seg-group" role="group" aria-label="主题">
+        <button class="seg-btn theme-dot-btn active" data-set-theme="paper" title="默认"><span class="theme-dot" style="background:#F4F4F3"></span></button>
+        <button class="seg-btn theme-dot-btn" data-set-theme="warm" title="暖纸"><span class="theme-dot" style="background:#2B6457"></span></button>
+        <button class="seg-btn theme-dot-btn" data-set-theme="amber" title="柔暖"><span class="theme-dot" style="background:#B4631E"></span></button>
+        <button class="seg-btn theme-dot-btn" data-set-theme="darkroom" title="纯黑"><span class="theme-dot" style="background:#000000"></span></button>
+      </div>
+      <div class="seg-group" role="group" aria-label="视口">
+        <button class="seg-btn active tnum" data-set-vp="1440">1440</button>
+        <button class="seg-btn tnum" data-set-vp="960">960</button>
+        <button class="seg-btn tnum" data-set-vp="402">402</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage">
+    <div class="viewport-frame">
+      <!-- Silent geometric note context strip for gesture arbitration testing -->
+      <div class="note-strip" title="外层文档流选区测试">
+        <span style="font-weight:600;color:var(--text);white-space:nowrap;">笔记</span>
+        <div class="note-lines">
+          <div class="note-bar" style="width:24%"></div>
+          <div class="note-bar" style="width:38%"></div>
+          <div class="note-bar" style="width:18%"></div>
+        </div>
+      </div>
+
+      <section class="plate-card">
+        <div class="plate-head">
+          <div class="plate-title-row">
+            <h1 class="plate-title tnum" id="plateTitle">96 孔</h1>
+            <div class="seg-group" role="group" aria-label="规格">
+              <button class="seg-btn active tnum" id="fmt96Btn">96</button>
+              <button class="seg-btn tnum" id="fmt384Btn">384</button>
+            </div>
+            <span class="lease-ring" id="leaseRing" title="手势租约：空闲">
+              <span class="lease-dot"></span>
+            </span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button class="btn" id="edgePbsBtn" title="外圈 PBS 护城河（独立计数，绝不混入空白）">◌ PBS</button>
+            <button class="btn btn-primary btn-icon" id="openModalBtn" title="放大精编">⤢</button>
+            <button class="btn btn-icon tnum" id="undoBtn" disabled title="撤销 (Ctrl+Z)">↶ 0</button>
+          </div>
+        </div>
+
+        <!-- geo.SegmentBar + 4 Compact Glyph Counters -->
+        <div class="counts-strip">
+          <div class="geo-segbar" id="geoSegBar" title="样本 / 空白 / 外圈PBS / 排除">
+            <div class="geo-seg sample" id="segSample" style="width:0%"></div>
+            <div class="geo-seg blank" id="segBlank" style="width:0%"></div>
+            <div class="geo-seg pbs" id="segPbs" style="width:0%"></div>
+            <div class="geo-seg excl" id="segExcl" style="width:0%"></div>
+          </div>
+          <div class="glyph-stats tnum">
+            <span class="g-stat" title="样本"><span class="g-sym-sample">●</span> <span id="cntSample">0</span></span>
+            <span class="g-stat" title="空白对照"><span class="g-sym-blank">○</span> <span id="cntBlank">0</span></span>
+            <span class="g-stat" title="外圈 PBS（严格分离）"><span class="g-sym-pbs">◌</span> <span id="cntPbs">0</span></span>
+            <span class="g-stat" title="异常排除（保留原角色）"><span class="g-sym-excl">⊘</span> <span id="cntExcl">0</span></span>
+            <span class="g-sep"></span>
+            <span class="g-stat" title="锁定孔"><span class="g-sym-pin">■</span> <span id="cntPin">0</span></span>
+            <span class="badge tnum" id="repStatsPill" title="独立生物样本 n / 复孔">n=0</span>
+          </div>
+        </div>
+
+        <div class="toolbar-row">
+          <div class="seg-group" role="group" aria-label="工具">
+            <button class="seg-btn active" data-mode="select" title="框选标注">▭ 框选</button>
+            <button class="seg-btn" data-mode="gradient" title="梯度笔刷（100→2倍递减）">↘ 梯度</button>
+            <button class="seg-btn" data-mode="exclude" title="异常排除（保留原角色）">⊘ 排除</button>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn" id="pinSelBtn" title="锁定 / 解锁">锁</button>
+            <button class="btn btn-icon" id="clearSelBtn" title="清除选区 (Esc)">×</button>
+          </div>
+        </div>
+
+        <!-- Inline Plate View (96 grid OR 384 geo.DotMatrix micro-heatmap) -->
+        <div class="plate-body" id="inlinePlateBody"></div>
+
+        <!-- Minimal Fixed-Height HUD -->
+        <div style="padding:0 14px 10px;">
+          <div class="hud-bar tnum" id="hudBar">
+            <span id="hudText">—</span>
+            <span><span class="kbd">Esc</span></span>
+          </div>
+        </div>
+
+        <!-- Unified Single-Box Smart Annotation Bar -->
+        <div class="annot-bar">
+          <div class="annot-row">
+            <input class="annot-input" id="annotInput" type="text" placeholder="分组:A · 样本:M1,M2 · 浓度:100/2 uM · 角色:空白">
+            <button class="btn btn-primary tnum" id="annotApplyBtn" title="应用至选中孔">✓ <span id="selCountSpan">0</span></button>
+          </div>
+          <div class="quick-chips">
+            <button class="q-chip" data-fill="分组:处理组" title="分组:处理组"><span style="color:var(--cobalt)">●</span> 组</button>
+            <button class="q-chip" data-fill="样本:M1,M2" title="样本:M1,M2">◈ 样</button>
+            <button class="q-chip" data-fill="浓度:100/2 uM" title="浓度:100/2 uM">↘ 浓</button>
+            <button class="q-chip" data-fill="角色:空白" title="角色:空白">○ 空</button>
+            <button class="q-chip" data-fill="角色:阳性对照" title="角色:阳性对照"><span style="color:var(--success)">+</span> 阳</button>
+            <button class="q-chip" data-fill="角色:阴性对照" title="角色:阴性对照"><span style="color:var(--teal)">−</span> 阴</button>
+            <button class="q-chip" id="chipLockQuick" title="锁定/解锁选中孔">■ 锁</button>
+            <button class="q-chip" id="chipExclQuick" title="排除选中孔"><span style="color:var(--danger)">⊘</span> 排</button>
+            <button class="q-chip" data-fill="清空" title="清空未锁定孔">× 清</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Enlarged Modal with Interactive SVG Minimap & geo.ScrubTrack Zoom -->
+  <div class="modal-scrim" id="plateModal" role="dialog" aria-label="放大精编">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+          <strong class="tnum" id="modalTitle" style="font-size:13.5px;">384 孔</strong>
+          <div class="scrub-wrap" title="拖动缩放 (Shift 微调)">
+            <div class="scrub-track" id="zoomScrub">
+              <div class="scrub-rail">
+                <div class="scrub-fill" id="zoomScrubFill" style="width:28.5%"></div>
+                <div class="scrub-tick" style="left:28.5%" title="100%"></div>
+                <div class="scrub-tick" style="left:64.2%" title="150%"></div>
+                <div class="scrub-grip" id="zoomScrubGrip" style="left:28.5%"></div>
+              </div>
+            </div>
+            <span class="scrub-val tnum" id="zoomValLabel">100%</span>
+          </div>
+        </div>
+        <button class="btn btn-icon" id="closeModalBtn" title="Esc">×</button>
+      </div>
+      <div class="modal-canvas-wrap" id="modalCanvasWrap">
+        <div class="minimap" id="minimapBox">
+          <div class="minimap-head"><span>MAP</span><span class="tnum" id="minimapFmt">16×24</span></div>
+          <svg class="minimap-svg" id="minimapSvg" viewBox="0 0 120 80"></svg>
+        </div>
+        <div class="modal-zoom-stage" id="modalZoomStage"></div>
+      </div>
+      <div class="hud-bar tnum" style="border-radius:0;border-left:none;border-right:none;border-bottom:none;" id="modalHud">
+        <span id="modalHudText">—</span>
+        <span><span class="kbd">Esc</span></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-host" id="toastHost" aria-live="polite"></div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  function loadPref(k, f) { try { return localStorage.getItem(k) || f; } catch (e) { return f; } }
+  function savePref(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function applyTheme(t) {
+    if (t === 'oled') t = 'darkroom';
+    if (['paper', 'warm', 'amber', 'darkroom'].indexOf(t) === -1) t = 'paper';
+    root.setAttribute('data-theme', t); savePref('asterlab-proto-theme', t);
+    document.querySelectorAll('[data-set-theme]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-set-theme') === t);
+    });
+  }
+  function applyVp(v) {
+    root.setAttribute('data-viewport', v); savePref('asterlab-proto-vp', v);
+    document.querySelectorAll('[data-set-vp]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-set-vp') === v);
+    });
+  }
+  document.querySelectorAll('[data-set-theme]').forEach(function (b) {
+    b.addEventListener('click', function () { applyTheme(b.getAttribute('data-set-theme')); });
+  });
+  document.querySelectorAll('[data-set-vp]').forEach(function (b) {
+    b.addEventListener('click', function () { applyVp(b.getAttribute('data-set-vp')); });
+  });
+  applyTheme(loadPref('asterlab-proto-theme', 'paper'));
+  applyVp(loadPref('asterlab-proto-vp', '1440'));
+
+  var GROUP_COLORS = { '处理组': 'var(--cobalt)', '对照组': 'var(--emerald)', '联用组': 'var(--violet)', '标准品': 'var(--amber)' };
+  var ROLE_SHORT = { sample: '●', blank: '○', edge_pbs: '◌', positive_control: '+', negative_control: '−', standard: '◆', ntc: '×' };
+  var ROLE_TITLE = { sample: '样本', blank: '空白', edge_pbs: 'PBS', positive_control: '阳控', negative_control: '阴控', standard: '标品', ntc: 'NTC' };
+
+  var format = 96;
+  var mode = 'select';
+  var edgePbsOn = false;
+  var zoom = 100;
+  var modalOpen = false;
+  var plates = { 96: {}, 384: {} };
+  var selected = {};
+  var undoStack = [];
+  var activeGesture = null;
+
+  function dims() { return format === 96 ? { rows: 8, cols: 12 } : { rows: 16, cols: 24 }; }
+  function wellId(r, c) { return String.fromCharCode(65 + r) + (c + 1); }
+  function parseWell(id) {
+    var m = /^([A-P])(\d+)$/.exec(id);
+    return m ? { r: m[1].charCodeAt(0) - 65, c: parseInt(m[2], 10) - 1 } : null;
+  }
+  function isEdge(r, c, d) { return r === 0 || r === d.rows - 1 || c === 0 || c === d.cols - 1; }
+  function ensureWell(id) {
+    var map = plates[format];
+    if (!map[id]) map[id] = { role: 'sample', group: '', sample: '', conc: null, unit: 'uM', excluded: false, pinned: false };
+    return map[id];
+  }
+
+  function seedData() {
+    var p96 = plates[96] = {};
+    for (var c = 1; c <= 6; c++) {
+      var conc = Number((100 / Math.pow(2, c - 1)).toFixed(2));
+      p96[wellId(1, c)] = { role: 'sample', group: '处理组', sample: 'M1', conc: conc, unit: 'uM', excluded: false, pinned: false };
+      p96[wellId(2, c)] = { role: 'sample', group: '处理组', sample: 'M2', conc: conc, unit: 'uM', excluded: (c === 3), pinned: false };
+      p96[wellId(3, c)] = { role: 'sample', group: '对照组', sample: 'C1', conc: conc, unit: 'uM', excluded: false, pinned: (c === 1) };
+    }
+    p96['B11'] = { role: 'blank', group: '', sample: '', conc: null, unit: 'uM', excluded: false, pinned: false };
+    p96['C11'] = { role: 'blank', group: '', sample: '', conc: null, unit: 'uM', excluded: false, pinned: false };
+    p96['D11'] = { role: 'blank', group: '', sample: '', conc: null, unit: 'uM', excluded: false, pinned: false };
+    p96['E11'] = { role: 'positive_control', group: '标准品', sample: 'PC1', conc: 10, unit: 'uM', excluded: false, pinned: true };
+
+    var p384 = plates[384] = {};
+    for (var r = 1; r < 15; r++) {
+      for (var col = 1; col < 22; col++) {
+        if (col >= 19 && col <= 20 && r >= 2 && r <= 7) {
+          p384[wellId(r, col)] = { role: 'blank', group: '', sample: '', conc: null, unit: 'uM', excluded: false, pinned: false };
+        } else if (r % 2 === 1 && col <= 12) {
+          var cc = Number((200 / Math.pow(2, (col - 1) % 8)).toFixed(2));
+          p384[wellId(r, col)] = {
+            role: 'sample', group: r < 7 ? '处理组' : '联用组',
+            sample: 'S' + Math.ceil(r / 2), conc: cc, unit: 'uM',
+            excluded: (r === 5 && col === 4), pinned: (r === 1 && col === 1)
+          };
+        }
+      }
+    }
+  }
+  seedData();
+
+  function pushUndo(label) {
+    undoStack.push({ fmt: format, snap: JSON.stringify(plates[format]), pbs: edgePbsOn, label: label });
+    if (undoStack.length > 30) undoStack.shift();
+    updateUndoBtn();
+  }
+  function doUndo() {
+    if (!undoStack.length) return;
+    var u = undoStack.pop();
+    format = u.fmt; plates[format] = JSON.parse(u.snap); edgePbsOn = u.pbs;
+    renderAll(); updateUndoBtn(); showToast('↶ ' + u.label, false);
+  }
+  function updateUndoBtn() {
+    var b = document.getElementById('undoBtn');
+    b.disabled = undoStack.length === 0;
+    b.textContent = '↶ ' + undoStack.length;
+  }
+  function showToast(msg, withUndo) {
+    var host = document.getElementById('toastHost');
+    var el = document.createElement('div'); el.className = 'toast tnum';
+    var sp = document.createElement('span'); sp.textContent = msg; el.appendChild(sp);
+    if (withUndo) {
+      var u = document.createElement('button'); u.className = 'toast-undo'; u.textContent = '↶';
+      u.title = '撤销';
+      u.addEventListener('click', function () { el.remove(); doUndo(); });
+      el.appendChild(u);
+    }
+    host.appendChild(el);
+    setTimeout(function () { if (el.parentNode) el.remove(); }, 3200);
+  }
+  function setLeaseState(active, hint) {
+    var el = document.getElementById('leaseRing');
+    el.classList.toggle('active', !!active);
+    el.title = '手势租约：' + (hint || (active ? '独占' : '空闲'));
+  }
+
+  function computeWellColor(w) {
+    if (!w || w.role === 'edge_pbs' || w.role === 'blank') return '';
+    var base = GROUP_COLORS[w.group] || (w.role === 'positive_control' ? 'var(--success)' : w.role === 'negative_control' ? 'var(--teal)' : w.role === 'standard' ? 'var(--amber)' : w.role === 'ntc' ? 'var(--danger)' : '');
+    return base || (w.conc !== null ? 'var(--cobalt)' : '');
+  }
+  function computeOpacity(w) {
+    if (!w || w.conc === null) return 0.85;
+    var norm = Math.max(0, Math.min(1, (Math.log10(Math.max(0.1, w.conc)) + 1) / 3.4));
+    return Number((0.28 + norm * 0.72).toFixed(2));
+  }
+
+  function updateCounts() {
+    var d = dims(), map = plates[format];
+    var sample = 0, blank = 0, pbs = 0, excl = 0, pin = 0, sampleSet = {};
+    for (var r = 0; r < d.rows; r++) {
+      for (var c = 0; c < d.cols; c++) {
+        var w = map[wellId(r, c)];
+        if (!w) continue;
+        if (w.pinned) pin++;
+        if (w.excluded) excl++;
+        if (w.role === 'edge_pbs') pbs++;
+        else if (w.role === 'blank') blank++;
+        else if (w.group || w.sample || w.conc !== null || w.role !== 'sample') {
+          sample++;
+          if (w.sample && !w.excluded) sampleSet[w.sample] = true;
+        }
+      }
+    }
+    var denom = Math.max(1, sample + blank + pbs);
+    document.getElementById('segSample').style.width = ((Math.max(0, sample - excl) / denom) * 100).toFixed(1) + '%';
+    document.getElementById('segBlank').style.width = ((blank / denom) * 100).toFixed(1) + '%';
+    document.getElementById('segPbs').style.width = ((pbs / denom) * 100).toFixed(1) + '%';
+    document.getElementById('segExcl').style.width = ((excl / denom) * 100).toFixed(1) + '%';
+    document.getElementById('geoSegBar').title = '● ' + sample + ' · ○ ' + blank + ' · ◌ ' + pbs + ' · ⊘ ' + excl;
+
+    document.getElementById('cntSample').textContent = sample;
+    document.getElementById('cntBlank').textContent = blank;
+    document.getElementById('cntPbs').textContent = pbs;
+    document.getElementById('cntExcl').textContent = excl;
+    document.getElementById('cntPin').textContent = pin;
+    document.getElementById('repStatsPill').textContent = 'n=' + Object.keys(sampleSet).length;
+    document.getElementById('selCountSpan').textContent = Object.keys(selected).length;
+    document.getElementById('edgePbsBtn').classList.toggle('active-toggle', edgePbsOn);
+    document.getElementById('plateTitle').textContent = format + ' 孔';
+    document.getElementById('fmt96Btn').classList.toggle('active', format === 96);
+    document.getElementById('fmt384Btn').classList.toggle('active', format === 384);
+  }
+
+  function updateHud(id) {
+    var target = document.getElementById(modalOpen ? 'modalHudText' : 'hudText');
+    if (!id) return;
+    var w = plates[format][id];
+    if (!w) { target.innerHTML = '<strong>' + id + '</strong> · —'; return; }
+    var sym = ROLE_SHORT[w.role] || '●';
+    var rn = ROLE_TITLE[w.role] || '样本';
+    var parts = ['<strong>' + id + '</strong>'];
+    if (w.excluded) {
+      parts.push('<span style="color:var(--danger);font-weight:700;">⊘</span> ' + rn);
+    } else {
+      parts.push(sym + ' ' + (w.group || rn));
+    }
+    if (w.sample) parts.push(w.sample);
+    if (w.conc !== null) parts.push(w.conc + w.unit);
+    if (w.pinned) parts.push('■');
+    target.innerHTML = parts.join(' · ');
+  }
+
+  function buildInteractiveGrid(container, inModal) {
+    var d = dims(), map = plates[format];
+    var wrap = document.createElement('div'); wrap.className = 'plate-wrap';
+    var grid = document.createElement('div');
+    grid.className = 'plate-grid ' + (format === 96 ? 'size-96' : 'size-384');
+    var cellPx = format === 384 ? '26px' : (root.getAttribute('data-viewport') === '402' && !inModal ? '22px' : '34px');
+    grid.style.gridTemplateColumns = '22px repeat(' + d.cols + ', ' + cellPx + ')';
+
+    var corner = document.createElement('button');
+    corner.className = 'hdr-btn'; corner.textContent = '⊞'; corner.title = '全选（跳过 PBS）';
+    corner.addEventListener('click', function () {
+      selected = {};
+      for (var rr = 0; rr < d.rows; rr++) for (var cc = 0; cc < d.cols; cc++) {
+        var wid = wellId(rr, cc);
+        if (!map[wid] || map[wid].role !== 'edge_pbs') selected[wid] = true;
+      }
+      renderAll();
+    });
+    grid.appendChild(corner);
+
+    for (var c = 0; c < d.cols; c++) {
+      (function (colIdx) {
+        var ch = document.createElement('button'); ch.className = 'hdr-btn tnum'; ch.textContent = colIdx + 1;
+        ch.addEventListener('click', function () {
+          selected = {};
+          for (var rr = 0; rr < d.rows; rr++) selected[wellId(rr, colIdx)] = true;
+          renderAll();
+        });
+        grid.appendChild(ch);
+      })(c);
+    }
+
+    for (var r = 0; r < d.rows; r++) {
+      (function (rowIdx) {
+        var rh = document.createElement('button'); rh.className = 'hdr-btn'; rh.textContent = String.fromCharCode(65 + rowIdx);
+        rh.addEventListener('click', function () {
+          selected = {};
+          for (var cc = 0; cc < d.cols; cc++) selected[wellId(rowIdx, cc)] = true;
+          renderAll();
+        });
+        grid.appendChild(rh);
+
+        for (var col = 0; col < d.cols; col++) {
+          (function (rr, cc) {
+            var id = wellId(rr, cc);
+            var w = map[id];
+            var btn = document.createElement('button');
+            btn.className = 'well-cell ' + (format === 96 ? 'size-96' : 'size-384-modal');
+            btn.setAttribute('data-well', id); btn.setAttribute('data-r', rr); btn.setAttribute('data-c', cc);
+            if (w) {
+              if (w.role === 'blank') btn.classList.add('role-blank');
+              if (w.role === 'edge_pbs') btn.classList.add('role-edge_pbs');
+              var clr = computeWellColor(w);
+              if (clr) { btn.style.background = clr; btn.style.opacity = computeOpacity(w); btn.style.color = 'var(--on-fill)'; btn.style.borderColor = 'transparent'; }
+              if (w.conc !== null && w.role !== 'edge_pbs') {
+                var lbl = document.createElement('span'); lbl.className = 'well-inner-lbl tnum';
+                lbl.textContent = w.conc >= 10 ? Math.round(w.conc) : w.conc; btn.appendChild(lbl);
+              } else if (w.role === 'blank') {
+                var bl = document.createElement('span'); bl.className = 'well-inner-lbl'; bl.textContent = '○'; btn.appendChild(bl);
+              } else if (w.role === 'edge_pbs') {
+                var pb = document.createElement('span'); pb.className = 'well-inner-lbl'; pb.textContent = 'P'; btn.appendChild(pb);
+              }
+              if (w.excluded) {
+                var ex = document.createElement('span'); ex.className = 'well-excl-mark'; ex.textContent = '⊘'; btn.appendChild(ex);
+              }
+              if (w.pinned) {
+                var pk = document.createElement('span'); pk.className = 'well-lock-dot';
+                pk.innerHTML = '<svg width="6" height="6" viewBox="0 0 8 8"><rect x="1.5" y="3.5" width="5" height="3.5" rx="1" fill="currentColor"/><path d="M2.5 3.5V2.3a1.5 1.5 0 013 0v1.2" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>';
+                btn.appendChild(pk);
+              }
+            }
+            if (selected[id]) btn.classList.add('selected');
+
+            btn.addEventListener('pointerenter', function () { updateHud(id); });
+            btn.addEventListener('pointerdown', function (ev) {
+              if (ev.button !== 0) return;
+              ev.preventDefault();
+              if (mode === 'exclude') {
+                pushUndo(id + ' ⊘');
+                var target = ensureWell(id);
+                target.excluded = !target.excluded;
+                renderAll(); updateHud(id);
+                showToast(id + (target.excluded ? ' ⊘ (' + ROLE_TITLE[target.role] + ')' : ' ●'), true);
+                return;
+              }
+              activeGesture = {
+                kind: mode === 'gradient' ? 'gradient' : 'marquee',
+                startR: rr, startC: cc, curR: rr, curC: cc,
+                wrapEl: wrap, gridEl: grid, additive: ev.ctrlKey || ev.metaKey, inModal: inModal
+              };
+              setLeaseState(true, mode === 'gradient' ? '梯度' : '框选');
+              updatePreviewOverlay();
+            });
+            grid.appendChild(btn);
+          })(r, col);
+        }
+      })(r);
+    }
+
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'brush-svg');
+    wrap.appendChild(grid); wrap.appendChild(svg);
+    container.appendChild(wrap);
+  }
+
+  function render384MicroHeatmap(container) {
+    var d = dims(), map = plates[384];
+    var card = document.createElement('div'); card.className = 'micro384-card';
+    card.innerHTML = '<div class="micro384-head">' +
+      '<span class="tnum" style="font-size:12px;font-weight:650;color:var(--muted);">16 × 24</span>' +
+      '<button class="btn btn-primary btn-icon" id="microZoomBtn" title="放大精编">⤢</button>' +
+      '</div>';
+    var mg = document.createElement('div'); mg.className = 'micro-grid';
+    for (var r = 0; r < d.rows; r++) {
+      for (var c = 0; c < d.cols; c++) {
+        (function (id) {
+          var w = map[id];
+          var dot = document.createElement('div'); dot.className = 'micro-dot';
+          if (w) {
+            if (w.role === 'edge_pbs') dot.classList.add('role-edge_pbs');
+            else if (w.role === 'blank') dot.classList.add('role-blank');
+            else {
+              var clr = computeWellColor(w);
+              if (clr) { dot.style.background = clr; dot.style.opacity = computeOpacity(w); dot.style.borderColor = 'transparent'; }
+            }
+            if (w.excluded) dot.classList.add('excl');
+            if (w.pinned) dot.classList.add('pinned');
+          }
+          dot.addEventListener('pointerenter', function () { updateHud(id); });
+          dot.addEventListener('click', function () { updateHud(id); openModal(); });
+          mg.appendChild(dot);
+        })(wellId(r, c));
+      }
+    }
+    card.appendChild(mg); container.appendChild(card);
+    card.querySelector('#microZoomBtn').addEventListener('click', openModal);
+  }
+
+  function clearPreviewOverlay() {
+    document.querySelectorAll('.well-cell.preview-hit').forEach(function (el) { el.classList.remove('preview-hit'); });
+    document.querySelectorAll('.brush-svg').forEach(function (svg) { svg.innerHTML = ''; });
+  }
+  function getGestureTargets(g) {
+    var list = [];
+    if (g.kind === 'marquee') {
+      var r0 = Math.min(g.startR, g.curR), r1 = Math.max(g.startR, g.curR);
+      var c0 = Math.min(g.startC, g.curC), c1 = Math.max(g.startC, g.curC);
+      for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) list.push(wellId(r, c));
+    } else {
+      var dr = Math.abs(g.curR - g.startR), dc = Math.abs(g.curC - g.startC);
+      if (dc >= dr) {
+        var stepC = g.curC >= g.startC ? 1 : -1;
+        for (var cc = g.startC; ; cc += stepC) { list.push(wellId(g.startR, cc)); if (cc === g.curC) break; }
+      } else {
+        var stepR = g.curR >= g.startR ? 1 : -1;
+        for (var rr = g.startR; ; rr += stepR) { list.push(wellId(rr, g.startC)); if (rr === g.curR) break; }
+      }
+    }
+    return list;
+  }
+
+  function updatePreviewOverlay() {
+    clearPreviewOverlay();
+    if (!activeGesture) return;
+    var g = activeGesture, hits = getGestureTargets(g);
+    hits.forEach(function (id) {
+      var el = g.gridEl.querySelector('[data-well="' + id + '"]');
+      if (el) el.classList.add('preview-hit');
+    });
+    if (g.kind === 'gradient' && hits.length >= 2) {
+      var wRect = g.wrapEl.getBoundingClientRect();
+      var svg = g.wrapEl.querySelector('.brush-svg');
+      if (!svg) return;
+      var pts = [];
+      hits.forEach(function (id) {
+        var el = g.gridEl.querySelector('[data-well="' + id + '"]');
+        if (el) {
+          var er = el.getBoundingClientRect();
+          pts.push({ x: (er.left + er.width / 2) - wRect.left, y: (er.top + er.height / 2) - wRect.top });
+        }
+      });
+      if (pts.length < 2) return;
+      var first = pts[0], last = pts[pts.length - 1];
+      var out = ['<line x1="' + first.x + '" y1="' + first.y + '" x2="' + last.x + '" y2="' + last.y + '" stroke="var(--warning)" stroke-width="2" stroke-dasharray="4 3" stroke-linecap="round"/>'];
+      // Geometric concentration-decay dots/ramp directly along the dragged path
+      pts.forEach(function (pt, idx) {
+        var t = idx / Math.max(1, pts.length - 1);
+        var rad = (8.5 - t * 5.2).toFixed(2);
+        var op = (0.95 - t * 0.62).toFixed(2);
+        out.push('<circle cx="' + pt.x + '" cy="' + pt.y + '" r="' + rad + '" fill="var(--warning)" fill-opacity="' + op + '" stroke="var(--surface)" stroke-width="1.2"/>');
+      });
+      var endC = Number((100 / Math.pow(2, hits.length - 1)).toFixed(hits.length > 5 ? 1 : 0));
+      var mx = (first.x + last.x) / 2, my = Math.min(first.y, last.y) - 18;
+      out.push('<rect x="' + (mx - 36) + '" y="' + (my - 10) + '" width="72" height="19" rx="9.5" fill="var(--surface)" stroke="var(--warning)" stroke-width="1.2"/>');
+      out.push('<text x="' + mx + '" y="' + (my + 3) + '" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--warning)">100→' + endC + '</text>');
+      svg.innerHTML = out.join('');
+    }
+  }
+
+  window.addEventListener('pointermove', function (ev) {
+    if (!activeGesture) return;
+    var g = activeGesture, d = dims();
+    var target = document.elementFromPoint(ev.clientX, ev.clientY);
+    var cell = target && target.closest ? target.closest('.well-cell') : null;
+    if (cell && g.gridEl.contains(cell)) {
+      g.curR = parseInt(cell.getAttribute('data-r'), 10);
+      g.curC = parseInt(cell.getAttribute('data-c'), 10);
+    } else {
+      var gr = g.gridEl.getBoundingClientRect();
+      var relX = Math.max(0, Math.min(gr.width - 1, ev.clientX - gr.left - 22));
+      var relY = Math.max(0, Math.min(gr.height - 1, ev.clientY - gr.top - 22));
+      var cw = Math.max(1, (gr.width - 22) / d.cols);
+      var ch = Math.max(1, (gr.height - 22) / d.rows);
+      g.curC = Math.max(0, Math.min(d.cols - 1, Math.floor(relX / cw)));
+      g.curR = Math.max(0, Math.min(d.rows - 1, Math.floor(relY / ch)));
+    }
+    updatePreviewOverlay();
+  });
+
+  window.addEventListener('pointerup', function () {
+    if (!activeGesture) return;
+    var g = activeGesture; activeGesture = null; setLeaseState(false);
+    var hits = getGestureTargets(g); clearPreviewOverlay();
+    if (g.kind === 'marquee') {
+      if (!g.additive) selected = {};
+      hits.forEach(function (id) { selected[id] = true; });
+      renderAll();
+      if (hits.length === 1) updateHud(hits[0]);
+    } else {
+      pushUndo('↘ ' + hits[0] + '→' + hits[hits.length - 1]);
+      var applied = 0, skipped = 0;
+      hits.forEach(function (id, idx) {
+        var existing = plates[format][id];
+        if (existing && (existing.pinned || existing.role === 'edge_pbs')) { skipped++; return; }
+        var w = ensureWell(id);
+        w.role = 'sample'; if (!w.group) w.group = '处理组';
+        w.conc = Number((100 / Math.pow(2, idx)).toFixed(2)); w.unit = 'uM';
+        applied++;
+      });
+      renderAll();
+      showToast('↘ ' + applied + (skipped ? ' · 锁' + skipped : ''), true);
+    }
+  });
+
+  function applySmartAnnotation() {
+    var raw = document.getElementById('annotInput').value.trim();
+    var ids = Object.keys(selected);
+    if (!ids.length) { showToast('未选孔', false); return; }
+    if (!raw) return;
+    ids.sort(function (a, b) {
+      var pa = parseWell(a), pb = parseWell(b);
+      return pa.r !== pb.r ? pa.r - pb.r : pa.c - pb.c;
+    });
+
+    pushUndo(raw);
+    if (raw === '清空') {
+      ids.forEach(function (id) { if (!plates[format][id] || !plates[format][id].pinned) delete plates[format][id]; });
+      renderAll(); showToast('× ' + ids.length, true); return;
+    }
+
+    var roleMatch = /^角色[:：]\s*(.+)$/.exec(raw);
+    var sampleMatch = /^样本[:：]\s*(.+)$/.exec(raw);
+    var concMatch = /^浓度[:：]\s*([0-9.]+)\s*(?:\/\s*([0-9.]+))?\s*([a-zA-Zµμ]+)?$/.exec(raw);
+    var groupMatch = /^分组[:：]\s*(.+)$/.exec(raw);
+
+    if (roleMatch) {
+      var rm = { '空白': 'blank', '空白对照': 'blank', '阳性对照': 'positive_control', '阴性对照': 'negative_control', '标准品': 'standard', 'NTC': 'ntc', '样本': 'sample' };
+      var roleVal = rm[roleMatch[1].trim()] || 'sample';
+      ids.forEach(function (id) { var w = ensureWell(id); w.role = roleVal; if (roleVal === 'blank') { w.group = ''; w.sample = ''; w.conc = null; } });
+      showToast(ROLE_SHORT[roleVal] + ' ×' + ids.length, true);
+    } else if (sampleMatch) {
+      var samples = sampleMatch[1].split(/[,，\s]+/).filter(Boolean);
+      ids.forEach(function (id, i) { var w = ensureWell(id); w.sample = samples[i % samples.length]; if (w.role === 'edge_pbs') w.role = 'sample'; });
+      showToast('◈ ' + samples.join(','), true);
+    } else if (concMatch) {
+      var startC = parseFloat(concMatch[1]);
+      var fold = concMatch[2] ? parseFloat(concMatch[2]) : 1;
+      var unit = concMatch[3] || 'uM';
+      if (!(startC > 0) || !(fold > 0)) { showToast('> 0', false); return; }
+      ids.forEach(function (id, i) {
+        var w = ensureWell(id); if (w.pinned) return;
+        w.role = 'sample'; w.conc = Number((startC / Math.pow(fold, i)).toFixed(2)); w.unit = unit;
+      });
+      showToast('↘ ' + startC + (fold > 1 ? '/' + fold : '') + unit, true);
+    } else {
+      var gName = groupMatch ? groupMatch[1].trim() : raw;
+      ids.forEach(function (id) { var w = ensureWell(id); if (w.role === 'edge_pbs' || w.role === 'blank') w.role = 'sample'; w.group = gName; });
+      showToast('● ' + gName + ' ×' + ids.length, true);
+    }
+    renderAll();
+  }
+
+  // Interactive SVG Minimap with Live Viewport Frame
+  function renderMinimap() {
+    var d = dims(), map = plates[format];
+    document.getElementById('minimapFmt').textContent = d.rows + '×' + d.cols;
+    var svg = document.getElementById('minimapSvg');
+    var W = 136, H = Math.round(W * (d.rows / d.cols));
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    var cellW = W / d.cols, cellH = H / d.rows;
+    var parts = [];
+    for (var r = 0; r < d.rows; r++) {
+      for (var c = 0; c < d.cols; c++) {
+        var w = map[wellId(r, c)];
+        var cx = (c + 0.5) * cellW, cy = (r + 0.5) * cellH;
+        var rad = Math.min(cellW, cellH) * 0.36;
+        if (!w) {
+          parts.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + (rad * 0.7).toFixed(1) + '" fill="var(--border-strong)"/>');
+        } else if (w.excluded) {
+          parts.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + rad.toFixed(1) + '" fill="var(--danger)"/>');
+        } else if (w.role === 'edge_pbs') {
+          parts.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + rad.toFixed(1) + '" fill="none" stroke="var(--muted)" stroke-width="0.9" stroke-dasharray="1.5 1.2"/>');
+        } else if (w.role === 'blank') {
+          parts.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + rad.toFixed(1) + '" fill="none" stroke="var(--muted)" stroke-width="1"/>');
+        } else {
+          var clr = computeWellColor(w) || 'var(--cobalt)';
+          parts.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + rad.toFixed(1) + '" fill="' + clr + '" fill-opacity="' + computeOpacity(w) + '"/>');
+        }
+      }
+    }
+    var vpRect = computeMinimapVp(W, H);
+    parts.push('<rect id="minimapVp" x="' + vpRect.x.toFixed(1) + '" y="' + vpRect.y.toFixed(1) + '" width="' + vpRect.w.toFixed(1) + '" height="' + vpRect.h.toFixed(1) + '" rx="2" fill="var(--accent)" fill-opacity="0.08" stroke="var(--accent)" stroke-width="1.5"/>');
+    svg.innerHTML = parts.join('');
+  }
+  function computeMinimapVp(W, H) {
+    var wrap = document.getElementById('modalCanvasWrap');
+    var sw = Math.max(1, wrap.scrollWidth), sh = Math.max(1, wrap.scrollHeight);
+    var w = Math.min(W, Math.max(18, (wrap.clientWidth / sw) * W));
+    var h = Math.min(H, Math.max(14, (wrap.clientHeight / sh) * H));
+    var x = Math.min(W - w, Math.max(0, (wrap.scrollLeft / sw) * W));
+    var y = Math.min(H - h, Math.max(0, (wrap.scrollTop / sh) * H));
+    return { x: x, y: y, w: w, h: h };
+  }
+  function syncMinimapVp() {
+    var vp = document.getElementById('minimapVp');
+    var svg = document.getElementById('minimapSvg');
+    if (!vp || !svg) return;
+    var vb = (svg.getAttribute('viewBox') || '0 0 136 90').split(' ').map(Number);
+    var r = computeMinimapVp(vb[2], vb[3]);
+    vp.setAttribute('x', r.x.toFixed(1)); vp.setAttribute('y', r.y.toFixed(1));
+    vp.setAttribute('width', r.w.toFixed(1)); vp.setAttribute('height', r.h.toFixed(1));
+  }
+  document.getElementById('modalCanvasWrap').addEventListener('scroll', syncMinimapVp);
+  (function bindMinimapPan() {
+    var svg = document.getElementById('minimapSvg');
+    var panning = false;
+    function panAt(ev) {
+      var wrap = document.getElementById('modalCanvasWrap');
+      var rect = svg.getBoundingClientRect();
+      var fx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      var fy = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+      wrap.scrollLeft = fx * wrap.scrollWidth - wrap.clientWidth / 2;
+      wrap.scrollTop = fy * wrap.scrollHeight - wrap.clientHeight / 2;
+      syncMinimapVp();
+    }
+    svg.addEventListener('pointerdown', function (ev) { panning = true; svg.setPointerCapture(ev.pointerId); panAt(ev); });
+    svg.addEventListener('pointermove', function (ev) { if (panning) panAt(ev); });
+    svg.addEventListener('pointerup', function () { panning = false; });
+    svg.addEventListener('pointercancel', function () { panning = false; });
+  })();
+
+  // geo.ScrubTrack Zoom Slider (60% - 200%, detents at 100 / 150)
+  function updateZoomUI() {
+    var frac = (zoom - 60) / 140;
+    document.getElementById('zoomScrubFill').style.width = (frac * 100).toFixed(1) + '%';
+    document.getElementById('zoomScrubGrip').style.left = (frac * 100).toFixed(1) + '%';
+    document.getElementById('zoomValLabel').textContent = zoom + '%';
+    var stage = document.getElementById('modalZoomStage');
+    stage.style.transform = 'scale(' + (zoom / 100) + ')';
+    requestAnimationFrame(syncMinimapVp);
+  }
+  (function bindZoomScrub() {
+    var track = document.getElementById('zoomScrub');
+    var dragging = false;
+    function setFromX(ev) {
+      var rect = track.getBoundingClientRect();
+      var f = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      var val = 60 + f * 140;
+      if (!ev.shiftKey) {
+        [100, 150, 200].forEach(function (d) { if (Math.abs(val - d) < 5) val = d; });
+      }
+      zoom = Math.round(val / (ev.shiftKey ? 1 : 5)) * (ev.shiftKey ? 1 : 5);
+      zoom = Math.max(60, Math.min(200, zoom));
+      updateZoomUI();
+    }
+    track.addEventListener('pointerdown', function (ev) {
+      dragging = true; track.classList.add('dragging'); track.setPointerCapture(ev.pointerId); setFromX(ev);
+    });
+    track.addEventListener('pointermove', function (ev) { if (dragging) setFromX(ev); });
+    track.addEventListener('pointerup', function () { dragging = false; track.classList.remove('dragging'); });
+    track.addEventListener('pointercancel', function () { dragging = false; track.classList.remove('dragging'); });
+  })();
+
+  function openModal() {
+    modalOpen = true;
+    document.getElementById('modalTitle').textContent = format + ' 孔';
+    document.getElementById('plateModal').classList.add('open');
+    renderModalBody();
+  }
+  function closeModal() { modalOpen = false; document.getElementById('plateModal').classList.remove('open'); }
+  function renderModalBody() {
+    var stage = document.getElementById('modalZoomStage'); stage.innerHTML = '';
+    buildInteractiveGrid(stage, true); renderMinimap(); updateZoomUI();
+  }
+
+  function renderAll() {
+    updateCounts();
+    var body = document.getElementById('inlinePlateBody'); body.innerHTML = '';
+    if (format === 384) render384MicroHeatmap(body);
+    else buildInteractiveGrid(body, false);
+    if (modalOpen) renderModalBody();
+  }
+
+  function syncEdgePbsFlag() {
+    var map = plates[format];
+    edgePbsOn = Object.keys(map).some(function (k) { return map[k] && map[k].role === 'edge_pbs'; });
+  }
+  document.getElementById('fmt96Btn').addEventListener('click', function () { format = 96; selected = {}; syncEdgePbsFlag(); renderAll(); });
+  document.getElementById('fmt384Btn').addEventListener('click', function () { format = 384; selected = {}; syncEdgePbsFlag(); renderAll(); });
+  document.querySelectorAll('[data-mode]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      mode = b.getAttribute('data-mode');
+      document.querySelectorAll('[data-mode]').forEach(function (x) { x.classList.toggle('active', x === b); });
+    });
+  });
+  document.getElementById('edgePbsBtn').addEventListener('click', function () {
+    var d = dims(); pushUndo('◌ PBS'); edgePbsOn = !edgePbsOn;
+    for (var r = 0; r < d.rows; r++) for (var c = 0; c < d.cols; c++) {
+      if (!isEdge(r, c, d)) continue;
+      var id = wellId(r, c);
+      if (edgePbsOn) plates[format][id] = { role: 'edge_pbs', group: '', sample: '', conc: null, unit: 'uM', excluded: false, pinned: false };
+      else if (plates[format][id] && plates[format][id].role === 'edge_pbs') delete plates[format][id];
+    }
+    renderAll(); showToast('◌ PBS ' + (edgePbsOn ? 'ON' : 'OFF'), true);
+  });
+  function togglePinSelection() {
+    var ids = Object.keys(selected); if (!ids.length) return;
+    pushUndo('■'); ids.forEach(function (id) { var w = ensureWell(id); w.pinned = !w.pinned; });
+    renderAll();
+  }
+  function toggleExclSelection() {
+    var ids = Object.keys(selected); if (!ids.length) return;
+    pushUndo('⊘'); ids.forEach(function (id) { var w = ensureWell(id); w.excluded = !w.excluded; });
+    renderAll(); showToast('⊘ ×' + ids.length, true);
+  }
+  document.getElementById('pinSelBtn').addEventListener('click', togglePinSelection);
+  document.getElementById('chipLockQuick').addEventListener('click', togglePinSelection);
+  document.getElementById('chipExclQuick').addEventListener('click', toggleExclSelection);
+  document.getElementById('clearSelBtn').addEventListener('click', function () { selected = {}; renderAll(); });
+  document.getElementById('annotApplyBtn').addEventListener('click', applySmartAnnotation);
+  document.getElementById('annotInput').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') applySmartAnnotation(); });
+  document.querySelectorAll('.q-chip[data-fill]').forEach(function (ch) {
+    ch.addEventListener('click', function () {
+      document.getElementById('annotInput').value = ch.getAttribute('data-fill');
+      document.getElementById('annotInput').focus();
+    });
+  });
+  document.getElementById('openModalBtn').addEventListener('click', openModal);
+  document.getElementById('closeModalBtn').addEventListener('click', closeModal);
+  document.getElementById('undoBtn').addEventListener('click', doUndo);
+
+  window.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') {
+      if (activeGesture) { activeGesture = null; clearPreviewOverlay(); setLeaseState(false); return; }
+      if (modalOpen) { closeModal(); return; }
+      if (Object.keys(selected).length) { selected = {}; renderAll(); return; }
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z' && !ev.shiftKey) {
+      var tag = (ev.target && ev.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      ev.preventDefault(); doUndo();
+    }
+  });
+  window.addEventListener('blur', function () {
+    if (activeGesture) { activeGesture = null; clearPreviewOverlay(); setLeaseState(false); }
+  });
+
+  renderAll();
+  updateUndoBtn();
+})();
+</script>
+</body>
+</html>
