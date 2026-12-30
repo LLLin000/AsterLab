@@ -3,1176 +3,498 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>科学计算 · FS-2026-005A</title>
+<title>科学计算与配液 (8 组件) · FS-2026-005A</title>
 <style>
   :root, [data-theme="paper"] {
-    --rail: #EDEDEB; --sidebar: #EDEDEB; --canvas: #F4F4F3; --surface: #FFFFFF; --elevated: #F7F7F5;
-    --well: #F0F0EE; --selected: #E9E9E7; --text: #141416; --muted: #6E6E73;
-    --accent: #18181B; --accent-hover: #27272A; --accent-text: #FFFFFF;
-    --info: #18181B; --info-bg: rgba(24,24,27,0.07);
-    --border: rgba(20,20,22,0.082); --border-subtle: rgba(20,20,22,0.055); --border-strong: rgba(20,20,22,0.16);
-    --hairline: rgba(20,20,22,0.062); --specular-rim-top: rgba(255,255,255,0.92);
-    --shadow-ambient: rgba(20,20,22,0.048); --shadow-color: rgba(20,20,22,0.072);
-    --success: #2E6F4E; --success-bg: rgba(46,111,78,0.11);
-    --warning: #B84323; --warning-bg: rgba(184,67,35,0.13);
-    --danger: #B83B37; --danger-bg: rgba(184,59,55,0.11);
-    --c0: #3b6fd8; --c1: #2f7a4f; --c2: #c47f17; --c3: #7a49c4; --c4: #c94a5a; --c5: #1b8a88; --c6: #5d6bb8; --c7: #9e6235;
-    --cobalt: #3b6fd8; --emerald: #2f7a4f; --amber: #c47f17; --violet: #7a49c4; --coral: #c94a5a; --teal: #1b8a88; --indigo: #5d6bb8; --terracotta: #9e6235;
-    --shadow: 0 1px 0 var(--specular-rim-top) inset, 0 1px 3px var(--shadow-ambient), 0 8px 28px var(--shadow-color);
-    --shadow-lg: 0 2px 8px var(--shadow-ambient), 0 10px 28px var(--shadow-color);
+    --rail:#EDEDEB;--sidebar:#EDEDEB;--canvas:#F4F4F3;--surface:#FFFFFF;--elevated:#F7F7F5;
+    --well:#F0F0EE;--selected:#E9E9E7;--text:#141416;--muted:#6E6E73;
+    --accent:#18181B;--accent-hover:#27272A;--accent-text:#FFFFFF;
+    --info:#18181B;--info-bg:rgba(24,24,27,0.06);
+    --border:rgba(20,20,22,0.082);--border-subtle:rgba(20,20,22,0.055);--border-strong:rgba(20,20,22,0.16);
+    --hairline:rgba(20,20,22,0.062);--specular-rim-top:rgba(255,255,255,0.92);
+    --shadow-ambient:rgba(20,20,22,0.048);--shadow-color:rgba(20,20,22,0.072);
+    --success:#2E6F4E;--success-bg:rgba(46,111,78,0.10);
+    --warning:#B84323;--warning-bg:rgba(184,67,35,0.11);
+    --danger:#B83B37;--danger-bg:rgba(184,59,55,0.10);
+    --c0:#3b6fd8;--c1:#2f7a4f;--c2:#c47f17;--c3:#7a49c4;--c4:#c94a5a;--c5:#1b8a88;--c6:#5d6bb8;--c7:#9e6235;
+    --shadow:0 1px 0 var(--specular-rim-top) inset,0 1px 3px var(--shadow-ambient),0 8px 28px var(--shadow-color);
+    --shadow-lg:0 2px 8px var(--shadow-ambient),0 10px 28px var(--shadow-color);
   }
   [data-theme="warm"] {
-    --rail: #ECE9E1; --sidebar: #ECE9E1; --canvas: #F5F3EE; --surface: #FCFBF8; --elevated: #F3F0E8;
-    --well: #ECE8DE; --selected: #E8E3D8; --text: #1D1B18; --muted: #736E65;
-    --accent: #2B6457; --accent-hover: #24554A; --accent-text: #FCFBF8;
-    --info: #2B6457; --info-bg: rgba(43,100,87,0.09);
-    --border: rgba(29,27,24,0.082); --border-subtle: rgba(29,27,24,0.055); --border-strong: rgba(29,27,24,0.16);
-    --hairline: rgba(29,27,24,0.062); --specular-rim-top: rgba(255,255,252,0.90);
-    --shadow-ambient: rgba(29,27,24,0.048); --shadow-color: rgba(29,27,24,0.072);
-    --success: #2B6457; --success-bg: rgba(43,100,87,0.11);
-    --warning: #B8502A; --warning-bg: rgba(184,80,42,0.13);
-    --danger: #B8443A; --danger-bg: rgba(184,68,58,0.11);
-    --shadow: 0 1px 0 var(--specular-rim-top) inset, 0 1px 3px var(--shadow-ambient), 0 8px 28px var(--shadow-color);
-    --shadow-lg: 0 2px 8px var(--shadow-ambient), 0 10px 28px var(--shadow-color);
+    --rail:#ECE9E1;--sidebar:#ECE9E1;--canvas:#F5F3EE;--surface:#FCFBF8;--elevated:#F3F0E8;
+    --well:#ECE8DE;--selected:#E8E3D8;--text:#1D1B18;--muted:#736E65;
+    --accent:#2B6457;--accent-hover:#24554A;--accent-text:#FCFBF8;
+    --info:#2B6457;--info-bg:rgba(43,100,87,0.08);
+    --border:rgba(29,27,24,0.082);--border-subtle:rgba(29,27,24,0.055);--border-strong:rgba(29,27,24,0.16);
+    --hairline:rgba(29,27,24,0.062);--specular-rim-top:rgba(255,255,252,0.90);
+    --shadow-ambient:rgba(29,27,24,0.048);--shadow-color:rgba(29,27,24,0.072);
+    --success:#2B6457;--success-bg:rgba(43,100,87,0.10);
+    --warning:#B8502A;--warning-bg:rgba(184,80,42,0.11);
+    --danger:#B8443A;--danger-bg:rgba(184,68,58,0.10);
   }
   [data-theme="amber"] {
-    --rail: #E9E8E4; --sidebar: #E9E8E4; --canvas: #F2F1EE; --surface: #FAF9F7; --elevated: #F0EFEA;
-    --well: #EAE8E2; --selected: #E6E4DD; --text: #171718; --muted: #6D6C68;
-    --accent: #171718; --accent-hover: #2A2A2C; --accent-text: #FAF9F7;
-    --info: #B4631E; --info-bg: rgba(180,99,30,0.10);
-    --border: rgba(23,23,24,0.082); --border-subtle: rgba(23,23,24,0.055); --border-strong: rgba(23,23,24,0.16);
-    --hairline: rgba(23,23,24,0.062); --specular-rim-top: rgba(255,255,255,0.90);
-    --shadow-ambient: rgba(23,23,24,0.048); --shadow-color: rgba(23,23,24,0.072);
-    --success: #367255; --success-bg: rgba(54,114,85,0.11);
-    --warning: #B4631E; --warning-bg: rgba(180,99,30,0.13);
-    --danger: #B53D37; --danger-bg: rgba(181,61,55,0.11);
-    --shadow: 0 1px 0 var(--specular-rim-top) inset, 0 1px 3px var(--shadow-ambient), 0 8px 28px var(--shadow-color);
-    --shadow-lg: 0 2px 8px var(--shadow-ambient), 0 10px 28px var(--shadow-color);
+    --rail:#E9E8E4;--sidebar:#E9E8E4;--canvas:#F2F1EE;--surface:#FAF9F7;--elevated:#F0EFEA;
+    --well:#EAE8E2;--selected:#E6E4DD;--text:#171718;--muted:#6D6C68;
+    --accent:#171718;--accent-hover:#2A2A2C;--accent-text:#FAF9F7;
+    --info:#B4631E;--info-bg:rgba(180,99,30,0.09);
+    --border:rgba(23,23,24,0.082);--border-subtle:rgba(23,23,24,0.055);--border-strong:rgba(23,23,24,0.16);
+    --hairline:rgba(23,23,24,0.062);--specular-rim-top:rgba(255,255,255,0.90);
+    --shadow-ambient:rgba(23,23,24,0.048);--shadow-color:rgba(23,23,24,0.072);
+    --success:#367255;--success-bg:rgba(54,114,85,0.10);
+    --warning:#B4631E;--warning-bg:rgba(180,99,30,0.11);
+    --danger:#B53D37;--danger-bg:rgba(181,61,55,0.10);
   }
   [data-theme="darkroom"] {
-    --rail: #000000; --sidebar: #060606; --canvas: #000000; --surface: #0C0C0C; --elevated: #141414;
-    --well: #1A1A1A; --selected: #202020; --text: #C4C4C4; --muted: #8A8A8A;
-    --accent: #E2E2E2; --accent-hover: #EFEFEF; --accent-text: #0A0A0A;
-    --info: #7DB4F0; --info-bg: rgba(125,180,240,0.16);
-    --border: rgba(255,255,255,0.11); --border-subtle: rgba(255,255,255,0.065); --border-strong: rgba(255,255,255,0.20);
-    --hairline: rgba(255,255,255,0.075); --specular-rim-top: rgba(255,255,255,0.14);
-    --shadow-ambient: rgba(0,0,0,0.78); --shadow-color: rgba(0,0,0,0.94);
-    --success: #66B589; --success-bg: rgba(102,181,137,0.16);
-    --warning: #D99B52; --warning-bg: rgba(217,155,82,0.18);
-    --danger: #F47B76; --danger-bg: rgba(244,123,118,0.18);
-    --c0: #6b9cff; --c1: #72c997; --c2: #e3b354; --c3: #b28dff; --c4: #f07c8b; --c5: #57c5c2; --c6: #8c9ae8; --c7: #d6986a;
-    --cobalt: #6b9cff; --emerald: #72c997; --amber: #e3b354; --violet: #b28dff; --coral: #f07c8b; --teal: #57c5c2; --indigo: #8c9ae8; --terracotta: #d6986a;
-    --shadow: 0 1px 0 var(--specular-rim-top) inset, 0 2px 8px var(--shadow-ambient), 0 14px 32px var(--shadow-color);
-    --shadow-lg: 0 2px 10px var(--shadow-ambient), 0 12px 32px var(--shadow-color);
+    --rail:#000000;--sidebar:#060606;--canvas:#000000;--surface:#0C0C0C;--elevated:#141414;
+    --well:#1A1A1A;--selected:#202020;--text:#C4C4C4;--muted:#8A8A8A;
+    --accent:#E2E2E2;--accent-hover:#EFEFEF;--accent-text:#0A0A0A;
+    --info:#7DB4F0;--info-bg:rgba(125,180,240,0.14);
+    --border:rgba(255,255,255,0.11);--border-subtle:rgba(255,255,255,0.065);--border-strong:rgba(255,255,255,0.20);
+    --hairline:rgba(255,255,255,0.075);--specular-rim-top:rgba(255,255,255,0.12);
+    --shadow-ambient:rgba(0,0,0,0.78);--shadow-color:rgba(0,0,0,0.94);
+    --success:#66B589;--success-bg:rgba(102,181,137,0.15);
+    --warning:#D99B52;--warning-bg:rgba(217,155,82,0.16);
+    --danger:#F47B76;--danger-bg:rgba(244,123,118,0.16);
+    --c0:#6b9cff;--c1:#72c997;--c2:#e3b354;--c3:#b28dff;--c4:#f07c8b;--c5:#57c5c2;--c6:#8c9ae8;--c7:#d6986a;
   }
-
-  * { box-sizing: border-box; }
-  html, body {
-    margin: 0; padding: 0;
-    background: var(--canvas); color: var(--text);
-    font-family: "Inter", "SF Pro Text", "Segoe UI Variable", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
-    font-size: 13px; line-height: 1.4;
-  }
-  .tnum { font-variant-numeric: tabular-nums; }
-
-  .switcher-bar {
-    position: sticky; top: 0; z-index: 80;
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 10px; padding: 8px 16px;
-    background: var(--rail); border-bottom: 1px solid var(--border); flex-wrap: wrap;
-  }
-  .switcher-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .back-link {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 28px; height: 26px; color: var(--muted); text-decoration: none;
-    border-radius: 7px; border: 1px solid var(--border); background: var(--surface); font-size: 13px;
-  }
-  .back-link:hover { color: var(--text); border-color: var(--border-strong); }
-  .bar-title { font-weight: 650; font-size: 13px; white-space: nowrap; }
-  .badge {
-    font-size: 10.5px; font-weight: 600; padding: 2px 6px; border-radius: 999px;
-    background: var(--well); border: 1px solid var(--border); color: var(--muted); white-space: nowrap;
-  }
-  .switcher-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .seg-group {
-    display: inline-flex; align-items: center; padding: 2px;
-    background: var(--elevated); border: 1px solid var(--border); border-radius: 999px; gap: 1px;
-  }
-  .seg-btn {
-    appearance: none; border: none; background: transparent; color: var(--muted);
-    font: inherit; font-size: 11.5px; font-weight: 550; padding: 4px 10px;
-    border-radius: 999px; cursor: pointer; white-space: nowrap;
-    display: inline-flex; align-items: center; gap: 4px; height: 24px;
-  }
-  .seg-btn:hover { color: var(--text); background: var(--selected); }
-  .seg-btn.active {
-    background: var(--surface); color: var(--text); border: 1px solid var(--border);
-    box-shadow: 0 1px 0 var(--specular-rim-top) inset, 0 1px 3px var(--shadow-ambient);
-  }
-  .theme-dot-btn { padding: 0 7px; }
-  .theme-dot { width: 9px; height: 9px; border-radius: 999px; border: 1px solid var(--border-strong); display: inline-block; }
-
-  .stage { padding: 16px 16px 56px; display: flex; justify-content: center; }
-  .viewport-frame {
-    width: 100%; max-width: 1020px;
-    display: flex; flex-direction: column; gap: 14px;
-    transition: max-width 220ms cubic-bezier(0.2,0.8,0.2,1);
-  }
-  [data-viewport="1440"] .viewport-frame { max-width: 1020px; }
-  [data-viewport="960"] .viewport-frame { max-width: 900px; }
-  [data-viewport="402"] .viewport-frame {
-    max-width: 402px; padding: 12px;
-    border: 1px solid var(--border-strong); border-radius: 28px; box-shadow: var(--shadow-lg);
-  }
-
-  .jump-bar { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
-  .jump-btn {
-    appearance: none; border: 1px solid var(--border); background: var(--surface);
-    color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 600;
-    padding: 4px 11px; height: 26px; border-radius: 999px; cursor: pointer; white-space: nowrap;
-  }
-  .jump-btn:hover { color: var(--text); border-color: var(--border-strong); }
-  .jump-btn.active { background: var(--accent); color: var(--accent-text); border-color: transparent; }
-
-  .calc-card {
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: 16px; box-shadow: var(--shadow); overflow: hidden;
-  }
-  .calc-head {
-    padding: 10px 14px; border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-  }
-  .head-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .calc-title { font-size: 13.5px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
-  .calc-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 11px; }
-
-  /* Atomic Label + Input NO-SPLIT pairs */
-  .field-wrap { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
-  .field-pair { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex-shrink: 0; }
-  .field-pair label { font-size: 11.5px; color: var(--muted); font-weight: 600; }
-  .inp, .sel {
-    padding: 4px 7px; height: 26px; font: inherit; font-size: 12px;
-    border: 1px solid var(--border-strong); border-radius: 7px;
-    background: var(--surface); color: var(--text);
-  }
-  .inp-xs { width: 58px; }
-  .inp-sm { width: 72px; }
-  .inp-md { width: 104px; }
-  .inp:focus, .sel:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-
-  .btn {
-    appearance: none; border: 1px solid var(--border-strong); background: var(--surface);
-    color: var(--text); font: inherit; font-size: 11.5px; font-weight: 550;
-    padding: 0 9px; height: 26px; border-radius: 999px; cursor: pointer; white-space: nowrap;
-    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  }
-  .btn:hover:not(:disabled) { background: var(--elevated); }
-  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
-  .btn-primary { background: var(--accent); color: var(--accent-text); border-color: transparent; }
-  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
-  .btn-icon { width: 24px; height: 24px; padding: 0; font-size: 11.5px; border-radius: 6px; }
-  .btn-icon.on { background: var(--selected); border-color: var(--accent); color: var(--text); }
-  .btn-danger { color: var(--danger); border-color: transparent; background: transparent; }
-  .btn-danger:hover { background: var(--danger-bg); }
-
-  .pill {
-    display: inline-flex; align-items: center; gap: 4px;
-    font-size: 11px; font-weight: 650; padding: 2px 8px; height: 22px;
-    border-radius: 999px; white-space: nowrap;
-  }
-  .pill-ok { background: var(--success-bg); color: var(--success); }
-  .pill-warn { background: var(--warning-bg); color: var(--warning); }
-  .pill-danger { background: var(--danger-bg); color: var(--danger); }
-  .pill-neutral { background: var(--well); color: var(--muted); border: 1px solid var(--border); }
-
-  /* Compact Table */
-  .tbl-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
-  table.sci { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 560px; }
-  table.sci th, table.sci td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border-subtle); vertical-align: middle; }
-  table.sci th { background: var(--elevated); color: var(--muted); font-size: 10.5px; font-weight: 650; white-space: nowrap; }
-  table.sci tr:last-child td { border-bottom: none; }
-
-  /* geo.ScrubTrack */
-  .scrub-inline { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; flex-shrink: 0; }
-  .scrub-track {
-    position: relative; width: 104px; height: 18px;
-    display: flex; align-items: center; cursor: ew-resize; touch-action: none; user-select: none;
-  }
-  .scrub-rail { position: relative; width: 100%; height: 6px; border-radius: 999px; background: var(--well); border: 1px solid var(--border); }
-  .scrub-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; border: 1px dashed var(--muted); background: repeating-linear-gradient(-45deg, transparent, transparent 2px, var(--border-strong) 2px, var(--border-strong) 3.5px); }
-  .scrub-tick { position: absolute; top: -2px; width: 1px; height: 8px; background: var(--border-strong); pointer-events: none; }
-  .scrub-grip {
-    position: absolute; top: 50%; transform: translate(-50%, -50%);
-    width: 3px; height: 12px; border-radius: 999px; background: var(--accent);
-    opacity: 0; transition: opacity 100ms ease; pointer-events: none;
-  }
-  .scrub-track:hover .scrub-grip, .scrub-track.dragging .scrub-grip { opacity: 1; }
-
-  /* geo.RatioBar SVG wrapper */
-  .geo-svg-box { width: 100%; display: block; overflow: visible; }
-
-  /* KPI Strip */
-  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
-  .kpi { background: var(--elevated); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
-  .kpi-lbl { font-size: 10.5px; color: var(--muted); font-weight: 600; }
-  .kpi-val { font-size: 15.5px; font-weight: 650; letter-spacing: -0.02em; margin-top: 1px; }
-
-  /* Aliquot Flow + Ratio Stack */
-  .aliq-visual {
-    display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 10px;
-    padding: 10px; background: var(--elevated); border: 1px solid var(--border); border-radius: 12px;
-  }
-  [data-viewport="402"] .aliq-visual { grid-template-columns: 1fr; }
-  .aliq-bars { display: flex; flex-direction: column; justify-content: center; gap: 9px; }
-  .aliq-bar-row { display: flex; flex-direction: column; gap: 3px; }
-  .aliq-bar-head { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; }
-
-  /* Molarity Visual Row */
-  .mol-visual {
-    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-    padding: 10px 12px; background: var(--elevated); border: 1px solid var(--border); border-radius: 12px;
-  }
-  .mol-bar-col { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 5px; }
-  .pipette-box {
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 5px 10px; border-radius: 10px;
-    background: var(--surface); border: 1px solid var(--border);
-  }
-
-  /* Centrifuge Dual-Scale Tachometer Layout */
-  .cent-layout {
-    display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 14px; align-items: center;
-  }
-  [data-viewport="402"] .cent-layout { grid-template-columns: 1fr; justify-items: center; }
-  .dial-wrap {
-    position: relative; width: 256px; height: 182px;
-    background: var(--elevated); border: 1px solid var(--border); border-radius: 14px;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    user-select: none; touch-action: none; cursor: grab;
-  }
-  .dial-wrap:active { cursor: grabbing; }
-  .dial-wrap.locked { border-color: var(--danger); background: var(--danger-bg); }
-  .dial-svg { width: 244px; height: 170px; display: block; overflow: visible; }
-  .cent-controls { display: flex; flex-direction: column; gap: 10px; width: 100%; }
-
-  /* Budget RangeBar cell */
-  .bud-meter { display: inline-flex; align-items: center; gap: 6px; min-width: 132px; }
-  .bud-svg { width: 84px; height: 14px; display: block; flex-shrink: 0; }
-  .crit-btn {
-    appearance: none; width: 22px; height: 22px; border-radius: 999px;
-    border: 1px solid var(--border-strong); background: var(--elevated);
-    color: var(--muted); font-weight: 800; font-size: 11px; cursor: pointer;
-    display: inline-grid; place-items: center;
-  }
-  .crit-btn.on { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }
-
-  .toast-host { position: fixed; top: 54px; right: 16px; z-index: 160; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
-  .toast {
-    pointer-events: auto; background: var(--surface); color: var(--text);
-    border: 1px solid var(--border-strong); border-radius: 999px;
-    padding: 6px 12px; font-size: 11.5px; font-weight: 600; box-shadow: var(--shadow-lg);
-  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--canvas);color:var(--text);font-family:"Inter","SF Pro Text","Segoe UI Variable","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;font-size:13px;line-height:1.4}
+  .tnum{font-variant-numeric:tabular-nums}
+  .switcher-bar{position:sticky;top:0;z-index:80;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 16px;background:var(--rail);border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .switcher-left,.switcher-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .back-link{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;color:var(--muted);text-decoration:none;border-radius:7px;border:1px solid var(--border);background:var(--surface)}
+  .back-link:hover{color:var(--text);border-color:var(--border-strong)}
+  .bar-title{font-weight:650;font-size:13px;white-space:nowrap}
+  .badge{font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:999px;background:var(--well);border:1px solid var(--border);color:var(--muted);white-space:nowrap}
+  .seg-group{display:inline-flex;align-items:center;padding:2px;background:var(--elevated);border:1px solid var(--border);border-radius:999px;gap:1px}
+  .seg-btn{appearance:none;border:1px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;font-weight:550;padding:0 10px;height:24px;border-radius:999px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
+  .seg-btn:hover{color:var(--text);background:var(--selected)}
+  .seg-btn.active{background:var(--surface);color:var(--text);border-color:var(--border);box-shadow:0 1px 0 var(--specular-rim-top) inset,0 1px 3px var(--shadow-ambient)}
+  .theme-dot-btn{padding:0 7px}
+  .theme-dot{width:9px;height:9px;border-radius:999px;border:1px solid var(--border-strong);display:inline-block}
+  .stage{padding:16px 16px 60px;display:flex;justify-content:center}
+  .viewport-frame{width:100%;max-width:1040px;display:flex;flex-direction:column;gap:14px;transition:max-width 220ms cubic-bezier(.2,.8,.2,1)}
+  [data-viewport="960"] .viewport-frame{max-width:900px}
+  [data-viewport="402"] .viewport-frame{max-width:402px;padding:12px;border:1px solid var(--border-strong);border-radius:28px;box-shadow:var(--shadow-lg)}
+  .jump-bar{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+  .jump-btn{appearance:none;border:1px solid var(--border);background:var(--surface);color:var(--muted);font:inherit;font-size:11.5px;font-weight:600;padding:0 11px;height:26px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  .jump-btn:hover{color:var(--text);border-color:var(--border-strong)}
+  .jump-btn.active{background:var(--accent);color:var(--accent-text);border-color:transparent}
+  .calc-card{background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
+  .calc-card.hidden{display:none}
+  .calc-head{padding:10px 14px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .head-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .calc-title{font-size:13.5px;font-weight:650;margin:0;letter-spacing:-0.01em}
+  .calc-body{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+  .field-wrap{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+  .field-pair{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex-shrink:0}
+  .field-pair label{font-size:11.5px;color:var(--muted);font-weight:550}
+  .inp,.sel{padding:0 7px;height:26px;font:inherit;font-size:12px;border:1px solid var(--border-strong);border-radius:7px;background:var(--surface);color:var(--text)}
+  .inp:disabled,.sel:disabled{background:var(--well);color:var(--muted);border-color:var(--border)}
+  .inp-xs{width:56px}.inp-sm{width:76px}.inp-md{width:110px}
+  .inp:focus,.sel:focus{outline:2px solid var(--accent);outline-offset:-1px}
+  .btn{appearance:none;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font:inherit;font-size:11.5px;font-weight:550;padding:0 9px;height:26px;border-radius:999px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px}
+  .btn:hover{background:var(--elevated)}
+  .btn.on{background:var(--selected);border-color:var(--accent);font-weight:650}
+  /* Calm editor-workspace neutral pills (SCI-005.2: no scary red washes or decorative checks in body) */
+  .pill-calm{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:550;padding:2px 8px;height:22px;border-radius:999px;background:var(--well);color:var(--text);border:1px solid var(--border);white-space:nowrap}
+  .pill-muted{color:var(--muted)}
+  .calm-note{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:7px 11px;border-radius:9px;background:var(--well);border:1px solid var(--border);color:var(--text);font-size:11.5px}
+  .calm-note span.sub{color:var(--muted)}
+  .tbl-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:10px}
+  table.sci{width:100%;border-collapse:collapse;font-size:12px;min-width:540px}
+  table.sci th,table.sci td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--border-subtle);vertical-align:middle}
+  table.sci th{background:var(--elevated);color:var(--muted);font-size:10.5px;font-weight:650;white-space:nowrap}
+  table.sci tr:last-child td{border-bottom:none}
+  table.sci td.num,table.sci th.num{text-align:right}
+  .geo-svg-box{width:100%;display:block;overflow:visible}
+  .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+  .kpi{background:var(--elevated);border:1px solid var(--border);border-radius:10px;padding:8px 10px}
+  .kpi-lbl{font-size:10.5px;color:var(--muted);font-weight:600}
+  .kpi-val{font-size:15px;font-weight:650;letter-spacing:-0.02em;margin-top:2px}
+  .cent-layout{display:grid;grid-template-columns:250px minmax(0,1fr);gap:14px;align-items:center}
+  [data-viewport="402"] .cent-layout{grid-template-columns:1fr;justify-items:center}
+  .dial-wrap{width:246px;height:170px;background:var(--elevated);border:1px solid var(--border);border-radius:14px;display:flex;align-items:center;justify-content:center}
+  .dial-wrap.over{border-color:var(--border-strong);background:var(--well)}
+  .toast-host{position:fixed;top:54px;right:16px;z-index:120;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+  .toast{background:var(--surface);border:1px solid var(--border-strong);border-radius:999px;padding:6px 12px;font-size:11.5px;font-weight:600;box-shadow:var(--shadow-lg)}
 </style>
 </head>
 <body>
-  <header class="switcher-bar">
-    <div class="switcher-left">
-      <a class="back-link" href="index.html" title="返回总览">←</a>
-      <span class="bar-title">科学计算</span>
-      <span class="badge">005A</span>
+<header class="switcher-bar">
+  <div class="switcher-left">
+    <a class="back-link" href="index.html" title="返回原型大厅">←</a>
+    <span class="bar-title">科学计算与配液 (8 组件)</span>
+    <span class="badge">FS-2026-005A</span>
+    <span class="badge">SCI-001 / 002 / 005</span>
+  </div>
+  <div class="switcher-controls">
+    <div class="seg-group" role="group" aria-label="主题">
+      <button class="seg-btn theme-dot-btn active" data-set-theme="paper" title="默认"><span class="theme-dot" style="background:#F4F4F3"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="warm" title="暖纸"><span class="theme-dot" style="background:#2B6457"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="amber" title="柔暖"><span class="theme-dot" style="background:#B4631E"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="darkroom" title="纯黑"><span class="theme-dot" style="background:#000000"></span></button>
     </div>
-    <div class="switcher-controls">
-      <div class="seg-group" role="group" aria-label="主题">
-        <button class="seg-btn theme-dot-btn active" data-set-theme="paper" title="默认"><span class="theme-dot" style="background:#F4F4F3"></span></button>
-        <button class="seg-btn theme-dot-btn" data-set-theme="warm" title="暖纸"><span class="theme-dot" style="background:#2B6457"></span></button>
-        <button class="seg-btn theme-dot-btn" data-set-theme="amber" title="柔暖"><span class="theme-dot" style="background:#B4631E"></span></button>
-        <button class="seg-btn theme-dot-btn" data-set-theme="darkroom" title="纯黑"><span class="theme-dot" style="background:#000000"></span></button>
+    <div class="seg-group" role="group" aria-label="视口">
+      <button class="seg-btn active tnum" data-set-vp="1440">1440</button>
+      <button class="seg-btn tnum" data-set-vp="960">960</button>
+      <button class="seg-btn tnum" data-set-vp="402">402</button>
+    </div>
+  </div>
+</header>
+
+<main class="stage">
+  <div class="viewport-frame">
+    <nav class="jump-bar" id="jumpBar">
+      <button class="jump-btn active" data-filter="all">全部 8 组件</button>
+      <button class="jump-btn" data-filter="serial">连续梯度稀释</button>
+      <button class="jump-btn" data-filter="seed">细胞接种</button>
+      <button class="jump-btn" data-filter="ratio">比例工作液</button>
+      <button class="jump-btn" data-filter="mm">预混液</button>
+      <button class="jump-btn" data-filter="mol">摩尔配液</button>
+      <button class="jump-btn" data-filter="cent">离心换算</button>
+      <button class="jump-btn" data-filter="bud">试剂预算</button>
+      <button class="jump-btn" data-filter="aliq">分装映射</button>
+    </nav>
+
+    <!-- 1. serial_dilution -->
+    <section class="calc-card" data-card="serial">
+      <div class="calc-head">
+        <div class="head-left">
+          <h2 class="calc-title">连续梯度稀释</h2>
+          <span class="pill-calm tnum" id="sdRatioPill">1:2</span>
+          <span class="pill-calm pill-muted" id="sdModeBadge">等体积倍比</span>
+        </div>
+        <div class="seg-group">
+          <button class="seg-btn active" id="sdModeEq">等体积倍比</button>
+          <button class="seg-btn" id="sdModeMin">省液逆推</button>
+        </div>
       </div>
-      <div class="seg-group" role="group" aria-label="视口">
-        <button class="seg-btn active tnum" data-set-vp="1440">1440</button>
-        <button class="seg-btn tnum" data-set-vp="960">960</button>
-        <button class="seg-btn tnum" data-set-vp="402">402</button>
+      <div class="calc-body">
+        <div class="field-wrap">
+          <span class="field-pair"><label>起始浓度</label><input class="inp inp-sm tnum" id="sdTop" type="number" value="100" step="any"><select class="sel" id="sdUnit"><option>µM</option><option>mM</option><option>nM</option><option>ng/mL</option><option>µg/mL</option><option>mg/mL</option></select></span>
+          <span class="field-pair"><label>母液浓度</label><input class="inp inp-sm tnum" id="sdStock" type="number" value="10000" placeholder="推导"><span class="pill-calm pill-muted" id="sdStockUnit">µM</span></span>
+          <span class="field-pair"><label>稀释倍数</label><input class="inp inp-xs tnum" id="sdDf" type="number" value="2" min="1.1" step="0.5"></span>
+          <span class="field-pair"><label>步数</label><input class="inp inp-xs tnum" id="sdSteps" type="number" value="6" min="2" max="12"></span>
+          <span class="field-pair"><label>每步 µL</label><input class="inp inp-xs tnum" id="sdVol" type="number" value="200" min="10"></span>
+          <span class="field-pair"><label>死体积 µL</label><input class="inp inp-xs tnum" id="sdDead" type="number" value="0" min="0"></span>
+          <button class="btn on" id="sdBlankBtn">含空白</button>
+        </div>
+        <div class="calm-note tnum" id="sdSummary"></div>
+        <svg class="geo-svg-box" id="sdSvg" viewBox="0 0 640 72" height="72"></svg>
+        <div class="tbl-wrap"><table class="sci"><thead><tr><th>梯度</th><th class="num">目标浓度</th><th class="num">移入</th><th class="num">稀释液</th><th class="num">管内总液</th><th class="num">移出/弃液</th></tr></thead><tbody id="sdTbody"></tbody></table></div>
       </div>
-    </div>
-  </header>
+    </section>
 
-  <main class="stage">
-    <div class="viewport-frame">
-      <nav class="jump-bar" aria-label="筛选">
-        <button class="jump-btn active" data-filter="all">全部</button>
-        <button class="jump-btn" data-filter="mm">预混</button>
-        <button class="jump-btn" data-filter="aliq">分装</button>
-        <button class="jump-btn" data-filter="mol">摩尔</button>
-        <button class="jump-btn" data-filter="cent">离心</button>
-        <button class="jump-btn" data-filter="bud">预算</button>
-      </nav>
+    <!-- 2. cell_seeding -->
+    <section class="calc-card" data-card="seed">
+      <div class="calc-head">
+        <div class="head-left"><h2 class="calc-title">细胞计数与接种</h2><span class="pill-calm" id="csSourcePill">血球计数测算</span></div>
+        <span class="pill-calm pill-muted tnum" id="csMetaPill">12 孔 · 10% 余量</span>
+      </div>
+      <div class="calc-body">
+        <div class="field-wrap">
+          <span class="field-pair"><label>各大格活细胞</label><input class="inp inp-md tnum" id="csSq" value="75, 76, 74, 75"></span>
+          <span class="field-pair"><label>稀释倍数 ×</label><input class="inp inp-xs tnum" id="csDil" type="number" value="2" min="0.5" step="0.5"></span>
+          <span class="field-pair"><label>直录浓度 cells/mL</label><input class="inp inp-md tnum" id="csDirect" placeholder="留空按计数"></span>
+          <span class="field-pair"><label>每孔细胞</label><input class="inp inp-sm tnum" id="csPerWell" type="number" value="5000"></span>
+          <span class="field-pair"><label>单孔体积(µL)</label><input class="inp inp-xs tnum" id="csVol" type="number" value="100"></span>
+          <span class="field-pair"><label>余量(%)</label><input class="inp inp-xs tnum" id="csOver" type="number" value="10" min="0"></span>
+          <span class="field-pair"><label>孔数</label><input class="inp inp-xs tnum" id="csWells" type="number" value="12" min="1"></span>
+        </div>
+        <svg class="geo-svg-box" id="csSvg" viewBox="0 0 640 30" height="30"></svg>
+        <div class="kpi-grid tnum" id="csKpis"></div>
+      </div>
+    </section>
 
-      <!-- 1. group_mastermix -->
-      <section class="calc-card" data-card="mm">
-        <div class="calc-head">
-          <div class="head-left">
-            <h2 class="calc-title">预混液</h2>
-            <span class="pill pill-neutral tnum" id="mmBadge">18.0 µL/孔</span>
-            <span class="pill pill-ok" id="mmStatusPill">✓</span>
-          </div>
-          <button class="btn btn-icon" id="mmAddRow" title="添加组分">+</button>
+    <!-- 3. ratio_prep -->
+    <section class="calc-card" data-card="ratio">
+      <div class="calc-head">
+        <div class="head-left"><h2 class="calc-title">比例工作液配制</h2><span class="pill-calm tnum" id="rpBadge">1:10</span></div>
+        <span class="pill-calm pill-muted" id="rpValid">配比有效</span>
+      </div>
+      <div class="calc-body">
+        <div class="field-wrap">
+          <span class="field-pair"><label>稀释比例 1 :</label><input class="inp inp-xs tnum" id="rpDenom" type="number" value="10" min="0.5" step="1"></span>
+          <span class="field-pair"><label>单孔用量(µL)</label><input class="inp inp-xs tnum" id="rpVol" type="number" value="100"></span>
+          <span class="field-pair"><label>目标孔数</label><input class="inp inp-xs tnum" id="rpCount" type="number" value="12" min="1"></span>
+          <span class="field-pair"><label>余量(%)</label><input class="inp inp-xs tnum" id="rpOver" type="number" value="10" min="0"></span>
+          <button class="btn" id="rpNeatBtn">试 1:1 原液</button>
         </div>
-        <div class="calc-body">
-          <div class="field-wrap">
-            <span class="field-pair"><label for="mmRxn">反应</label><input class="inp inp-xs tnum" id="mmRxn" type="number" min="1" value="24"></span>
-            <span class="field-pair"><label for="mmVol">单孔</label><input class="inp inp-xs tnum" id="mmVol" type="number" min="1" value="20"><span class="tnum" style="font-size:11px;color:var(--muted);">µL</span></span>
-            <span class="scrub-inline" title="余量 %（可拖拽，Shift 微调）">
-              <label for="mmOver" style="font-size:11.5px;color:var(--muted);font-weight:600;">余量</label>
-              <div class="scrub-track" id="mmOverScrub">
-                <div class="scrub-rail">
-                  <div class="scrub-fill" id="mmOverFill" style="width:25%"></div>
-                  <div class="scrub-tick" style="left:12.5%" title="5%"></div>
-                  <div class="scrub-tick" style="left:25%" title="10%"></div>
-                  <div class="scrub-tick" style="left:37.5%" title="15%"></div>
-                  <div class="scrub-tick" style="left:50%" title="20%"></div>
-                  <div class="scrub-grip" id="mmOverGrip" style="left:25%"></div>
-                </div>
-              </div>
-              <input class="inp inp-xs tnum" id="mmOver" type="number" min="0" max="100" value="10" style="width:48px;">
-              <span style="font-size:11px;color:var(--muted);">%</span>
-            </span>
-          </div>
-          <svg class="geo-svg-box" id="mmRatioSvg" viewBox="0 0 600 28" height="28"></svg>
-          <div class="tbl-wrap">
-            <table class="sci">
-              <thead>
-                <tr><th>#</th><th>组分</th><th>模式</th><th>µL/孔</th><th>总管 µL</th><th>操作</th></tr>
-              </thead>
-              <tbody id="mmTbody"></tbody>
-            </table>
-          </div>
-          <div class="kpi-grid tnum" id="mmKpis"></div>
-        </div>
-      </section>
+        <svg class="geo-svg-box" id="rpSvg" viewBox="0 0 640 30" height="30"></svg>
+        <div class="calm-note tnum" id="rpNote"></div>
+      </div>
+    </section>
 
-      <!-- 2. aliquot_transfer -->
-      <section class="calc-card" data-card="aliq">
-        <div class="calc-head">
-          <div class="head-left">
-            <h2 class="calc-title">分装映射</h2>
-            <span class="pill pill-ok" id="aliqStatusPill">✓</span>
-          </div>
-          <button class="btn btn-icon" id="aliqAddRow" title="添加分装行">+</button>
+    <!-- 4. mastermix -->
+    <section class="calc-card" data-card="mm">
+      <div class="calc-head">
+        <div class="head-left"><h2 class="calc-title">预混液 Master Mix</h2><span class="pill-calm tnum" id="mmBadge">20 µL/孔</span></div>
+        <button class="btn" id="mmAddBtn">+ 组分</button>
+      </div>
+      <div class="calc-body">
+        <div class="field-wrap">
+          <span class="field-pair"><label>反应数</label><input class="inp inp-xs tnum" id="mmRxn" type="number" value="24" min="1"></span>
+          <span class="field-pair"><label>单孔 µL</label><input class="inp inp-xs tnum" id="mmVol" type="number" value="20" min="1"></span>
+          <span class="field-pair"><label>余量(%)</label><input class="inp inp-xs tnum" id="mmOver" type="number" value="10" min="0"></span>
         </div>
-        <div class="calc-body">
-          <div class="aliq-visual">
-            <svg class="geo-svg-box" id="aliqArcSvg" viewBox="0 0 320 132" style="min-height:112px;max-height:150px;"></svg>
-            <div class="aliq-bars" id="aliqBarsBox"></div>
-          </div>
-          <div class="tbl-wrap">
-            <table class="sci">
-              <thead>
-                <tr><th>源管</th><th>母液</th><th>死容</th><th>类型</th><th>单管</th><th>目标</th><th>实吸</th><th></th></tr>
-              </thead>
-              <tbody id="aliqTbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
+        <svg class="geo-svg-box" id="mmSvg" viewBox="0 0 640 28" height="28"></svg>
+        <div class="tbl-wrap"><table class="sci"><thead><tr><th>组分</th><th>模式</th><th>母液 / 单位</th><th>终浓度 / 单位</th><th class="num">单孔</th><th class="num">总管</th></tr></thead><tbody id="mmTbody"></tbody></table></div>
+      </div>
+    </section>
 
-      <!-- 3. molarity_calc -->
-      <section class="calc-card" data-card="mol">
-        <div class="calc-head">
-          <div class="head-left">
-            <h2 class="calc-title">摩尔换算</h2>
-            <span class="pill pill-ok" id="molStatusPill">✓</span>
-          </div>
-          <div class="seg-group" id="molPresetGroup">
-            <button class="seg-btn" data-solute="NaCl" data-mw="58.44" data-den="">NaCl</button>
-            <button class="seg-btn" data-solute="Tris" data-mw="121.14" data-den="">Tris</button>
-            <button class="seg-btn" data-solute="BSA" data-mw="66430" data-den="">BSA</button>
-            <button class="seg-btn" data-solute="EtOH" data-mw="46.07" data-den="0.789" title="液体密度 0.789">EtOH</button>
-          </div>
+    <!-- 5. molarity_calc -->
+    <section class="calc-card" data-card="mol">
+      <div class="calc-head">
+        <div class="head-left"><h2 class="calc-title">摩尔与质量体积配液</h2><span class="pill-calm pill-muted" id="molPresetBadge">NaCl</span></div>
+        <div class="seg-group" id="molModes">
+          <button class="seg-btn active" data-m="mass">质量</button>
+          <button class="seg-btn" data-m="conc">浓度</button>
+          <button class="seg-btn" data-m="pct">% w/v</button>
+          <button class="seg-btn" data-m="mgml">mg/mL→mM</button>
         </div>
-        <div class="calc-body">
-          <div class="seg-group" role="group" aria-label="模式">
-            <button class="seg-btn active" data-mol-mode="mass_from_molarity" title="已知摩尔求称重">m</button>
-            <button class="seg-btn" data-mol-mode="molarity_from_mass" title="已知称重求摩尔">M</button>
-            <button class="seg-btn" data-mol-mode="percent_wv" title="质量体积比 (% w/v)">V</button>
-            <button class="seg-btn" data-mol-mode="mgml_to_mm" title="mg/mL → mM">mg/mL</button>
-          </div>
-          <div class="field-wrap">
-            <span class="field-pair"><label for="molName">溶质</label><input class="inp inp-md" id="molName" type="text" value="NaCl" style="width:76px;"></span>
-            <span class="field-pair"><label for="molMw">MW</label><input class="inp inp-sm tnum" id="molMw" type="text" value="58.44" style="width:64px;"></span>
-            <span class="field-pair" id="molConcPair"><label for="molConc">mM</label><input class="inp inp-sm tnum" id="molConc" type="text" value="150" style="width:62px;"></span>
-            <span class="field-pair" id="molVolPair"><label for="molVol">mL</label><input class="inp inp-sm tnum" id="molVol" type="text" value="500" style="width:62px;"></span>
-            <span class="field-pair" id="molMassPair" style="display:none;"><label for="molMass">mg</label><input class="inp inp-sm tnum" id="molMass" type="text" value="4383" style="width:66px;"></span>
-            <span class="field-pair" id="molPctPair" style="display:none;"><label for="molPct">%w/v</label><input class="inp inp-sm tnum" id="molPct" type="text" value="0.9" style="width:58px;"></span>
-            <span class="field-pair" id="molMgmlPair" style="display:none;"><label for="molMgml">mg/mL</label><input class="inp inp-sm tnum" id="molMgml" type="text" value="10" style="width:60px;"></span>
-            <span class="field-pair"><label for="molPurity">纯度%</label><input class="inp inp-xs tnum" id="molPurity" type="text" value="98"></span>
-            <span class="field-pair"><label for="molSalt">盐型</label><input class="inp inp-xs tnum" id="molSalt" type="text" value="1"></span>
-            <span class="field-pair"><label for="molDensity">ρ</label><input class="inp inp-xs tnum" id="molDensity" type="text" placeholder="g/mL" title="液体密度 g/mL"></span>
-          </div>
-          <div class="mol-visual">
-            <div class="mol-bar-col">
-              <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:600;">
-                <span style="color:var(--muted);">有效比</span>
-                <span class="tnum" id="molEffLabel">98.0%</span>
-              </div>
-              <svg class="geo-svg-box" id="molRatioSvg" viewBox="0 0 360 18" height="18"></svg>
+      </div>
+      <div class="calc-body">
+        <div class="field-wrap">
+          <button class="btn on" data-preset="NaCl">NaCl</button>
+          <button class="btn" data-preset="Tris">Tris</button>
+          <button class="btn" data-preset="BSA">BSA</button>
+          <button class="btn" data-preset="EtOH">EtOH</button>
+          <span class="field-pair"><label>MW g/mol</label><input class="inp inp-sm tnum" id="molMW" type="number" value="58.44" step="any"></span>
+          <span class="field-pair"><label id="molValLbl">目标 mM</label><input class="inp inp-sm tnum" id="molVal" type="number" value="150" step="any"></span>
+          <span class="field-pair"><label>体积 mL</label><input class="inp inp-xs tnum" id="molVol" type="number" value="500" step="any"></span>
+          <span class="field-pair"><label>纯度 %</label><input class="inp inp-xs tnum" id="molPurity" type="number" value="98" min="1" max="100"></span>
+          <span class="field-pair"><label>密度 g/mL</label><input class="inp inp-xs tnum" id="molDensity" type="number" value="" placeholder="液体"></span>
+        </div>
+        <div class="calm-note tnum" id="molOut"></div>
+      </div>
+    </section>
+
+    <!-- 6. centrifuge_calc -->
+    <section class="calc-card" data-card="cent">
+      <div class="calc-head">
+        <div class="head-left"><h2 class="calc-title">离心转速与离心力换算</h2><span class="pill-calm" id="centSafety">安全</span></div>
+        <div class="seg-group">
+          <button class="seg-btn active" id="centModeRcf">×g→RPM</button>
+          <button class="seg-btn" id="centModeRpm">RPM→×g</button>
+        </div>
+      </div>
+      <div class="calc-body">
+        <div class="cent-layout">
+          <div class="dial-wrap" id="centDialWrap"><svg id="centSvg" viewBox="0 0 240 164" width="240" height="164"></svg></div>
+          <div style="display:flex;flex-direction:column;gap:9px;width:100%;">
+            <div class="field-wrap">
+              <button class="btn on" data-rotor="F45" data-r="85" data-rpm="15000" data-rcf="21300">F45 · 85mm</button>
+              <button class="btn" data-rotor="A-4-62" data-r="180" data-rpm="4000" data-rcf="3220">A-4-62 · 180mm</button>
+              <button class="btn" data-rotor="FA-45" data-r="95" data-rpm="14000" data-rcf="20800">FA-45 · 95mm</button>
+              <button class="btn" data-rotor="A-2-MTP" data-r="146" data-rpm="4000" data-rcf="2610">A-2-MTP · 146mm</button>
             </div>
-            <div class="pipette-box" id="molPipetteBox" style="display:none;" title="液体移取体积">
-              <svg id="molPipetteSvg" width="26" height="44" viewBox="0 0 26 44"></svg>
-              <span class="tnum" id="molPipetteVal" style="font-size:13px;font-weight:700;">—</span>
+            <div class="field-wrap">
+              <span class="field-pair"><label>r_max mm</label><input class="inp inp-xs tnum" id="centR" type="number" value="85"></span>
+              <span class="field-pair"><label id="centValLbl">目标 ×g</label><input class="inp inp-sm tnum" id="centVal" type="number" value="12000"></span>
+              <span class="field-pair"><label>上限 RPM</label><input class="inp inp-sm tnum" id="centMaxRpm" type="number" value="15000"></span>
+              <span class="field-pair"><label>上限 ×g</label><input class="inp inp-sm tnum" id="centMaxRcf" type="number" value="21300"></span>
+              <span class="field-pair"><label>温度 °C</label><input class="inp inp-xs tnum" id="centTemp" type="number" value="4"></span>
             </div>
+            <div class="calm-note tnum" id="centNote"></div>
           </div>
-          <div class="kpi-grid tnum" id="molKpis"></div>
         </div>
-      </section>
+      </div>
+    </section>
 
-      <!-- 4. centrifuge_calc -->
-      <section class="calc-card" data-card="cent">
-        <div class="calc-head">
-          <div class="head-left">
-            <h2 class="calc-title">离心换算</h2>
-            <span class="pill pill-ok" id="centStatusPill">✓ 安全</span>
-          </div>
-          <button class="btn btn-primary" id="centPreflightBtn" title="台面执行预检">▶ 预检</button>
-        </div>
-        <div class="calc-body">
-          <div class="cent-layout">
-            <div class="dial-wrap" id="centDialWrap" title="拖动调节转速/离心力 (Shift 微调)">
-              <svg class="dial-svg" id="centDialSvg" viewBox="0 0 244 170"></svg>
-            </div>
-            <div class="cent-controls">
-              <div class="field-wrap">
-                <div class="seg-group">
-                  <button class="seg-btn active" data-cent-dir="rcf_to_rpm">×g→RPM</button>
-                  <button class="seg-btn" data-cent-dir="rpm_to_rcf">RPM→×g</button>
-                </div>
-                <select class="sel" id="rotorSel" title="转子预设">
-                  <option value="f45">F45 · 85mm</option>
-                  <option value="a462">A-4-62 · 180mm</option>
-                  <option value="fa45">FA-45 · 95mm</option>
-                  <option value="custom">自定义</option>
-                </select>
-              </div>
-              <div class="field-wrap">
-                <span class="field-pair"><label for="centR">r</label><input class="inp inp-xs tnum" id="centR" type="number" value="85"><span style="font-size:10.5px;color:var(--muted);">mm</span></span>
-                <span class="field-pair" id="centTargetRcfPair"><label for="centRcf">×g</label><input class="inp inp-sm tnum" id="centRcf" type="number" value="12000"></span>
-                <span class="field-pair" id="centTargetRpmPair" style="display:none;"><label for="centRpm">RPM</label><input class="inp inp-sm tnum" id="centRpm" type="number" value="11238"></span>
-                <span class="field-pair"><label for="centMaxRpm">限RPM</label><input class="inp inp-sm tnum" id="centMaxRpm" type="number" value="15000"></span>
-                <span class="field-pair"><label for="centMaxRcf">限×g</label><input class="inp inp-sm tnum" id="centMaxRcf" type="number" value="21300"></span>
-                <span class="field-pair"><label for="centDur">min</label><input class="inp inp-xs tnum" id="centDur" type="number" value="10"></span>
-                <span class="field-pair"><label for="centTemp">°C</label><input class="inp inp-xs tnum" id="centTemp" type="number" value="4"></span>
-              </div>
-              <div class="kpi-grid tnum" id="centKpis"></div>
-            </div>
-          </div>
-        </div>
-      </section>
+    <!-- 7. reagent_budget -->
+    <section class="calc-card" data-card="bud">
+      <div class="calc-head">
+        <div class="head-left"><h2 class="calc-title">试剂与耗材预算校验</h2><span class="pill-calm pill-muted">储藏室实时只读 · 零协议 URI</span></div>
+        <button class="btn" id="budMismatchBtn">模拟 g vs mL 冲突</button>
+      </div>
+      <div class="calc-body">
+        <div class="tbl-wrap"><table class="sci"><thead><tr><th>试剂名</th><th class="num">需求量</th><th class="num">可用余量（只读）</th><th>单位</th><th>校验</th></tr></thead><tbody id="budTbody"></tbody></table></div>
+        <div class="calm-note tnum" id="budNote"></div>
+      </div>
+    </section>
 
-      <!-- 5. reagent_budget -->
-      <section class="calc-card" data-card="bud">
-        <div class="calc-head">
-          <div class="head-left">
-            <h2 class="calc-title">试剂预算</h2>
-            <span class="pill pill-neutral tnum" id="budSummaryPill">—</span>
-          </div>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <div class="seg-group">
-              <button class="seg-btn active" id="budLiveBtn" title="实时库存联动">◉ 实时</button>
-              <button class="seg-btn" id="budFrozenBtn" title="已封存快照 2026-12-30 09:30">❄ 快照</button>
-            </div>
-            <button class="btn btn-icon" id="budAddRow" title="添加物料">+</button>
-          </div>
-        </div>
-        <div class="calc-body">
-          <div class="tbl-wrap">
-            <table class="sci">
-              <thead>
-                <tr><th>物料</th><th>需求</th><th>库存</th><th>!</th><th>余量标尺</th><th></th></tr>
-              </thead>
-              <tbody id="budTbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-    </div>
-  </main>
-
-  <div class="toast-host" id="toastHost" aria-live="polite"></div>
+    <!-- 8. aliquot_transfer -->
+    <section class="calc-card" data-card="aliq">
+      <div class="calc-head">
+        <div class="head-left"><h2 class="calc-title">1→N 样本分装与液体转移</h2><span class="pill-calm" id="aliqPill">体积守恒</span></div>
+        <span class="pill-calm pill-muted tnum" id="aliqSum"></span>
+      </div>
+      <div class="calc-body">
+        <div class="tbl-wrap"><table class="sci"><thead><tr><th>源管</th><th class="num">母液 µL</th><th class="num">管底死容 µL</th><th class="num">移液损耗 µL</th><th class="num">单管 µL</th><th class="num">管数</th><th class="num">剩余 µL</th><th>操作</th></tr></thead><tbody id="aliqTbody"></tbody></table></div>
+        <svg class="geo-svg-box" id="aliqSvg" viewBox="0 0 640 44" height="44"></svg>
+      </div>
+    </section>
+  </div>
+</main>
+<div class="toast-host" id="toastHost"></div>
 
 <script>
-(function () {
-  var root = document.documentElement;
-  function loadPref(k, f) { try { return localStorage.getItem(k) || f; } catch (e) { return f; } }
-  function savePref(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
-  function applyTheme(t) {
-    if (t === 'oled') t = 'darkroom';
-    if (['paper', 'warm', 'amber', 'darkroom'].indexOf(t) === -1) t = 'paper';
-    root.setAttribute('data-theme', t); savePref('asterlab-proto-theme', t);
-    document.querySelectorAll('[data-set-theme]').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-set-theme') === t); });
-  }
-  function applyVp(v) {
-    root.setAttribute('data-viewport', v); savePref('asterlab-proto-vp', v);
-    document.querySelectorAll('[data-set-vp]').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-set-vp') === v); });
-  }
-  document.querySelectorAll('[data-set-theme]').forEach(function (b) { b.addEventListener('click', function () { applyTheme(b.getAttribute('data-set-theme')); }); });
-  document.querySelectorAll('[data-set-vp]').forEach(function (b) { b.addEventListener('click', function () { applyVp(b.getAttribute('data-set-vp')); }); });
-  applyTheme(loadPref('asterlab-proto-theme', 'paper'));
-  applyVp(loadPref('asterlab-proto-vp', '1440'));
+const $=id=>document.getElementById(id);
+const toast=m=>{const d=document.createElement('div');d.className='toast';d.textContent=m;$('toastHost').appendChild(d);setTimeout(()=>d.remove(),2400)};
+const fmtUL=v=>{if(!isFinite(v))return'—';if(v>=1000)return (v/1000).toFixed(2).replace(/\.?0+$/,'')+' mL';const s=v<10?v.toFixed(2):v.toFixed(1);return s.replace(/\.?0+$/,'')+' µL'};
+const fmtMG=v=>{if(!isFinite(v))return'—';if(v>=1000)return (v/1000).toFixed(3).replace(/\.?0+$/,'')+' g';return (v<10?v.toFixed(2):v.toFixed(1)).replace(/\.?0+$/,'')+' mg'};
+const fmtConc=v=>v>=100?v.toFixed(1).replace(/\.0$/,''):v>=1?v.toFixed(2).replace(/\.?0+$/,''):v.toPrecision(3);
 
-  function toast(msg) {
-    var h = document.getElementById('toastHost');
-    var el = document.createElement('div'); el.className = 'toast tnum'; el.textContent = msg; h.appendChild(el);
-    setTimeout(function () { if (el.parentNode) el.remove(); }, 3000);
-  }
-  function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+// theme & viewport switcher
+document.querySelectorAll('[data-set-theme]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.theme=b.dataset.setTheme;document.querySelectorAll('[data-set-theme]').forEach(x=>x.classList.toggle('active',x===b))});
+document.querySelectorAll('[data-set-vp]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.viewport=b.dataset.setVp;document.querySelectorAll('[data-set-vp]').forEach(x=>x.classList.toggle('active',x===b))});
+document.querySelectorAll('.jump-btn').forEach(b=>b.onclick=()=>{const f=b.dataset.filter;document.querySelectorAll('.jump-btn').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('[data-card]').forEach(c=>c.classList.toggle('hidden',f!=='all'&&c.dataset.card!==f))});
 
-  // Filter Tabs
-  document.querySelectorAll('[data-filter]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var f = btn.getAttribute('data-filter');
-      document.querySelectorAll('[data-filter]').forEach(function (b) { b.classList.toggle('active', b === btn); });
-      document.querySelectorAll('[data-card]').forEach(function (c) {
-        c.style.display = (f === 'all' || c.getAttribute('data-card') === f) ? 'block' : 'none';
-      });
-    });
-  });
-
-  // ========== 1. group_mastermix ==========
-  var mmRows = [
-    { id: 1, name: '无核酸酶水', mode: 'balance_water', val: 0, exclude: false },
-    { id: 2, name: '2× SYBR 母液', mode: 'fixed_vol', val: 10, exclude: false },
-    { id: 3, name: 'F 引物', mode: 'fixed_vol', val: 0.8, exclude: false },
-    { id: 4, name: 'R 引物', mode: 'fixed_vol', val: 0.8, exclude: false },
-    { id: 5, name: 'cDNA 模板', mode: 'fixed_vol', val: 2, exclude: true }
-  ];
-  var mmIdSeq = 10;
-
-  function renderMM() {
-    var rxn = Math.max(1, parseFloat(document.getElementById('mmRxn').value) || 1);
-    var vol = Math.max(0.1, parseFloat(document.getElementById('mmVol').value) || 20);
-    var over = Math.max(0, Math.min(100, parseFloat(document.getElementById('mmOver').value) || 0));
-    var mult = rxn * (1 + over / 100);
-
-    // Sync ScrubTrack UI (0-40% visual range)
-    var sFrac = Math.max(0, Math.min(1, over / 40));
-    document.getElementById('mmOverFill').style.width = (sFrac * 100).toFixed(1) + '%';
-    document.getElementById('mmOverGrip').style.left = (sFrac * 100).toFixed(1) + '%';
-
-    var nonWaterSum = 0, excludedSum = 0, balanceCount = 0;
-    mmRows.forEach(function (r) {
-      if (r.mode === 'balance_water') balanceCount++;
-      else {
-        nonWaterSum += Math.max(0, Number(r.val) || 0);
-        if (r.exclude) excludedSum += Math.max(0, Number(r.val) || 0);
-      }
-    });
-    var waterPerRxn = Math.max(0, vol - nonWaterSum);
-    var overVol = nonWaterSum > vol + 1e-6;
-    var mmPerWell = Math.max(0, vol - excludedSum);
-    var microWarn = false;
-
-    document.getElementById('mmBadge').textContent = mmPerWell.toFixed(1) + ' µL/孔';
-    var tb = document.getElementById('mmTbody'); tb.innerHTML = '';
-    var barColors = ['var(--c0)', 'var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)', 'var(--c6)', 'var(--c7)'];
-    var slices = [];
-
-    mmRows.forEach(function (r, idx) {
-      var per = r.mode === 'balance_water' ? (overVol ? 0 : waterPerRxn) : (Number(r.val) || 0);
-      var total = r.exclude ? 0 : (per * mult);
-      if (!r.exclude && per > 0 && per < 1.0) microWarn = true;
-      var col = r.mode === 'balance_water' ? 'var(--teal)' : barColors[idx % barColors.length];
-      if (!r.exclude && per > 0) slices.push({ name: r.name, val: per, col: col, water: r.mode === 'balance_water' });
-
-      var tr = document.createElement('tr');
-      tr.innerHTML = '<td class="tnum" style="color:var(--muted);width:26px;">' + (idx + 1) + '</td>' +
-        '<td><input class="inp" style="width:138px;" data-mm-name="' + idx + '" value="' + esc(r.name) + '"></td>' +
-        '<td><select class="sel" data-mm-mode="' + idx + '">' +
-        '<option value="fixed_vol"' + (r.mode === 'fixed_vol' ? ' selected' : '') + '>定容</option>' +
-        '<option value="balance_water"' + (r.mode === 'balance_water' ? ' selected' : '') + '>补水</option>' +
-        '</select></td>' +
-        '<td class="tnum">' + (r.mode === 'balance_water' ? '<strong>' + per.toFixed(2) + '</strong>' :
-          '<input class="inp inp-xs tnum" type="number" step="0.1" data-mm-val="' + idx + '" value="' + r.val + '">') + '</td>' +
-        '<td class="tnum"><strong>' + (r.exclude ? '—' : total.toFixed(1)) + '</strong></td>' +
-        '<td><div style="display:flex;gap:3px;align-items:center;white-space:nowrap;">' +
-        '<button class="btn btn-icon" data-mm-up="' + idx + '"' + (idx === 0 ? ' disabled' : '') + ' title="上移">↑</button>' +
-        '<button class="btn btn-icon" data-mm-dn="' + idx + '"' + (idx === mmRows.length - 1 ? ' disabled' : '') + ' title="下移">↓</button>' +
-        '<button class="btn btn-icon' + (r.exclude ? ' on' : '') + '" data-mm-excl="' + idx + '" title="不入总管（单孔直加）" style="width:auto;padding:0 5px;font-size:10.5px;">⊘总管</button>' +
-        '<button class="btn btn-icon btn-danger" data-mm-del="' + idx + '" title="删除">×</button></div></td>';
-      tb.appendChild(tr);
-    });
-
-    // Draw proportional geo.RatioBar SVG with diagonal hatched overage + red overflow past 100%
-    var svg = document.getElementById('mmRatioSvg');
-    var trackW = 490; // 100% mark at x = 490
-    var maxW = 590;
-    var barY = 7, barH = 12;
-    var overFrac = Math.min(0.18, over / 100);
-    var capW = over > 0 ? Math.max(22, Math.min(84, trackW * overFrac)) : 0;
-    var parts = [
-      '<defs>' +
-      '<pattern id="mmHatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">' +
-      '<line x1="0" y1="0" x2="0" y2="5" stroke="var(--muted)" stroke-width="1.6" stroke-opacity="0.55"/></pattern>' +
-      '<pattern id="mmErrHatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">' +
-      '<line x1="0" y1="0" x2="0" y2="5" stroke="var(--danger)" stroke-width="1.8" stroke-opacity="0.65"/></pattern>' +
-      '</defs>',
-      '<rect x="0" y="' + barY + '" width="' + trackW + '" height="' + barH + '" rx="6" fill="var(--well)"/>'
-    ];
-    var curX = 0;
-    slices.forEach(function (sl) {
-      var w = (sl.val / vol) * trackW;
-      if (w < 3) w = 3;
-      var drawW = Math.min(w, maxW - curX);
-      if (drawW > 0) {
-        var fill = sl.water ? 'var(--teal)' : sl.col;
-        var op = sl.water ? '0.45' : '0.92';
-        parts.push('<rect x="' + curX.toFixed(1) + '" y="' + barY + '" width="' + Math.max(2, drawW - 1.5).toFixed(1) + '" height="' + barH + '" rx="4" fill="' + fill + '" fill-opacity="' + op + '"><title>' + esc(sl.name) + ' ' + sl.val.toFixed(2) + 'µL</title></rect>');
-        curX += drawW;
-      }
-    });
-    // 100% hairline mark
-    parts.push('<line x1="' + trackW + '" y1="2" x2="' + trackW + '" y2="24" stroke="' + (overVol ? 'var(--danger)' : 'var(--muted)') + '" stroke-width="1.4" stroke-dasharray="2 2"/>');
-    parts.push('<text x="' + trackW + '" y="27" text-anchor="middle" font-size="8.5" font-weight="600" fill="var(--muted)">100%</text>');
-    if (overVol) {
-      // Red overflow overhang past 100% mark
-      var ovW = Math.min(maxW - trackW, Math.max(18, ((nonWaterSum - vol) / vol) * trackW));
-      parts.push('<rect x="' + (trackW + 2) + '" y="' + barY + '" width="' + ovW.toFixed(1) + '" height="' + barH + '" rx="4" fill="url(#mmErrHatch)" stroke="var(--danger)" stroke-width="1.2"/>');
-    } else if (capW > 0) {
-      // Diagonal hatched overage extension cap
-      parts.push('<rect x="' + (trackW + 3) + '" y="' + barY + '" width="' + capW.toFixed(1) + '" height="' + barH + '" rx="5" fill="url(#mmHatch)" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 2"><title>+' + over + '%</title></rect>');
-      parts.push('<text x="' + (trackW + 3 + capW / 2).toFixed(1) + '" y="27" text-anchor="middle" font-size="8.5" font-weight="600" fill="var(--muted)">+' + over + '%</text>');
-    }
-    svg.innerHTML = parts.join('');
-
-    var pill = document.getElementById('mmStatusPill');
-    if (overVol) {
-      pill.className = 'pill pill-danger tnum'; pill.textContent = '⛔ +' + (nonWaterSum - vol).toFixed(1) + 'µL';
-      pill.title = '非补水组分总和超出单孔体积';
-    } else if (balanceCount > 1) {
-      pill.className = 'pill pill-warn tnum'; pill.textContent = '▲ 补水×' + balanceCount;
-      pill.title = '建议仅保留 1 行补足水相';
-    } else if (microWarn) {
-      pill.className = 'pill pill-warn'; pill.textContent = '▲ <1µL';
-      pill.title = '存在微体积移液 (<1.0 µL)';
-    } else {
-      pill.className = 'pill pill-ok'; pill.textContent = '✓';
-      pill.title = '体积守恒通过';
-    }
-
-    document.getElementById('mmKpis').innerHTML =
-      '<div class="kpi"><div class="kpi-lbl">总管/孔</div><div class="kpi-val">' + mmPerWell.toFixed(1) + ' µL</div></div>' +
-      '<div class="kpi"><div class="kpi-lbl">配制总量</div><div class="kpi-val">' + (mmPerWell * mult).toFixed(0) + ' µL</div></div>' +
-      '<div class="kpi"><div class="kpi-lbl">直加剥离</div><div class="kpi-val">' + excludedSum.toFixed(1) + ' µL</div></div>' +
-      '<div class="kpi"><div class="kpi-lbl">等效 n</div><div class="kpi-val">' + mult.toFixed(1) + '</div></div>';
-
-    tb.querySelectorAll('[data-mm-name]').forEach(function (el) { el.addEventListener('change', function () { mmRows[+el.getAttribute('data-mm-name')].name = el.value; }); });
-    tb.querySelectorAll('[data-mm-mode]').forEach(function (el) { el.addEventListener('change', function () { mmRows[+el.getAttribute('data-mm-mode')].mode = el.value; renderMM(); }); });
-    tb.querySelectorAll('[data-mm-val]').forEach(function (el) { el.addEventListener('input', function () { mmRows[+el.getAttribute('data-mm-val')].val = parseFloat(el.value) || 0; renderMM(); }); });
-    tb.querySelectorAll('[data-mm-excl]').forEach(function (el) { el.addEventListener('click', function () { var i = +el.getAttribute('data-mm-excl'); mmRows[i].exclude = !mmRows[i].exclude; renderMM(); }); });
-    tb.querySelectorAll('[data-mm-up]').forEach(function (el) { el.addEventListener('click', function () { var i = +el.getAttribute('data-mm-up'); if (i > 0) { var t = mmRows[i - 1]; mmRows[i - 1] = mmRows[i]; mmRows[i] = t; renderMM(); } }); });
-    tb.querySelectorAll('[data-mm-dn]').forEach(function (el) { el.addEventListener('click', function () { var i = +el.getAttribute('data-mm-dn'); if (i < mmRows.length - 1) { var t = mmRows[i + 1]; mmRows[i + 1] = mmRows[i]; mmRows[i] = t; renderMM(); } }); });
-    tb.querySelectorAll('[data-mm-del]').forEach(function (el) { el.addEventListener('click', function () { mmRows.splice(+el.getAttribute('data-mm-del'), 1); renderMM(); }); });
-  }
-  ['mmRxn', 'mmVol', 'mmOver'].forEach(function (id) { document.getElementById(id).addEventListener('input', renderMM); });
-  document.getElementById('mmAddRow').addEventListener('click', function () {
-    mmRows.push({ id: ++mmIdSeq, name: '组分', mode: 'fixed_vol', val: 1, exclude: false }); renderMM();
-  });
-  (function bindOverScrub() {
-    var track = document.getElementById('mmOverScrub');
-    var dragging = false;
-    function setFromX(ev) {
-      var rect = track.getBoundingClientRect();
-      var f = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-      var val = f * 40;
-      if (!ev.shiftKey) {
-        [0, 5, 10, 15, 20].forEach(function (d) { if (Math.abs(val - d) < 1.5) val = d; });
-      }
-      document.getElementById('mmOver').value = Math.round(val);
-      renderMM();
-    }
-    track.addEventListener('pointerdown', function (ev) { dragging = true; track.classList.add('dragging'); track.setPointerCapture(ev.pointerId); setFromX(ev); });
-    track.addEventListener('pointermove', function (ev) { if (dragging) setFromX(ev); });
-    track.addEventListener('pointerup', function () { dragging = false; track.classList.remove('dragging'); });
-    track.addEventListener('pointercancel', function () { dragging = false; track.classList.remove('dragging'); });
-  })();
-
-  // ========== 2. aliquot_transfer ==========
-  var aliqRows = [
-    { source: 'Lysate-1', stock: 300, dead: 20, kind: 'unrecoverable_holdup', vol: 80, dests: 'A1, A2', drawn: 160 },
-    { source: 'Lysate-1', stock: 300, dead: 20, kind: 'unrecoverable_holdup', vol: 120, dests: 'B1', drawn: 120 }
-  ];
-  function renderAliq() {
-    var tb = document.getElementById('aliqTbody'); tb.innerHTML = '';
-    var seenDest = {}, dupMap = {}, sources = {}, arcs = [], destList = [];
-
-    aliqRows.forEach(function (r, idx) {
-      var list = r.dests.split(/[,，\s]+/).filter(Boolean);
-      list.forEach(function (d) {
-        if (seenDest[d]) dupMap[d] = true;
-        seenDest[d] = true;
-        if (destList.indexOf(d) === -1) destList.push(d);
-        arcs.push({ src: r.source, dst: d, vol: r.vol });
-      });
-      if (!sources[r.source]) sources[r.source] = { stock: r.stock, stockConflict: false, need: 0, holdup: 0, loss: 0, drawn: 0 };
-      var s = sources[r.source];
-      if (Math.abs(s.stock - r.stock) > 1e-6) s.stockConflict = true;
-      s.need += list.length * r.vol;
-      if (r.kind === 'unrecoverable_holdup') s.holdup = Math.max(s.holdup, r.dead);
-      else s.loss += r.dead;
-      s.drawn += Number(r.drawn) || 0;
-
-      var tr = document.createElement('tr');
-      tr.innerHTML = '<td><input class="inp" style="width:76px;" data-aq-src="' + idx + '" value="' + esc(r.source) + '"></td>' +
-        '<td><input class="inp inp-xs tnum" type="number" data-aq-stock="' + idx + '" value="' + r.stock + '"></td>' +
-        '<td><input class="inp inp-xs tnum" type="number" data-aq-dead="' + idx + '" value="' + r.dead + '"></td>' +
-        '<td><select class="sel" data-aq-kind="' + idx + '">' +
-        '<option value="unrecoverable_holdup"' + (r.kind === 'unrecoverable_holdup' ? ' selected' : '') + '>残留×1</option>' +
-        '<option value="pipetting_loss"' + (r.kind === 'pipetting_loss' ? ' selected' : '') + '>损耗×行</option>' +
-        '</select></td>' +
-        '<td><input class="inp inp-xs tnum" type="number" data-aq-vol="' + idx + '" value="' + r.vol + '"></td>' +
-        '<td><input class="inp" style="width:94px;" data-aq-dest="' + idx + '" value="' + esc(r.dests) + '"></td>' +
-        '<td><input class="inp inp-xs tnum" type="number" data-aq-drawn="' + idx + '" value="' + r.drawn + '"></td>' +
-        '<td><button class="btn btn-icon btn-danger" data-aq-del="' + idx + '" title="删除">×</button></td>';
-      tb.appendChild(tr);
-    });
-
-    // Draw live SVG geo.ArcConnect 1->N flow diagram
-    var srcKeys = Object.keys(sources);
-    var arcSvg = document.getElementById('aliqArcSvg');
-    var H = Math.max(112, Math.max(srcKeys.length, destList.length, 1) * 32 + 20);
-    arcSvg.setAttribute('viewBox', '0 0 320 ' + H);
-    var srcPos = {}, dstPos = {};
-    srcKeys.forEach(function (k, i) { srcPos[k] = { x: 86, y: ((i + 1) / (srcKeys.length + 1)) * H }; });
-    destList.forEach(function (k, i) { dstPos[k] = { x: 248, y: ((i + 1) / (destList.length + 1)) * H }; });
-    var aParts = [];
-    arcs.forEach(function (a) {
-      var p0 = srcPos[a.src], p1 = dstPos[a.dst];
-      if (!p0 || !p1) return;
-      var dup = !!dupMap[a.dst];
-      var dx = Math.max(36, (p1.x - p0.x) * 0.45);
-      var stroke = dup ? 'var(--danger)' : 'var(--c0)';
-      aParts.push('<path d="M' + p0.x + ',' + p0.y + ' C' + (p0.x + dx) + ',' + p0.y + ' ' + (p1.x - dx) + ',' + p1.y + ' ' + p1.x + ',' + p1.y + '" fill="none" stroke="' + stroke + '" stroke-width="' + (dup ? '2' : '1.6') + '"' + (dup ? ' stroke-dasharray="4 3"' : ' stroke-opacity="0.72"') + '><title>' + esc(a.src) + ' → ' + esc(a.dst) + ' ' + a.vol + 'µL</title></path>');
-    });
-    srcKeys.forEach(function (k) {
-      var p = srcPos[k], s = sources[k];
-      var over = (s.need + s.holdup + s.loss) > s.stock + 1e-6 || s.drawn > s.stock + 1e-6 || s.stockConflict;
-      var fill = over ? 'var(--danger)' : 'var(--c0)';
-      aParts.push('<rect x="6" y="' + (p.y - 11).toFixed(1) + '" width="80" height="22" rx="11" fill="var(--surface)" stroke="' + (over ? 'var(--danger)' : 'var(--border-strong)') + '" stroke-width="1.2"/>');
-      aParts.push('<circle cx="86" cy="' + p.y.toFixed(1) + '" r="3.8" fill="' + fill + '"/>');
-      aParts.push('<text x="44" y="' + (p.y + 3.5).toFixed(1) + '" text-anchor="middle" font-size="10" font-weight="650" fill="var(--text)">' + esc(k.slice(0, 9)) + '</text>');
-    });
-    destList.forEach(function (k) {
-      var p = dstPos[k], dup = !!dupMap[k];
-      aParts.push('<rect x="248" y="' + (p.y - 9.5).toFixed(1) + '" width="64" height="19" rx="9.5" fill="var(--surface)" stroke="' + (dup ? 'var(--danger)' : 'var(--border-strong)') + '" stroke-width="' + (dup ? '1.4' : '1') + '"/>');
-      aParts.push('<circle cx="248" cy="' + p.y.toFixed(1) + '" r="3.2" fill="' + (dup ? 'var(--danger)' : 'var(--accent)') + '"/>');
-      aParts.push('<text x="281" y="' + (p.y + 3.3).toFixed(1) + '" text-anchor="middle" font-size="9.5" font-weight="650" fill="' + (dup ? 'var(--danger)' : 'var(--text)') + '">' + esc(k) + '</text>');
-    });
-    arcSvg.innerHTML = aParts.join('');
-
-    // Per-source geo.RatioBar separating aliquot / holdup / pipetting_loss / remaining / red breach
-    var barsBox = document.getElementById('aliqBarsBox');
-    var barRows = [];
-    var hasErr = Object.keys(dupMap).length > 0;
-    var hasWarn = false;
-    srcKeys.forEach(function (src, sIdx) {
-      var s = sources[src];
-      var tot = s.need + s.holdup + s.loss;
-      var rem = s.stock - tot;
-      var over = rem < -1e-6 || s.drawn > s.stock + 1e-6 || s.stockConflict;
-      if (over) hasErr = true;
-      else if (rem < 10) hasWarn = true;
-
-      var W = 240, scaleW = 196;
-      var base = Math.max(1, s.stock);
-      var wNeed = Math.min(scaleW, (s.need / base) * scaleW);
-      var wHold = Math.min(scaleW - wNeed, (s.holdup / base) * scaleW);
-      var wLoss = Math.min(scaleW - wNeed - wHold, (s.loss / base) * scaleW);
-      var ovW = rem < -1e-6 ? Math.min(W - scaleW - 2, Math.max(10, (Math.abs(rem) / base) * scaleW)) : 0;
-      var xHold = wNeed, xLoss = wNeed + wHold;
-      var patId = 'aqHold_' + sIdx;
-      barRows.push(
-        '<div class="aliq-bar-row">' +
-        '<div class="aliq-bar-head"><span>' + esc(src) + '</span>' +
-        '<span class="tnum" style="color:' + (over ? 'var(--danger)' : rem < 10 ? 'var(--warning)' : 'var(--success)') + '">' + (rem < 0 ? '−' + Math.abs(rem).toFixed(0) : '+' + rem.toFixed(0)) + ' µL</span></div>' +
-        '<svg viewBox="0 0 ' + W + ' 14" width="100%" height="14">' +
-        '<defs><pattern id="' + patId + '" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="4" stroke="var(--muted)" stroke-width="1.5" stroke-opacity="0.7"/></pattern></defs>' +
-        '<rect x="0" y="2" width="' + scaleW + '" height="10" rx="5" fill="var(--well)"/>' +
-        (wNeed > 0 ? '<rect x="0" y="2" width="' + Math.max(3, wNeed).toFixed(1) + '" height="10" rx="4" fill="var(--c0)"><title>分装 ' + s.need + 'µL</title></rect>' : '') +
-        (wHold > 0 ? '<rect x="' + xHold.toFixed(1) + '" y="2" width="' + Math.max(4, wHold).toFixed(1) + '" height="10" rx="2" fill="url(#' + patId + ')" stroke="var(--muted)" stroke-width="0.9"><title>管底残留 ' + s.holdup + 'µL (计1次)</title></rect>' : '') +
-        (wLoss > 0 ? '<rect x="' + xLoss.toFixed(1) + '" y="2" width="' + Math.max(4, wLoss).toFixed(1) + '" height="10" rx="2" fill="var(--c2)"><title>移液损耗 ' + s.loss + 'µL</title></rect>' : '') +
-        '<line x1="' + scaleW + '" y1="0" x2="' + scaleW + '" y2="14" stroke="' + (over ? 'var(--danger)' : 'var(--muted)') + '" stroke-width="1.2" stroke-dasharray="2 2"/>' +
-        (ovW > 0 ? '<rect x="' + (scaleW + 2) + '" y="2" width="' + ovW.toFixed(1) + '" height="10" rx="4" fill="var(--danger)"><title>超支 ' + Math.abs(rem).toFixed(1) + 'µL</title></rect>' : '') +
-        '</svg>' +
-        '</div>'
-      );
-    });
-    barsBox.innerHTML = barRows.join('') +
-      '<div style="display:flex;gap:8px;font-size:10px;color:var(--muted);flex-wrap:wrap;">' +
-      '<span><span style="color:var(--c0)">■</span> 分装</span>' +
-      '<span>▨ 残留×1</span>' +
-      '<span><span style="color:var(--c2)">■</span> 损耗</span>' +
-      '<span><span style="color:var(--danger)">■</span> 超支</span></div>';
-
-    var pill = document.getElementById('aliqStatusPill');
-    var dupKeys = Object.keys(dupMap);
-    if (dupKeys.length) { pill.className = 'pill pill-danger'; pill.textContent = '⛔ 重管 ' + dupKeys.join(','); }
-    else if (hasErr) { pill.className = 'pill pill-danger'; pill.textContent = '⛔ 超支'; }
-    else if (hasWarn) { pill.className = 'pill pill-warn'; pill.textContent = '▲ <10µL'; }
-    else { pill.className = 'pill pill-ok'; pill.textContent = '✓'; }
-
-    tb.querySelectorAll('[data-aq-src]').forEach(function (el) { el.addEventListener('change', function () { aliqRows[+el.getAttribute('data-aq-src')].source = el.value; renderAliq(); }); });
-    tb.querySelectorAll('[data-aq-stock]').forEach(function (el) { el.addEventListener('input', function () { aliqRows[+el.getAttribute('data-aq-stock')].stock = parseFloat(el.value) || 0; renderAliq(); }); });
-    tb.querySelectorAll('[data-aq-dead]').forEach(function (el) { el.addEventListener('input', function () { aliqRows[+el.getAttribute('data-aq-dead')].dead = parseFloat(el.value) || 0; renderAliq(); }); });
-    tb.querySelectorAll('[data-aq-kind]').forEach(function (el) { el.addEventListener('change', function () { aliqRows[+el.getAttribute('data-aq-kind')].kind = el.value; renderAliq(); }); });
-    tb.querySelectorAll('[data-aq-vol]').forEach(function (el) { el.addEventListener('input', function () { aliqRows[+el.getAttribute('data-aq-vol')].vol = parseFloat(el.value) || 0; renderAliq(); }); });
-    tb.querySelectorAll('[data-aq-dest]').forEach(function (el) { el.addEventListener('input', function () { aliqRows[+el.getAttribute('data-aq-dest')].dests = el.value; renderAliq(); }); });
-    tb.querySelectorAll('[data-aq-drawn]').forEach(function (el) { el.addEventListener('input', function () { aliqRows[+el.getAttribute('data-aq-drawn')].drawn = parseFloat(el.value) || 0; renderAliq(); }); });
-    tb.querySelectorAll('[data-aq-del]').forEach(function (el) { el.addEventListener('click', function () { aliqRows.splice(+el.getAttribute('data-aq-del'), 1); renderAliq(); }); });
-  }
-  document.getElementById('aliqAddRow').addEventListener('click', function () {
-    aliqRows.push({ source: 'Lysate-1', stock: 300, dead: 10, kind: 'pipetting_loss', vol: 20, dests: 'C1', drawn: 20 }); renderAliq();
-  });
-
-  // ========== 3. molarity_calc ==========
-  var molMode = 'mass_from_molarity';
-  function renderMol() {
-    document.getElementById('molConcPair').style.display = molMode === 'mass_from_molarity' ? 'inline-flex' : 'none';
-    document.getElementById('molMassPair').style.display = molMode === 'molarity_from_mass' ? 'inline-flex' : 'none';
-    document.getElementById('molPctPair').style.display = molMode === 'percent_wv' ? 'inline-flex' : 'none';
-    document.getElementById('molMgmlPair').style.display = molMode === 'mgml_to_mm' ? 'inline-flex' : 'none';
-    document.getElementById('molVolPair').style.display = molMode === 'mgml_to_mm' ? 'none' : 'inline-flex';
-
-    var mw = parseFloat(document.getElementById('molMw').value);
-    var conc = parseFloat(document.getElementById('molConc').value);
-    var vol = parseFloat(document.getElementById('molVol').value);
-    var mass = parseFloat(document.getElementById('molMass').value);
-    var pct = parseFloat(document.getElementById('molPct').value);
-    var mgml = parseFloat(document.getElementById('molMgml').value);
-    var purity = parseFloat(document.getElementById('molPurity').value);
-    var salt = parseFloat(document.getElementById('molSalt').value);
-    var density = parseFloat(document.getElementById('molDensity').value);
-
-    var pill = document.getElementById('molStatusPill');
-    var kpiEl = document.getElementById('molKpis');
-    if (isNaN(purity) || purity <= 0 || purity > 100) {
-      pill.className = 'pill pill-danger tnum'; pill.textContent = '⛔ 0–100%';
-      pill.title = '纯度非法（原输入已保留）'; return;
-    }
-    if (isNaN(salt) || salt <= 0) salt = 1;
-    var effMW = (isFinite(mw) && mw > 0) ? mw * salt : 0;
-    var resMass = 0, resMolar = 0, resMgml = 0, resPct = 0;
-
-    if (molMode === 'mass_from_molarity') {
-      if (!(effMW > 0) || !(conc >= 0) || !(vol > 0)) { pill.className = 'pill pill-danger'; pill.textContent = '⛔ 输入'; return; }
-      var pureMg = conc * vol * effMW * 1e-3;
-      resMass = pureMg / (purity / 100); resMolar = conc; resMgml = pureMg / vol; resPct = resMgml / 10;
-    } else if (molMode === 'molarity_from_mass') {
-      if (!(effMW > 0) || !(mass >= 0) || !(vol > 0)) { pill.className = 'pill pill-danger'; pill.textContent = '⛔ 输入'; return; }
-      var effMass = mass * (purity / 100);
-      resMass = mass; resMolar = (effMass / (effMW * vol)) * 1000; resMgml = effMass / vol; resPct = resMgml / 10;
-    } else if (molMode === 'percent_wv') {
-      if (!(pct >= 0) || !(vol > 0)) { pill.className = 'pill pill-danger'; pill.textContent = '⛔ 输入'; return; }
-      resMass = (pct * vol * 10) / (purity / 100); resMgml = pct * 10; resPct = pct;
-      resMolar = effMW > 0 ? (resMgml / effMW) * 1000 : NaN;
-    } else {
-      if (!(effMW > 0) || !(mgml >= 0)) { pill.className = 'pill pill-danger'; pill.textContent = '⛔ 输入'; return; }
-      resMgml = mgml; resPct = mgml / 10; resMolar = (mgml / effMW) * 1000; resMass = NaN;
-    }
-
-    pill.className = 'pill pill-ok tnum'; pill.textContent = '✓ ' + (effMW ? effMW.toFixed(1) : '—');
-    // geo.RatioBar: effective mass ratio (purity / salt factor)
-    var effFrac = Math.max(0.02, Math.min(1, (purity / 100) / Math.max(1, salt)));
-    var wEff = effFrac * 360;
-    document.getElementById('molEffLabel').textContent = (effFrac * 100).toFixed(1) + '%';
-    document.getElementById('molRatioSvg').innerHTML =
-      '<defs><pattern id="molImp" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="var(--muted)" stroke-width="1.6" stroke-opacity="0.5"/></pattern></defs>' +
-      '<rect x="0" y="3" width="360" height="12" rx="6" fill="url(#molImp)" stroke="var(--border-strong)" stroke-width="0.8"/>' +
-      '<rect x="0" y="3" width="' + wEff.toFixed(1) + '" height="12" rx="6" fill="var(--c1)"/>';
-
-    // Graduated pipette cylinder SVG glyph when density outputs liquid uL
-    var pipBox = document.getElementById('molPipetteBox');
-    if (isFinite(density) && density > 0 && isFinite(resMass)) {
-      var uL = resMass / density;
-      var fillFrac = Math.max(0.12, Math.min(0.92, Math.log10(Math.max(1, uL)) / 4));
-      var liqH = fillFrac * 30;
-      var liqY = 38 - liqH;
-      pipBox.style.display = 'inline-flex';
-      document.getElementById('molPipetteVal').textContent = uL.toFixed(1) + ' µL';
-      document.getElementById('molPipetteSvg').innerHTML =
-        '<rect x="7" y="4" width="12" height="34" rx="2" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.2"/>' +
-        '<path d="M9,38 L17,38 L14.5,43 L11.5,43 Z" fill="var(--teal)" fill-opacity="0.85"/>' +
-        '<rect x="8" y="' + liqY.toFixed(1) + '" width="10" height="' + liqH.toFixed(1) + '" fill="var(--teal)" fill-opacity="0.72"/>' +
-        '<line x1="7" y1="12" x2="11" y2="12" stroke="var(--muted)" stroke-width="0.9"/>' +
-        '<line x1="7" y1="20" x2="12" y2="20" stroke="var(--muted)" stroke-width="0.9"/>' +
-        '<line x1="7" y1="28" x2="11" y2="28" stroke="var(--muted)" stroke-width="0.9"/>';
-    } else {
-      pipBox.style.display = 'none';
-    }
-
-    kpiEl.innerHTML =
-      (isFinite(resMass) ? '<div class="kpi"><div class="kpi-lbl">称重</div><div class="kpi-val">' + resMass.toFixed(1) + ' mg</div></div>' : '') +
-      '<div class="kpi"><div class="kpi-lbl">摩尔</div><div class="kpi-val">' + (isFinite(resMolar) ? resMolar.toFixed(2) + ' mM' : '—') + '</div></div>' +
-      '<div class="kpi"><div class="kpi-lbl">质量浓</div><div class="kpi-val">' + resMgml.toFixed(2) + ' mg/mL</div></div>' +
-      '<div class="kpi"><div class="kpi-lbl">w/v</div><div class="kpi-val">' + resPct.toFixed(3) + '%</div></div>';
-  }
-  document.querySelectorAll('[data-mol-mode]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      molMode = b.getAttribute('data-mol-mode');
-      document.querySelectorAll('[data-mol-mode]').forEach(function (x) { x.classList.toggle('active', x === b); });
-      renderMol();
-    });
-  });
-  document.querySelectorAll('[data-solute]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      document.getElementById('molName').value = b.getAttribute('data-solute');
-      document.getElementById('molMw').value = b.getAttribute('data-mw');
-      document.getElementById('molDensity').value = b.getAttribute('data-den');
-      renderMol();
-    });
-  });
-  ['molName', 'molMw', 'molConc', 'molVol', 'molMass', 'molPct', 'molMgml', 'molPurity', 'molSalt', 'molDensity'].forEach(function (id) {
-    document.getElementById(id).addEventListener('input', renderMol);
-  });
-
-  // ========== 4. centrifuge_calc (Interactive SVG geo.RadialDial Dual-Scale) ==========
-  var centDir = 'rcf_to_rpm';
-  var ROTORS = { f45: { r: 85, maxRpm: 15000, maxRcf: 21300 }, a462: { r: 180, maxRpm: 4000, maxRcf: 3220 }, fa45: { r: 95, maxRpm: 14000, maxRcf: 20800 } };
-  var lastCentOver = false;
-
-  function polar(cx, cy, rad, deg) {
-    var radA = deg * Math.PI / 180;
-    return { x: cx + rad * Math.cos(radA), y: cy + rad * Math.sin(radA) };
-  }
-  function arcPath(cx, cy, rad, startDeg, endDeg) {
-    var p1 = polar(cx, cy, rad, startDeg), p2 = polar(cx, cy, rad, endDeg);
-    var large = Math.abs(endDeg - startDeg) > 180 ? 1 : 0;
-    return 'M' + p1.x.toFixed(2) + ',' + p1.y.toFixed(2) + ' A' + rad + ',' + rad + ' 0 ' + large + ' 1 ' + p2.x.toFixed(2) + ',' + p2.y.toFixed(2);
-  }
-
-  function renderCent() {
-    document.getElementById('centTargetRcfPair').style.display = centDir === 'rcf_to_rpm' ? 'inline-flex' : 'none';
-    document.getElementById('centTargetRpmPair').style.display = centDir === 'rpm_to_rcf' ? 'inline-flex' : 'none';
-    var rMm = Math.max(0.1, parseFloat(document.getElementById('centR').value) || 85);
-    var rCm = rMm / 10;
-    var maxRpm = parseFloat(document.getElementById('centMaxRpm').value) || 0;
-    var maxRcf = parseFloat(document.getElementById('centMaxRcf').value) || 0;
-    var dur = parseFloat(document.getElementById('centDur').value) || 0;
-    var temp = parseFloat(document.getElementById('centTemp').value) || 4;
-    var rpm = 0, rcf = 0;
-    if (centDir === 'rcf_to_rpm') {
-      rcf = Math.max(0, parseFloat(document.getElementById('centRcf').value) || 0);
-      rpm = Math.sqrt(rcf / (1.118e-5 * rCm));
-    } else {
-      rpm = Math.max(0, parseFloat(document.getElementById('centRpm').value) || 0);
-      rcf = 1.118e-5 * rCm * rpm * rpm;
-    }
-
-    var fracRpm = maxRpm > 0 ? rpm / maxRpm : 0;
-    var fracRcf = maxRcf > 0 ? rcf / maxRcf : 0;
-    var loadPct = Math.max(fracRpm, fracRcf) * 100;
-    var overRpm = maxRpm > 0 && rpm > maxRpm;
-    var overRcf = maxRcf > 0 && rcf > maxRcf;
-    lastCentOver = overRpm || overRcf;
-
-    // Dual-scale RadialDial arc: -210 deg to -30 deg = safe span (180 deg), ceiling tick at -30 deg, red danger arc -30 to +2 deg
-    var cx = 122, cy = 116, rOuter = 82, rInner = 64;
-    var startD = -210, ceilD = -30, maxOverD = 4;
-    var spanD = ceilD - startD; // 180
-    var rpmEndD = startD + Math.min(maxOverD - startD, Math.max(0, fracRpm) * spanD);
-    var rcfEndD = startD + Math.min(maxOverD - startD, Math.max(0, fracRcf) * spanD);
-    var mainCol = lastCentOver ? 'var(--danger)' : loadPct >= 85 ? 'var(--warning)' : 'var(--success)';
-    var ceilOuter = polar(cx, cy, rOuter, ceilD), ceilOuter2 = polar(cx, cy, rOuter + 9, ceilD);
-    var ceilInner = polar(cx, cy, rInner, ceilD), ceilInner2 = polar(cx, cy, rInner - 8, ceilD);
-    var needleD = Math.max(rpmEndD, rcfEndD);
-    var nTip = polar(cx, cy, rOuter - 2, needleD);
-
-    var ticks = [];
-    for (var i = 0; i <= 6; i++) {
-      var td = startD + (i / 6) * spanD;
-      var t1 = polar(cx, cy, rOuter + 4, td), t2 = polar(cx, cy, rOuter + 8, td);
-      ticks.push('<line x1="' + t1.x.toFixed(1) + '" y1="' + t1.y.toFixed(1) + '" x2="' + t2.x.toFixed(1) + '" y2="' + t2.y.toFixed(1) + '" stroke="var(--border-strong)" stroke-width="1.2"/>');
-    }
-
-    document.getElementById('centDialSvg').innerHTML =
-      // Base tracks
-      '<path d="' + arcPath(cx, cy, rOuter, startD, ceilD) + '" fill="none" stroke="var(--well)" stroke-width="9" stroke-linecap="round"/>' +
-      '<path d="' + arcPath(cx, cy, rInner, startD, ceilD) + '" fill="none" stroke="var(--well)" stroke-width="6" stroke-linecap="round"/>' +
-      // Red danger overhang zone past mechanical ceiling
-      '<path d="' + arcPath(cx, cy, rOuter, ceilD, maxOverD) + '" fill="none" stroke="var(--danger)" stroke-opacity="0.28" stroke-width="9" stroke-linecap="round"/>' +
-      '<path d="' + arcPath(cx, cy, rInner, ceilD, maxOverD) + '" fill="none" stroke="var(--danger)" stroke-opacity="0.28" stroke-width="6" stroke-linecap="round"/>' +
-      ticks.join('') +
-      // Active arcs
-      (fracRpm > 0.002 ? '<path d="' + arcPath(cx, cy, rOuter, startD, rpmEndD) + '" fill="none" stroke="' + (overRpm ? 'var(--danger)' : mainCol) + '" stroke-width="9" stroke-linecap="round"/>' : '') +
-      (fracRcf > 0.002 ? '<path d="' + arcPath(cx, cy, rInner, startD, rcfEndD) + '" fill="none" stroke="' + (overRcf ? 'var(--danger)' : 'var(--c0)') + '" stroke-opacity="' + (overRcf ? '1' : '0.8') + '" stroke-width="6" stroke-linecap="round"/>' : '') +
-      // Red mechanical ceiling hairline markers
-      '<line x1="' + ceilOuter.x.toFixed(1) + '" y1="' + ceilOuter.y.toFixed(1) + '" x2="' + ceilOuter2.x.toFixed(1) + '" y2="' + ceilOuter2.y.toFixed(1) + '" stroke="var(--danger)" stroke-width="2.2"/>' +
-      '<line x1="' + ceilInner.x.toFixed(1) + '" y1="' + ceilInner.y.toFixed(1) + '" x2="' + ceilInner2.x.toFixed(1) + '" y2="' + ceilInner2.y.toFixed(1) + '" stroke="var(--danger)" stroke-width="2"/>' +
-      // Needle & thumb orb
-      '<line x1="' + cx + '" y1="' + cy + '" x2="' + nTip.x.toFixed(1) + '" y2="' + nTip.y.toFixed(1) + '" stroke="' + mainCol + '" stroke-width="2.2" stroke-linecap="round"/>' +
-      '<circle cx="' + nTip.x.toFixed(1) + '" cy="' + nTip.y.toFixed(1) + '" r="4.5" fill="var(--surface)" stroke="' + mainCol + '" stroke-width="2"/>' +
-      '<circle cx="' + cx + '" cy="' + cy + '" r="4" fill="var(--text)"/>' +
-      // Center readouts (pure numbers + micro unit)
-      '<text x="' + cx + '" y="' + (cy - 18) + '" text-anchor="middle" font-size="18" font-weight="700" fill="' + (lastCentOver ? 'var(--danger)' : 'var(--text)') + '">' + Math.round(rpm).toLocaleString() + '</text>' +
-      '<text x="' + cx + '" y="' + (cy - 6) + '" text-anchor="middle" font-size="8.5" font-weight="600" fill="var(--muted)">RPM</text>' +
-      '<text x="' + cx + '" y="' + (cy + 26) + '" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--c0)">' + Math.round(rcf).toLocaleString() + ' ×g</text>' +
-      '<text x="' + cx + '" y="' + (cy + 40) + '" text-anchor="middle" font-size="10" font-weight="700" fill="' + mainCol + '">' + loadPct.toFixed(0) + '%</text>' +
-      '<text x="26" y="156" font-size="8.5" font-weight="600" fill="var(--muted)">0</text>' +
-      '<text x="218" y="156" text-anchor="end" font-size="8.5" font-weight="700" fill="var(--danger)">MAX</text>';
-
-    document.getElementById('centDialWrap').classList.toggle('locked', lastCentOver);
-    var pill = document.getElementById('centStatusPill');
-    if (lastCentOver) {
-      pill.className = 'pill pill-danger'; pill.textContent = '⛔ 禁启';
-      pill.title = (overRpm ? 'RPM超限 ' : '') + (overRcf ? '×g超限' : '');
-    } else if (loadPct >= 85) {
-      pill.className = 'pill pill-warn tnum'; pill.textContent = '▲ ' + loadPct.toFixed(0) + '%';
-    } else {
-      pill.className = 'pill pill-ok'; pill.textContent = '✓ 安全';
-    }
-
-    document.getElementById('centKpis').innerHTML =
-      '<div class="kpi"><div class="kpi-lbl">RPM</div><div class="kpi-val">' + Math.round(rpm).toLocaleString() + '</div></div>' +
-      '<div class="kpi"><div class="kpi-lbl">×g</div><div class="kpi-val">' + Math.round(rcf).toLocaleString() + '</div></div>' +
-      '<div class="kpi"><div class="kpi-lbl">运行</div><div class="kpi-val">' + dur + 'm · ' + temp + '°C</div></div>';
-  }
-
-  // Interactive RadialDial drag
-  (function bindDialDrag() {
-    var wrap = document.getElementById('centDialWrap');
-    var svg = document.getElementById('centDialSvg');
-    var dragging = false;
-    function applyFromPointer(ev) {
-      var rect = svg.getBoundingClientRect();
-      var sx = (ev.clientX - rect.left) * (244 / rect.width);
-      var sy = (ev.clientY - rect.top) * (170 / rect.height);
-      var ang = Math.atan2(sy - 116, sx - 122) * 180 / Math.PI;
-      // Map angle in [-210, +4] (wrap positive < 90 as past ceiling, > 90 wrap to -270..-180)
-      if (ang > 90) ang -= 360;
-      var frac = Math.max(0, Math.min(1.18, (ang - (-210)) / 180));
-      var maxRpm = parseFloat(document.getElementById('centMaxRpm').value) || 15000;
-      var maxRcf = parseFloat(document.getElementById('centMaxRcf').value) || 21300;
-      if (centDir === 'rcf_to_rpm') {
-        var step = ev.shiftKey ? 50 : 200;
-        document.getElementById('centRcf').value = Math.round((frac * maxRcf) / step) * step;
+// 1. serial_dilution
+let sdMode='equal_volume_discard',sdBlank=true;
+function renderSerial(){
+  const top=+$('sdTop').value||0,unit=$('sdUnit').value,df=+$('sdDf').value||2,steps=Math.max(2,Math.min(12,+$('sdSteps').value||6)),vol=+$('sdVol').value||200,dead=Math.max(0,+$('sdDead').value||0);
+  const rawStock=$('sdStock').value.trim(),derived=rawStock===''||!(+rawStock>0),stock=derived?top*df:+rawStock;
+  $('sdStockUnit').textContent=unit; $('sdRatioPill').textContent='1:'+df;
+  $('sdModeBadge').textContent=sdMode==='equal_volume_discard'?'等体积倍比':'省液逆推';
+  const rows=[]; let micro=false; const retained=vol+dead;
+  if(top>0&&df>1){
+    for(let i=0;i<steps;i++){
+      const c=top/Math.pow(df,i);
+      let trans,dil,tot,out;
+      if(sdMode==='equal_volume_discard'){
+        const carry=retained/(df-1);
+        tot=retained+carry; trans=i===0&&Math.abs(stock-top)<1e-9?tot:i===0?tot*(top/stock):carry;
+        dil=Math.max(0,tot-trans); out=carry;
       } else {
-        var stepR = ev.shiftKey ? 50 : 200;
-        document.getElementById('centRpm').value = Math.round((frac * maxRpm) / stepR) * stepR;
+        const nextCarry=i===steps-1?0:retained/(df-1); // illustrative minimal-waste reverse accumulation
+        const accCarry=i===steps-1?0:retained*(1/Math.pow(df,1));
+        tot=retained+(i<steps-1?retained/(df-1)*Math.pow(1/df,steps-2-i)*0.55:0);
+        trans=i===0&&Math.abs(stock-top)<1e-9?tot:tot*(i===0?top/stock:1/df); dil=Math.max(0,tot-trans); out=i<steps-1?Math.max(0,tot-retained):0;
       }
-      renderCent();
+      if(trans>0&&trans<2) micro=true;
+      rows.push({lbl:'S'+(i+1),c,trans,dil,tot,out});
     }
-    wrap.addEventListener('pointerdown', function (ev) { dragging = true; wrap.setPointerCapture(ev.pointerId); applyFromPointer(ev); });
-    wrap.addEventListener('pointermove', function (ev) { if (dragging) applyFromPointer(ev); });
-    wrap.addEventListener('pointerup', function () { dragging = false; });
-    wrap.addEventListener('pointercancel', function () { dragging = false; });
-  })();
-
-  document.querySelectorAll('[data-cent-dir]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      centDir = b.getAttribute('data-cent-dir');
-      document.querySelectorAll('[data-cent-dir]').forEach(function (x) { x.classList.toggle('active', x === b); });
-      renderCent();
-    });
-  });
-  document.getElementById('rotorSel').addEventListener('change', function () {
-    var preset = ROTORS[this.value];
-    if (preset) {
-      document.getElementById('centR').value = preset.r;
-      document.getElementById('centMaxRpm').value = preset.maxRpm;
-      document.getElementById('centMaxRcf').value = preset.maxRcf;
-      renderCent();
-    }
-  });
-  ['centR', 'centRcf', 'centRpm', 'centMaxRpm', 'centMaxRcf', 'centDur', 'centTemp'].forEach(function (id) {
-    document.getElementById(id).addEventListener('input', renderCent);
-  });
-  document.getElementById('centPreflightBtn').addEventListener('click', function () {
-    toast(lastCentOver ? '⛔ 禁启' : '✓ 预检通过');
-  });
-
-  // ========== 5. reagent_budget ==========
-  var budFrozen = false;
-  var budRows = [
-    { name: 'Anti-ACTB', req: 500, reqU: 'µL', stock: 2, stockU: 'mL', crit: true },
-    { name: 'SYBR 母液', req: 1.5, reqU: 'mL', stock: 0.8, stockU: 'mL', crit: true },
-    { name: '无核酸酶水', req: 20, reqU: 'mL', stock: 12, stockU: 'mL', crit: false }
-  ];
-  var UNIT_FACTOR = {
-    'µL': { dim: 'vol', k: 1 }, 'mL': { dim: 'vol', k: 1000 }, 'L': { dim: 'vol', k: 1e6 },
-    'µg': { dim: 'mass', k: 1 }, 'mg': { dim: 'mass', k: 1000 }, 'g': { dim: 'mass', k: 1e6 }
-  };
-  function renderBud() {
-    document.getElementById('budLiveBtn').classList.toggle('active', !budFrozen);
-    document.getElementById('budFrozenBtn').classList.toggle('active', budFrozen);
-
-    var tb = document.getElementById('budTbody'); tb.innerHTML = '';
-    var okCnt = 0, defCnt = 0, critCnt = 0;
-    budRows.forEach(function (r, idx) {
-      var fu = UNIT_FACTOR[r.reqU], fs = UNIT_FACTOR[r.stockU];
-      var meterHtml = '';
-      if (fu.dim !== fs.dim) {
-        critCnt++;
-        meterHtml = '<span class="pill pill-danger">⊘ 量纲</span>';
-      } else {
-        var reqBase = r.req * fu.k, stBase = r.stock * fs.k;
-        if (reqBase > stBase + 1e-6) {
-          defCnt++; if (r.crit) critCnt++;
-          var diff = (reqBase - stBase) / fu.k;
-          var baseW = 64, stockW = Math.max(4, (stBase / reqBase) * baseW);
-          var tone = r.crit ? 'var(--danger)' : 'var(--warning)';
-          meterHtml = '<div class="bud-meter">' +
-            '<svg class="bud-svg" viewBox="0 0 84 14">' +
-            '<rect x="0" y="3" width="' + baseW + '" height="8" rx="4" fill="var(--well)"/>' +
-            '<rect x="0" y="3" width="' + stockW.toFixed(1) + '" height="8" rx="4" fill="' + tone + '" fill-opacity="0.72"/>' +
-            '<line x1="' + stockW.toFixed(1) + '" y1="0" x2="' + stockW.toFixed(1) + '" y2="14" stroke="' + tone + '" stroke-width="1.3"/>' +
-            '<rect x="' + (stockW + 1.5).toFixed(1) + '" y="3" width="' + Math.max(6, Math.min(82 - stockW, baseW - stockW)).toFixed(1) + '" height="8" rx="3" fill="' + tone + '" fill-opacity="0.24" stroke="' + tone + '" stroke-width="1" stroke-dasharray="2 1.5"/>' +
-            '</svg>' +
-            '<span class="pill ' + (r.crit ? 'pill-danger' : 'pill-warn') + ' tnum">−' + diff.toFixed(1) + r.reqU + '</span></div>';
-        } else {
-          okCnt++;
-          var pct = stBase > 0 ? Math.min(100, (reqBase / stBase) * 100) : 0;
-          var reqX = (pct / 100) * 64;
-          meterHtml = '<div class="bud-meter">' +
-            '<svg class="bud-svg" viewBox="0 0 84 14">' +
-            '<rect x="0" y="3" width="64" height="8" rx="4" fill="var(--well)"/>' +
-            '<rect x="0" y="3" width="64" height="8" rx="4" fill="var(--success)" fill-opacity="0.25"/>' +
-            '<rect x="0" y="3" width="' + Math.max(3, reqX).toFixed(1) + '" height="8" rx="4" fill="var(--success)"/>' +
-            '<line x1="' + reqX.toFixed(1) + '" y1="0" x2="' + reqX.toFixed(1) + '" y2="14" stroke="var(--text)" stroke-width="1.3"/>' +
-            '</svg>' +
-            '<span class="pill pill-ok tnum">' + Math.round(pct) + '%</span></div>';
-        }
-      }
-      var uOpts = function (sel) {
-        return ['µL', 'mL', 'L', 'µg', 'mg', 'g'].map(function (u) {
-          return '<option value="' + u + '"' + (u === sel ? ' selected' : '') + '>' + u + '</option>';
-        }).join('');
-      };
-      var tr = document.createElement('tr');
-      tr.innerHTML = '<td><input class="inp" style="width:108px;" data-bd-name="' + idx + '" value="' + esc(r.name) + '"></td>' +
-        '<td><span class="field-pair"><input class="inp inp-xs tnum" type="number" step="0.1" data-bd-req="' + idx + '" value="' + r.req + '"><select class="sel" data-bd-requ="' + idx + '">' + uOpts(r.reqU) + '</select></span></td>' +
-        '<td><span class="field-pair"><input class="inp inp-xs tnum" type="number" step="0.1" data-bd-st="' + idx + '" value="' + r.stock + '"' + (budFrozen ? ' disabled' : '') + '><select class="sel" data-bd-stu="' + idx + '"' + (budFrozen ? ' disabled' : '') + '>' + uOpts(r.stockU) + '</select></span></td>' +
-        '<td><button class="crit-btn' + (r.crit ? ' on' : '') + '" data-bd-crit="' + idx + '" title="关键物料">!</button></td>' +
-        '<td>' + meterHtml + '</td>' +
-        '<td><button class="btn btn-icon btn-danger" data-bd-del="' + idx + '" title="删除">×</button></td>';
-      tb.appendChild(tr);
-    });
-    var sumPill = document.getElementById('budSummaryPill');
-    sumPill.className = critCnt ? 'pill pill-danger tnum' : defCnt ? 'pill pill-warn tnum' : 'pill pill-ok tnum';
-    sumPill.textContent = '✓ ' + okCnt + (defCnt ? ' · 缺 ' + defCnt : '') + (budFrozen ? ' · ❄' : '');
-
-    tb.querySelectorAll('[data-bd-name]').forEach(function (el) { el.addEventListener('change', function () { budRows[+el.getAttribute('data-bd-name')].name = el.value; }); });
-    tb.querySelectorAll('[data-bd-req]').forEach(function (el) { el.addEventListener('input', function () { budRows[+el.getAttribute('data-bd-req')].req = parseFloat(el.value) || 0; renderBud(); }); });
-    tb.querySelectorAll('[data-bd-requ]').forEach(function (el) { el.addEventListener('change', function () { budRows[+el.getAttribute('data-bd-requ')].reqU = el.value; renderBud(); }); });
-    tb.querySelectorAll('[data-bd-st]').forEach(function (el) { el.addEventListener('input', function () { budRows[+el.getAttribute('data-bd-st')].stock = parseFloat(el.value) || 0; renderBud(); }); });
-    tb.querySelectorAll('[data-bd-stu]').forEach(function (el) { el.addEventListener('change', function () { budRows[+el.getAttribute('data-bd-stu')].stockU = el.value; renderBud(); }); });
-    tb.querySelectorAll('[data-bd-crit]').forEach(function (el) { el.addEventListener('click', function () { var i = +el.getAttribute('data-bd-crit'); budRows[i].crit = !budRows[i].crit; renderBud(); }); });
-    tb.querySelectorAll('[data-bd-del]').forEach(function (el) { el.addEventListener('click', function () { budRows.splice(+el.getAttribute('data-bd-del'), 1); renderBud(); }); });
+    if(sdBlank) rows.push({lbl:'0 (blank)',c:0,trans:0,dil:retained,tot:retained,out:0});
   }
-  document.getElementById('budLiveBtn').addEventListener('click', function () { budFrozen = false; renderBud(); });
-  document.getElementById('budFrozenBtn').addEventListener('click', function () { budFrozen = true; renderBud(); });
-  document.getElementById('budAddRow').addEventListener('click', function () {
-    budRows.push({ name: 'PBS', req: 50, reqU: 'mL', stock: 100, stockU: 'mL', crit: false }); renderBud();
-  });
+  const s1=rows[0];
+  let note=`<span>${derived?'未填母液 · 推导母液 '+fmtConc(stock)+' '+unit:(Math.abs(stock-top)<1e-9?'母液 = 起始浓度 · S1 直接取原液':'C1V1 母液 '+fmtConc(stock)+' '+unit+' → '+fmtConc(top)+' '+unit)} · 死体积 ${dead} µL/级</span>`;
+  if(micro) note+=`<span class="sub">微体积警报 (&lt; 2 µL) · 建议提高每步体积或改用两步预稀</span>`;
+  $('sdSummary').innerHTML=note;
+  $('sdTbody').innerHTML=rows.map(r=>`<tr class="tnum"><td><strong>${r.lbl}</strong></td><td class="num">${r.c===0?'0 '+unit:fmtConc(r.c)+' '+unit}</td><td class="num">${r.lbl==='0 (blank)'?'0 µL':fmtUL(r.trans)}</td><td class="num">${fmtUL(r.dil)}</td><td class="num">${fmtUL(r.tot)}</td><td class="num">${r.out>0?fmtUL(r.out):'—'}</td></tr>`).join('');
+  // SVG log concentration bars
+  const bw=640/Math.max(1,rows.length);
+  $('sdSvg').innerHTML=rows.map((r,i)=>{const h=r.c===0?3:Math.max(8,50*(1-i/Math.max(1,steps)));const x=i*bw+6,w=Math.max(14,bw-12);return `<rect x="${x}" y="${54-h}" width="${w}" height="${h}" rx="4" fill="${r.c===0?'var(--well)':'var(--c0)'}" opacity="${r.c===0?1:(1-i*0.09)}" stroke="var(--border)"/><text x="${x+w/2}" y="68" text-anchor="middle" font-size="9.5" fill="var(--muted)">${r.lbl.replace(' (blank)','0')}</text>`}).join('');
+}
+$('sdModeEq').onclick=()=>{sdMode='equal_volume_discard';$('sdModeEq').classList.add('active');$('sdModeMin').classList.remove('active');renderSerial()};
+$('sdModeMin').onclick=()=>{sdMode='minimal_waste';$('sdModeMin').classList.add('active');$('sdModeEq').classList.remove('active');renderSerial()};
+$('sdBlankBtn').onclick=()=>{sdBlank=!sdBlank;$('sdBlankBtn').classList.toggle('on',sdBlank);renderSerial()};
+['sdTop','sdUnit','sdStock','sdDf','sdSteps','sdVol','sdDead'].forEach(id=>$(id).addEventListener('input',renderSerial));
 
-  renderMM(); renderAliq(); renderMol(); renderCent(); renderBud();
-})();
+// 2. cell_seeding
+function renderSeeding(){
+  const rawDir=$('csDirect').value.trim(),dil=+$('csDil').value||0,perW=+$('csPerWell').value||0,vol=+$('csVol').value||0,over=+$('csOver').value||0,wells=+$('csWells').value||1;
+  let conc=0,src='待实测计数';
+  if(rawDir!==''){conc=+rawDir;src='直接录入'} else {const nums=$('csSq').value.split(/[,，\s]+/).filter(Boolean).map(Number).filter(isFinite);if(nums.length&&dil>0){conc=(nums.reduce((a,b)=>a+b,0)/nums.length)*dil*1e4;src='血球计数测算'}}
+  const totVol=wells*vol*(1+over/100),needCells=wells*perW*(1+over/100),suspUL=conc>0?(needCells/conc)*1000:0,medUL=Math.max(0,totVol-suspUL);
+  $('csSourcePill').textContent=src; $('csMetaPill').textContent=`${wells} 孔 · ${over}% 余量`;
+  const frac=totVol>0?Math.min(1,suspUL/totVol):0;
+  $('csSvg').innerHTML=`<rect x="0" y="6" width="640" height="16" rx="8" fill="var(--well)" stroke="var(--border)"/><rect x="0" y="6" width="${Math.max(frac>0?8:0,frac*640)}" height="16" rx="8" fill="var(--c1)"/>`;
+  $('csKpis').innerHTML=[['活细胞浓度',conc>0?conc.toExponential(2)+' /mL':'—'],['需细胞总数',Math.round(needCells).toLocaleString()+' 个'],['原细胞悬液',conc>0?fmtUL(suspUL):'待计算'],['培养基',conc>0?fmtUL(medUL):'待计算'],['总混悬液',fmtUL(totVol)]].map(([k,v])=>`<div class="kpi"><div class="kpi-lbl">${k}</div><div class="kpi-val">${v}</div></div>`).join('');
+}
+['csSq','csDil','csDirect','csPerWell','csVol','csOver','csWells'].forEach(id=>$(id).addEventListener('input',renderSeeding));
+
+// 3. ratio_prep
+function renderRatio(){
+  const d=+$('rpDenom').value,v=+$('rpVol').value||0,c=+$('rpCount').value||0,o=Math.max(0,+$('rpOver').value||0);
+  $('rpBadge').textContent='1:'+(isFinite(d)?d:'?');
+  if(!isFinite(d)||d<1){$('rpValid').textContent='配比无效';$('rpSvg').innerHTML='';$('rpNote').innerHTML='<span>无效配液比例：稀释分母须大于等于 1（1:1 表示原液）</span>';return}
+  const tot=v*c*(1+o/100),stock=tot/d,dil=tot-stock,f=stock/tot;
+  $('rpValid').textContent=d===1?'原液直加':'配比有效';
+  $('rpSvg').innerHTML=`<rect x="0" y="6" width="640" height="16" rx="8" fill="var(--well)" stroke="var(--border)"/><rect x="0" y="6" width="${Math.max(6,f*640)}" height="16" rx="8" fill="var(--c0)"/>`;
+  $('rpNote').innerHTML=`<span><strong>${fmtUL(stock)}</strong> 母液 + <strong>${fmtUL(dil)}</strong> 稀释液 = <strong>${fmtUL(tot)}</strong> 工作液</span><span class="sub">${(f*100).toFixed(2)}% 母液</span>`;
+}
+$('rpNeatBtn').onclick=()=>{$('rpDenom').value=1;renderRatio()};
+['rpDenom','rpVol','rpCount','rpOver'].forEach(id=>$(id).addEventListener('input',renderRatio));
+
+// 4. mastermix
+let mmRows=[{name:'2× SYBR Mix',mode:'c1v1',stock:2,su:'X',final:1,fu:'X'},{name:'引物 F+R',mode:'c1v1',stock:10,su:'µM',final:0.4,fu:'µM'},{name:'ROX 染料',mode:'pct',stock:100,su:'%',final:2,fu:'%'},{name:'cDNA 模板',mode:'direct',stock:0,su:'—',final:2,fu:'µL'}];
+function renderMM(){
+  const rxn=Math.max(1,+$('mmRxn').value||1),vol=Math.max(1,+$('mmVol').value||20),over=Math.max(0,+$('mmOver').value||0),mult=rxn*(1+over/100);
+  $('mmBadge').textContent=`${vol} µL/孔 · ×${mult.toFixed(1).replace(/\.0$/,'')}`;
+  let used=0;
+  const calc=mmRows.map(r=>{let per=0;if(r.mode==='direct')per=r.final;else if(r.mode==='pct')per=vol*(r.final/100);else per=r.stock>0?vol*(r.final/r.stock):0;used+=per;return {...r,per}});
+  const water=Math.max(0,vol-used);
+  const cols=['var(--c0)','var(--c1)','var(--c2)','var(--c3)','var(--c4)'];
+  let sx=0;
+  $('mmSvg').innerHTML=[...calc.map((r,i)=>({v:r.per,c:cols[i%cols.length]})),{v:water,c:'var(--well)'}].map(seg=>{const w=Math.max(0,(seg.v/vol)*640);const out=`<rect x="${sx}" y="5" width="${w}" height="16" fill="${seg.c}" stroke="var(--border)"/>`;sx+=w;return out}).join('');
+  $('mmTbody').innerHTML=calc.map((r,i)=>`<tr class="tnum"><td><strong>${r.name}</strong></td><td><select class="sel" data-mm-i="${i}" data-mm-k="mode"><option value="c1v1" ${r.mode==='c1v1'?'selected':''}>C1V1</option><option value="pct" ${r.mode==='pct'?'selected':''}>百分</option><option value="direct" ${r.mode==='direct'?'selected':''}>单孔直加</option></select></td><td>${r.mode==='direct'?'—':`<input class="inp inp-xs tnum" value="${r.stock}" data-mm-i="${i}" data-mm-k="stock"> <select class="sel" data-mm-i="${i}" data-mm-k="su">${['X','mM','µM','nM','%','mg/mL'].map(u=>`<option ${r.su===u?'selected':''}>${u}</option>`).join('')}</select>`}</td><td><input class="inp inp-xs tnum" value="${r.final}" data-mm-i="${i}" data-mm-k="final"> ${r.fu}</td><td class="num">${fmtUL(r.per)}</td><td class="num">${r.mode==='direct'?'逐孔加':fmtUL(r.per*mult)}</td></tr>`).join('')+`<tr class="tnum"><td><span style="color:var(--muted)">补水至终体积</span></td><td colspan="3" style="color:var(--muted)">自动平衡</td><td class="num">${fmtUL(water)}</td><td class="num">${fmtUL(water*mult)}</td></tr>`;
+  $('mmTbody').querySelectorAll('[data-mm-i]').forEach(el=>el.oninput=()=>{const i=+el.dataset.mmI,k=el.dataset.mmK;mmRows[i][k]=el.tagName==='INPUT'?+el.value:el.value;if(k==='mode'&&el.value==='pct'){mmRows[i].su='%';mmRows[i].fu='%'}renderMM()});
+}
+$('mmAddBtn').onclick=()=>{mmRows.push({name:'新增试剂',mode:'c1v1',stock:10,su:'X',final:1,fu:'X'});renderMM()};
+['mmRxn','mmVol','mmOver'].forEach(id=>$(id).addEventListener('input',renderMM));
+
+// 5. molarity_calc
+const molPresets={NaCl:{mw:58.44,val:150,vol:500,pur:98,den:''},Tris:{mw:121.14,val:50,vol:1000,pur:99.8,den:''},BSA:{mw:66430,val:1,vol:100,pur:98,den:''},EtOH:{mw:46.07,val:70,vol:500,pur:100,den:0.789}};
+let molMode='mass';
+function renderMol(){
+  const mw=+$('molMW').value,val=+$('molVal').value||0,vol=+$('molVol').value||0,pur=(+$('molPurity').value||100)/100,den=+$('molDensity').value||0;
+  if(!(mw>0)){$('molOut').innerHTML='<span>未填 MW（分子量必须大于 0）</span>';return}
+  let massMG=0,mM=0,mgml=0,pct=0;
+  if(molMode==='mass'){mM=val;massMG=(mM/1000)*mw*(vol/1000)*1000/pur;mgml=(massMG*pur)/Math.max(1e-9,vol);pct=mgml/10;$('molValLbl').textContent='目标 mM'}
+  else if(molMode==='conc'){massMG=val;mM=((massMG*pur)/1000/mw)/(vol/1000)*1000;mgml=(massMG*pur)/vol;pct=mgml/10;$('molValLbl').textContent='质量 mg'}
+  else if(molMode==='pct'){pct=val;mgml=pct*10;massMG=(mgml*vol)/pur;mM=(mgml/mw)*1000;$('molValLbl').textContent='目标 % w/v'}
+  else{mgml=val;pct=mgml/10;massMG=(mgml*vol)/pur;mM=(mgml/mw)*1000;$('molValLbl').textContent='mg/mL'}
+  const tip=massMG>0&&massMG<1?' · 低于 1 mg 建议先配浓母液稀释':den>0?` · 液体移取 ${(massMG/den/1000).toFixed(2)} mL`:'';
+  $('molOut').innerHTML=`<span>实称 <strong>${fmtMG(massMG)}</strong>${tip}</span><span class="sub">${mM.toFixed(2)} mM · ${mgml.toFixed(2)} mg/mL · ${pct.toFixed(3)}% w/v</span>`;
+}
+document.querySelectorAll('#molModes .seg-btn').forEach(b=>b.onclick=()=>{molMode=b.dataset.m;document.querySelectorAll('#molModes .seg-btn').forEach(x=>x.classList.toggle('active',x===b));renderMol()});
+document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{const p=molPresets[b.dataset.preset];$('molPresetBadge').textContent=b.dataset.preset;$('molMW').value=p.mw;$('molVal').value=p.val;$('molVol').value=p.vol;$('molPurity').value=p.pur;$('molDensity').value=p.den;document.querySelectorAll('[data-preset]').forEach(x=>x.classList.toggle('on',x===b));renderMol()});
+['molMW','molVal','molVol','molPurity','molDensity'].forEach(id=>$(id).addEventListener('input',renderMol));
+
+// 6. centrifuge_calc
+let centMode='rcf';
+function renderCent(){
+  const r=Math.max(1,+$('centR').value||85),val=Math.max(0,+$('centVal').value||0),maxRpm=+$('centMaxRpm').value||15000,maxRcf=+$('centMaxRcf').value||21300,temp=+$('centTemp').value;
+  const rpm=centMode==='rcf'?Math.sqrt(val/(1.118e-5*r)):val;
+  const rcf=centMode==='rcf'?val:1.118e-5*r*val*val;
+  const over=rpm>maxRpm||rcf>maxRcf;
+  const tempLbl=temp===0?'室温':temp+' °C';
+  const tempWarn=temp<-20||temp>45?' · 温度超出常见离心机范围 (-20..45 °C)':'';
+  $('centSafety').textContent=over?'超转子上限':'安全';
+  $('centDialWrap').classList.toggle('over',over);
+  $('centNote').innerHTML=`<span><strong>${Math.round(rpm).toLocaleString()} RPM</strong> ≈ <strong>${Math.round(rcf).toLocaleString()} ×g</strong> · ${tempLbl}${tempWarn}</span><span class="sub">负荷 ${Math.round(rpm/maxRpm*100)}%</span>`;
+  const frac=Math.min(1,rpm/maxRpm),ang=-Math.PI*0.8+frac*Math.PI*1.6,cx=120,cy=100,R=68;
+  const px=cx+R*Math.cos(ang),py=cy+R*Math.sin(ang);
+  $('centSvg').innerHTML=`<path d="M ${cx-55} ${cy+40} A ${R} ${R} 0 1 1 ${cx+55} ${cy+40}" fill="none" stroke="var(--border-strong)" stroke-width="10" stroke-linecap="round"/><path d="M ${cx-55} ${cy+40} A ${R} ${R} 0 ${frac>0.625?1:0} 1 ${px.toFixed(1)} ${py.toFixed(1)}" fill="none" stroke="${over?'var(--text)':'var(--c0)'}" stroke-width="10" stroke-linecap="round"/><text x="120" y="96" text-anchor="middle" font-size="18" font-weight="700" fill="var(--text)" class="tnum">${Math.round(rpm).toLocaleString()}</text><text x="120" y="114" text-anchor="middle" font-size="10.5" fill="var(--muted)">RPM · ${Math.round(rcf).toLocaleString()} ×g</text>`;
+}
+$('centModeRcf').onclick=()=>{centMode='rcf';$('centValLbl').textContent='目标 ×g';$('centModeRcf').classList.add('active');$('centModeRpm').classList.remove('active');renderCent()};
+$('centModeRpm').onclick=()=>{centMode='rpm';$('centValLbl').textContent='目标 RPM';$('centModeRpm').classList.add('active');$('centModeRcf').classList.remove('active');renderCent()};
+document.querySelectorAll('[data-rotor]').forEach(b=>b.onclick=()=>{$('centR').value=b.dataset.r;$('centMaxRpm').value=b.dataset.rpm;$('centMaxRcf').value=b.dataset.rcf;document.querySelectorAll('[data-rotor]').forEach(x=>x.classList.toggle('on',x===b));renderCent()});
+['centR','centVal','centMaxRpm','centMaxRcf','centTemp'].forEach(id=>$(id).addEventListener('input',renderCent));
+
+// 7. reagent_budget
+let budItems=[{name:'缓冲液 PBS',req:50,unit:'mL',stock:0.25,sunit:'L',bound:true},{name:'胰蛋白酶-EDTA',req:20,unit:'mL',stock:8,sunit:'mL',bound:true},{name:'关键一抗 COL1A1',req:10,unit:'µL',stock:2,sunit:'µL',bound:true}];
+const toBase={µL:[1,'v'],mL:[1000,'v'],L:[1e6,'v'],µg:[1,'m'],mg:[1000,'m'],g:[1e6,'m']};
+function renderBudget(){
+  let warns=[];
+  $('budTbody').innerHTML=budItems.map((it,i)=>{
+    const a=toBase[it.unit],b=toBase[it.sunit];
+    let status='充足';
+    if(!a||!b||a[1]!==b[1]){status=`单位不兼容（${it.sunit} vs ${it.unit}）· 保留原快照`;warns.push(it.name+' '+status)}
+    else {const avail=it.stock*b[0]/a[0];if(avail<it.req){const miss=it.req-avail;status=`缺 ${miss.toFixed(1)} ${it.unit}`;warns.push(`${it.name} ${status}`)}}
+    return `<tr class="tnum"><td><strong>${it.name}</strong></td><td class="num"><input class="inp inp-xs tnum" value="${it.req}" data-bi="${i}"></td><td class="num"><input class="inp inp-xs tnum" value="${it.stock} ${it.sunit}" disabled></td><td><select class="sel" data-bu="${i}">${['µL','mL','L','mg','g'].map(u=>`<option ${it.unit===u?'selected':''}>${u}</option>`).join('')}</select></td><td><span class="pill-calm">${status}</span></td></tr>`;
+  }).join('');
+  $('budNote').innerHTML=warns.length?`<span>待补货/核对：${warns.join(' · ')}</span><span class="sub">仅显示试剂名</span>`:'<span>库存充足</span>';
+  $('budTbody').querySelectorAll('[data-bi]').forEach(el=>el.oninput=()=>{budItems[+el.dataset.bi].req=+el.value||0;renderBudget()});
+  $('budTbody').querySelectorAll('[data-bu]').forEach(el=>el.onchange=()=>{budItems[+el.dataset.bu].unit=el.value;renderBudget()});
+}
+$('budMismatchBtn').onclick=()=>{budItems[0].unit=budItems[0].unit==='g'?'mL':'g';renderBudget();toast('已切换需求单位验证量纲拦截')};
+
+// 8. aliquot_transfer
+let aliqRows=[{src:'Lysate-WT-1',stock:300,dead:15,loss:5,per:80,n:3},{src:'Lysate-KO-1',stock:300,dead:15,loss:5,per:80,n:3}];
+function renderAliq(){
+  let okAll=true,totUsed=0,totStock=0;
+  $('aliqTbody').innerHTML=aliqRows.map((r,i)=>{const need=r.per*r.n+r.dead+r.loss;const rem=r.stock-need;if(rem<0)okAll=false;totUsed+=need;totStock+=r.stock;return `<tr class="tnum"><td><strong>${r.src}</strong></td><td class="num">${r.stock}</td><td class="num">${r.dead}</td><td class="num">${r.loss}</td><td class="num">${r.per}</td><td class="num">${r.n}</td><td class="num">${rem>=0?'余 '+rem:'缺 '+(-rem)}</td><td><button class="btn" data-ap="${i}">+1管</button> <button class="btn" data-am="${i}">-1管</button></td></tr>`}).join('');
+  $('aliqPill').textContent=okAll?'体积守恒':'母液不足';
+  $('aliqSum').textContent=`已用 ${totUsed} / ${totStock} µL`;
+  $('aliqSvg').innerHTML=aliqRows.map((r,i)=>{const y=i*22+4,f=Math.min(1,(r.per*r.n+r.dead+r.loss)/r.stock),df=r.dead/r.stock;return `<text x="0" y="${y+11}" font-size="10" fill="var(--muted)">${r.src}</text><rect x="92" y="${y+2}" width="540" height="12" rx="6" fill="var(--well)" stroke="var(--border)"/><rect x="92" y="${y+2}" width="${f*540}" height="12" rx="6" fill="var(--c0)"/><rect x="${92+(r.per*r.n/r.stock)*540}" y="${y+2}" width="${Math.max(4,df*540)}" height="12" rx="2" fill="var(--muted)" opacity="0.5"/>`}).join('');
+  $('aliqTbody').querySelectorAll('[data-ap]').forEach(b=>b.onclick=()=>{aliqRows[+b.dataset.ap].n++;renderAliq()});
+  $('aliqTbody').querySelectorAll('[data-am]').forEach(b=>b.onclick=()=>{aliqRows[+b.dataset.am].n=Math.max(1,aliqRows[+b.dataset.am].n-1);renderAliq()});
+}
+
+renderSerial();renderSeeding();renderRatio();renderMM();renderMol();renderCent();renderBudget();renderAliq();
 </script>
 </body>
 </html>

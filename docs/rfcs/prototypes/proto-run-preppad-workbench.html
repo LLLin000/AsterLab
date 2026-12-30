@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper" data-viewport="1440">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>设计↔执行、PrepPad 速记本与底栏计时坞 · FS-2026-009 / FE-2026-010</title>
+<style>
+  :root, [data-theme="paper"] {
+    --rail:#EDEDEB;--canvas:#F4F4F3;--surface:#FFFFFF;--elevated:#F7F7F5;--well:#F0F0EE;--selected:#E9E9E7;
+    --text:#141416;--muted:#6E6E73;--accent:#18181B;--accent-text:#FFFFFF;
+    --border:rgba(20,20,22,0.082);--border-subtle:rgba(20,20,22,0.055);--border-strong:rgba(20,20,22,0.16);
+    --c0:#3b6fd8;--c1:#2f7a4f;--shadow:0 1px 3px rgba(20,20,22,0.048),0 10px 28px rgba(20,20,22,0.09);
+  }
+  [data-theme="warm"] {
+    --rail:#ECE9E1;--canvas:#F5F3EE;--surface:#FCFBF8;--elevated:#F3F0E8;--well:#ECE8DE;--selected:#E8E3D8;
+    --text:#1D1B18;--muted:#736E65;--accent:#2B6457;--accent-text:#FCFBF8;
+    --border:rgba(29,27,24,0.082);--border-subtle:rgba(29,27,24,0.055);--border-strong:rgba(29,27,24,0.16);
+  }
+  [data-theme="amber"] {
+    --rail:#E9E8E4;--canvas:#F2F1EE;--surface:#FAF9F7;--elevated:#F0EFEA;--well:#EAE8E2;--selected:#E6E4DD;
+    --text:#171718;--muted:#6D6C68;--accent:#171718;--accent-text:#FAF9F7;
+    --border:rgba(23,23,24,0.082);--border-subtle:rgba(23,23,24,0.055);--border-strong:rgba(23,23,24,0.16);
+  }
+  [data-theme="darkroom"] {
+    --rail:#000000;--canvas:#000000;--surface:#0C0C0C;--elevated:#141414;--well:#1A1A1A;--selected:#202020;
+    --text:#C4C4C4;--muted:#8A8A8A;--accent:#E2E2E2;--accent-text:#0A0A0A;
+    --border:rgba(255,255,255,0.11);--border-subtle:rgba(255,255,255,0.065);--border-strong:rgba(255,255,255,0.22);
+    --c0:#6b9cff;--c1:#72c997;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--canvas);color:var(--text);font-family:"Inter","SF Pro Text","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;font-size:13px;line-height:1.45}
+  .tnum{font-variant-numeric:tabular-nums}
+  .switcher-bar{position:sticky;top:0;z-index:90;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 16px;background:var(--rail);border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .switcher-left,.switcher-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .back-link{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;color:var(--muted);text-decoration:none;border-radius:7px;border:1px solid var(--border);background:var(--surface)}
+  .bar-title{font-weight:650;font-size:13px}
+  .badge{font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:999px;background:var(--well);border:1px solid var(--border);color:var(--muted)}
+  .seg-group{display:inline-flex;align-items:center;padding:2px;background:var(--elevated);border:1px solid var(--border);border-radius:999px;gap:1px}
+  .seg-btn{appearance:none;border:1px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;font-weight:550;padding:0 10px;height:24px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  .seg-btn.active{background:var(--surface);color:var(--text);border-color:var(--border)}
+  .theme-dot-btn{padding:0 7px}.theme-dot{width:9px;height:9px;border-radius:999px;border:1px solid var(--border-strong);display:inline-block}
+  .stage{padding:16px 16px 64px;display:flex;justify-content:center}
+  .app-shell{position:relative;width:100%;max-width:1120px;min-height:580px;background:var(--surface);border:1px solid var(--border-strong);border-radius:16px;box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden;transition:max-width 220ms}
+  [data-viewport="960"] .app-shell{max-width:920px}
+  [data-viewport="402"] .app-shell{max-width:402px;border-radius:26px}
+  .app-top{height:44px;padding:0 14px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--surface)}
+  .crumb{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .crumb strong{color:var(--text)}
+  .app-body{position:relative;flex:1;padding:20px 28px 56px;background:var(--surface);min-height:480px}
+  [data-viewport="402"] .app-body{padding:14px 14px 64px}
+  .doc-col{max-width:740px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+  .pill-calm{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:550;padding:2px 9px;height:22px;border-radius:999px;background:var(--well);color:var(--text);border:1px solid var(--border);white-space:nowrap}
+  .btn{appearance:none;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font:inherit;font-size:11.5px;font-weight:550;padding:0 10px;height:27px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  .btn-primary{background:var(--accent);color:var(--accent-text);border-color:transparent}
+  .inp{padding:0 9px;height:27px;font:inherit;font-size:12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--text)}
+  .step-box{padding:12px 14px;border-radius:12px;border:1px solid var(--border);background:var(--elevated);display:flex;flex-direction:column;gap:8px}
+  .step-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .calm-card{padding:10px 12px;border-radius:10px;background:var(--well);border:1px solid var(--border);font-size:12px;color:var(--text)}
+  /* Bottom-left single syntax pill (FS-2026-006 / user rule) */
+  .bot-left-pill{position:absolute;left:18px;bottom:40px;z-index:10;appearance:none;border:1px solid var(--border);background:var(--well);color:var(--text);border-radius:999px;padding:3px 10px;font:inherit;font-size:11px;font-weight:550;cursor:pointer}
+  /* Right edge bookmark (hides while PrepPad open) */
+  .edge-bookmark{position:fixed;right:0;top:52%;transform:translateY(-50%);z-index:70;appearance:none;border:1px solid var(--border-strong);border-right:none;background:var(--surface);color:var(--text);padding:10px 7px;border-radius:10px 0 0 10px;writing-mode:vertical-rl;font:inherit;font-size:11.5px;font-weight:600;cursor:pointer;box-shadow:var(--shadow)}
+  .edge-bookmark.hidden{display:none}
+  /* Floating Shell-Level PrepPad */
+  .preppad{position:fixed;right:18px;top:76px;width:316px;max-width:calc(100vw - 24px);background:var(--surface);border:1px solid var(--border-strong);border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,0.18);z-index:85;display:none;flex-direction:column;overflow:hidden}
+  .preppad.open{display:flex}
+  .coil-bar{height:18px;background:var(--elevated);border-bottom:1px solid var(--border-subtle);display:flex;justify-content:space-around;align-items:center;padding:0 14px}
+  .coil{width:10px;height:6px;border-radius:99px;background:var(--muted);opacity:0.45}
+  .pp-head{padding:8px 12px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:6px}
+  .pp-body{padding:10px 12px;display:flex;flex-direction:column;gap:8px;max-height:360px;overflow:auto}
+  .pp-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 6px;border-radius:7px;cursor:pointer}
+  .pp-row:hover{background:var(--well)}
+  .pp-row.done span.n{text-decoration:line-through;color:var(--muted)}
+  /* Bottom 24px Global Multi-Timer Dock */
+  .timer-dock{height:28px;border-top:1px solid var(--border);background:var(--rail);padding:0 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;color:var(--muted)}
+  .dock-chips{display:flex;align-items:center;gap:8px;overflow:hidden}
+  .dock-chip{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:999px;background:var(--surface);border:1px solid var(--border);color:var(--text);font-weight:550;white-space:nowrap}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--border-subtle)}
+  th{color:var(--muted);font-size:10.5px;background:var(--elevated)}
+  td.num,th.num{text-align:right}
+  .toast-host{position:fixed;top:54px;right:18px;z-index:120;display:flex;flex-direction:column;gap:6px}
+  .toast{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--border-strong);border-radius:999px;padding:6px 12px;font-size:11.5px;font-weight:600;box-shadow:var(--shadow)}
+  .toast button{border:none;background:var(--well);color:var(--text);border-radius:999px;padding:2px 8px;cursor:pointer;font:inherit;font-size:11px}
+</style>
+</head>
+<body>
+<header class="switcher-bar">
+  <div class="switcher-left">
+    <a class="back-link" href="index.html">←</a>
+    <span class="bar-title">设计↔执行 · 备料速记本 (Alt+M) · 冷静视觉</span>
+    <span class="badge">FS-2026-009 / FE-2026-010 / 006 / 022</span>
+  </div>
+  <div class="switcher-controls">
+    <div class="seg-group">
+      <button class="seg-btn active" data-host="doc">实验笔记</button>
+      <button class="seg-btn" data-host="pantry">切去储藏室</button>
+      <button class="seg-btn" data-host="cal">切去日历</button>
+    </div>
+    <button class="btn" id="togglePrepBtn">备料速记本 (Alt+M)</button>
+    <div class="seg-group">
+      <button class="seg-btn theme-dot-btn active" data-set-theme="paper"><span class="theme-dot" style="background:#F4F4F3"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="warm"><span class="theme-dot" style="background:#2B6457"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="amber"><span class="theme-dot" style="background:#B4631E"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="darkroom"><span class="theme-dot" style="background:#000000"></span></button>
+    </div>
+    <div class="seg-group">
+      <button class="seg-btn active tnum" data-set-vp="1440">1440</button>
+      <button class="seg-btn tnum" data-set-vp="960">960</button>
+      <button class="seg-btn tnum" data-set-vp="402">402</button>
+    </div>
+  </div>
+</header>
+
+<main class="stage">
+  <div class="app-shell">
+    <div class="app-top">
+      <div class="crumb" id="crumbText">GelMA_水凝胶 › <strong>GelMA 全链路实机验证</strong></div>
+      <div style="display:flex;align-items:center;gap:8px" id="topModeWrap">
+        <div class="seg-group">
+          <button class="seg-btn active" id="modeDesign">设计</button>
+          <button class="seg-btn" id="modeRun">执行</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="app-body" id="appBody"></div>
+
+    <!-- Single calm bottom-left syntax fix pill (Design mode only) -->
+    <button class="bot-left-pill" id="syntaxFixPill">待语法闭合</button>
+
+    <!-- Bottom 24px Global Multi-Timer Dock -->
+    <div class="timer-dock tnum">
+      <div class="dock-chips">
+        <span class="dock-chip">等待 · 交联 <span id="dockTimer">01:59:42</span></span>
+        <span class="dock-chip">等待超时提醒 · 清洗 +2.5 m</span>
+      </div>
+      <span>跨标签页持续计时 · 100% 冷静中性</span>
+    </div>
+  </div>
+</main>
+
+<!-- Right edge bookmark (auto-hides while PrepPad open) -->
+<button class="edge-bookmark" id="edgeBookmark">• 材料 4</button>
+
+<!-- Floating Shell-Level PrepPad -->
+<aside class="preppad" id="prepPad">
+  <div class="coil-bar"><span class="coil"></span><span class="coil"></span><span class="coil"></span><span class="coil"></span><span class="coil"></span><span class="coil"></span><span class="coil"></span></div>
+  <div class="pp-head">
+    <strong style="font-size:12.5px">备料速记本</strong>
+    <div style="display:flex;gap:4px">
+      <button class="btn" id="ppPinBtn" style="height:22px;padding:0 7px;font-size:10.5px">钉选</button>
+      <div class="seg-group" style="height:22px">
+        <button class="seg-btn active" id="ppP1" style="height:18px;padding:0 7px;font-size:10.5px">P.1</button>
+        <button class="seg-btn" id="ppP2" style="height:18px;padding:0 7px;font-size:10.5px">P.2</button>
+      </div>
+      <button class="btn" id="ppCloseBtn" style="height:22px;padding:0 7px;font-size:10.5px">×</button>
+    </div>
+  </div>
+  <div class="pp-body" id="ppBody"></div>
+</aside>
+
+<div class="toast-host" id="toastHost"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let hostView='doc',docMode='design',runSub='ops',syntaxOpen=true,prepOpen=false,prepPage=1,prepPinned=false,mult=1;
+let adHocSteps=[],skipNote='',elapsedSec=7182;
+const mats=[
+  {name:'PBS 缓冲液',slot:'4°C · R2',qty:50,unit:'mL',done:false},
+  {name:'GelMA 冻干粉',slot:'-20°C · B1',qty:500,unit:'mg',done:true},
+  {name:'LAP 光引发剂',slot:'4°C · 避光',qty:12.5,unit:'mg',done:false},
+  {name:'胰蛋白酶-EDTA',slot:'-20°C · A3',qty:20,unit:'mL',done:false}
+];
+function toast(msg,undoFn){
+  const el=document.createElement('div');el.className='toast';
+  el.innerHTML=`<span>${msg}</span>${undoFn?'<button>撤销</button>':''}`;
+  if(undoFn) el.querySelector('button').onclick=()=>{undoFn();el.remove()};
+  $('toastHost').appendChild(el);
+  setTimeout(()=>el.remove(),4200);
+}
+
+setInterval(()=>{elapsedSec++;const h=String(Math.floor(elapsedSec/3600)).padStart(2,'0'),m=String(Math.floor((elapsedSec%3600)/60)).padStart(2,'0'),s=String(elapsedSec%60).padStart(2,'0');$('dockTimer').textContent=`${h}:${m}:${s}`},1000);
+
+function renderMain(){
+  $('syntaxFixPill').style.display=(hostView==='doc'&&docMode==='design'&&syntaxOpen)?'inline-flex':'none';
+  $('topModeWrap').style.display=hostView==='doc'?'flex':'none';
+  if(hostView==='pantry'){
+    $('crumbText').innerHTML='储藏室 › <strong>试剂耗材（速记本钉选后持续悬浮）</strong>';
+    $('appBody').innerHTML=`<div class="doc-col"><h2 style="margin:0;font-size:16px">储藏室视图</h2><div class="calm-card">在实验笔记打开备料速记本并点击「钉选」，切去此处找 <strong>-20°C · A3</strong> 试剂管时速记本保持悬浮，可边找边勾选。</div></div>`;
+    return;
+  }
+  if(hostView==='cal'){
+    $('crumbText').innerHTML='实验日程 › <strong>今日并行泳道</strong>';
+    $('appBody').innerHTML=`<div class="doc-col"><h2 style="margin:0;font-size:16px">日历视图</h2><div class="calm-card">底栏多路计时坞持续显示 <strong>等待 · 交联</strong> 倒计时与 <strong>等待超时提醒</strong>，不因离开 Run 页面而失联。</div></div>`;
+    return;
+  }
+  $('crumbText').innerHTML='GelMA_水凝胶 › <strong>GelMA 全链路实机验证</strong>';
+  if(docMode==='design'){
+    $('appBody').innerHTML=`<div class="doc-col">
+      <div style="color:var(--muted);font-size:12px">正文工作区冷静规范：零顶部重复标签 · 零刺眼红框 · 零多余菱形/绿勾图标 · 零 <code style="font-size:11px">pantry://</code> URI</div>
+      <div class="step-box">
+        <div class="step-head"><strong>试剂预算核对</strong><span class="pill-calm">缺货提醒</span></div>
+        <div class="calm-card">胰蛋白酶-EDTA · 当前库存余量不足（缺 12.0 mL） · 已屏蔽内部协议路径</div>
+      </div>
+      <div class="step-box">
+        <div class="step-head"><strong>STEP 01 · 预聚液溶解</strong><span class="pill-calm tnum">人工操作 15m · 等待 30m</span></div>
+        <div style="color:var(--muted);font-size:12px">50 °C 水浴避光溶解 10% w/v GelMA；按 <strong>Alt+M</strong> 呼出悬浮备料速记本。</div>
+      </div>
+      <div style="height:180px"></div>
+    </div>`;
+    return;
+  }
+  // Execution mode (in-place Ops | Review)
+  const opsRows=[
+    {title:'预聚液溶解',kind:'人工操作',plan:'15 m',act:'19 m',delta:'Δ +4 m (+27%)'},
+    {title:'UV 光交联',kind:'等待',plan:'2 m',act:'2 m',delta:'Δ 0 m'},
+    ...adHocSteps.map(s=>({title:s.title+'（临时加步）',kind:s.kind,plan:'未在原计划中',act:s.min+' m',delta:'临时加步'}))
+  ];
+  $('appBody').innerHTML=`<div class="doc-col">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <div class="seg-group">
+        <button class="seg-btn ${runSub==='ops'?'active':''}" id="subOps">台面操作</button>
+        <button class="seg-btn ${runSub==='rev'?'active':''}" id="subRev">复盘对比</button>
+      </div>
+      <span class="pill-calm tnum">冻结基准未改动 · SHA-256 锁定</span>
+    </div>
+    ${runSub==='ops'?`
+      <div class="step-box">
+        <div class="step-head"><strong>STEP 01 · 预聚液溶解</strong><span class="pill-calm">人工操作</span></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <button class="btn" data-skip="设备故障">跳过: 设备故障</button>
+          <button class="btn" data-skip="样本不足">跳过: 样本不足</button>
+          <button class="btn" data-skip="方案调整">跳过: 方案调整</button>
+          ${skipNote?`<span class="pill-calm">已记原因：${skipNote}</span>`:''}
+        </div>
+      </div>
+      <div class="step-box">
+        <div class="step-head"><strong>+ 临时加步（不篡改冻结设计快照）</strong></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <input class="inp" id="adhocTitle" placeholder="例如：补离心 3000 ×g" style="flex:1;min-width:160px">
+          <select class="inp" id="adhocKind"><option>人工操作</option><option>等待</option></select>
+          <button class="btn btn-primary" id="adhocAddBtn">追加临时步</button>
+        </div>
+      </div>
+      ${adHocSteps.map(s=>`<div class="calm-card"><strong>+ 临时加步</strong> · ${s.title} · ${s.kind} · ${s.min} m</div>`).join('')}
+    `:`
+      <table><thead><tr><th>步骤</th><th>类型</th><th class="num">计划</th><th class="num">实测</th><th class="num">偏差 Δt</th></tr></thead>
+      <tbody class="tnum">${opsRows.map(r=>`<tr><td><strong>${r.title}</strong></td><td>${r.kind}</td><td class="num">${r.plan}</td><td class="num">${r.act}</td><td class="num">${r.delta}</td></tr>`).join('')}</tbody></table>
+    `}
+  </div>`;
+  const so=$('subOps'),sr=$('subRev');
+  if(so) so.onclick=()=>{runSub='ops';renderMain()};
+  if(sr) sr.onclick=()=>{runSub='rev';renderMain()};
+  document.querySelectorAll('[data-skip]').forEach(b=>b.onclick=()=>{skipNote=b.dataset.skip;renderMain();toast('已记录跳过原因：'+skipNote)});
+  const ab=$('adhocAddBtn');
+  if(ab) ab.onclick=()=>{const t=$('adhocTitle').value.trim()||'补离心';adHocSteps.push({title:t,kind:$('adhocKind').value,min:3});renderMain();toast('已追加临时加步（原冻结快照未修改）')};
+}
+
+function renderPrep(){
+  $('prepPad').classList.toggle('open',prepOpen);
+  $('edgeBookmark').classList.toggle('hidden',prepOpen);
+  $('ppPinBtn').textContent=prepPinned?'已钉选':'钉选';
+  $('ppP1').classList.toggle('active',prepPage===1);
+  $('ppP2').classList.toggle('active',prepPage===2);
+  if(prepPage===1){
+    $('ppBody').innerHTML=mats.map((m,i)=>`<div class="pp-row ${m.done?'done':''}" data-mi="${i}"><span class="n" style="font-size:12px"><strong>${m.name}</strong><br><span style="color:var(--muted);font-size:10.5px">${m.slot}</span></span><span class="tnum" style="font-size:11.5px;font-weight:600">${(m.qty*mult).toFixed(1).replace(/\.0$/,'')} ${m.unit}</span></div>`).join('');
+    $('ppBody').querySelectorAll('[data-mi]').forEach(r=>r.onclick=()=>{const i=+r.dataset.mi;mats[i].done=!mats[i].done;renderPrep()});
+  } else {
+    $('ppBody').innerHTML=`
+      <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+        <span style="font-size:11px;color:var(--muted)">倍率</span>
+        ${[0.5,1,2,5].map(x=>`<button class="btn ${mult===x?'btn-primary':''}" style="height:22px;padding:0 8px;font-size:11px" data-mult="${x}">×${x}</button>`).join('')}
+      </div>
+      <div class="calm-card tnum">胰蛋白酶-EDTA · 快速领用 <strong>${(20*mult).toFixed(1).replace(/\.0$/,'')} mL</strong><br><button class="btn" style="margin-top:6px" id="ppDeductBtn">快速领用（×${mult} · ${(20*mult).toFixed(0)} mL）</button></div>
+      <textarea class="inp" style="height:64px;padding:6px 8px;resize:none" placeholder="台面临时便签（仅存本地，不写脏原 .md）"></textarea>
+    `;
+    $('ppBody').querySelectorAll('[data-mult]').forEach(b=>b.onclick=()=>{mult=+b.dataset.mult;renderPrep()});
+    $('ppDeductBtn').onclick=()=>{const amt=20*mult;toast(`已领用 胰蛋白酶-EDTA ${amt} mL`,()=>toast('已撤销库存扣减'))};
+  }
+}
+
+document.querySelectorAll('[data-set-theme]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.theme=b.dataset.setTheme;document.querySelectorAll('[data-set-theme]').forEach(x=>x.classList.toggle('active',x===b))});
+document.querySelectorAll('[data-set-vp]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.viewport=b.dataset.setVp;document.querySelectorAll('[data-set-vp]').forEach(x=>x.classList.toggle('active',x===b))});
+document.querySelectorAll('[data-host]').forEach(b=>b.onclick=()=>{hostView=b.dataset.host;document.querySelectorAll('[data-host]').forEach(x=>x.classList.toggle('active',x===b));if(!prepPinned&&hostView!=='doc')prepOpen=false;renderMain();renderPrep()});
+$('modeDesign').onclick=()=>{docMode='design';$('modeDesign').classList.add('active');$('modeRun').classList.remove('active');renderMain()};
+$('modeRun').onclick=()=>{docMode='run';$('modeRun').classList.add('active');$('modeDesign').classList.remove('active');renderMain()};
+$('syntaxFixPill').onclick=()=>{syntaxOpen=false;renderMain();toast('已定位并闭合语法（仅保留左下角单一入口）')};
+const togglePrep=()=>{prepOpen=!prepOpen;renderPrep()};
+$('togglePrepBtn').onclick=togglePrep;$('edgeBookmark').onclick=togglePrep;$('ppCloseBtn').onclick=()=>{prepOpen=false;renderPrep()};
+$('ppPinBtn').onclick=()=>{prepPinned=!prepPinned;renderPrep();toast(prepPinned?'已钉选：切去储藏室/日历仍保持悬浮':'已取消钉选')};
+$('ppP1').onclick=()=>{prepPage=1;renderPrep()};$('ppP2').onclick=()=>{prepPage=2;renderPrep()};
+window.addEventListener('keydown',e=>{if(e.altKey&&e.key.toLowerCase()==='m'){e.preventDefault();togglePrep()}else if(e.key==='Escape'&&prepOpen){if(prepPage===2)prepPage=1;else prepOpen=false;renderPrep()}});
+
+renderMain();renderPrep();
+</script>
+</body>
+</html>

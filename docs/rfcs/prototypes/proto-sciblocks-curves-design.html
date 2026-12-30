@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper" data-viewport="1440">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>曲线、设计、热循环与 WB · FS-2026-005B/C/D/E</title>
+<style>
+  :root, [data-theme="paper"] {
+    --rail:#EDEDEB;--canvas:#F4F4F3;--surface:#FFFFFF;--elevated:#F7F7F5;--well:#F0F0EE;--selected:#E9E9E7;
+    --text:#141416;--muted:#6E6E73;--accent:#18181B;--accent-text:#FFFFFF;
+    --border:rgba(20,20,22,0.082);--border-subtle:rgba(20,20,22,0.055);--border-strong:rgba(20,20,22,0.16);
+    --c0:#3b6fd8;--c1:#2f7a4f;--c2:#c47f17;--c3:#7a49c4;--c4:#c94a5a;--shadow:0 1px 3px rgba(20,20,22,0.048),0 8px 24px rgba(20,20,22,0.072);
+  }
+  [data-theme="warm"] {
+    --rail:#ECE9E1;--canvas:#F5F3EE;--surface:#FCFBF8;--elevated:#F3F0E8;--well:#ECE8DE;--selected:#E8E3D8;
+    --text:#1D1B18;--muted:#736E65;--accent:#2B6457;--accent-text:#FCFBF8;
+    --border:rgba(29,27,24,0.082);--border-subtle:rgba(29,27,24,0.055);--border-strong:rgba(29,27,24,0.16);
+  }
+  [data-theme="amber"] {
+    --rail:#E9E8E4;--canvas:#F2F1EE;--surface:#FAF9F7;--elevated:#F0EFEA;--well:#EAE8E2;--selected:#E6E4DD;
+    --text:#171718;--muted:#6D6C68;--accent:#171718;--accent-text:#FAF9F7;
+    --border:rgba(23,23,24,0.082);--border-subtle:rgba(23,23,24,0.055);--border-strong:rgba(23,23,24,0.16);
+  }
+  [data-theme="darkroom"] {
+    --rail:#000000;--canvas:#000000;--surface:#0C0C0C;--elevated:#141414;--well:#1A1A1A;--selected:#202020;
+    --text:#C4C4C4;--muted:#8A8A8A;--accent:#E2E2E2;--accent-text:#0A0A0A;
+    --border:rgba(255,255,255,0.11);--border-subtle:rgba(255,255,255,0.065);--border-strong:rgba(255,255,255,0.20);
+    --c0:#6b9cff;--c1:#72c997;--c2:#e3b354;--c3:#b28dff;--c4:#f07c8b;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--canvas);color:var(--text);font-family:"Inter","SF Pro Text","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;font-size:13px;line-height:1.4}
+  .tnum{font-variant-numeric:tabular-nums}
+  .switcher-bar{position:sticky;top:0;z-index:80;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 16px;background:var(--rail);border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .switcher-left,.switcher-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .back-link{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;color:var(--muted);text-decoration:none;border-radius:7px;border:1px solid var(--border);background:var(--surface)}
+  .bar-title{font-weight:650;font-size:13px}
+  .badge{font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:999px;background:var(--well);border:1px solid var(--border);color:var(--muted)}
+  .seg-group{display:inline-flex;align-items:center;padding:2px;background:var(--elevated);border:1px solid var(--border);border-radius:999px;gap:1px}
+  .seg-btn{appearance:none;border:1px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;font-weight:550;padding:0 10px;height:24px;border-radius:999px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center}
+  .seg-btn.active{background:var(--surface);color:var(--text);border-color:var(--border)}
+  .theme-dot-btn{padding:0 7px}.theme-dot{width:9px;height:9px;border-radius:999px;border:1px solid var(--border-strong);display:inline-block}
+  .stage{padding:16px 16px 60px;display:flex;justify-content:center}
+  .viewport-frame{width:100%;max-width:1040px;display:flex;flex-direction:column;gap:14px;transition:max-width 220ms}
+  [data-viewport="960"] .viewport-frame{max-width:900px}
+  [data-viewport="402"] .viewport-frame{max-width:402px;padding:12px;border:1px solid var(--border-strong);border-radius:28px}
+  .jump-bar{display:flex;gap:5px;flex-wrap:wrap}
+  .jump-btn{appearance:none;border:1px solid var(--border);background:var(--surface);color:var(--muted);font:inherit;font-size:11.5px;font-weight:600;padding:0 11px;height:26px;border-radius:999px;cursor:pointer}
+  .jump-btn.active{background:var(--accent);color:var(--accent-text);border-color:transparent}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
+  .card.hidden{display:none}
+  .card-head{padding:10px 14px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .head-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .card-title{font-size:13.5px;font-weight:650;margin:0}
+  .card-body{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+  .pill-calm{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:550;padding:2px 8px;height:22px;border-radius:999px;background:var(--well);color:var(--text);border:1px solid var(--border);white-space:nowrap}
+  .pill-muted{color:var(--muted)}
+  .btn{appearance:none;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font:inherit;font-size:11.5px;font-weight:550;padding:0 9px;height:26px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  .btn.on{background:var(--selected);border-color:var(--accent);font-weight:650}
+  .inp{padding:0 8px;height:26px;font:inherit;font-size:12px;border:1px solid var(--border-strong);border-radius:7px;background:var(--surface);color:var(--text)}
+  .calm-note{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 11px;border-radius:9px;background:var(--well);border:1px solid var(--border);font-size:11.5px}
+  .tbl-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:10px}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--border-subtle)}
+  th{background:var(--elevated);color:var(--muted);font-size:10.5px}
+  tr:last-child td{border-bottom:none}
+  td.num,th.num{text-align:right}
+  svg{width:100%;display:block}
+  .wb-stage{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+  .wb-wrap{position:relative;flex:1;min-width:260px;background:var(--elevated);border:1px solid var(--border);border-radius:12px;padding:12px}
+</style>
+</head>
+<body>
+<header class="switcher-bar">
+  <div class="switcher-left">
+    <a class="back-link" href="index.html">←</a>
+    <span class="bar-title">曲线、设计、热循环与 WB</span>
+    <span class="badge">005B / 005C / 005D / 005E</span>
+  </div>
+  <div class="switcher-controls">
+    <div class="seg-group">
+      <button class="seg-btn theme-dot-btn active" data-set-theme="paper"><span class="theme-dot" style="background:#F4F4F3"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="warm"><span class="theme-dot" style="background:#2B6457"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="amber"><span class="theme-dot" style="background:#B4631E"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="darkroom"><span class="theme-dot" style="background:#000000"></span></button>
+    </div>
+    <div class="seg-group">
+      <button class="seg-btn active tnum" data-set-vp="1440">1440</button>
+      <button class="seg-btn tnum" data-set-vp="960">960</button>
+      <button class="seg-btn tnum" data-set-vp="402">402</button>
+    </div>
+  </div>
+</header>
+
+<main class="stage">
+  <div class="viewport-frame">
+    <nav class="jump-bar">
+      <button class="jump-btn active" data-filter="all">全部 6 组件</button>
+      <button class="jump-btn" data-filter="std">标准曲线 4PL</button>
+      <button class="jump-btn" data-filter="dose">多臂量效</button>
+      <button class="jump-btn" data-filter="gc">统计与盲法</button>
+      <button class="jump-btn" data-filter="tc">PCR 热循环</button>
+      <button class="jump-btn" data-filter="tl">比例时间线</button>
+      <button class="jump-btn" data-filter="wb">WB 切膜</button>
+    </nav>
+
+    <!-- 1. standard_curve -->
+    <section class="card" data-card="std">
+      <div class="card-head">
+        <div class="head-left"><h2 class="card-title">标准曲线拟合（4PL / OLS）</h2><span class="pill-calm tnum" id="stdR2">R² = 0.9984</span><span class="pill-calm pill-muted">点击点剔除并留痕 · 禁拖拽改实测值</span></div>
+        <div class="seg-group"><button class="seg-btn active" id="std4pl">4PL</button><button class="seg-btn" id="stdOls">线性 OLS</button></div>
+      </div>
+      <div class="card-body">
+        <svg id="stdSvg" viewBox="0 0 680 185" style="max-height:195px"></svg>
+        <div class="calm-note tnum" id="stdNote"></div>
+      </div>
+    </section>
+
+    <!-- 2. dose_response -->
+    <section class="card" data-card="dose">
+      <div class="card-head">
+        <div class="head-left"><h2 class="card-title">多臂剂量–反应曲线</h2><span class="pill-calm pill-muted">未收敛臂显示 R² = —（非 0.0000）</span></div>
+        <div class="seg-group"><button class="seg-btn active" id="drDose">剂量–反应</button><button class="seg-btn" id="drKin">动力学</button></div>
+      </div>
+      <div class="card-body">
+        <svg id="drSvg" viewBox="0 0 680 175" style="max-height:185px"></svg>
+        <div class="tbl-wrap"><table class="tnum"><thead><tr><th>组别</th><th class="num" id="drColLbl">IC50</th><th class="num">R²</th><th class="num">状态</th></tr></thead><tbody id="drTbody"></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- 3. group_compare -->
+    <section class="card" data-card="gc">
+      <div class="card-head">
+        <div class="head-left"><h2 class="card-title">分组比较与盲法审计</h2><span class="pill-calm" id="gcBlindBadge">盲态显示遮罩</span></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <div class="seg-group"><button class="seg-btn active" id="gcN3">n = 3 对</button><button class="seg-btn" id="gcN5">n = 5 对</button></div>
+          <div class="seg-group"><button class="seg-btn active" id="gcWil">Wilcoxon 配对</button><button class="seg-btn" id="gcT">Paired t</button></div>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="calm-note tnum" id="gcResult"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center" id="gcUnblindBar">
+          <input class="inp" id="gcReason" placeholder="填写审计解盲原因（ALCOA+ 留痕）" style="min-width:220px;flex:1">
+          <button class="btn" id="gcUnblindBtn">记录原因并解盲</button>
+        </div>
+        <div class="tbl-wrap"><table class="tnum"><thead><tr><th>组别</th><th>样本规模</th><th class="num">ΔCt 均值</th><th class="num">Fold Change</th></tr></thead><tbody id="gcTbody"></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- 4. thermocycler -->
+    <section class="card" data-card="tc">
+      <div class="card-head">
+        <div class="head-left"><h2 class="card-title">PCR 热循环仪（上限 105 °C · 0.1 °C）</h2><span class="pill-calm tnum" id="tcDur">总时长 —</span></div>
+        <div class="seg-group">
+          <button class="seg-btn active" data-tc="qpcr">qPCR + 熔解曲线</button>
+          <button class="seg-btn" data-tc="pcr">常规 PCR</button>
+          <button class="seg-btn" data-tc="td">Touchdown</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <svg id="tcSvg" viewBox="0 0 680 175" style="max-height:185px"></svg>
+        <div class="calm-note tnum" id="tcNote"></div>
+      </div>
+    </section>
+
+    <!-- 5. proportional_timeline -->
+    <section class="card" data-card="tl">
+      <div class="card-head">
+        <div class="head-left"><h2 class="card-title">比例时间线与跨天日程</h2><span class="pill-calm tnum" id="tlNight">夜间提醒 1 项</span><span class="pill-calm pill-muted" id="tlOffset">D-7 → D14</span></div>
+        <div style="display:flex;gap:6px"><button class="btn" id="tlShiftMinus">整体提前 -1d</button><button class="btn" id="tlShiftPlus">整体顺延 +1d</button></div>
+      </div>
+      <div class="card-body">
+        <svg id="tlSvg" viewBox="0 0 680 132" style="max-height:145px"></svg>
+      </div>
+    </section>
+
+    <!-- 6. wb_membrane -->
+    <section class="card" data-card="wb">
+      <div class="card-head">
+        <div class="head-left"><h2 class="card-title">WB 切膜与泳道联动（动态分子量上限 &gt; 250 kDa）</h2><span class="pill-calm tnum">关联 gel_lanes · 样本泳道 6</span></div>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)">切膜线 <input id="wbCut" type="range" min="45" max="260" value="110"></label>
+      </div>
+      <div class="card-body">
+        <div class="wb-stage">
+          <div class="wb-wrap"><svg id="wbSvg" viewBox="0 0 600 185" style="max-height:195px"></svg></div>
+        </div>
+        <div class="calm-note tnum" id="wbNote"></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+document.querySelectorAll('[data-set-theme]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.theme=b.dataset.setTheme;document.querySelectorAll('[data-set-theme]').forEach(x=>x.classList.toggle('active',x===b))});
+document.querySelectorAll('[data-set-vp]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.viewport=b.dataset.setVp;document.querySelectorAll('[data-set-vp]').forEach(x=>x.classList.toggle('active',x===b))});
+document.querySelectorAll('.jump-btn').forEach(b=>b.onclick=()=>{const f=b.dataset.filter;document.querySelectorAll('.jump-btn').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('[data-card]').forEach(c=>c.classList.toggle('hidden',f!=='all'&&c.dataset.card!==f))});
+
+// 1. standard_curve
+let stdModel='4pl';
+const stdPts=[{x:0,y:0.06,ex:false},{x:1,y:0.16,ex:false},{x:3,y:0.42,ex:false},{x:10,y:1.05,ex:false},{x:30,y:1.88,ex:false},{x:100,y:2.42,ex:false},{x:300,y:2.65,ex:false}];
+function predict4(x){if(x===0)return 0.05;return 0.05+(2.72-0.05)/(1+Math.pow(14/x,1.15))}
+function renderStd(){
+  const tx=x=>64+Math.log10(x+0.5)*185+35, ty=y=>120-(y/3.0)*96;
+  const f=x=>stdModel==='4pl'?predict4(x):(0.05+0.009*Math.min(x,300));
+  let path='';
+  for(let i=0;i<=80;i++){const x=Math.pow(10,-0.3+i*0.035)-0.5;const px=tx(Math.max(0,x)),py=ty(f(Math.max(0,x)));path+=(i?'L':'M')+px.toFixed(1)+','+py.toFixed(1)+' '}
+  const lloqX=tx(1),uloqX=tx(100);
+  const active=stdPts.filter(p=>!p.ex);
+  const r2=stdModel==='4pl'?(active.length>=5?0.9984:0.9942):0.8921;
+  $('stdR2').textContent=`R² = ${r2.toFixed(4)} · ${stdModel==='4pl'?'4PL 递增':'线性 OLS'}`;
+  let dots='',res='';
+  stdPts.forEach((p,i)=>{const cx=tx(p.x),cy=ty(p.y),rv=(p.y-f(p.x))*28;
+    dots+=`<circle cx="${cx}" cy="${cy}" r="6" fill="${p.ex?'var(--surface)':'var(--c0)'}" stroke="${p.ex?'var(--muted)':'var(--surface)'}" stroke-width="2" style="cursor:pointer" data-pi="${i}"/>`;
+    if(p.ex) dots+=`<line x1="${cx-5}" y1="${cy-5}" x2="${cx+5}" y2="${cy+5}" stroke="var(--muted)" stroke-width="1.5" pointer-events="none"/>`;
+    res+=`<rect x="${cx-6}" y="${rv>=0?158-Math.min(20,rv):158}" width="12" height="${Math.min(20,Math.abs(rv))+2}" rx="2" fill="${p.ex?'var(--well)':'var(--c1)'}"/>`;
+  });
+  $('stdSvg').innerHTML=`<line x1="56" y1="20" x2="56" y2="124" stroke="var(--border-strong)"/><line x1="56" y1="124" x2="660" y2="124" stroke="var(--border-strong)"/><line x1="${lloqX}" y1="20" x2="${lloqX}" y2="124" stroke="var(--muted)" stroke-dasharray="4 3"/><text x="${lloqX+3}" y="30" font-size="9.5" fill="var(--muted)">LLOQ 1</text><line x1="${uloqX}" y1="20" x2="${uloqX}" y2="124" stroke="var(--muted)" stroke-dasharray="4 3"/><text x="${uloqX+3}" y="30" font-size="9.5" fill="var(--muted)">ULOQ 100</text><path d="${path}" fill="none" stroke="var(--c0)" stroke-width="2"/>${dots}<line x1="56" y1="158" x2="660" y2="158" stroke="var(--border-strong)"/><text x="12" y="161" font-size="9.5" fill="var(--muted)">残差</text>${res}`;
+  $('stdSvg').querySelectorAll('[data-pi]').forEach(el=>el.onclick=()=>{stdPts[+el.dataset.pi].ex=!stdPts[+el.dataset.pi].ex;renderStd()});
+  const exCnt=stdPts.filter(p=>p.ex).length;
+  $('stdNote').innerHTML=`<span>x=0 递增 4PL 无 NaN · 未知样 OD=2.58 → 反算 <strong>218 µg/mL（超出 ULOQ · 外推）</strong></span><span style="color:var(--muted)">已剔除留痕 ${exCnt} 点</span>`;
+}
+$('std4pl').onclick=()=>{stdModel='4pl';$('std4pl').classList.add('active');$('stdOls').classList.remove('active');renderStd()};
+$('stdOls').onclick=()=>{stdModel='ols';$('stdOls').classList.add('active');$('std4pl').classList.remove('active');renderStd()};
+
+// 2. dose_response
+let drMode='dose';
+const arms=[{name:'Drug A',col:'var(--c0)',ic50:'12.4 nM',r2:0.9921,ok:true,k:1.2,m:12},{name:'Drug B',col:'var(--c1)',ic50:'84.0 nM',r2:0.9784,ok:true,k:1.0,m:84},{name:'Vehicle / 弱效',col:'var(--c4)',ic50:'未收敛',r2:0,ok:false}];
+function renderDR(){
+  $('drColLbl').textContent=drMode==='dose'?'IC50':'终点';
+  let svg='<line x1="52" y1="16" x2="52" y2="148" stroke="var(--border-strong)"/><line x1="52" y1="148" x2="650" y2="148" stroke="var(--border-strong)"/>';
+  arms.forEach((a,ai)=>{
+    if(a.ok){
+      let p='';for(let i=0;i<=50;i++){const x=52+i*11.8;const lx=-1+i*0.09;const y=drMode==='dose'?24+116/(1+Math.pow(10,(Math.log10(a.m)-lx)*a.k)):140-Math.exp(-i*(0.06+ai*0.02))*110;p+=(i?'L':'M')+x.toFixed(1)+','+y.toFixed(1)+' '}
+      svg+=`<path d="${p}" fill="none" stroke="${a.col}" stroke-width="2"/>`;
+    }
+    for(let i=0;i<6;i++){const x=80+i*105;const y=a.ok?(drMode==='dose'?24+116/(1+Math.pow(10,(Math.log10(a.m)-(-0.8+i*0.75))*a.k)):140-Math.exp(-(i*8)*(0.06+ai*0.02))*110):32+(i%2)*8;
+      svg+=`<circle cx="${x}" cy="${y}" r="4.5" fill="${a.ok?a.col:'var(--surface)'}" stroke="${a.col}" stroke-width="1.8"/>`;
+    }
+  });
+  svg+=`<text x="350" y="168" text-anchor="middle" font-size="10.5" fill="var(--muted)">${drMode==='dose'?'log₁₀(浓度 nM) →':'时间 (min) →'}</text>`;
+  $('drSvg').innerHTML=svg;
+  $('drTbody').innerHTML=arms.map(a=>`<tr><td><span style="display:inline-block;width:8px;height:8px;border-radius:99px;background:${a.col};margin-right:6px"></span>${a.name}</td><td class="num">${drMode==='dose'?a.ic50:(a.ok?'82%':'94%')}</td><td class="num">${drMode==='dose'&&!a.ok?'—':a.r2.toFixed(4)}</td><td class="num"><span class="pill-calm">${drMode==='dose'&&!a.ok?'未收敛':'已收敛'}</span></td></tr>`).join('');
+}
+$('drDose').onclick=()=>{drMode='dose';$('drDose').classList.add('active');$('drKin').classList.remove('active');renderDR()};
+$('drKin').onclick=()=>{drMode='kinetic';$('drKin').classList.add('active');$('drDose').classList.remove('active');renderDR()};
+
+// 3. group_compare
+let gcN=3,gcTest='wilcoxon',gcBlinded=true;
+function renderGC(){
+  const unest=gcTest==='wilcoxon'&&gcN<5;
+  $('gcBlindBadge').textContent=gcBlinded?'盲态显示遮罩':'已审计解盲';
+  $('gcUnblindBar').style.display=gcBlinded?'flex':'none';
+  $('gcResult').innerHTML=unest?`<span>Wilcoxon signed-rank · <strong>不可估计</strong>（需至少 5 对样本，当前 ${gcN} 对；小样本正态近似不可靠）</span>`:`<span>${gcTest==='wilcoxon'?'Wilcoxon signed-rank · W = 0.00':'Paired t · DF = '+(gcN-1)+' · p = 0.0002'}</span><span style="color:var(--muted)">独立单位 n=${gcN*2}（配对透传）</span>`;
+  $('gcTbody').innerHTML=[{g:gcBlinded?'Blind-A':'Control',dd:'5.00',fc:'1.00×'},{g:gcBlinded?'Blind-B':'DrugX',dd:'3.00',fc:'4.00×'}].map(r=>`<tr><td><strong>${r.g}</strong></td><td>独立 n=${gcN} (复孔 ${gcN*2})</td><td class="num">${r.dd}</td><td class="num">${r.fc}</td></tr>`).join('');
+}
+$('gcN3').onclick=()=>{gcN=3;$('gcN3').classList.add('active');$('gcN5').classList.remove('active');renderGC()};
+$('gcN5').onclick=()=>{gcN=5;$('gcN5').classList.add('active');$('gcN3').classList.remove('active');renderGC()};
+$('gcWil').onclick=()=>{gcTest='wilcoxon';$('gcWil').classList.add('active');$('gcT').classList.remove('active');renderGC()};
+$('gcT').onclick=()=>{gcTest='t';$('gcT').classList.add('active');$('gcWil').classList.remove('active');renderGC()};
+$('gcUnblindBtn').onclick=()=>{if(!$('gcReason').value.trim()){$('gcResult').innerHTML='<span>解盲必须填写审计原因（ALCOA+ 守卫）</span>';return}gcBlinded=false;renderGC()};
+
+// 4. thermocycler
+const tcPresets={
+  qpcr:{pts:[[0,25],[1,95.0],[2,95.0],[2.3,95.0],[2.6,60.0],[3.2,60.0],[3.8,95.0],[4.1,65.0],[5.5,95.0]],lbl:'qPCR SYBR + 熔解曲线（不双算 Ramp 与 MeltSec）',dur:'58m 20s',melt:true},
+  pcr:{pts:[[0,25],[1,98.0],[2,98.0],[2.5,98.0],[3.0,58.5],[3.7,58.5],[4.2,72.0],[5.0,72.0],[5.5,4.0]],lbl:'常规高保真 PCR · 终温 4.0 °C 保藏',dur:'1h 12m',melt:false},
+  td:{pts:[[0,25],[1,95.0],[2,68.0],[2.8,72.0],[3.4,63.5],[4.2,72.0],[4.8,59.0],[5.6,72.0],[6.2,4.0]],lbl:'Touchdown 降落退火 · 68.0 °C → 59.0 °C',dur:'1h 28m',melt:false}
+};
+let tcKey='qpcr';
+function renderTC(){
+  const p=tcPresets[tcKey],maxT=105,tx=i=>48+(i/6.2)*600,ty=t=>146-(t/maxT)*126;
+  const d=p.pts.map(([x,t],i)=>(i?'L':'M')+tx(x).toFixed(1)+','+ty(t).toFixed(1)).join(' ');
+  const labels=p.pts.filter((_,i)=>i>0).map(([x,t])=>`<circle cx="${tx(x)}" cy="${ty(t)}" r="3.5" fill="var(--c4)"/><text x="${tx(x)}" y="${ty(t)-8}" text-anchor="middle" font-size="9.5" fill="var(--text)" class="tnum">${t.toFixed(1)}°C</text>`).join('');
+  $('tcDur').textContent='总时长 '+p.dur;
+  $('tcNote').innerHTML=`<span>${p.lbl}</span><span style="color:var(--muted)">纵轴上限 105 °C（热盖安全域）</span>`;
+  $('tcSvg').innerHTML=`${[0,30,60,95,105].map(t=>`<line x1="44" y1="${ty(t)}" x2="656" y2="${ty(t)}" stroke="var(--border-subtle)"/><text x="38" y="${ty(t)+3}" text-anchor="end" font-size="9.5" fill="var(--muted)" class="tnum">${t}°</text>`).join('')}<path d="${d}" fill="none" stroke="var(--c4)" stroke-width="2.2" stroke-linejoin="round"/>${labels}`;
+}
+document.querySelectorAll('[data-tc]').forEach(b=>b.onclick=()=>{tcKey=b.dataset.tc;document.querySelectorAll('[data-tc]').forEach(x=>x.classList.toggle('active',x===b));renderTC()});
+
+// 5. proportional_timeline
+let tlShift=0;
+function renderTL(){
+  const days=[-7+tlShift,0+tlShift,3+tlShift,7+tlShift,14+tlShift];
+  $('tlOffset').textContent=days.map(d=>d>=0?'D'+d:'D'+d).join(' · ');
+  $('tlSvg').innerHTML=`
+    <text x="0" y="28" font-size="10.5" fill="var(--muted)">主流程</text>
+    <rect x="64" y="14" width="120" height="22" rx="5" fill="var(--c0)"/><text x="124" y="29" text-anchor="middle" font-size="10" fill="#fff">人工操作 45m</text>
+    <rect x="190" y="14" width="230" height="22" rx="5" fill="var(--well)" stroke="var(--border-strong)" stroke-dasharray="4 3"/><text x="305" y="29" text-anchor="middle" font-size="10" fill="var(--text)">等待 2h（含夜间边界）</text>
+    <rect x="426" y="14" width="90" height="22" rx="5" fill="var(--c1)"/><text x="471" y="29" text-anchor="middle" font-size="10" fill="#fff">人工操作 30m</text>
+    <text x="0" y="72" font-size="10.5" fill="var(--muted)">纵向里程碑</text>
+    <line x1="64" y1="68" x2="640" y2="68" stroke="var(--border-strong)" stroke-width="2"/>
+    ${days.map((d,i)=>{const x=76+i*134;return `<circle cx="${x}" cy="68" r="6" fill="var(--surface)" stroke="var(--c0)" stroke-width="2"/><text x="${x}" y="92" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--text)" class="tnum">${d>=0?'D'+d:'D'+d}</text>`}).join('')}
+    <text x="64" y="118" font-size="9.5" fill="var(--muted)">允许负偏移（如 D-7 动物驯化）且循环严格包含终点 D${days[4]}</text>
+  `;
+}
+$('tlShiftMinus').onclick=()=>{tlShift--;renderTL()};
+$('tlShiftPlus').onclick=()=>{tlShift++;renderTL()};
+
+// 6. wb_membrane
+const targets=[{name:'mTOR',kda:289},{name:'Dystrophin',kda:427},{name:'p-Akt',kda:60},{name:'β-Actin',kda:42}];
+function renderWB(){
+  const cut=+$('wbCut').value,hi=460,lo=20,y=k=>18+(1-(k-lo)/(hi-lo))*146;
+  const bands=targets.map((t,i)=>{const by=y(t.kda),above=t.kda>=cut;return `<g><line x1="90" y1="${by}" x2="540" y2="${by}" stroke="${above?'var(--c0)':'var(--c1)'}" stroke-width="5" stroke-linecap="round" opacity="0.72"/><text x="82" y="${by+4}" text-anchor="end" font-size="10" fill="var(--text)" class="tnum">${t.kda} kDa</text><text x="550" y="${by+4}" font-size="10" fill="var(--muted)">${t.name}</text></g>`}).join('');
+  const cy=y(cut);
+  $('wbSvg').innerHTML=`<rect x="88" y="12" width="454" height="158" rx="8" fill="var(--surface)" stroke="var(--border-strong)"/>${bands}<line x1="76" y1="${cy}" x2="554" y2="${cy}" stroke="var(--text)" stroke-width="1.6" stroke-dasharray="6 4"/><text x="315" y="${Math.max(24,cy-6)}" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text)" class="tnum">裁切线 ${cut} kDa</text>`;
+  const up=targets.filter(t=>t.kda>=cut).map(t=>t.name).join('、')||'无';
+  const dn=targets.filter(t=>t.kda<cut).map(t=>t.name).join('、')||'无';
+  $('wbNote').innerHTML=`<span>上膜（≥ ${cut} kDa）：<strong>${up}</strong> · 下膜：<strong>${dn}</strong></span><span style="color:var(--muted)">动态上界 460 kDa，大蛋白 mTOR/Dystrophin 永不裁丢</span>`;
+}
+$('wbCut').oninput=renderWB;
+
+renderStd();renderDR();renderGC();renderTC();renderTL();renderWB();
+</script>
+</body>
+</html>

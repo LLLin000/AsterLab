@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper" data-viewport="1440">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LabOps：试剂库 / 9×9 冻存盒 / 动物房称重 · FS-2026-015/016/017</title>
+<style>
+  :root, [data-theme="paper"] {
+    --rail:#EDEDEB;--canvas:#F4F4F3;--surface:#FFFFFF;--elevated:#F7F7F5;--well:#F0F0EE;--selected:#E9E9E7;
+    --text:#141416;--muted:#6E6E73;--accent:#18181B;--accent-text:#FFFFFF;
+    --border:rgba(20,20,22,0.082);--border-subtle:rgba(20,20,22,0.055);--border-strong:rgba(20,20,22,0.16);
+    --c0:#3b6fd8;--c1:#2f7a4f;--c2:#c47f17;--c4:#c94a5a;--scrim:rgba(0,0,0,0.34);
+    --shadow:0 1px 3px rgba(20,20,22,0.048),0 10px 28px rgba(20,20,22,0.08);
+  }
+  [data-theme="warm"] {
+    --rail:#ECE9E1;--canvas:#F5F3EE;--surface:#FCFBF8;--elevated:#F3F0E8;--well:#ECE8DE;--selected:#E8E3D8;
+    --text:#1D1B18;--muted:#736E65;--accent:#2B6457;--accent-text:#FCFBF8;
+    --border:rgba(29,27,24,0.082);--border-subtle:rgba(29,27,24,0.055);--border-strong:rgba(29,27,24,0.16);
+  }
+  [data-theme="amber"] {
+    --rail:#E9E8E4;--canvas:#F2F1EE;--surface:#FAF9F7;--elevated:#F0EFEA;--well:#EAE8E2;--selected:#E6E4DD;
+    --text:#171718;--muted:#6D6C68;--accent:#171718;--accent-text:#FAF9F7;
+    --border:rgba(23,23,24,0.082);--border-subtle:rgba(23,23,24,0.055);--border-strong:rgba(23,23,24,0.16);
+  }
+  [data-theme="darkroom"] {
+    --rail:#000000;--canvas:#000000;--surface:#0C0C0C;--elevated:#141414;--well:#1A1A1A;--selected:#202020;
+    --text:#C4C4C4;--muted:#8A8A8A;--accent:#E2E2E2;--accent-text:#0A0A0A;
+    --border:rgba(255,255,255,0.11);--border-subtle:rgba(255,255,255,0.065);--border-strong:rgba(255,255,255,0.22);
+    --c0:#6b9cff;--c1:#72c997;--c2:#e3b354;--c4:#f07c8b;--scrim:rgba(0,0,0,0.72);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--canvas);color:var(--text);font-family:"Inter","SF Pro Text","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;font-size:13px;line-height:1.4}
+  .tnum{font-variant-numeric:tabular-nums}
+  .switcher-bar{position:sticky;top:0;z-index:80;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 16px;background:var(--rail);border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .switcher-left,.switcher-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .back-link{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;color:var(--muted);text-decoration:none;border-radius:7px;border:1px solid var(--border);background:var(--surface)}
+  .bar-title{font-weight:650;font-size:13px}
+  .badge{font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:999px;background:var(--well);border:1px solid var(--border);color:var(--muted)}
+  .seg-group{display:inline-flex;align-items:center;padding:2px;background:var(--elevated);border:1px solid var(--border);border-radius:999px;gap:1px}
+  .seg-btn{appearance:none;border:1px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;font-weight:550;padding:0 10px;height:24px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  .seg-btn.active{background:var(--surface);color:var(--text);border-color:var(--border)}
+  .theme-dot-btn{padding:0 7px}.theme-dot{width:9px;height:9px;border-radius:999px;border:1px solid var(--border-strong);display:inline-block}
+  .stage{padding:16px 16px 60px;display:flex;justify-content:center}
+  .viewport-frame{width:100%;max-width:1060px;display:flex;flex-direction:column;gap:14px;transition:max-width 220ms}
+  [data-viewport="960"] .viewport-frame{max-width:900px}
+  [data-viewport="402"] .viewport-frame{max-width:402px;padding:12px;border:1px solid var(--border-strong);border-radius:28px}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
+  .card.hidden{display:none}
+  .card-head{padding:10px 14px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .card-body{padding:14px;display:flex;flex-direction:column;gap:12px}
+  .pill-calm{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:550;padding:2px 8px;height:22px;border-radius:999px;background:var(--well);color:var(--text);border:1px solid var(--border);white-space:nowrap}
+  .btn{appearance:none;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font:inherit;font-size:11.5px;font-weight:550;padding:0 10px;height:26px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  .btn.on,.btn-primary{background:var(--accent);color:var(--accent-text);border-color:transparent}
+  .calm-note{padding:8px 11px;border-radius:9px;background:var(--well);border:1px solid var(--border);font-size:11.5px}
+  .tbl-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:10px}
+  table{width:100%;border-collapse:collapse;font-size:12px;min-width:560px}
+  th,td{padding:7px 9px;text-align:left;border-bottom:1px solid var(--border-subtle)}
+  th{background:var(--elevated);color:var(--muted);font-size:10.5px}
+  tr:last-child td{border-bottom:none}
+  td.num,th.num{text-align:right}
+  /* Cryobox 9x9 */
+  .cryo-wrap{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:14px;align-items:start}
+  [data-viewport="402"] .cryo-wrap{grid-template-columns:1fr}
+  .cryo-grid{display:grid;grid-template-columns:22px repeat(9,minmax(0,1fr));gap:4px;align-items:center}
+  .cryo-hdr{text-align:center;font-size:10px;color:var(--muted);font-weight:600}
+  .slot{aspect-ratio:1/1;border-radius:7px;border:1px solid var(--border-strong);background:var(--elevated);cursor:pointer;display:grid;place-items:center;font-size:9px;font-weight:650;color:var(--text);transition:opacity 140ms,transform 100ms}
+  .slot.occ{background:var(--c0);color:#fff;border-color:transparent}
+  .slot.tissue{background:var(--c1);color:#fff;border-color:transparent}
+  .slot.sib{outline:2px solid var(--accent);outline-offset:1px}
+  .slot.dim{opacity:0.20}
+  .slot.sel{outline:2px solid var(--text);outline-offset:1px;transform:scale(1.06)}
+  /* Weigh Overlay */
+  .overlay{position:fixed;inset:0;z-index:120;background:var(--scrim);display:none;align-items:center;justify-content:center;padding:16px}
+  .overlay.open{display:flex}
+  .weigh-card{width:100%;max-width:460px;background:var(--surface);border:1px solid var(--border-strong);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:12px;box-shadow:0 24px 64px rgba(0,0,0,0.35)}
+  [data-viewport="402"] .overlay{align-items:flex-end;padding:0}
+  [data-viewport="402"] .weigh-card{max-width:402px;border-radius:22px 22px 0 0}
+  .keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .kbtn{height:52px;border-radius:12px;border:1px solid var(--border-strong);background:var(--elevated);color:var(--text);font:inherit;font-size:18px;font-weight:650;cursor:pointer}
+  .kbtn:hover{background:var(--selected)}
+  .toast-host{position:fixed;top:54px;right:16px;z-index:140;display:flex;flex-direction:column;gap:6px}
+  .toast{display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border-strong);border-radius:999px;padding:6px 12px;font-size:11.5px;font-weight:600;box-shadow:var(--shadow)}
+  .toast button{border:none;background:var(--well);color:var(--text);border-radius:999px;padding:2px 8px;cursor:pointer;font:inherit;font-size:11px}
+</style>
+</head>
+<body>
+<header class="switcher-bar">
+  <div class="switcher-left">
+    <a class="back-link" href="index.html">←</a>
+    <span class="bar-title">LabOps 资产联动</span>
+    <span class="badge">FS-2026-015 / 016 / 017</span>
+  </div>
+  <div class="switcher-controls">
+    <div class="seg-group">
+      <button class="seg-btn active" data-tab="pantry">试剂库 015</button>
+      <button class="seg-btn" data-tab="cryo">9×9 冻存盒 016</button>
+      <button class="seg-btn" data-tab="viv">动物房 017</button>
+    </div>
+    <div class="seg-group">
+      <button class="seg-btn theme-dot-btn active" data-set-theme="paper"><span class="theme-dot" style="background:#F4F4F3"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="warm"><span class="theme-dot" style="background:#2B6457"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="amber"><span class="theme-dot" style="background:#B4631E"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="darkroom"><span class="theme-dot" style="background:#000000"></span></button>
+    </div>
+    <div class="seg-group">
+      <button class="seg-btn active tnum" data-set-vp="1440">1440</button>
+      <button class="seg-btn tnum" data-set-vp="960">960</button>
+      <button class="seg-btn tnum" data-set-vp="402">402</button>
+    </div>
+  </div>
+</header>
+
+<main class="stage">
+  <div class="viewport-frame">
+    <!-- 1. Pantry -->
+    <section class="card" data-pane="pantry">
+      <div class="card-head">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <strong style="font-size:13.5px">试剂库 Pantry · 多维 HealthFlags 真源</strong>
+          <span class="pill-calm tnum" id="pCounts"></span>
+        </div>
+        <button class="btn" id="pMismatchBtn">测试跨量纲拦截 (g vs mL)</button>
+      </div>
+      <div class="card-body">
+        <div class="tbl-wrap"><table class="tnum"><thead><tr><th>试剂名</th><th>盒位</th><th class="num">余量</th><th class="num">效期</th><th>HealthFlags</th><th>自适应快扣</th></tr></thead><tbody id="pTbody"></tbody></table></div>
+        <div class="calm-note" id="pNote">同一试剂（如 DMEM）同时命中「临期 + 偏低」时，货架、右抽屉与首页均同步计入两个独立维度，零内部 URI 与 <code>[UNIT_MISMATCH]</code> 错误码。</div>
+      </div>
+    </section>
+
+    <!-- 2. Cryobox 9x9 -->
+    <section class="card hidden" data-pane="cryo">
+      <div class="card-head">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <strong style="font-size:13.5px">-80°C 细胞冻存盒 #1 (9×9)</strong>
+          <span class="pill-calm tnum">已放 8/81 孔</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn" id="cMoveBtn">移动 / 互换</button>
+          <button class="btn" id="cSpotBtn">30s 寻管聚光灯</button>
+          <button class="btn" id="cShrinkBtn">测试缩容 8×8</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="cryo-wrap">
+          <div class="cryo-grid" id="cryoGrid"></div>
+          <div style="display:flex;flex-direction:column;gap:9px">
+            <div class="calm-note" id="cryoInfo">点击 <strong>A1–A6</strong> 柔亮同批号细胞；点击 <strong>C4</strong> 组织管可一键溯源源动物笼。</div>
+            <button class="btn" id="cTraceBtn" style="display:none">溯源源动物笼 C-101 →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Vivarium -->
+    <section class="card hidden" data-pane="viv">
+      <div class="card-head">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <strong style="font-size:13.5px">动物房 Vivarium · 稳定个体 UID 与人道终点</strong>
+          <span class="pill-calm tnum">C-101 · C57BL/6J · ♂5</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn" id="vAttrBtn">记录 #2 减员</button>
+          <button class="btn btn-primary" id="vWeighBtn">连续称重小键盘</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="tbl-wrap"><table class="tnum"><thead><tr><th>个体 UID</th><th>实验分组</th><th>性别</th><th>状态</th><th class="num">D0 基线</th><th class="num">最新体重</th><th class="num">变化 Δ%</th></tr></thead><tbody id="vTbody"></tbody></table></div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap" class="calm-note">
+          <label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" checked id="vHarvestChk"> 终末取材入 -80°C 时同步登记安乐死减员并扣减存栏</label>
+          <button class="btn" id="vHarvestBtn">模拟终末取材</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- Continuous Weigh Keypad Overlay -->
+<div class="overlay" id="weighOverlay">
+  <div class="weigh-card">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong id="wTitle">C-101 · 个体 #1 (♂)</strong>
+      <button class="btn" id="wCloseBtn">关闭 (Esc)</button>
+    </div>
+    <div class="calm-note tnum" style="display:flex;justify-content:space-between;align-items:center">
+      <div><div style="font-size:11px;color:var(--muted)">实测体重（上限 80 g）</div><div style="font-size:26px;font-weight:700" id="wDisplay">21.4 g</div></div>
+      <div style="text-align:right"><div style="font-size:11px;color:var(--muted)">灌胃量 0.1 mL/10g</div><div style="font-size:18px;font-weight:650" id="wGavage">0.21 mL</div><div style="font-size:11px;color:var(--muted)" id="wDelta">较 D0 -2.7%</div></div>
+    </div>
+    <div id="wWarn" style="font-size:11.5px;min-height:18px"></div>
+    <div class="keypad" id="keypad"></div>
+    <div style="display:flex;gap:8px;justify-content:space-between">
+      <button class="btn" style="height:40px;flex:1" id="wPrevBtn">← 上一只</button>
+      <button class="btn btn-primary" style="height:40px;flex:2" id="wSaveBtn">保存并进下一只</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-host" id="toastHost"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const toast=(m,undo)=>{const d=document.createElement('div');d.className='toast';d.innerHTML=`<span>${m}</span>${undo?'<button>撤销</button>':''}`;if(undo)d.querySelector('button').onclick=()=>{undo();d.remove()};$('toastHost').appendChild(d);setTimeout(()=>d.remove(),4200)};
+document.querySelectorAll('[data-set-theme]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.theme=b.dataset.setTheme;document.querySelectorAll('[data-set-theme]').forEach(x=>x.classList.toggle('active',x===b))});
+document.querySelectorAll('[data-set-vp]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.viewport=b.dataset.setVp;document.querySelectorAll('[data-set-vp]').forEach(x=>x.classList.toggle('active',x===b))});
+const showTab=t=>{document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x.dataset.tab===t));document.querySelectorAll('[data-pane]').forEach(p=>p.classList.toggle('hidden',p.dataset.pane!==t))};
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+
+// 1. Pantry
+const pItems=[
+  {name:'DMEM 高糖培养基',slot:'4°C · R1',qty:250,unit:'mL',thr:300,days:20,presets:[50,100]},
+  {name:'Anti-COL1A1 一抗',slot:'-20°C · A2',qty:12,unit:'µL',thr:20,days:120,presets:[1,2]},
+  {name:'PBS 缓冲液',slot:'常温 · S1',qty:0,unit:'mL',thr:100,days:200,presets:[50]}
+];
+function renderPantry(){
+  const near=pItems.filter(x=>x.qty>0&&x.days<=30).length,low=pItems.filter(x=>x.qty>0&&x.qty<=x.thr).length,dep=pItems.filter(x=>x.qty<=0).length;
+  $('pCounts').textContent=`临期 ${near} · 偏低 ${low} · 已耗尽 ${dep}`;
+  $('pTbody').innerHTML=pItems.map((it,i)=>{
+    const flags=[];if(it.qty<=0)flags.push('已耗尽');else{if(it.days<=30)flags.push('临期');if(it.qty<=it.thr)flags.push('偏低')}if(!flags.length)flags.push('充足');
+    return `<tr><td><strong>${it.name}</strong></td><td>${it.slot}</td><td class="num">${it.qty} ${it.unit}</td><td class="num">${it.days} 天</td><td>${flags.map(f=>`<span class="pill-calm">${f}</span>`).join(' ')}</td><td>${it.presets.map(p=>`<button class="btn" data-pi="${i}" data-pd="${p}">-${p} ${it.unit}</button>`).join(' ')}</td></tr>`;
+  }).join('');
+  $('pTbody').querySelectorAll('[data-pi]').forEach(b=>b.onclick=()=>{const i=+b.dataset.pi,d=+b.dataset.pd,prev=pItems[i].qty;pItems[i].qty=Math.max(0,prev-d);renderPantry();toast(`已领用 ${pItems[i].name} ${d} ${pItems[i].unit}`,()=>{pItems[i].qty=prev;renderPantry()})});
+}
+$('pMismatchBtn').onclick=()=>toast('无法从体积（mL）中扣减质量（g），库存保持不变');
+
+// 2. Cryobox 9x9
+const slots={'A1':{name:'HEK293T P5',lot:'2026A',t:'cell'},'A2':{name:'HEK293T P5',lot:'2026A',t:'cell'},'A3':{name:'HEK293T P5',lot:'2026A',t:'cell'},'A4':{name:'HEK293T P5',lot:'2026A',t:'cell'},'A5':{name:'HEK293T P5',lot:'2026A',t:'cell'},'A6':{name:'HEK293T P5',lot:'2026A',t:'cell'},'C4':{name:'肝组织 #1',lot:'C-101',t:'tissue'},'I5':{name:'越界测试管',lot:'X1',t:'cell'}};
+let selSlot='A2',moveMode=false,spotMode=false;
+const rows='ABCDEFGHI'.split('');
+function renderCryo(){
+  const cur=slots[selSlot];
+  let html='<div></div>'+[1,2,3,4,5,6,7,8,9].map(c=>`<div class="cryo-hdr tnum">${c}</div>`).join('');
+  rows.forEach(r=>{html+=`<div class="cryo-hdr">${r}</div>`;for(let c=1;c<=9;c++){const id=r+c,s=slots[id];const isSib=cur&&s&&s.lot===cur.lot&&id!==selSlot;const dim=spotMode&&id!==selSlot;html+=`<button class="slot ${s?(s.t==='tissue'?'tissue':'occ'):''} ${id===selSlot?'sel':''} ${isSib?'sib':''} ${dim?'dim':''}" data-sid="${id}">${s?id:''}</button>`}});
+  $('cryoGrid').innerHTML=html;
+  $('cTraceBtn').style.display=(cur&&cur.t==='tissue')?'inline-flex':'none';
+  $('cryoInfo').innerHTML=cur?`<strong>${selSlot}</strong> · ${cur.name}（批号 ${cur.lot}）${moveMode?'<br>搬运态：点空孔移入，点占孔互换':''}`:`<strong>${selSlot}</strong> · 空位`;
+  $('cryoGrid').querySelectorAll('[data-sid]').forEach(b=>b.onclick=()=>{
+    const id=b.dataset.sid;
+    if(moveMode&&id!==selSlot&&slots[selSlot]){const tmp=slots[id];slots[id]=slots[selSlot];if(tmp)slots[selSlot]=tmp;else delete slots[selSlot];moveMode=false;$('cMoveBtn').classList.remove('on');toast(tmp?`已原子互换 ${selSlot} ↔ ${id}`:`已移动至 ${id}`);selSlot=id;renderCryo();return}
+    selSlot=id;renderCryo();
+  });
+}
+$('cMoveBtn').onclick=()=>{moveMode=!moveMode;$('cMoveBtn').classList.toggle('on',moveMode);renderCryo()};
+$('cSpotBtn').onclick=()=>{spotMode=!spotMode;$('cSpotBtn').classList.toggle('on',spotMode);renderCryo()};
+$('cShrinkBtn').onclick=()=>{const oob=Object.keys(slots).filter(k=>k[0]==='I'||k.endsWith('9'));toast(`无法缩容 8×8：${oob.join('、')} 仍有样本占用`)};
+$('cTraceBtn').onclick=()=>showTab('viv');
+
+// 3. Vivarium
+const animals=[
+  {uid:'#1',grp:'Model-HD',sex:'M',status:'active',base:22.0,cur:21.4},
+  {uid:'#2',grp:'Model-HD',sex:'M',status:'active',base:21.8,cur:20.6},
+  {uid:'#3',grp:'Model-HD',sex:'M',status:'active',base:22.2,cur:17.5},
+  {uid:'#4',grp:'Model-HD',sex:'M',status:'active',base:21.5,cur:21.1},
+  {uid:'#5',grp:'Model-HD',sex:'M',status:'active',base:22.0,cur:21.9}
+];
+function renderViv(){
+  $('vTbody').innerHTML=animals.map(a=>{const pct=((a.cur-a.base)/a.base)*100;const ep=pct<=-20?' · 达人道终点':pct<=-15?' · 关注':'';return `<tr style="${a.status!=='active'?'opacity:0.5':''}"><td><strong>${a.uid}</strong></td><td>${a.grp}</td><td>${a.sex}</td><td><span class="pill-calm">${a.status==='active'?'在养':a.status==='attrited'?'已减员':'已取材归档'}</span></td><td class="num">${a.base.toFixed(1)} g</td><td class="num">${a.cur.toFixed(1)} g</td><td class="num">${pct.toFixed(1)}%${ep}</td></tr>`}).join('');
+}
+$('vAttrBtn').onclick=()=>{animals[1].status='attrited';renderViv();toast('已记录 #2 减员（#3–#5 身份编号保持不变）')};
+$('vHarvestBtn').onclick=()=>{if($('vHarvestChk').checked){animals.forEach(a=>{if(a.status==='active')a.status='harvested'});renderViv();toast('已入 -80°C A1–A5 并同步扣减存栏归档')}else toast('已记录活体取材（保留在养存栏）')};
+
+// Continuous Weigh Keypad
+let wIdx=0,wBuf='21.4',wDirty=false;
+const keys=['7','8','9','4','5','6','1','2','3','.','0','⌫'];
+$('keypad').innerHTML=keys.map(k=>`<button class="kbtn tnum" data-k="${k}">${k}</button>`).join('');
+function renderWeigh(){
+  const a=animals[wIdx],v=parseFloat(wBuf),over=v>80,pct=isFinite(v)&&v>0?((v-a.base)/a.base)*100:0;
+  $('wTitle').textContent=`C-101 · 个体 ${a.uid} (${a.sex})`;
+  $('wDisplay').textContent=(wBuf||'0')+' g';
+  $('wGavage').textContent=over||!(v>0)?'—':(v*0.01).toFixed(2)+' mL';
+  $('wDelta').textContent=isFinite(v)&&v>0?`较 D0 ${pct>=0?'+':''}${pct.toFixed(1)}%`:'—';
+  $('wWarn').textContent=over?'超出小鼠生理体重上限（80 g），已拦截保存':pct<=-20?'体重降幅 ≥20%，建议进行人道终点复核':'';
+  $('wSaveBtn').disabled=over||!(v>0);
+}
+$('keypad').querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{const k=b.dataset.k;wDirty=true;if(k==='⌫')wBuf=wBuf.slice(0,-1);else if(k==='.'&&wBuf.includes('.'))return;else wBuf+=k;renderWeigh()});
+$('vWeighBtn').onclick=()=>{wIdx=0;wBuf=animals[0].cur.toFixed(1);wDirty=false;$('weighOverlay').classList.add('open');renderWeigh()};
+$('wPrevBtn').onclick=()=>{wIdx=(wIdx+animals.length-1)%animals.length;wBuf=animals[wIdx].cur.toFixed(1);renderWeigh()};
+$('wSaveBtn').onclick=()=>{animals[wIdx].cur=parseFloat(wBuf);renderViv();toast(`已保存 ${animals[wIdx].uid} 体重 ${animals[wIdx].cur.toFixed(1)} g`);wIdx=(wIdx+1)%animals.length;wBuf=animals[wIdx].cur.toFixed(1);wDirty=false;renderWeigh()};
+$('wCloseBtn').onclick=()=>{if(wDirty&&!confirm('本笼尚有未保存体重，确认放弃草稿并关闭？'))return;$('weighOverlay').classList.remove('open')};
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('weighOverlay').classList.contains('open'))$('wCloseBtn').click()});
+
+renderPantry();renderCryo();renderViv();
+</script>
+</body>
+</html>

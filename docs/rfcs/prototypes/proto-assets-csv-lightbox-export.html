@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper" data-viewport="1440">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>图库灯箱 / CSV 流式预览 / 导出归档 · FE-2026-013 / FS-2026-014 / 024</title>
+<style>
+  :root, [data-theme="paper"] {
+    --rail:#EDEDEB;--canvas:#F4F4F3;--surface:#FFFFFF;--elevated:#F7F7F5;--well:#F0F0EE;--selected:#E9E9E7;
+    --text:#141416;--muted:#6E6E73;--accent:#18181B;--accent-text:#FFFFFF;
+    --border:rgba(20,20,22,0.082);--border-subtle:rgba(20,20,22,0.055);--border-strong:rgba(20,20,22,0.16);
+    --c0:#3b6fd8;--c1:#2f7a4f;--shadow:0 1px 3px rgba(20,20,22,0.048),0 10px 28px rgba(20,20,22,0.08);
+  }
+  [data-theme="warm"] {
+    --rail:#ECE9E1;--canvas:#F5F3EE;--surface:#FCFBF8;--elevated:#F3F0E8;--well:#ECE8DE;--selected:#E8E3D8;
+    --text:#1D1B18;--muted:#736E65;--accent:#2B6457;--accent-text:#FCFBF8;
+    --border:rgba(29,27,24,0.082);--border-subtle:rgba(29,27,24,0.055);--border-strong:rgba(29,27,24,0.16);
+  }
+  [data-theme="amber"] {
+    --rail:#E9E8E4;--canvas:#F2F1EE;--surface:#FAF9F7;--elevated:#F0EFEA;--well:#EAE8E2;--selected:#E6E4DD;
+    --text:#171718;--muted:#6D6C68;--accent:#171718;--accent-text:#FAF9F7;
+    --border:rgba(23,23,24,0.082);--border-subtle:rgba(23,23,24,0.055);--border-strong:rgba(23,23,24,0.16);
+  }
+  [data-theme="darkroom"] {
+    --rail:#000000;--canvas:#000000;--surface:#0C0C0C;--elevated:#141414;--well:#1A1A1A;--selected:#202020;
+    --text:#C4C4C4;--muted:#8A8A8A;--accent:#E2E2E2;--accent-text:#0A0A0A;
+    --border:rgba(255,255,255,0.11);--border-subtle:rgba(255,255,255,0.065);--border-strong:rgba(255,255,255,0.22);
+    --c0:#6b9cff;--c1:#72c997;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--canvas);color:var(--text);font-family:"Inter","SF Pro Text","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;font-size:13px;line-height:1.4}
+  .tnum{font-variant-numeric:tabular-nums}
+  .switcher-bar{position:sticky;top:0;z-index:80;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 16px;background:var(--rail);border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .switcher-left,.switcher-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .back-link{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;color:var(--muted);text-decoration:none;border-radius:7px;border:1px solid var(--border);background:var(--surface)}
+  .bar-title{font-weight:650;font-size:13px}
+  .badge{font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:999px;background:var(--well);border:1px solid var(--border);color:var(--muted)}
+  .seg-group{display:inline-flex;align-items:center;padding:2px;background:var(--elevated);border:1px solid var(--border);border-radius:999px;gap:1px}
+  .seg-btn{appearance:none;border:1px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;font-weight:550;padding:0 10px;height:24px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  .seg-btn.active{background:var(--surface);color:var(--text);border-color:var(--border)}
+  .theme-dot-btn{padding:0 7px}.theme-dot{width:9px;height:9px;border-radius:999px;border:1px solid var(--border-strong);display:inline-block}
+  .stage{padding:16px 16px 60px;display:flex;justify-content:center}
+  .viewport-frame{width:100%;max-width:1060px;display:flex;flex-direction:column;gap:14px;transition:max-width 220ms}
+  [data-viewport="960"] .viewport-frame{max-width:900px}
+  [data-viewport="402"] .viewport-frame{max-width:402px;padding:12px;border:1px solid var(--border-strong);border-radius:28px}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
+  .card.hidden{display:none}
+  .card-head{padding:10px 14px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .card-body{padding:14px;display:flex;flex-direction:column;gap:12px}
+  .pill-calm{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:550;padding:2px 8px;height:22px;border-radius:999px;background:var(--well);color:var(--text);border:1px solid var(--border);white-space:nowrap}
+  .btn{appearance:none;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font:inherit;font-size:11.5px;font-weight:550;padding:0 10px;height:26px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  .btn-primary{background:var(--accent);color:var(--accent-text);border-color:transparent}
+  .calm-note{padding:8px 11px;border-radius:9px;background:var(--well);border:1px solid var(--border);font-size:11.5px}
+  .gallery-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+  .g-item{background:var(--elevated);border:1px solid var(--border);border-radius:12px;overflow:hidden;cursor:pointer;transition:transform 120ms,border-color 120ms}
+  .g-item:hover{transform:translateY(-2px);border-color:var(--border-strong)}
+  .g-thumb{height:130px;display:grid;place-items:center;background:var(--well)}
+  .g-meta{padding:8px 10px;font-size:11.5px}
+  /* Lightbox */
+  .lb{position:fixed;inset:0;z-index:130;background:#0e0e10;color:#f0f0f2;display:none;flex-direction:column}
+  .lb.open{display:flex}
+  .lb.light{background:#f5f5f4;color:#141416}
+  .lb-bar{height:48px;padding:0 16px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(128,128,128,0.2)}
+  .lb-stage{flex:1;overflow:hidden;display:grid;place-items:center;cursor:zoom-in}
+  .lb-canvas{transition:transform 80ms ease-out;transform-origin:center center}
+  .lb-canvas.inv{filter:invert(1)}
+  .tbl-wrap{overflow:auto;max-height:280px;border:1px solid var(--border);border-radius:10px}
+  table{width:100%;border-collapse:collapse;font-size:12px;min-width:520px}
+  th,td{padding:6px 9px;text-align:left;border-bottom:1px solid var(--border-subtle);white-space:nowrap}
+  th{position:sticky;top:0;background:var(--elevated);color:var(--muted);font-size:10.5px}
+  td.num,th.num{text-align:right}
+  .fmt-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+  .fmt-card{padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--elevated);cursor:pointer;text-align:center;font-weight:600}
+  .fmt-card.on{background:var(--accent);color:var(--accent-text);border-color:transparent}
+  .prog{height:8px;border-radius:99px;background:var(--well);border:1px solid var(--border);overflow:hidden}
+  .prog-fill{height:100%;background:var(--c0);width:0;transition:width 140ms}
+  .toast-host{position:fixed;top:54px;right:16px;z-index:160;display:flex;flex-direction:column;gap:6px}
+  .toast{background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:999px;padding:6px 12px;font-size:11.5px;font-weight:600;box-shadow:var(--shadow)}
+</style>
+</head>
+<body>
+<header class="switcher-bar">
+  <div class="switcher-left">
+    <a class="back-link" href="index.html">←</a>
+    <span class="bar-title">图库灯箱 / CSV 流式预览 / 导出归档</span>
+    <span class="badge">FE-2026-013 / FS-2026-014 / 024</span>
+  </div>
+  <div class="switcher-controls">
+    <div class="seg-group">
+      <button class="seg-btn active" data-tab="gallery">科研图库 013</button>
+      <button class="seg-btn" data-tab="csv">CSV 预览 014</button>
+      <button class="seg-btn" data-tab="export">导出归档 024</button>
+    </div>
+    <div class="seg-group">
+      <button class="seg-btn theme-dot-btn active" data-set-theme="paper"><span class="theme-dot" style="background:#F4F4F3"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="warm"><span class="theme-dot" style="background:#2B6457"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="amber"><span class="theme-dot" style="background:#B4631E"></span></button>
+      <button class="seg-btn theme-dot-btn" data-set-theme="darkroom"><span class="theme-dot" style="background:#000000"></span></button>
+    </div>
+    <div class="seg-group">
+      <button class="seg-btn active tnum" data-set-vp="1440">1440</button>
+      <button class="seg-btn tnum" data-set-vp="960">960</button>
+      <button class="seg-btn tnum" data-set-vp="402">402</button>
+    </div>
+  </div>
+</header>
+
+<main class="stage">
+  <div class="viewport-frame">
+    <!-- 1. Gallery -->
+    <section class="card" data-pane="gallery">
+      <div class="card-head">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <div class="seg-group"><button class="seg-btn active" data-b="all">全部</button><button class="seg-btn" data-b="darkroom">暗房</button><button class="seg-btn" data-b="booth">随手拍</button></div>
+          <span class="pill-calm">GelMA / WB</span>
+          <span class="pill-calm">近 7 天</span>
+        </div>
+        <span style="font-size:11.5px;color:var(--muted)">原生纸面网格 · 点击任意图打开 8× 指针缩放灯箱</span>
+      </div>
+      <div class="card-body"><div class="gallery-grid" id="galGrid"></div></div>
+    </section>
+
+    <!-- 2. CSV Streaming -->
+    <section class="card hidden" data-pane="csv">
+      <div class="card-head">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <strong style="font-size:13.5px">plate_reader_export.csv</strong>
+          <span class="pill-calm tnum">UTF-16LE · 分号分隔 · 只读</span>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button class="btn" id="csvCopyBtn">复制当前预览前 50 行 (TSV)</button>
+          <button class="btn" id="csvNousBtn">发给 AsterNous 分析</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="tbl-wrap"><table class="tnum" id="csvTbl"></table></div>
+        <div class="calm-note tnum">已预览前 <strong>50 / 1,200 行</strong>（256 KiB 流式只读）· 科学计数法/带单位右对齐 · <code>NaN</code> 与 <code>—</code> 原样保留不转 <code>0</code></div>
+      </div>
+    </section>
+
+    <!-- 3. Export & Archive -->
+    <section class="card hidden" data-pane="export">
+      <div class="card-head">
+        <strong style="font-size:13.5px">统一导出与可复现归档</strong>
+        <span class="pill-calm">强浅色纸面 PDF · 排除私钥 *.key*</span>
+      </div>
+      <div class="card-body">
+        <div class="fmt-grid" id="fmtGrid"></div>
+        <div class="calm-note" style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+          <label><input type="checkbox" checked id="exSeal"> 含签章证明（.seal.json + 公钥，排除私钥）</label>
+          <label><input type="checkbox" id="exBlind"> 实验处于盲态（脱敏输出 Group_A/B）</label>
+          <label><input type="checkbox" checked id="exExcl"> 保留排除孔观测并标注 excluded=true</label>
+        </div>
+        <div class="calm-note tnum" id="exSummary"></div>
+        <div class="prog"><div class="prog-fill" id="exFill"></div></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end">
+          <button class="btn" id="exCancelBtn">取消</button>
+          <button class="btn btn-primary" id="exRunBtn">开始导出</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- Optical Lightbox -->
+<div class="lb" id="lb">
+  <div class="lb-bar">
+    <strong id="lbTitle">WB_pAkt_曝光15s.png</strong>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span class="tnum" id="lbZoomLbl">100%</span>
+      <button class="btn" id="lbInvBtn">胶图反色</button>
+      <button class="btn" id="lbBgBtn">切白纸底</button>
+      <button class="btn" id="lbNousBtn">发给 AsterNous</button>
+      <button class="btn" id="lbCloseBtn">关闭 (Esc)</button>
+    </div>
+  </div>
+  <div class="lb-stage" id="lbStage"><div class="lb-canvas" id="lbCanvas"></div></div>
+</div>
+
+<div class="toast-host" id="toastHost"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const toast=m=>{const d=document.createElement('div');d.className='toast';d.textContent=m;$('toastHost').appendChild(d);setTimeout(()=>d.remove(),2600)};
+document.querySelectorAll('[data-set-theme]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.theme=b.dataset.setTheme;document.querySelectorAll('[data-set-theme]').forEach(x=>x.classList.toggle('active',x===b))});
+document.querySelectorAll('[data-set-vp]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.viewport=b.dataset.setVp;document.querySelectorAll('[data-set-vp]').forEach(x=>x.classList.toggle('active',x===b))});
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{const t=b.dataset.tab;document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('[data-pane]').forEach(p=>p.classList.toggle('hidden',p.dataset.pane!==t))});
+
+// 1. Gallery + Optical Lightbox
+const photos=[
+  {name:'WB_COL1A1_15s.png',sub:'WB · 4096×3072',b:'darkroom',svg:`<svg width="180" height="100" viewBox="0 0 180 100"><rect width="180" height="100" fill="#18181b"/>${[25,52,79,106,133].map((x,i)=>`<rect x="${x}" y="${30+(i%2)*8}" width="18" height="7" rx="3" fill="#e5e7eb" opacity="${0.9-i*0.12}"/><rect x="${x}" y="68" width="18" height="6" rx="3" fill="#d4d4d8" opacity="0.85"/>`).join('')}</svg>`},
+  {name:'Fig1_荧光细胞_20x.tiff',sub:'Fig1 · 2048×2048',b:'darkroom',svg:`<svg width="180" height="100" viewBox="0 0 180 100"><rect width="180" height="100" fill="#0f172a"/>${[[40,36],[85,54],[130,34],[118,74],[62,72]].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="14" fill="#38bdf8" opacity="0.35"/><circle cx="${x}" cy="${y}" r="6" fill="#e0f2fe"/>`).join('')}</svg>`},
+  {name:'孔板实拍_Day3.jpg',sub:'随手拍 · 12MP',b:'booth',svg:`<svg width="180" height="100" viewBox="0 0 180 100"><rect width="180" height="100" fill="#e5e5e5"/>${Array.from({length:24},(_,i)=>`<circle cx="${26+(i%6)*25}" cy="${22+Math.floor(i/6)*19}" r="7" fill="${i%3===0?'#60a5fa':'#f87171'}" opacity="0.8"/>`).join('')}</svg>`}
+];
+let bucket='all',lbZoom=1,lbInv=false,lbLight=false;
+function renderGal(){
+  const list=photos.filter(p=>bucket==='all'||p.b===bucket);
+  $('galGrid').innerHTML=list.map((p,i)=>`<div class="g-item" data-gi="${i}"><div class="g-thumb">${p.svg}</div><div class="g-meta"><strong>${p.name}</strong><div style="color:var(--muted);font-size:10.5px" class="tnum">${p.sub}</div></div></div>`).join('');
+  $('galGrid').querySelectorAll('[data-gi]').forEach(el=>el.onclick=()=>{const p=list[+el.dataset.gi];lbZoom=1;lbInv=false;$('lbTitle').textContent=p.name;$('lbCanvas').innerHTML=p.svg;$('lbCanvas').classList.remove('inv');$('lbCanvas').style.transform='scale(1)';$('lbZoomLbl').textContent='100%';$('lb').classList.add('open')});
+}
+document.querySelectorAll('[data-b]').forEach(b=>b.onclick=()=>{bucket=b.dataset.b;document.querySelectorAll('[data-b]').forEach(x=>x.classList.toggle('active',x===b));renderGal()});
+$('lbStage').addEventListener('wheel',e=>{e.preventDefault();lbZoom=Math.max(0.5,Math.min(8,lbZoom*(e.deltaY<0?1.18:0.85)));$('lbCanvas').style.transform=`scale(${lbZoom.toFixed(2)})`;$('lbZoomLbl').textContent=Math.round(lbZoom*100)+'%'},{passive:false});
+$('lbInvBtn').onclick=()=>{lbInv=!lbInv;$('lbCanvas').classList.toggle('inv',lbInv)};
+$('lbBgBtn').onclick=()=>{lbLight=!lbLight;$('lb').classList.toggle('light',lbLight);$('lbBgBtn').textContent=lbLight?'切暗幕':'切白纸底'};
+$('lbNousBtn').onclick=()=>{$('lb').classList.remove('open');toast('已收起灯箱并移交 vault:// 资产至 AsterNous')};
+$('lbCloseBtn').onclick=()=>$('lb').classList.remove('open');
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('lb').classList.contains('open'))$('lb').classList.remove('open')});
+
+// 2. CSV
+const csvRows=[
+  ['1','A1','Control','12.5 µM','0.041','1.2e-4'],
+  ['2','A2','Control','12.5 µM','< 0.001','NaN'],
+  ['3','B1','DrugX','25.0 µM','1.428','3.6e-3'],
+  ['4','B2','DrugX','25.0 µM','—','4.1e-3'],
+  ['5','C1','Blank','0 µM','0.012','N/A']
+];
+$('csvTbl').innerHTML=`<thead><tr><th>#</th><th>Well</th><th>Group</th><th class="num">Conc</th><th class="num">OD450</th><th class="num">Signal</th></tr></thead><tbody>${csvRows.map(r=>`<tr>${r.map((c,i)=>`<td class="${i>=3?'num':''}">${c}</td>`).join('')}</tr>`).join('')}</tbody>`;
+$('csvCopyBtn').onclick=()=>toast('已复制前 50 / 1,200 行 TSV（未伪装全表）');
+$('csvNousBtn').onclick=()=>toast('已移交只读 vault:// CSV 资产（禁止回写原文件）');
+
+// 3. Export
+const fmts=['A4 PDF','Word DOCX','矢量 SVG','高清 PNG','Tidy CSV','Excel XLSX','Prism PZFX','.asterbundle'];
+let curFmt='.asterbundle',exTimer=null;
+function renderEx(){
+  $('fmtGrid').innerHTML=fmts.map(f=>`<div class="fmt-card ${f===curFmt?'on':''}" data-f="${f}">${f}</div>`).join('');
+  $('fmtGrid').querySelectorAll('[data-f]').forEach(c=>c.onclick=()=>{curFmt=c.dataset.f;renderEx()});
+  const seal=$('exSeal').checked,blind=$('exBlind').checked,excl=$('exExcl').checked;
+  $('exSummary').textContent=`目标：${curFmt} · 含样本 58 / 空白 2 / 外圈 PBS 36 · ${seal?'含 .seal.json+公钥（排除私钥）':'无签章'} · ${blind?'盲态脱敏 Group_A/B':'已解盲分组'} · ${excl?'保留 excluded 行':'仅有效行'}`;
+}
+['exSeal','exBlind','exExcl'].forEach(id=>$(id).onchange=renderEx);
+$('exRunBtn').onclick=()=>{clearInterval(exTimer);let p=0;exTimer=setInterval(()=>{p+=20;$('exFill').style.width=p+'%';if(p>=100){clearInterval(exTimer);toast(`已完成 ${curFmt} 原子导出（SHA-256 校验通过）`)}},120)};
+$('exCancelBtn').onclick=()=>{clearInterval(exTimer);$('exFill').style.width='0%';toast('已取消导出并清理临时 .tmp 文件')};
+
+renderGal();renderEx();
+</script>
+</body>
+</html>

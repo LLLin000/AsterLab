@@ -37,11 +37,15 @@
 ## 快速导航：拍板路线图与可交互原型
 
 - **全局决策路线图与 Top 18 一页速拍表**：[`DECISIONS-ROADMAP.md`](DECISIONS-ROADMAP.md)（含 Wave 0 → Wave 3 Mermaid 依赖拓扑图 + 全量 `144` 项决策分组索引）
-- **可交互离线 HTML 原型套件（5 份，支持 4 主题 × `1440/960/402px` 视口实时切换）**：
+- **可交互离线 HTML 原型套件（8 份，支持 4 主题 × `1440/960/402px` 视口实时切换）**：
   - 总览大厅：[`prototypes/index.html`](prototypes/index.html)
   - 周/日并行泳道与拖选排期（`FS-2026-007` / `FS-2026-008`）：[`prototypes/proto-calendar-drag-schedule.html`](prototypes/proto-calendar-drag-schedule.html)
   - 96/384 孔板与笔刷手势仲裁（`FS-2026-005F` / `XC-2026-005`）：[`prototypes/proto-plate-384-and-brush.html`](prototypes/proto-plate-384-and-brush.html)
-  - 五类计算配液表单交互原型（`FS-2026-005A`）：[`prototypes/proto-sciblocks-calc-forms.html`](prototypes/proto-sciblocks-calc-forms.html)
+  - 8 类计算与配液表单（`FS-2026-005A`）：[`prototypes/proto-sciblocks-calc-forms.html`](prototypes/proto-sciblocks-calc-forms.html)
+  - 曲线拟合、多臂量效、盲法统计、热循环、时间线与 WB 切膜（`FS-2026-005B–E`）：[`prototypes/proto-sciblocks-curves-design.html`](prototypes/proto-sciblocks-curves-design.html)
+  - 设计↔执行、Shell 级备料速记本 `Alt+M` 与冷静视觉规范（`FS-2026-009` / `FE-2026-010` / `FS-2026-006` / `FS-2026-022`）：[`prototypes/proto-run-preppad-workbench.html`](prototypes/proto-run-preppad-workbench.html)
+  - LabOps 试剂库 / 9×9 冻存盒 / 动物房连续称重（`FS-2026-015`–`017`）：[`prototypes/proto-labops-pantry-cryo-vivarium.html`](prototypes/proto-labops-pantry-cryo-vivarium.html)
+  - 科研图库 8× 光学灯箱 / CSV 流式只读预览 / 导出归档（`FE-2026-013` / `FS-2026-014` / `FS-2026-024`）：[`prototypes/proto-assets-csv-lightbox-export.html`](prototypes/proto-assets-csv-lightbox-export.html)
   - 同步冲突 Diff / 篡改拦截 / `LayerStack` 退栈（`XC-2026-011` / `XC-2026-010`）：[`prototypes/proto-sync-conflict-diff.html`](prototypes/proto-sync-conflict-diff.html)
 
 ---
